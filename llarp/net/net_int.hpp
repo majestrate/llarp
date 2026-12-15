@@ -114,7 +114,7 @@ namespace llarp
   using huint16_t = huint_t<uint16_t>;
   using huint128_t = huint_t<llarp::uint128_t>;
 
-  template<typename UInt_t>
+  template <typename UInt_t>
   struct nuint_t;
 
   namespace net
@@ -122,7 +122,7 @@ namespace llarp
     nuint_t<uint16_t> ToNet(huint16_t);
     nuint_t<uint32_t> ToNet(huint32_t);
     nuint_t<uint128_t> ToNet(huint128_t);
-  }
+  }  // namespace net
 
   template <typename UInt_t>
   struct nuint_t
@@ -197,7 +197,6 @@ namespace llarp
     {
       return net::ToNet(huint_t<UInt_t>{args...});
     }
-
   };
 
   namespace net

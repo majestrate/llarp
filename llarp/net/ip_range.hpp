@@ -130,7 +130,7 @@ namespace llarp
     HighestAddr() const
     {
       return net::ToNet(
-        net::ToHost(addr & netmask_bits)
+          net::ToHost(addr & netmask_bits)
           + (huint128_t{1} << (128 - bits::count_bits_128(netmask_bits.n))) - huint128_t{1});
     }
 

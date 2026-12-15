@@ -17,7 +17,6 @@ namespace llarp::service
     Exit = 3UL,
     Auth = 4UL,
     QUIC = 5UL,
-
   };
 
   constexpr std::string_view

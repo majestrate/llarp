@@ -11,16 +11,20 @@ namespace llarp
       IPRange{net::ToNet(huint128_t{1}), net::netmask_ipv6_bits(128)},
       // yggdrasil
       IPRange{
-          net::ToNet(huint128_t{uint128_t{0x0200'0000'0000'0000UL, 0UL}}), net::netmask_ipv6_bits(7)},
+          net::ToNet(huint128_t{uint128_t{0x0200'0000'0000'0000UL, 0UL}}),
+          net::netmask_ipv6_bits(7)},
       // multicast
       IPRange{
-          net::ToNet(huint128_t{uint128_t{0xff00'0000'0000'0000UL, 0UL}}), net::netmask_ipv6_bits(8)},
+          net::ToNet(huint128_t{uint128_t{0xff00'0000'0000'0000UL, 0UL}}),
+          net::netmask_ipv6_bits(8)},
       // local
       IPRange{
-          net::ToNet(huint128_t{uint128_t{0xfc00'0000'0000'0000UL, 0UL}}), net::netmask_ipv6_bits(8)},
+          net::ToNet(huint128_t{uint128_t{0xfc00'0000'0000'0000UL, 0UL}}),
+          net::netmask_ipv6_bits(8)},
       // local
       IPRange{
-          net::ToNet(huint128_t{uint128_t{0xf800'0000'0000'0000UL, 0UL}}), net::netmask_ipv6_bits(8)}};
+          net::ToNet(huint128_t{uint128_t{0xf800'0000'0000'0000UL, 0UL}}),
+          net::netmask_ipv6_bits(8)}};
 
   static inline std::array bogonRanges_v4 = {
       IPRange::FromIPv4(0, 0, 0, 0, 8),
