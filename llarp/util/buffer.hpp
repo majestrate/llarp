@@ -16,242 +16,114 @@
 #include <utility>
 #include <algorithm>
 #include <memory>
+#include <span>
 #include <vector>
 #include <string_view>
 
 namespace llarp
 {
   using byte_view_t = std::basic_string_view<byte_t>;
-}
 
-struct ManagedBuffer;
-
-/// TODO: replace usage of these with std::span (via a backport until we move to C++20).  That's a
-/// fairly big job, though, as llarp_buffer_t is currently used a bit differently (i.e. maintains
-/// both start and current position, plus has some value reading/writing methods).
-struct llarp_buffer_t
-{
-  /// starting memory address
-  byte_t* base{nullptr};
-  /// memory address of stream position
-  byte_t* cur{nullptr};
-  /// max size of buffer
-  size_t sz{0};
-
-  byte_t
-  operator[](size_t x)
+  /// Bytes already consumed from `original`, which must be a prefix of the region `remaining`
+  /// still points into (typically `remaining` is `original` after one or more `subspan` advances).
+  inline std::span<byte_t>
+  span_consumed(std::span<byte_t> original, std::span<byte_t> remaining)
   {
-    return *(this->base + x);
+    assert(remaining.data() >= original.data());
+    return original.first(static_cast<size_t>(remaining.data() - original.data()));
   }
 
-  llarp_buffer_t() = default;
-
-  llarp_buffer_t(byte_t* b, byte_t* c, size_t s) : base(b), cur(c), sz(s)
-  {}
-
-  llarp_buffer_t(const ManagedBuffer&) = delete;
-  llarp_buffer_t(ManagedBuffer&&) = delete;
-
-  template <typename Byte>
-  static constexpr bool is_basic_byte = sizeof(Byte) == 1 and std::is_trivially_copyable_v<Byte>;
-
-  /// Construct referencing some 1-byte, trivially copyable (e.g. char, unsigned char, byte_t)
-  /// pointer type and a buffer size.
-  template <
-      typename Byte,
-      typename = std::enable_if_t<not std::is_const_v<Byte> && is_basic_byte<Byte>>>
-  llarp_buffer_t(Byte* buf, size_t sz) : base{reinterpret_cast<byte_t*>(buf)}, cur{base}, sz{sz}
-  {}
-
-  /// initialize llarp_buffer_t from vector or array of byte-like values
-  template <
-      typename Byte,
-      typename = std::enable_if_t<not std::is_const_v<Byte> && is_basic_byte<Byte>>>
-  llarp_buffer_t(std::vector<Byte>& b) : llarp_buffer_t{b.data(), b.size()}
-  {}
-
-  template <
-      typename Byte,
-      size_t N,
-      typename = std::enable_if_t<not std::is_const_v<Byte> && is_basic_byte<Byte>>>
-  llarp_buffer_t(std::array<Byte, N>& b) : llarp_buffer_t{b.data(), b.size()}
-  {}
-
-  // These overloads, const_casting away the const, are not just gross but downright dangerous:
-  template <typename Byte, typename = std::enable_if_t<is_basic_byte<Byte>>>
-  [[deprecated("dangerous constructor that casts away constness, be very careful")]] llarp_buffer_t(
-      const Byte* buf, size_t sz)
-      : llarp_buffer_t{const_cast<Byte*>(buf), sz}
-  {}
-
-  template <typename Byte, typename = std::enable_if_t<is_basic_byte<Byte>>>
-  [[deprecated("dangerous constructor that casts away constness, be very careful")]] llarp_buffer_t(
-      const std::vector<Byte>& b)
-      : llarp_buffer_t{const_cast<Byte*>(b.data()), b.size()}
-  {}
-
-  template <typename Byte, size_t N, typename = std::enable_if_t<is_basic_byte<Byte>>>
-  [[deprecated("dangerous constructor that casts away constness, be very careful")]] llarp_buffer_t(
-      const std::array<Byte, N>& b)
-      : llarp_buffer_t{const_cast<Byte*>(b.data()), b.size()}
-  {}
-
-  /// Explicitly construct a llarp_buffer_t from anything with a `.data()` and a `.size()`.  Cursed.
-  template <
-      typename T,
-      typename = std::void_t<decltype(std::declval<T>().data() + std::declval<T>().size())>>
-  explicit llarp_buffer_t(T&& t) : llarp_buffer_t{t.data(), t.size()}
-  {}
-
-  byte_t*
-  begin()
+  inline std::span<const byte_t>
+  span_consumed(std::span<const byte_t> original, std::span<const byte_t> remaining)
   {
-    return base;
-  }
-  const byte_t*
-  begin() const
-  {
-    return base;
-  }
-  byte_t*
-  end()
-  {
-    return base + sz;
-  }
-  const byte_t*
-  end() const
-  {
-    return base + sz;
+    assert(remaining.data() >= original.data());
+    return original.first(static_cast<size_t>(remaining.data() - original.data()));
   }
 
-  size_t
-  size_left() const
+  inline byte_view_t
+  to_byte_view(std::span<const byte_t> s)
   {
-    size_t diff = cur - base;
-    assert(diff <= sz);
-    if (diff > sz)
-      return 0;
-    return sz - diff;
+    return {s.data(), s.size()};
+  }
+
+  inline std::vector<byte_t>
+  span_copy(std::span<const byte_t> s)
+  {
+    return {s.begin(), s.end()};
+  }
+
+  /// Bytes of a contiguous container, without copying them.
+  /// Mutable elements are const_cast to const: the caller promises not to modify
+  /// that memory while it is read through the returned span.
+  template <typename Container>
+  std::span<const byte_t>
+  span_const_cast(Container& container)
+  {
+    auto* data = std::data(container);
+    using Element = std::remove_reference_t<decltype(*data)>;
+    static_assert(sizeof(std::remove_cv_t<Element>) == 1);
+    if constexpr (std::is_const_v<Element>)
+      return {reinterpret_cast<const byte_t*>(data), std::size(container)};
+    else
+    {
+      auto* bytes = reinterpret_cast<byte_t*>(data);
+      return {const_cast<const byte_t*>(bytes), std::size(container)};
+    }
+  }
+
+  inline bool
+  span_starts_with(std::span<const byte_t> data, std::string_view prefix)
+  {
+    if (data.size() < prefix.size())
+      return false;
+    return std::equal(prefix.begin(), prefix.end(), reinterpret_cast<const char*>(data.data()));
   }
 
   template <typename OutputIt>
   bool
-  read_into(OutputIt begin, OutputIt end);
+  span_read_into(std::span<byte_t>& buf, OutputIt begin, OutputIt end)
+  {
+    auto dist = std::distance(begin, end);
+    if (dist < 0 || static_cast<size_t>(dist) > buf.size())
+      return false;
+    std::copy_n(buf.data(), dist, begin);
+    buf = buf.subspan(static_cast<size_t>(dist));
+    return true;
+  }
 
   template <typename InputIt>
   bool
-  write(InputIt begin, InputIt end);
+  span_write(std::span<byte_t>& buf, InputIt begin, InputIt end)
+  {
+    auto dist = std::distance(begin, end);
+    if (dist < 0 || static_cast<size_t>(dist) > buf.size())
+      return false;
+    std::copy(begin, end, buf.data());
+    buf = buf.subspan(static_cast<size_t>(dist));
+    return true;
+  }
 
   bool
-  writef(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+  span_writef(std::span<byte_t>& buf, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
 
   bool
-  put_uint16(uint16_t i);
+  span_put_uint16(std::span<byte_t>& buf, uint16_t i);
   bool
-  put_uint32(uint32_t i);
+  span_put_uint32(std::span<byte_t>& buf, uint32_t i);
+  bool
+  span_put_uint64(std::span<byte_t>& buf, uint64_t i);
 
   bool
-  put_uint64(uint64_t i);
-
+  span_read_uint16(std::span<byte_t>& buf, uint16_t& i);
   bool
-  read_uint16(uint16_t& i);
+  span_read_uint32(std::span<byte_t>& buf, uint32_t& i);
   bool
-  read_uint32(uint32_t& i);
-
-  bool
-  read_uint64(uint64_t& i);
+  span_read_uint64(std::span<byte_t>& buf, uint64_t& i);
 
   size_t
-  read_until(char delim, byte_t* result, size_t resultlen);
+  span_read_until(std::span<const byte_t>& buf, char delim, byte_t* result, size_t resultlen);
 
-  /// make a copy of this buffer
-  std::vector<byte_t>
-  copy() const;
-
-  /// get a read-only view over the entire region
-  llarp::byte_view_t
-  view_all() const
-  {
-    return {base, sz};
-  }
-
-  /// get a read-only view over the remaining/unused region
-  llarp::byte_view_t
-  view_remaining() const
-  {
-    return {cur, size_left()};
-  }
-
-  /// Part of the curse.  Returns true if the remaining buffer space starts with the given string
-  /// view.
-  bool
-  startswith(std::string_view prefix_str) const
-  {
-    llarp::byte_view_t prefix{
-        reinterpret_cast<const byte_t*>(prefix_str.data()), prefix_str.size()};
-    return view_remaining().substr(0, prefix.size()) == prefix;
-  }
-
- private:
-  friend struct ManagedBuffer;
-  llarp_buffer_t(const llarp_buffer_t&) = default;
-  llarp_buffer_t(llarp_buffer_t&&) = default;
-};
-
-template <typename OutputIt>
-bool
-llarp_buffer_t::read_into(OutputIt begin, OutputIt end)
-{
-  auto dist = std::distance(begin, end);
-  if (static_cast<decltype(dist)>(size_left()) >= dist)
-  {
-    std::copy_n(cur, dist, begin);
-    cur += dist;
-    return true;
-  }
-  return false;
-}
-
-template <typename InputIt>
-bool
-llarp_buffer_t::write(InputIt begin, InputIt end)
-{
-  auto dist = std::distance(begin, end);
-  if (static_cast<decltype(dist)>(size_left()) >= dist)
-  {
-    cur = std::copy(begin, end, cur);
-    return true;
-  }
-  return false;
-}
-
-/**
- Provide a copyable/moveable wrapper around `llarp_buffer_t`.
- */
-struct [[deprecated("deprecated along with llarp_buffer_t")]] ManagedBuffer
-{
-  llarp_buffer_t underlying;
-
-  ManagedBuffer() = delete;
-
-  explicit ManagedBuffer(const llarp_buffer_t& b) : underlying(b)
-  {}
-
-  ManagedBuffer(ManagedBuffer&&) = default;
-  ManagedBuffer(const ManagedBuffer&) = default;
-
-  operator const llarp_buffer_t&() const
-  {
-    return underlying;
-  }
-};
-
-namespace llarp
-{
-  using byte_view_t = std::basic_string_view<byte_t>;
-
-  // Wrapper around a std::unique_ptr<byte_t[]> that owns its own memory and is also implicitly
-  // convertible to a llarp_buffer_t.
+  // Owns its bytes. Implicitly convertible to a mutable span of the whole allocation.
   struct OwnedBuffer
   {
     using bufptr_t = std::unique_ptr<byte_t[]>;
@@ -259,15 +131,16 @@ namespace llarp
     bufptr_t buf;
     size_t sz;
 
-    // Create a new, uninitialized owned buffer of the given size.
     explicit OwnedBuffer(size_t sz) : buf{new byte_t[std::max(sz, size_t{1})]}, sz{sz}
     {}
 
-    // copy content from existing memory
     explicit OwnedBuffer(const byte_t* ptr, size_t sz) : OwnedBuffer{sz}
     {
       std::copy_n(ptr, sz, buf.get());
     }
+
+    explicit OwnedBuffer(std::span<const byte_t> s) : OwnedBuffer{s.data(), s.size()}
+    {}
 
     OwnedBuffer(const OwnedBuffer&) = delete;
     OwnedBuffer&
@@ -276,24 +149,19 @@ namespace llarp
     OwnedBuffer&
     operator=(OwnedBuffer&&) = delete;
 
-    // Implicit conversion so that this OwnedBuffer can be passed to anything taking a
-    // llarp_buffer_t
-    operator llarp_buffer_t()
+    operator std::span<byte_t>()
     {
       return {buf.get(), sz};
     }
 
-    // Creates an owned buffer by copying from a llarp_buffer_t.  (Can also be used to copy from
-    // another OwnedBuffer via the implicit conversion operator above).
-    static OwnedBuffer
-    copy_from(const llarp_buffer_t& b);
+    operator std::span<const byte_t>() const
+    {
+      return {buf.get(), sz};
+    }
 
-    // Creates an owned buffer by copying the used portion of a llarp_buffer_t (i.e. from base to
-    // cur), for when a llarp_buffer_t is used in write mode.
     static OwnedBuffer
-    copy_used(const llarp_buffer_t& b);
+    copy_from(std::span<const byte_t> b);
 
-    /// copy everything in this owned buffer into a vector
     std::vector<byte_t>
     copy() const;
   };

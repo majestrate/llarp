@@ -22,13 +22,13 @@ namespace llarp
 
       bool
       ParseMessageBuffer(
-          const llarp_buffer_t& buf,
+          std::span<const byte_t> buf,
           IMessageHandler* handler,
           const PathID_t& from,
           AbstractRouter* r);
 
       bool
-      operator()(llarp_buffer_t* buffer, llarp_buffer_t* key);
+      operator()(std::span<const byte_t>& buffer, const std::span<const byte_t>* key);
 
      private:
       uint64_t version = 0;

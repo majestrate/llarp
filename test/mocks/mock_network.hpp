@@ -33,7 +33,7 @@ namespace mocks
     listen(const llarp::SockAddr& addr) override;
 
     bool
-    send(const llarp::SockAddr&, const llarp_buffer_t&) override
+    send(const llarp::SockAddr&, std::span<const byte_t>) override
     {
       return true;
     };

@@ -13,7 +13,7 @@
 namespace llarp
 {
   bool
-  ExitInfo::BEncode(llarp_buffer_t* buf) const
+  ExitInfo::BEncode(std::span<byte_t>& buf) const
   {
     char tmp[128] = {0};
     if (!bencode_start_dict(buf))
@@ -39,34 +39,34 @@ namespace llarp
   }
 
   static bool
-  bdecode_ip_string(llarp_buffer_t* buf, in6_addr& ip)
+  bdecode_ip_string(std::span<const byte_t>& buf, in6_addr& ip)
   {
     char tmp[128] = {0};
-    llarp_buffer_t strbuf;
-    if (!bencode_read_string(buf, &strbuf))
+    std::span<const byte_t> strbuf;
+    if (!bencode_read_string(buf, strbuf))
       return false;
 
-    if (strbuf.sz >= sizeof(tmp))
+    if (strbuf.size() >= sizeof(tmp))
       return false;
 
-    memcpy(tmp, strbuf.base, strbuf.sz);
-    tmp[strbuf.sz] = 0;
+    memcpy(tmp, strbuf.data(), strbuf.size());
+    tmp[strbuf.size()] = 0;
     return inet_pton(AF_INET6, tmp, &ip.s6_addr[0]) == 1;
   }
 
   bool
-  ExitInfo::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+  ExitInfo::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
   {
     bool read = false;
     if (!BEncodeMaybeReadDictEntry("k", pubkey, read, k, buf))
       return false;
     if (!BEncodeMaybeReadDictInt("v", version, read, k, buf))
       return false;
-    if (k.startswith("a"))
+    if (llarp::span_starts_with(k, "a"))
     {
       return bdecode_ip_string(buf, ipAddress);
     }
-    if (k.startswith("b"))
+    if (llarp::span_starts_with(k, "b"))
     {
       return bdecode_ip_string(buf, netmask);
     }

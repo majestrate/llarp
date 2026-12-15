@@ -16,39 +16,39 @@ namespace llarp::dht
   }
 
   bool
-  GotNameMessage::BEncode(llarp_buffer_t* buf) const
+  GotNameMessage::BEncode(std::span<byte_t>& buf) const
   {
     const std::string nonce((const char*)result.nonce.data(), result.nonce.size());
     const auto data = oxenc::bt_serialize(
         oxenc::bt_dict{{"A", "M"sv}, {"D", result.ciphertext}, {"N", nonce}, {"T", TxID}});
-    return buf->write(data.begin(), data.end());
+    return llarp::span_write(buf, data.begin(), data.end());
   }
 
   bool
-  GotNameMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+  GotNameMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
   {
-    if (key.startswith("D"))
+    if (llarp::span_starts_with(key, "D"))
     {
-      llarp_buffer_t str{};
-      if (not bencode_read_string(val, &str))
+      std::span<const byte_t> str{};
+      if (not bencode_read_string(val, str))
         return false;
-      if (str.sz > NameSizeLimit)
+      if (str.size() > NameSizeLimit)
         return false;
-      result.ciphertext.resize(str.sz);
-      std::copy_n(str.cur, str.sz, result.ciphertext.data());
+      result.ciphertext.resize(str.size());
+      std::copy_n(str.data(), str.size(), result.ciphertext.data());
       return true;
     }
-    if (key.startswith("N"))
+    if (llarp::span_starts_with(key, "N"))
     {
-      llarp_buffer_t str{};
-      if (not bencode_read_string(val, &str))
+      std::span<const byte_t> str{};
+      if (not bencode_read_string(val, str))
         return false;
-      if (str.sz != result.nonce.size())
+      if (str.size() != result.nonce.size())
         return false;
-      AssignPtr{result.nonce} = str.base;
+      AssignPtr{result.nonce} = str.data();
       return true;
     }
-    if (key.startswith("T"))
+    if (llarp::span_starts_with(key, "T"))
     {
       return bencode_read_integer(val, &TxID);
     }

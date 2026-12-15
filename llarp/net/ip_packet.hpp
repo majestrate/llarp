@@ -140,6 +140,8 @@ namespace llarp::net
     explicit IPPacket(size_t sz);
     /// create an ip packet from a view
     explicit IPPacket(byte_view_t);
+    explicit IPPacket(std::span<const byte_t> pkt) : IPPacket{byte_view_t{pkt.data(), pkt.size()}}
+    {}
     /// create an ip packet from a vector we then own
     IPPacket(std::vector<byte_t>&&);
 
@@ -147,16 +149,6 @@ namespace llarp::net
 
     static constexpr size_t MaxSize = _max_size;
     static constexpr size_t MinSize = 20;
-
-    [[deprecated("deprecated because of llarp_buffer_t")]] static IPPacket
-    UDP(nuint32_t srcaddr,
-        nuint16_t srcport,
-        nuint32_t dstaddr,
-        nuint16_t dstport,
-        const llarp_buffer_t& data)
-    {
-      return make_udp(srcaddr, srcport, dstaddr, dstport, data.copy());
-    }
 
     static IPPacket
     make_udp(
@@ -180,20 +172,20 @@ namespace llarp::net
     static IPPacket
     make_icmp_reply(const net::IPPacket& pkt);
 
-    [[deprecated("deprecated because of llarp_buffer_t")]] inline bool
-    Load(const llarp_buffer_t& buf)
+    inline bool
+    Load(std::span<const byte_t> buf)
     {
-      _buf = buf.copy();
+      _buf.assign(buf.begin(), buf.end());
       if (size() >= MinSize)
         return true;
       _buf.resize(0);
       return false;
     }
 
-    [[deprecated("deprecated because of llarp_buffer_t")]] inline llarp_buffer_t
+    inline std::span<const byte_t>
     ConstBuffer() const
     {
-      return llarp_buffer_t{_buf};
+      return {_buf.data(), _buf.size()};
     }
 
     /// steal the underlying vector

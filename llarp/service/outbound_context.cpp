@@ -225,7 +225,7 @@ namespace llarp
     }
 
     void
-    OutboundContext::AsyncGenIntro(const llarp_buffer_t& payload, ProtocolType t)
+    OutboundContext::AsyncGenIntro(std::span<const byte_t> payload, ProtocolType t)
     {
       if (generatedIntro)
       {
@@ -316,7 +316,7 @@ namespace llarp
     OutboundContext::KeepAlive()
     {
       std::array<byte_t, 64> tmp;
-      llarp_buffer_t buf{tmp};
+      std::span<byte_t> buf{tmp};
       CryptoManager::instance()->randomize(buf);
       SendPacketToRemote(buf, ProtocolType::Control);
       m_LastKeepAliveAt = Now();
@@ -698,9 +698,9 @@ namespace llarp
     }
 
     void
-    OutboundContext::SendPacketToRemote(const llarp_buffer_t& buf, service::ProtocolType t)
+    OutboundContext::SendPacketToRemote(std::span<const byte_t> buf, service::ProtocolType t)
     {
-      m_WriteQueues[t].emplace_back(buf.copy());
+      m_WriteQueues[t].emplace_back(buf.begin(), buf.end());
       m_Wakeup->Trigger();
     }
 

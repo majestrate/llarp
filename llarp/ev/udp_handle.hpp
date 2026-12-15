@@ -18,7 +18,7 @@ namespace llarp
     // false it could not be performed (either because of error, or because it would have blocked).
     // If listen hasn't been called then a random IP/port will be used.
     virtual bool
-    send(const SockAddr& dest, const llarp_buffer_t& buf) = 0;
+    send(const SockAddr& dest, std::span<const byte_t> buf) = 0;
 
     // Closes the listening UDP socket (if opened); this is typically called (automatically) during
     // destruction.  Does nothing if the UDP socket is already closed.

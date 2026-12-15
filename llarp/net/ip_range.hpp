@@ -166,10 +166,10 @@ namespace llarp
     FromString(std::string str);
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     bool
-    BDecode(llarp_buffer_t* buf);
+    BDecode(std::span<const byte_t>& buf);
 
     /// Finds a free private use range not overlapping the given ranges.
     static std::optional<IPRange>

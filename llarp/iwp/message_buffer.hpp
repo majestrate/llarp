@@ -118,7 +118,7 @@ namespace llarp
       }
 
       void
-      HandleData(uint16_t idx, const llarp_buffer_t& buf, llarp_time_t now);
+      HandleData(uint16_t idx, std::span<const byte_t> buf, llarp_time_t now);
 
       bool
       IsCompleted() const;

@@ -8,7 +8,7 @@ namespace llarp
   {
 
     bool
-    Introduction::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+    Introduction::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictEntry("k", router, read, key, buf))
@@ -25,7 +25,7 @@ namespace llarp
     }
 
     bool
-    Introduction::BEncode(llarp_buffer_t* buf) const
+    Introduction::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;

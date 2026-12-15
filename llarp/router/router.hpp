@@ -235,7 +235,7 @@ namespace llarp
     Uptime() const override;
 
     bool
-    Sign(Signature& sig, const llarp_buffer_t& buf) const override;
+    Sign(Signature& sig, std::span<const byte_t> buf) const override;
 
     /// how often do we resign our RC? milliseconds.
     // TODO: make configurable
@@ -351,7 +351,7 @@ namespace llarp
     ~Router() override;
 
     bool
-    HandleRecvLinkMessageBuffer(ILinkSession* from, const llarp_buffer_t& msg) override;
+    HandleRecvLinkMessageBuffer(ILinkSession* from, std::span<const byte_t> msg) override;
 
     void
     InitInboundLinks();
@@ -492,7 +492,7 @@ namespace llarp
     /// return false
     bool
     ParseRoutingMessageBuffer(
-        const llarp_buffer_t& buf, routing::IMessageHandler* h, const PathID_t& rxid) override;
+        std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid) override;
 
     void
     ConnectToRandomRouters(int N) override;

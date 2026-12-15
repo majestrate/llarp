@@ -18,7 +18,6 @@
 #include <llarp/tooling/router_event.hpp>
 #endif
 
-struct llarp_buffer_t;
 struct llarp_dht_context;
 
 namespace oxenmq
@@ -102,7 +101,7 @@ namespace llarp
     virtual ~AbstractRouter() = default;
 
     virtual bool
-    HandleRecvLinkMessageBuffer(ILinkSession* from, const llarp_buffer_t& msg) = 0;
+    HandleRecvLinkMessageBuffer(ILinkSession* from, std::span<const byte_t> msg) = 0;
 
     virtual path::TransitWorker&
     transitWorker() = 0;
@@ -194,7 +193,7 @@ namespace llarp
     rcLookupHandler() = 0;
 
     virtual bool
-    Sign(Signature& sig, const llarp_buffer_t& buf) const = 0;
+    Sign(Signature& sig, std::span<const byte_t> buf) const = 0;
 
     virtual bool
     Configure(std::shared_ptr<Config> conf, bool isSNode, std::shared_ptr<NodeDB> nodedb) = 0;
@@ -283,7 +282,7 @@ namespace llarp
 
     virtual bool
     ParseRoutingMessageBuffer(
-        const llarp_buffer_t& buf, routing::IMessageHandler* h, const PathID_t& rxid) = 0;
+        std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid) = 0;
 
     /// count the number of service nodes we are connected to
     virtual size_t

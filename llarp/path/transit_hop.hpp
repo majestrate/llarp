@@ -216,9 +216,9 @@ namespace llarp
       QueueDestroySelf(AbstractRouter* r);
 
       bool
-      HandleUpstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter* r) override;
+      HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r) override;
       bool
-      HandleDownstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter* r) override;
+      HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r) override;
 
      protected:
       void

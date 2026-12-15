@@ -127,7 +127,8 @@ namespace llarp::sodium
     SharedSecret derivedKey{};
     ShortHash namehash{};
     MemWipe wipe{&namehash};
-    const llarp_buffer_t namebuf(reinterpret_cast<const char*>(name.data()), name.size());
+    const std::span<const byte_t> namebuf(
+        reinterpret_cast<const byte_t*>(name.data()), name.size());
     if (not shorthash(namehash, namebuf))
       return std::nullopt;
 
@@ -154,19 +155,19 @@ namespace llarp::sodium
   }
 
   bool
-  CryptoLibSodium::xchacha20(
-      const llarp_buffer_t& buff, const SharedSecret& k, const TunnelNonce& n)
+  CryptoLibSodium::xchacha20(std::span<byte_t> buff, const SharedSecret& k, const TunnelNonce& n)
   {
-    return crypto_stream_xchacha20_xor(buff.base, buff.base, buff.sz, n.data(), k.data()) == 0;
+    return crypto_stream_xchacha20_xor(buff.data(), buff.data(), buff.size(), n.data(), k.data())
+        == 0;
   }
 
   bool
   CryptoLibSodium::xchacha20_alt(
-      const llarp_buffer_t& out, const llarp_buffer_t& in, const SharedSecret& k, const byte_t* n)
+      std::span<byte_t> out, std::span<const byte_t> in, const SharedSecret& k, const byte_t* n)
   {
-    if (in.sz > out.sz)
+    if (in.size() > out.size())
       return false;
-    return crypto_stream_xchacha20_xor(out.base, in.base, in.sz, n, k.data()) == 0;
+    return crypto_stream_xchacha20_xor(out.data(), in.data(), in.size(), n, k.data()) == 0;
   }
 
   bool
@@ -200,34 +201,35 @@ namespace llarp::sodium
   }
 
   bool
-  CryptoLibSodium::shorthash(ShortHash& result, const llarp_buffer_t& buff)
+  CryptoLibSodium::shorthash(ShortHash& result, std::span<const byte_t> buff)
   {
-    return crypto_generichash_blake2b(result.data(), result.size(), buff.base, buff.sz, nullptr, 0)
+    return crypto_generichash_blake2b(
+               result.data(), result.size(), buff.data(), buff.size(), nullptr, 0)
         != -1;
   }
 
   bool
-  CryptoLibSodium::hmac(byte_t* result, const llarp_buffer_t& buff, const SharedSecret& secret)
+  CryptoLibSodium::hmac(byte_t* result, std::span<const byte_t> buff, const SharedSecret& secret)
   {
     return crypto_generichash_blake2b(
-               result, HMACSIZE, buff.base, buff.sz, secret.data(), HMACSECSIZE)
+               result, HMACSIZE, buff.data(), buff.size(), secret.data(), HMACSECSIZE)
         != -1;
   }
 
   static bool
-  hash(uint8_t* result, const llarp_buffer_t& buff)
+  hash(uint8_t* result, std::span<const byte_t> buff)
   {
-    return crypto_generichash_blake2b(result, HASHSIZE, buff.base, buff.sz, nullptr, 0) != -1;
+    return crypto_generichash_blake2b(result, HASHSIZE, buff.data(), buff.size(), nullptr, 0) != -1;
   }
 
   bool
-  CryptoLibSodium::sign(Signature& sig, const SecretKey& secret, const llarp_buffer_t& buf)
+  CryptoLibSodium::sign(Signature& sig, const SecretKey& secret, std::span<const byte_t> buf)
   {
-    return crypto_sign_detached(sig.data(), nullptr, buf.base, buf.sz, secret.data()) != -1;
+    return crypto_sign_detached(sig.data(), nullptr, buf.data(), buf.size(), secret.data()) != -1;
   }
 
   bool
-  CryptoLibSodium::sign(Signature& sig, const PrivateKey& privkey, const llarp_buffer_t& buf)
+  CryptoLibSodium::sign(Signature& sig, const PrivateKey& privkey, std::span<const byte_t> buf)
   {
     PubKey pubkey{};
 
@@ -244,7 +246,7 @@ namespace llarp::sodium
     // the derivation hash.
     crypto_hash_sha512_init(&hs);
     crypto_hash_sha512_update(&hs, privkey.signingHash(), 32);
-    crypto_hash_sha512_update(&hs, buf.base, buf.sz);
+    crypto_hash_sha512_update(&hs, buf.data(), buf.size());
     crypto_hash_sha512_final(&hs, nonce);
     crypto_core_ed25519_scalar_reduce(nonce, nonce);
 
@@ -257,7 +259,7 @@ namespace llarp::sodium
     // hram = H(R || A || M)
     crypto_hash_sha512_init(&hs);
     crypto_hash_sha512_update(&hs, sig.data(), 64);
-    crypto_hash_sha512_update(&hs, buf.base, buf.sz);
+    crypto_hash_sha512_update(&hs, buf.data(), buf.size());
     crypto_hash_sha512_final(&hs, hram);
 
     // S = r + H(R || A || M) * s, so sig = (R || S)
@@ -271,9 +273,9 @@ namespace llarp::sodium
   }
 
   bool
-  CryptoLibSodium::verify(const PubKey& pub, const llarp_buffer_t& buf, const Signature& sig)
+  CryptoLibSodium::verify(const PubKey& pub, std::span<const byte_t> buf, const Signature& sig)
   {
-    return crypto_sign_verify_detached(sig.data(), buf.base, buf.sz, pub.data()) != -1;
+    return crypto_sign_verify_detached(sig.data(), buf.data(), buf.size(), pub.data()) != -1;
   }
 
   /// clamp a 32 byte ec point
@@ -415,9 +417,9 @@ namespace llarp::sodium
     return crypto_sign_ed25519_seed_keypair(secret.data() + 32, secret.data(), seed.data()) != -1;
   }
   void
-  CryptoLibSodium::randomize(const llarp_buffer_t& buff)
+  CryptoLibSodium::randomize(std::span<byte_t> buff)
   {
-    randombytes((unsigned char*)buff.base, buff.sz);
+    randombytes(buff.data(), buff.size());
   }
 
   void
@@ -491,11 +493,11 @@ namespace llarp::sodium
     auto pos = pwhash.find_last_of('$');
     auto settings = pwhash.substr(0, pos);
     crypt_data data{};
-    if (char* ptr = crypt_r(challenge.c_str(), settings.c_str(), &data))
+    if (char* ptr = crypt_r(challenge.c_str(), settings.c_str(), data))
     {
       ret = ptr == pwhash;
     }
-    sodium_memzero(&data, sizeof(data));
+    sodium_memzero(data, sizeof(data));
 #endif
     return ret;
   }

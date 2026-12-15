@@ -58,10 +58,10 @@ namespace llarp
     ToString() const;
 
     bool
-    BEncode(llarp_buffer_t*) const;
+    BEncode(std::span<byte_t>&) const;
 
     bool
-    BDecode(llarp_buffer_t*);
+    BDecode(std::span<const byte_t>&);
   };
 
   template <>
@@ -109,10 +109,10 @@ namespace llarp
     ToString() const;
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     bool
-    BEncodeSignedSection(llarp_buffer_t* buf) const;
+    BEncodeSignedSection(std::span<byte_t>& buf) const;
 
     std::string
     ToTXTRecord() const;
@@ -147,10 +147,10 @@ namespace llarp
     }
 
     bool
-    BDecode(llarp_buffer_t* buf);
+    BDecode(std::span<const byte_t>& buf);
 
     bool
-    DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf);
+    DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf);
 
     bool
     HasNick() const;
@@ -210,7 +210,7 @@ namespace llarp
 
    private:
     bool
-    DecodeVersion_0(llarp_buffer_t* buf);
+    DecodeVersion_0(std::span<const byte_t>& buf);
 
     bool
     DecodeVersion_1(oxenc::bt_list_consumer& btlist);

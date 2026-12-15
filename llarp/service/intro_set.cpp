@@ -9,7 +9,7 @@ namespace llarp::service
 {
 
   bool
-  EncryptedIntroSet::BEncode(llarp_buffer_t* buf) const
+  EncryptedIntroSet::BEncode(std::span<byte_t>& buf) const
   {
     if (not bencode_start_dict(buf))
       return false;
@@ -29,18 +29,18 @@ namespace llarp::service
   }
 
   bool
-  EncryptedIntroSet::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  EncryptedIntroSet::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
     bool read = false;
-    if (key.startswith("x"))
+    if (llarp::span_starts_with(key, "x"))
     {
-      llarp_buffer_t strbuf;
-      if (not bencode_read_string(buf, &strbuf))
+      std::span<const byte_t> strbuf;
+      if (not bencode_read_string(buf, strbuf))
         return false;
-      if (strbuf.sz > MAX_INTROSET_SIZE)
+      if (strbuf.size() > MAX_INTROSET_SIZE)
         return false;
-      introsetPayload.resize(strbuf.sz);
-      std::copy_n(strbuf.base, strbuf.sz, introsetPayload.data());
+      introsetPayload.resize(strbuf.size());
+      std::copy_n(strbuf.data(), strbuf.size(), introsetPayload.data());
       return true;
     }
     if (not BEncodeMaybeReadDictEntry("d", derivedSigningKey, read, key, buf))
@@ -80,10 +80,12 @@ namespace llarp::service
   {
     SharedSecret k(root);
     IntroSet i;
+    // xchacha20 writes, so the stored ciphertext is copied before decryption.
     std::vector<byte_t> payload = introsetPayload;
-    llarp_buffer_t buf(payload);
+    std::span<byte_t> buf(payload);
     CryptoManager::instance()->xchacha20(buf, k, nounce);
-    if (not i.BDecode(&buf))
+    auto read = span_const_cast(buf);
+    if (not i.BDecode(read))
       return {};
     return i;
   }
@@ -102,11 +104,11 @@ namespace llarp::service
       return false;
     sig.Zero();
     std::array<byte_t, MAX_INTROSET_SIZE + 128> tmp;
-    llarp_buffer_t buf(tmp);
-    if (not BEncode(&buf))
+    auto buf_storage = std::span<byte_t>(tmp);
+    auto buf = buf_storage;
+    if (not BEncode(buf))
       return false;
-    buf.sz = buf.cur - buf.base;
-    buf.cur = buf.base;
+    buf = llarp::span_consumed(buf_storage, buf);
     if (not CryptoManager::instance()->sign(sig, k, buf))
       return false;
     LogDebug("signed encrypted introset: ", *this);
@@ -119,25 +121,25 @@ namespace llarp::service
     if (IsExpired(now))
       return false;
     std::array<byte_t, MAX_INTROSET_SIZE + 128> tmp;
-    llarp_buffer_t buf(tmp);
+    auto buf_storage = std::span<byte_t>(tmp);
+    auto buf = buf_storage;
     EncryptedIntroSet copy(*this);
     copy.sig.Zero();
-    if (not copy.BEncode(&buf))
+    if (not copy.BEncode(buf))
       return false;
     LogDebug("verify encrypted introset: ", copy, " sig = ", sig);
-    buf.sz = buf.cur - buf.base;
-    buf.cur = buf.base;
+    buf = llarp::span_consumed(buf_storage, buf);
     return CryptoManager::instance()->verify(derivedSigningKey, buf, sig);
   }
 
   bool
-  IntroSet::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  IntroSet::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
     bool read = false;
     if (!BEncodeMaybeReadDictEntry("a", addressKeys, read, key, buf))
       return false;
 
-    if (key.startswith("e"))
+    if (llarp::span_starts_with(key, "e"))
     {
       net::TrafficPolicy policy;
       if (not policy.BDecode(buf))
@@ -146,7 +148,7 @@ namespace llarp::service
       return true;
     }
 
-    if (key.startswith("i"))
+    if (llarp::span_starts_with(key, "i"))
     {
       return BEncodeReadList(intros, buf);
     }
@@ -156,10 +158,10 @@ namespace llarp::service
     if (!BEncodeMaybeReadDictEntry("n", topic, read, key, buf))
       return false;
 
-    if (key.startswith("p"))
+    if (llarp::span_starts_with(key, "p"))
     {
       return bencode_read_list(
-          [&](llarp_buffer_t* buf, bool more) {
+          [&](std::span<const byte_t>& buf, bool more) {
             if (more)
             {
               uint64_t protoval;
@@ -172,18 +174,19 @@ namespace llarp::service
           buf);
     }
 
-    if (key.startswith("r"))
+    if (llarp::span_starts_with(key, "r"))
     {
       return BEncodeReadSet(ownedRanges, buf);
     }
 
-    if (key.startswith("s"))
+    if (llarp::span_starts_with(key, "s"))
     {
-      byte_t* begin = buf->cur;
+      const auto* begin = buf.data();
+      const auto before = buf.size();
       if (not bencode_discard(buf))
         return false;
 
-      byte_t* end = buf->cur;
+      const auto* end = begin + (before - buf.size());
 
       std::string_view srvString(
           reinterpret_cast<const char*>(begin), static_cast<size_t>(end - begin));
@@ -213,7 +216,7 @@ namespace llarp::service
   }
 
   bool
-  IntroSet::BEncode(llarp_buffer_t* buf) const
+  IntroSet::BEncode(std::span<byte_t>& buf) const
   {
     if (not bencode_start_dict(buf))
       return false;
@@ -279,7 +282,7 @@ namespace llarp::service
       std::string serial = oxenc::bt_serialize(SRVs);
       if (!bencode_write_bytestring(buf, "s", 1))
         return false;
-      if (!buf->write(serial.begin(), serial.end()))
+      if (!llarp::span_write(buf, serial.begin(), serial.end()))
         return false;
     }
 
@@ -341,17 +344,17 @@ namespace llarp::service
   IntroSet::Verify(llarp_time_t now) const
   {
     std::array<byte_t, MAX_INTROSET_SIZE> tmp;
-    llarp_buffer_t buf{tmp};
+    auto buf_storage = std::span<byte_t>{tmp};
+    auto buf = buf_storage;
     IntroSet copy;
     copy = *this;
     copy.signature.Zero();
-    if (!copy.BEncode(&buf))
+    if (!copy.BEncode(buf))
     {
       return false;
     }
     // rewind and resize buffer
-    buf.sz = buf.cur - buf.base;
-    buf.cur = buf.base;
+    buf = llarp::span_consumed(buf_storage, buf);
     if (!addressKeys.Verify(buf, signature))
     {
       return false;

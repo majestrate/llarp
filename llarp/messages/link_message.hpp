@@ -25,10 +25,10 @@ namespace llarp
     virtual ~ILinkMessage() = default;
 
     virtual bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val) = 0;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) = 0;
 
     bool
-    BDecode(llarp_buffer_t* buf)
+    BDecode(std::span<const byte_t>& buf)
     {
       // default version if not specified is 0
       uint64_t v = 0;
@@ -42,7 +42,7 @@ namespace llarp
     }
 
     virtual bool
-    BEncode(llarp_buffer_t* buf) const = 0;
+    BEncode(std::span<byte_t>& buf) const = 0;
 
     virtual bool
     HandleMessage(AbstractRouter* router) const = 0;

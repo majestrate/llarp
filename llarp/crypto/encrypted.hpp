@@ -19,13 +19,10 @@ namespace llarp
     {
       _sz = std::move(other._sz);
       _buf = std::move(other._buf);
-      UpdateBuffer();
     }
 
     Encrypted(const Encrypted& other) : Encrypted(other.data(), other.size())
-    {
-      UpdateBuffer();
-    }
+    {}
 
     Encrypted()
     {
@@ -35,8 +32,8 @@ namespace llarp
     void
     Clear()
     {
+      Zero(_buf.data(), _buf.size());
       _sz = 0;
-      UpdateBuffer();
     }
 
     Encrypted(const byte_t* buf, size_t sz)
@@ -51,14 +48,13 @@ namespace llarp
       }
       else
         _sz = 0;
-      UpdateBuffer();
     }
 
     Encrypted(size_t sz) : Encrypted(nullptr, sz)
     {}
 
     bool
-    BEncode(llarp_buffer_t* buf) const
+    BEncode(std::span<byte_t>& buf) const
     {
       return bencode_write_bytestring(buf, data(), _sz);
     }
@@ -78,18 +74,18 @@ namespace llarp
     Encrypted&
     operator=(const Encrypted& other)
     {
-      return Encrypted::operator=(llarp_buffer_t(other));
+      return Encrypted::operator=(std::span<const byte_t>{other.data(), other.size()});
     }
 
     Encrypted&
-    operator=(const llarp_buffer_t& buf)
+    operator=(std::span<const byte_t> buf)
     {
-      if (buf.sz <= _buf.size())
+      if (buf.size() <= _buf.size())
       {
-        _sz = buf.sz;
-        memcpy(_buf.data(), buf.base, _sz);
+        _sz = buf.size();
+        if (_sz)
+          memcpy(_buf.data(), buf.data(), _sz);
       }
-      UpdateBuffer();
       return *this;
     }
 
@@ -107,24 +103,23 @@ namespace llarp
     }
 
     bool
-    BDecode(llarp_buffer_t* buf)
+    BDecode(std::span<const byte_t>& buf)
     {
-      llarp_buffer_t strbuf;
-      if (!bencode_read_string(buf, &strbuf))
+      std::span<const byte_t> strbuf;
+      if (!bencode_read_string(buf, strbuf))
         return false;
-      if (strbuf.sz > sizeof(_buf))
+      if (strbuf.size() > sizeof(_buf))
         return false;
-      _sz = strbuf.sz;
+      _sz = strbuf.size();
       if (_sz)
-        memcpy(_buf.data(), strbuf.base, _sz);
-      UpdateBuffer();
+        memcpy(_buf.data(), strbuf.data(), _sz);
       return true;
     }
 
-    llarp_buffer_t*
+    std::span<byte_t>
     Buffer()
     {
-      return &m_Buffer;
+      return {data(), size()};
     }
 
     size_t
@@ -152,15 +147,7 @@ namespace llarp
     }
 
    protected:
-    void
-    UpdateBuffer()
-    {
-      m_Buffer.base = _buf.data();
-      m_Buffer.cur = _buf.data();
-      m_Buffer.sz = _sz;
-    }
     AlignedBuffer<bufsz> _buf;
     size_t _sz;
-    llarp_buffer_t m_Buffer;
   };  // namespace llarp
 }  // namespace llarp

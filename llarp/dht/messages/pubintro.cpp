@@ -17,7 +17,7 @@ namespace llarp
     PublishIntroMessage::~PublishIntroMessage() = default;
 
     bool
-    PublishIntroMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+    PublishIntroMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictEntry("I", introset, read, key, val))
@@ -172,7 +172,7 @@ namespace llarp
     }
 
     bool
-    PublishIntroMessage::BEncode(llarp_buffer_t* buf) const
+    PublishIntroMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;

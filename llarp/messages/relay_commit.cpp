@@ -22,9 +22,9 @@
 namespace llarp
 {
   bool
-  LR_CommitMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  LR_CommitMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
-    if (key.startswith("c"))
+    if (llarp::span_starts_with(key, "c"))
     {
       /// so we dont put it into the shitty queue
       pathid.Fill('c');
@@ -45,7 +45,7 @@ namespace llarp
   }
 
   bool
-  LR_CommitMessage::BEncode(llarp_buffer_t* buf) const
+  LR_CommitMessage::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;
@@ -79,7 +79,7 @@ namespace llarp
   }
 
   bool
-  LR_CommitRecord::BEncode(llarp_buffer_t* buf) const
+  LR_CommitRecord::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;
@@ -112,7 +112,7 @@ namespace llarp
   }
 
   bool
-  LR_CommitRecord::OnKey(llarp_buffer_t* buffer, llarp_buffer_t* key)
+  LR_CommitRecord::OnKey(std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
   {
     if (!key)
       return true;
@@ -131,7 +131,7 @@ namespace llarp
       return false;
     if (!BEncodeMaybeReadDictEntry("t", txid, read, *key, buffer))
       return false;
-    if (key->startswith("u"))
+    if (llarp::span_starts_with(*key, "u"))
     {
       nextRC = std::make_unique<RouterContact>();
       return nextRC->BDecode(buffer);
@@ -139,13 +139,13 @@ namespace llarp
     if (!BEncodeMaybeVerifyVersion(
             "v", version, llarp::constants::proto_version, read, *key, buffer))
       return false;
-    if (static_cast<char>(*key->cur) == 'w')
+    if (static_cast<char>(key->front()) == 'w')
       return bencode_discard(buffer);
     return read;
   }
 
   bool
-  LR_CommitRecord::BDecode(llarp_buffer_t* buf)
+  LR_CommitRecord::BDecode(std::span<const byte_t>& buf)
   {
     return bencode_read_dict(util::memFn(&LR_CommitRecord::OnKey, this), buf);
   }
@@ -347,7 +347,7 @@ namespace llarp
     //       want to or can't accept the path build request, send
     //       a status message saying as much.
     static void
-    HandleDecrypted(llarp_buffer_t* buf, std::shared_ptr<LRCMFrameDecrypt> self)
+    HandleDecrypted(std::optional<std::span<byte_t>> buf, std::shared_ptr<LRCMFrameDecrypt> self)
     {
       auto now = self->context->Router()->Now();
       auto& info = self->hop->info;
@@ -357,10 +357,11 @@ namespace llarp
         self->decrypter = nullptr;
         return;
       }
-      buf->cur = buf->base + EncryptedFrameOverheadSize;
       llarp::LogDebug("decrypted LRCM from ", info.downstream);
       // successful decrypt
-      if (!self->record.BDecode(buf))
+      auto raw = *buf;
+      auto cursor = span_const_cast(raw);
+      if (!self->record.BDecode(cursor))
       {
         llarp::LogError("malformed frame inside LRCM from ", info.downstream);
         self->decrypter = nullptr;
@@ -392,7 +393,7 @@ namespace llarp
         }
       }
       // generate hash of hop key for nonce mutation
-      crypto->shorthash(self->hop->nonceXOR, llarp_buffer_t(self->hop->pathKey));
+      crypto->shorthash(self->hop->nonceXOR, std::span<byte_t>(self->hop->pathKey));
       if (self->record.lifetime < path::default_lifetime && self->record.lifetime > 10s)
       {
         self->hop->lifetime = self->record.lifetime;

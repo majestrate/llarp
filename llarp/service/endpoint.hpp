@@ -229,10 +229,10 @@ namespace llarp
       /// handle packet io from service node or hidden service to frontend
       virtual bool
       HandleInboundPacket(
-          const ConvoTag tag, const llarp_buffer_t& pkt, ProtocolType t, uint64_t seqno) = 0;
+          const ConvoTag tag, std::span<const byte_t> pkt, ProtocolType t, uint64_t seqno) = 0;
 
       // virtual bool
-      // HandleWriteIPPacket(const llarp_buffer_t& pkt,
+      // HandleWriteIPPacket(std::span<const byte_t> pkt,
       //                    std::function< huint128_t(void) > getFromIP) = 0;
 
       bool
@@ -463,22 +463,22 @@ namespace llarp
       // Looks up the ConvoTag and, if it exists, calls SendToOrQueue to send it to a remote client
       // or a snode (or nothing, if the convo tag is unknown).
       bool
-      SendToOrQueue(ConvoTag tag, const llarp_buffer_t& payload, ProtocolType t) override;
+      SendToOrQueue(ConvoTag tag, std::span<const byte_t> payload, ProtocolType t) override;
 
       // Send a to (or queues for sending) to either an address or router id
       bool
       SendToOrQueue(
           const std::variant<Address, RouterID>& addr,
-          const llarp_buffer_t& payload,
+          std::span<const byte_t> payload,
           ProtocolType t);
 
       // Sends to (or queues for sending) to a remote client
       bool
-      SendToOrQueue(const Address& addr, const llarp_buffer_t& payload, ProtocolType t);
+      SendToOrQueue(const Address& addr, std::span<const byte_t> payload, ProtocolType t);
 
       // Sends to (or queues for sending) to a router
       bool
-      SendToOrQueue(const RouterID& addr, const llarp_buffer_t& payload, ProtocolType t);
+      SendToOrQueue(const RouterID& addr, std::span<const byte_t> payload, ProtocolType t);
 
       std::optional<AuthInfo>
       MaybeGetAuthInfoForEndpoint(service::Address addr);

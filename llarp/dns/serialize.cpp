@@ -9,34 +9,34 @@ namespace llarp
     Serialize::~Serialize() = default;
 
     bool
-    EncodeRData(llarp_buffer_t* buf, const std::vector<byte_t>& v)
+    EncodeRData(std::span<byte_t>& buf, const std::vector<byte_t>& v)
     {
       if (v.size() > 65536)
         return false;
       uint16_t len = v.size();
-      if (!buf->put_uint16(len))
+      if (!llarp::span_put_uint16(buf, len))
         return false;
-      if (buf->size_left() < len)
+      if (buf.size() < len)
         return false;
-      memcpy(buf->cur, v.data(), len);
-      buf->cur += len;
+      memcpy(buf.data(), v.data(), len);
+      buf = buf.subspan(len);
       return true;
     }
 
     bool
-    DecodeRData(llarp_buffer_t* buf, std::vector<byte_t>& v)
+    DecodeRData(std::span<byte_t>& buf, std::vector<byte_t>& v)
     {
       uint16_t len;
-      if (!buf->read_uint16(len))
+      if (!llarp::span_read_uint16(buf, len))
         return false;
-      size_t left = buf->size_left();
+      size_t left = buf.size();
       if (left < len)
         return false;
       v.resize(size_t(len));
       if (len)
       {
-        memcpy(v.data(), buf->cur, len);
-        buf->cur += len;
+        memcpy(v.data(), buf.data(), len);
+        buf = buf.subspan(len);
       }
       return true;
     }

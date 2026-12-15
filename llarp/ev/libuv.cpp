@@ -435,11 +435,11 @@ namespace llarp::uv
     listen(const SockAddr& addr) override;
 
     bool
-    send(const SockAddr& dest, const llarp_buffer_t& buf) override
+    send(const SockAddr& dest, std::span<const byte_t> buf) override
     {
       m_Loop.call([this,
                    dest = SockAddr{dest},
-                   buffer = std::make_shared<OwnedBuffer>(buf.base, buf.sz)]() {
+                   buffer = std::make_shared<OwnedBuffer>(buf.data(), buf.size())]() {
         OwnedBuffer& buf = *buffer;
         m_SendQueue.emplace_back(std::make_pair(dest, std::move(buf)));
         m_SendWakeup->Trigger();
@@ -790,7 +790,22 @@ namespace llarp::uv
 
   Loop::~Loop()
   {
-    llarp::EventLoop::~EventLoop();
+    // Threads are started in the constructor. run() and stop() join them, but a
+    // failure before either of those still has to join or ~thread calls terminate.
+    m_WorkCalls.disable();
+    for (auto& t : m_WorkThreads)
+    {
+      if (t.joinable())
+        t.join();
+    }
+    m_WorkThreads.clear();
+
+    m_DiskCalls.disable();
+    if (m_DiskThread and m_DiskThread->joinable())
+      m_DiskThread->join();
+    m_DiskThread.reset();
+
+    m_Run.store(false);
   }
 
   void

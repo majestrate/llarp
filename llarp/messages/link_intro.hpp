@@ -21,16 +21,16 @@ namespace llarp
     uint64_t P;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
     HandleMessage(AbstractRouter* router) const override;
 
     bool
-    Sign(std::function<bool(Signature&, const llarp_buffer_t&)> signer);
+    Sign(std::function<bool(Signature&, std::span<const byte_t>)> signer);
 
     bool
     Verify() const;

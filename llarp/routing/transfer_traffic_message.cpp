@@ -11,22 +11,22 @@ namespace llarp
   namespace routing
   {
     bool
-    TransferTrafficMessage::PutBuffer(const llarp_buffer_t& buf, uint64_t counter)
+    TransferTrafficMessage::PutBuffer(std::span<const byte_t> buf, uint64_t counter)
     {
-      if (buf.sz > MaxExitMTU)
+      if (buf.size() > MaxExitMTU)
         return false;
-      X.emplace_back(buf.sz + 8);
+      X.emplace_back(buf.size() + 8);
       byte_t* ptr = X.back().data();
       oxenc::write_host_as_big(counter, ptr);
       ptr += 8;
-      memcpy(ptr, buf.base, buf.sz);
+      memcpy(ptr, buf.data(), buf.size());
       // 8 bytes encoding overhead and 8 bytes counter
-      _size += buf.sz + 16;
+      _size += buf.size() + 16;
       return true;
     }
 
     bool
-    TransferTrafficMessage::BEncode(llarp_buffer_t* buf) const
+    TransferTrafficMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -44,7 +44,7 @@ namespace llarp
     }
 
     bool
-    TransferTrafficMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+    TransferTrafficMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("S", S, read, key, buf))

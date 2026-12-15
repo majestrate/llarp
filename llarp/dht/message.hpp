@@ -25,10 +25,10 @@ namespace llarp::dht
     HandleMessage(struct llarp_dht_context* dht, std::vector<Ptr_t>& replies) const = 0;
 
     virtual bool
-    BEncode(llarp_buffer_t* buf) const = 0;
+    BEncode(std::span<byte_t>& buf) const = 0;
 
     virtual bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val) = 0;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) = 0;
 
     Key_t From;
     PathID_t pathID;
@@ -36,9 +36,12 @@ namespace llarp::dht
   };
 
   IMessage::Ptr_t
-  DecodeMessage(const Key_t& from, llarp_buffer_t* buf, bool relayed = false);
+  DecodeMessage(const Key_t& from, std::span<const byte_t>& buf, bool relayed = false);
 
   bool
   DecodeMesssageList(
-      Key_t from, llarp_buffer_t* buf, std::vector<IMessage::Ptr_t>& dst, bool relayed = false);
+      Key_t from,
+      std::span<const byte_t>& buf,
+      std::vector<IMessage::Ptr_t>& dst,
+      bool relayed = false);
 }  // namespace llarp::dht

@@ -11,13 +11,14 @@ namespace llarp::service
     std::vector<byte_t> payload;
     ProtocolType protocol;
 
-    inline llarp_buffer_t
+    inline std::span<byte_t>
     Buffer()
     {
-      return llarp_buffer_t{payload};
+      return std::span<byte_t>{payload};
     }
 
-    PendingBuffer(const llarp_buffer_t& buf, ProtocolType t) : payload{buf.copy()}, protocol{t}
+    PendingBuffer(std::span<const byte_t> buf, ProtocolType t)
+        : payload{buf.begin(), buf.end()}, protocol{t}
     {}
   };
 

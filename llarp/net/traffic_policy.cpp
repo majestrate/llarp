@@ -70,12 +70,12 @@ namespace llarp::net
   }
 
   bool
-  ProtocolInfo::BDecode(llarp_buffer_t* buf)
+  ProtocolInfo::BDecode(std::span<const byte_t>& buf)
   {
     port = std::nullopt;
     std::vector<uint64_t> vals;
     if (not bencode_read_list(
-            [&vals](llarp_buffer_t* buf, bool more) {
+            [&vals](std::span<const byte_t>& buf, bool more) {
               if (more)
               {
                 uint64_t intval;
@@ -105,7 +105,7 @@ namespace llarp::net
   }
 
   bool
-  ProtocolInfo::BEncode(llarp_buffer_t* buf) const
+  ProtocolInfo::BEncode(std::span<byte_t>& buf) const
   {
     if (not bencode_start_list(buf))
       return false;
@@ -121,7 +121,7 @@ namespace llarp::net
   }
 
   bool
-  TrafficPolicy::BEncode(llarp_buffer_t* buf) const
+  TrafficPolicy::BEncode(std::span<byte_t>& buf) const
   {
     if (not bencode_start_dict(buf))
       return false;
@@ -160,17 +160,17 @@ namespace llarp::net
   }
 
   bool
-  TrafficPolicy::BDecode(llarp_buffer_t* buf)
+  TrafficPolicy::BDecode(std::span<const byte_t>& buf)
   {
     return bencode_read_dict(
-        [&](llarp_buffer_t* buffer, llarp_buffer_t* key) -> bool {
+        [&](std::span<const byte_t>& buffer, const std::span<const byte_t>* key) -> bool {
           if (key == nullptr)
             return true;
-          if (key->startswith("p"))
+          if (llarp::span_starts_with(*key, "p"))
           {
             return BEncodeReadSet(protocols, buffer);
           }
-          if (key->startswith("r"))
+          if (llarp::span_starts_with(*key, "r"))
           {
             return BEncodeReadSet(ranges, buffer);
           }

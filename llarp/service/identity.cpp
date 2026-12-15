@@ -8,7 +8,7 @@
 namespace llarp::service
 {
   bool
-  Identity::BEncode(llarp_buffer_t* buf) const
+  Identity::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;
@@ -20,7 +20,7 @@ namespace llarp::service
   }
 
   bool
-  Identity::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  Identity::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
     bool read = false;
     if (!BEncodeMaybeReadDictEntry("s", signkey, read, key, buf))
@@ -67,7 +67,7 @@ namespace llarp::service
   }
 
   bool
-  Identity::Sign(Signature& sig, const llarp_buffer_t& buf) const
+  Identity::Sign(Signature& sig, std::span<const byte_t> buf) const
   {
     return CryptoManager::instance()->sign(sig, signkey, buf);
   }
@@ -92,12 +92,13 @@ namespace llarp::service
     // check for file
     if (!exists)
     {
-      llarp_buffer_t buf{tmp};
+      auto storage = std::span<byte_t>{tmp};
+      auto buf = storage;
       // regen and encode
       RegenerateKeys();
-      if (!BEncode(&buf))
+      if (!BEncode(buf))
         throw std::length_error("failed to encode new identity");
-      const auto sz = buf.cur - buf.base;
+      const auto sz = llarp::span_consumed(storage, buf).size();
       // write
       try
       {
@@ -126,8 +127,8 @@ namespace llarp::service
     }
     // (don't catch io error exceptions)
     {
-      llarp_buffer_t buf{tmp};
-      if (!bencode_decode_dict(*this, &buf))
+      auto buf = span_const_cast(tmp);
+      if (!bencode_decode_dict(*this, buf))
         throw std::length_error{"could not decode service identity"};
     }
     auto crypto = CryptoManager::instance();
@@ -169,15 +170,15 @@ namespace llarp::service
     // set public encryption key
     std::copy_n(pq_keypair_to_public(pq), i.sntrupKey.size(), i.sntrupKey.begin());
     std::array<byte_t, MAX_INTROSET_SIZE> tmp{};
-    llarp_buffer_t buf{tmp};
-    if (not i.BEncode(&buf))
+    auto buf_storage = std::span<byte_t>{tmp};
+    auto buf = buf_storage;
+    if (not i.BEncode(buf))
       return std::nullopt;
     // rewind and resize buffer
-    buf.sz = buf.cur - buf.base;
-    buf.cur = buf.base;
+    buf = llarp::span_consumed(buf_storage, buf);
     const SharedSecret k{i.addressKeys.Addr().data()};
     CryptoManager::instance()->xchacha20(buf, k, encrypted.nounce);
-    encrypted.introsetPayload = buf.copy();
+    encrypted.introsetPayload.assign(buf.begin(), buf.end());
 
     if (not encrypted.Sign(derivedSignKey))
       return std::nullopt;

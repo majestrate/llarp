@@ -36,36 +36,36 @@ namespace llarp
   LinkMessageParser::~LinkMessageParser() = default;
 
   bool
-  LinkMessageParser::operator()(llarp_buffer_t* buffer, llarp_buffer_t* key)
+  LinkMessageParser::operator()(std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
   {
     // we are reading the first key
     if (firstkey)
     {
-      llarp_buffer_t strbuf;
+      std::span<const byte_t> strbuf;
       // check for empty dict
       if (!key)
         return false;
       // we are expecting the first key to be 'a'
-      if (!key->startswith("a"))
+      if (!llarp::span_starts_with(*key, "a"))
       {
         llarp::LogWarn("message has no message type");
         return false;
       }
 
-      if (!bencode_read_string(buffer, &strbuf))
+      if (!bencode_read_string(buffer, strbuf))
       {
         llarp::LogWarn("could not read value of message type");
         return false;
       }
       // bad key size
-      if (strbuf.sz != 1)
+      if (strbuf.size() != 1)
       {
-        llarp::LogWarn("bad mesage type size: ", strbuf.sz);
+        llarp::LogWarn("bad mesage type size: ", strbuf.size());
         return false;
       }
       // create the message to parse based off message type
-      llarp::LogDebug("inbound message ", *strbuf.cur);
-      switch (static_cast<char>(*strbuf.cur))
+      llarp::LogDebug("inbound message ", *strbuf.data());
+      switch (static_cast<char>(*strbuf.data()))
       {
         case 'i':
           msg = &holder->i;
@@ -116,7 +116,7 @@ namespace llarp
   }
 
   bool
-  LinkMessageParser::ProcessFrom(ILinkSession* src, const llarp_buffer_t& buf)
+  LinkMessageParser::ProcessFrom(ILinkSession* src, std::span<const byte_t> buf)
   {
     if (!src)
     {
@@ -126,8 +126,7 @@ namespace llarp
 
     from = src;
     firstkey = true;
-    ManagedBuffer copy(buf);
-    return bencode_read_dict(*this, &copy.underlying);
+    return bencode_read_dict(*this, buf);
   }
 
   void

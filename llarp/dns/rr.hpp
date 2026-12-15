@@ -25,10 +25,10 @@ namespace llarp
       explicit ResourceRecord(std::string name, RRType_t type, RR_RData_t rdata);
 
       bool
-      Encode(llarp_buffer_t* buf) const override;
+      Encode(std::span<byte_t>& buf) const override;
 
       bool
-      Decode(llarp_buffer_t* buf) override;
+      Decode(std::span<byte_t>& buf) override;
 
       std::string
       ToString() const;

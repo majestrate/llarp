@@ -15,7 +15,7 @@ namespace llarp
     GotRouterMessage::~GotRouterMessage() = default;
 
     bool
-    GotRouterMessage::BEncode(llarp_buffer_t* buf) const
+    GotRouterMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (not bencode_start_dict(buf))
         return false;
@@ -52,24 +52,24 @@ namespace llarp
     }
 
     bool
-    GotRouterMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+    GotRouterMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
     {
-      if (key.startswith("K"))
+      if (llarp::span_starts_with(key, "K"))
       {
         if (closerTarget)  // duplicate key?
           return false;
         closerTarget = std::make_unique<dht::Key_t>();
         return closerTarget->BDecode(val);
       }
-      if (key.startswith("N"))
+      if (llarp::span_starts_with(key, "N"))
       {
         return BEncodeReadList(nearKeys, val);
       }
-      if (key.startswith("R"))
+      if (llarp::span_starts_with(key, "R"))
       {
         return BEncodeReadList(foundRCs, val);
       }
-      if (key.startswith("T"))
+      if (llarp::span_starts_with(key, "T"))
       {
         return bencode_read_integer(val, &txid);
       }

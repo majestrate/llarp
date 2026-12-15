@@ -37,7 +37,8 @@ namespace llarp
     InboundMessageParser::~InboundMessageParser() = default;
 
     bool
-    InboundMessageParser::operator()(llarp_buffer_t* buffer, llarp_buffer_t* key)
+    InboundMessageParser::operator()(
+        std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
     {
       if (key == nullptr && firstKey)
       {
@@ -48,14 +49,14 @@ namespace llarp
         return true;
       if (firstKey)
       {
-        llarp_buffer_t strbuf;
-        if (!(key->startswith("A")))
+        std::span<const byte_t> strbuf;
+        if (!(llarp::span_starts_with(*key, "A")))
           return false;
-        if (!bencode_read_string(buffer, &strbuf))
+        if (!bencode_read_string(buffer, strbuf))
           return false;
-        if (strbuf.sz != 1)
+        if (strbuf.size() != 1)
           return false;
-        ourKey = *strbuf.cur;
+        ourKey = *strbuf.data();
         LogDebug("routing message '", std::string{ourKey, 1}, "'");
         switch (ourKey)
         {
@@ -96,7 +97,7 @@ namespace llarp
             msg = &m_Holder->C;
             break;
           default:
-            llarp::LogError("invalid routing message id: ", *strbuf.cur);
+            llarp::LogError("invalid routing message id: ", *strbuf.data());
         }
         if (msg)
           msg->version = version;
@@ -109,19 +110,17 @@ namespace llarp
 
     bool
     InboundMessageParser::ParseMessageBuffer(
-        const llarp_buffer_t& buf, IMessageHandler* h, const PathID_t& from, AbstractRouter* r)
+        std::span<const byte_t> buf, IMessageHandler* h, const PathID_t& from, AbstractRouter* r)
     {
       bool result = false;
       msg = nullptr;
       firstKey = true;
-      ManagedBuffer copiedBuf(buf);
-      auto& copy = copiedBuf.underlying;
       uint64_t v = 0;
-      if (BEncodeSeekDictVersion(v, &copy, 'V'))
+      if (BEncodeSeekDictVersion(v, buf, 'V'))
       {
         version = v;
       }
-      if (bencode_read_dict(*this, &copy))
+      if (bencode_read_dict(*this, buf))
       {
         msg->from = from;
         LogDebug("handle routing message ", msg->S, " from ", from.ToHex());

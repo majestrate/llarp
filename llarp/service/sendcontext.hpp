@@ -84,7 +84,7 @@ namespace llarp
       EncryptAndSendTo(std::vector<std::vector<byte_t>>, ProtocolType t);
 
       virtual void
-      AsyncGenIntro(const llarp_buffer_t&, ProtocolType t) = 0;
+      AsyncGenIntro(std::span<const byte_t>, ProtocolType t) = 0;
     };
   }  // namespace service
 }  // namespace llarp

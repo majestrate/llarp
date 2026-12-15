@@ -13,8 +13,6 @@
 #include <unordered_map>
 #include <utility>
 
-struct llarp_buffer_t;
-
 namespace llarp
 {
   struct AbstractRouter;
@@ -120,7 +118,7 @@ namespace llarp
     QueueSessionCreation(const RouterID& remote);
 
     bool
-    EncodeBuffer(const ILinkMessage& msg, llarp_buffer_t& buf);
+    EncodeBuffer(const ILinkMessage& msg, std::span<byte_t>& buf);
 
     /* sends the message along to the link layer, and hopefully out to the network
      *

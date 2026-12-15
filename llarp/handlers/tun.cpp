@@ -513,8 +513,9 @@ namespace llarp
         const auto& answer = msg.answers[0];
         if (answer.HasCNameForTLD(".snode"))
         {
-          llarp_buffer_t buf(answer.rData);
-          auto qname = dns::DecodeName(&buf, true);
+          std::vector<byte_t> raw{answer.rData.begin(), answer.rData.end()};
+          std::span<byte_t> buf{raw};
+          auto qname = dns::DecodeName(buf, true);
           if (not qname)
             return false;
           RouterID addr;
@@ -525,8 +526,9 @@ namespace llarp
         }
         else if (answer.HasCNameForTLD(".loki"))
         {
-          llarp_buffer_t buf(answer.rData);
-          auto qname = dns::DecodeName(&buf, true);
+          std::vector<byte_t> raw{answer.rData.begin(), answer.rData.end()};
+          std::span<byte_t> buf{raw};
+          auto qname = dns::DecodeName(buf, true);
           if (not qname)
             return false;
 
@@ -1219,11 +1221,11 @@ namespace llarp
     bool
     TunEndpoint::HandleInboundPacket(
         const service::ConvoTag tag,
-        const llarp_buffer_t& buf,
+        std::span<const byte_t> buf,
         service::ProtocolType t,
         uint64_t seqno)
     {
-      LogTrace("Inbound ", t, " packet (", buf.sz, "B) on convo ", tag);
+      LogTrace("Inbound ", t, " packet (", buf.size(), "B) on convo ", tag);
       if (t == service::ProtocolType::QUIC)
       {
         return false;
@@ -1312,14 +1314,12 @@ namespace llarp
 
     bool
     TunEndpoint::HandleWriteIPPacket(
-        const llarp_buffer_t& b, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
+        std::span<const byte_t> b, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
     {
-      ManagedBuffer buf(b);
       WritePacket write;
       write.seqno = seqno;
       auto& pkt = write.pkt;
-      // load
-      if (!pkt.Load(buf))
+      if (!pkt.Load(b))
       {
         return false;
       }

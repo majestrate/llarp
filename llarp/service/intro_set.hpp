@@ -78,16 +78,16 @@ namespace llarp
       GetMatchingSRVRecords(std::string_view service_proto) const;
 
       bool
-      BEncode(llarp_buffer_t* buf) const;
+      BEncode(std::span<byte_t>& buf) const;
 
       bool
-      BDecode(llarp_buffer_t* buf)
+      BDecode(std::span<const byte_t>& buf)
       {
         return bencode_decode_dict(*this, buf);
       }
 
       bool
-      DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf);
+      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
 
       bool
       Verify(llarp_time_t now) const;
@@ -145,16 +145,16 @@ namespace llarp
       IsExpired(llarp_time_t now) const;
 
       bool
-      BEncode(llarp_buffer_t* buf) const;
+      BEncode(std::span<byte_t>& buf) const;
 
       bool
-      BDecode(llarp_buffer_t* buf)
+      BDecode(std::span<const byte_t>& buf)
       {
         return bencode_decode_dict(*this, buf);
       }
 
       bool
-      DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf);
+      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
 
       bool
       OtherIsNewer(const EncryptedIntroSet& other) const;

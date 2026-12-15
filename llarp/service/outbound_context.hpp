@@ -83,7 +83,7 @@ namespace llarp
 
       /// for exits
       void
-      SendPacketToRemote(const llarp_buffer_t&, ProtocolType t) override;
+      SendPacketToRemote(std::span<const byte_t>, ProtocolType t) override;
 
       bool
       ShouldBuildMore(llarp_time_t now) const override;
@@ -101,7 +101,7 @@ namespace llarp
       CheckPathIsDead(path::Path_ptr p, llarp_time_t dlt);
 
       void
-      AsyncGenIntro(const llarp_buffer_t&, ProtocolType t) override;
+      AsyncGenIntro(std::span<const byte_t>, ProtocolType t) override;
 
       /// issues a lookup to find the current intro set of the remote service
       void

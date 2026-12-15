@@ -17,9 +17,9 @@ namespace llarp
     })
     // clang-format on
     {
-      llarp_buffer_t buf{bootstrap.data(), bootstrap.size()};
+      auto buf = span_const_cast(bootstrap);
       auto& bsl = fallbacks[network];
-      bsl.BDecode(&buf);
+      bsl.BDecode(buf);
     }
     return fallbacks;
   }

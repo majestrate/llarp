@@ -90,7 +90,7 @@ namespace llarp
   }
 
   bool
-  Router::HandleRecvLinkMessageBuffer(ILinkSession* session, const llarp_buffer_t& buf)
+  Router::HandleRecvLinkMessageBuffer(ILinkSession* session, std::span<const byte_t> buf)
   {
     if (_stopping)
       return true;
@@ -343,7 +343,7 @@ namespace llarp
 
   bool
   Router::ParseRoutingMessageBuffer(
-      const llarp_buffer_t& buf, routing::IMessageHandler* h, const PathID_t& rxid)
+      std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid)
   {
     return inbound_routing_msg_parser.ParseMessageBuffer(buf, h, rxid, this);
   }
@@ -908,7 +908,7 @@ namespace llarp
   }
 
   bool
-  Router::Sign(Signature& sig, const llarp_buffer_t& buf) const
+  Router::Sign(Signature& sig, std::span<const byte_t> buf) const
   {
     return CryptoManager::instance()->sign(sig, identity(), buf);
   }

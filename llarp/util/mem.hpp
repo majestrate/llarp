@@ -40,23 +40,15 @@ namespace llarp
     }
   }
 
-  template <typename T, size_t align = 128>
+  template <size_t align = 128>
   void
-  DumpBufferHex(const T& buff)
+  DumpBufferHex(std::span<const byte_t> buff)
   {
     size_t idx = 0;
-    printf("buffer of size %zu\n", buff.sz);
-    while (idx < buff.sz)
+    printf("buffer of size %zu\n", buff.size());
+    while (idx < buff.size())
     {
-      if (buff.base + idx == buff.cur)
-      {
-        printf("%c[1;31m", 27);
-      }
-      printf("%.2x", buff.base[idx]);
-      if (buff.base + idx == buff.cur)
-      {
-        printf("%c[0;0m", 27);
-      }
+      printf("%.2x", buff[idx]);
       ++idx;
       if (idx % align == 0)
         printf("\n");
@@ -65,30 +57,18 @@ namespace llarp
     fflush(stdout);
   }
 
-  template <typename T, size_t align = 128>
+  template <size_t align = 128>
   void
-  DumpBuffer(const T& buff)
+  DumpBuffer(std::span<const byte_t> buff)
   {
     size_t idx = 0;
-    printf("buffer of size %zu\n", buff.sz);
-    while (idx < buff.sz)
+    printf("buffer of size %zu\n", buff.size());
+    while (idx < buff.size())
     {
-      if (buff.base + idx == buff.cur)
-      {
-        printf("%c[1;31m", 27);
-      }
-      if (std::isprint(buff.base[idx]))
-      {
-        printf("%c", buff.base[idx]);
-      }
+      if (std::isprint(buff[idx]))
+        printf("%c", buff[idx]);
       else
-      {
         printf(".");
-      }
-      if (buff.base + idx == buff.cur)
-      {
-        printf("%c[0;0m", 27);
-      }
       ++idx;
       if (idx % align == 0)
         printf("\n");

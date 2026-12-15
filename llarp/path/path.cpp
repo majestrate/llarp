@@ -151,8 +151,8 @@ namespace llarp
         }
         llarp::LogDebug("decrypted LRSM frame from ", hops[index].rc.pubkey);
 
-        llarp_buffer_t* buf = frames[index].Buffer();
-        buf->cur = buf->base + EncryptedFrameOverheadSize;
+        auto raw = frames[index].Buffer().subspan(EncryptedFrameOverheadSize);
+        auto buf = span_const_cast(raw);
 
         LR_StatusRecord record;
         // successful decrypt
@@ -431,7 +431,7 @@ namespace llarp
         if (not path)
           continue;
 
-        const llarp_buffer_t buf(ev.first);
+        const std::span<byte_t> buf(ev.first);
         TunnelNonce n = ev.second;
         for (const auto& hop : path->hops)
         {
@@ -512,13 +512,13 @@ namespace llarp
     }
 
     bool
-    Path::HandleUpstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter* r)
+    Path::HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r)
     {
       if (not m_UpstreamReplayFilter.Insert(Y))
         return false;
       TrafficEvent_t pkt{};
-      pkt.first.resize(X.sz);
-      std::copy_n(X.base, X.sz, pkt.first.begin());
+      pkt.first.resize(X.size());
+      std::copy_n(X.data(), X.size(), pkt.first.begin());
       pkt.second = Y;
       r->pathWorker().SubmitUpstream(weak_from_this(), pkt);
       return true;
@@ -526,13 +526,13 @@ namespace llarp
 
     // handle data in downstream direction
     bool
-    Path::HandleDownstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter* r)
+    Path::HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r)
     {
       if (not m_DownstreamReplayFilter.Insert(Y))
         return false;
       TrafficEvent_t pkt{};
-      pkt.first.resize(X.sz);
-      std::copy_n(X.base, X.sz, pkt.first.begin());
+      pkt.first.resize(X.size());
+      std::copy_n(X.data(), X.size(), pkt.first.begin());
       pkt.second = Y;
       r->pathWorker().SubmitDownstream(weak_from_this(), pkt);
       return true;
@@ -579,7 +579,7 @@ namespace llarp
         if (not path)
           continue;
 
-        const llarp_buffer_t buf(ev.first);
+        const std::span<byte_t> buf(ev.first);
 
         auto pair = std::make_pair(std::move(maybe->first), RelayDownstreamMessage{});
         auto& msg = pair.second;
@@ -630,8 +630,8 @@ namespace llarp
     {
       for (const auto& msg : msgs)
       {
-        const llarp_buffer_t buf{msg.X};
-        m_RXRate += buf.sz;
+        const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
+        m_RXRate += buf.size();
         if (HandleRoutingMessage(buf, r))
         {
           r->TriggerPump();
@@ -643,7 +643,7 @@ namespace llarp
     }
 
     bool
-    Path::HandleRoutingMessage(const llarp_buffer_t& buf, AbstractRouter* r)
+    Path::HandleRoutingMessage(std::span<const byte_t> buf, AbstractRouter* r)
     {
       if (!r->ParseRoutingMessageBuffer(buf, this, RXID()))
       {
@@ -675,12 +675,13 @@ namespace llarp
     Path::SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r)
     {
       std::array<byte_t, MAX_LINK_MSG_SIZE / 2> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       // should help prevent bad paths with uninitialized members
       // FIXME: Why would we get uninitialized IMessages?
       if (msg.version != llarp::constants::proto_version)
         return false;
-      if (!msg.BEncode(&buf))
+      if (!msg.BEncode(buf))
       {
         LogError("Bencode failed");
         DumpBuffer(buf);
@@ -689,16 +690,16 @@ namespace llarp
       // make nonce
       TunnelNonce N{};
       Randomize(N);
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       // pad smaller messages
-      if (buf.sz < pad_size)
+      if (buf.size() < pad_size)
       {
-        // randomize padding
-        CryptoManager::instance()->randbytes(buf.cur, pad_size - buf.sz);
-        buf.sz = pad_size;
+        CryptoManager::instance()->randbytes(
+            buf_storage.data() + buf.size(), pad_size - buf.size());
+        buf = buf_storage.first(pad_size);
       }
-      buf.cur = buf.base;
-      LogDebug("send routing message ", msg.S, " with ", buf.sz, " bytes to endpoint ", Endpoint());
+      LogDebug(
+          "send routing message ", msg.S, " with ", buf.size(), " bytes to endpoint ", Endpoint());
       return HandleUpstream(buf, N, r);
     }
 
@@ -929,7 +930,10 @@ namespace llarp
           continue;
         auto counter = oxenc::load_big_to_host<uint64_t>(pkt.data());
         if (m_ExitTrafficHandler(
-                self, llarp_buffer_t(pkt.data() + 8, pkt.size() - 8), counter, msg.protocol))
+                self,
+                std::span<const byte_t>(pkt.data() + 8, pkt.size() - 8),
+                counter,
+                msg.protocol))
         {
           MarkActive(r->Now());
           EnterState(ePathEstablished, r->Now());

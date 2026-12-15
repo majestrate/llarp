@@ -12,17 +12,17 @@ namespace llarp::dns
 
     /// encode entity to buffer
     virtual bool
-    Encode(llarp_buffer_t* buf) const = 0;
+    Encode(std::span<byte_t>& buf) const = 0;
 
     /// decode entity from buffer
     virtual bool
-    Decode(llarp_buffer_t* buf) = 0;
+    Decode(std::span<byte_t>& buf) = 0;
   };
 
   bool
-  EncodeRData(llarp_buffer_t* buf, const std::vector<byte_t>& rdata);
+  EncodeRData(std::span<byte_t>& buf, const std::vector<byte_t>& rdata);
 
   bool
-  DecodeRData(llarp_buffer_t* buf, std::vector<byte_t>& rdata);
+  DecodeRData(std::span<byte_t>& buf, std::vector<byte_t>& rdata);
 
 }  // namespace llarp::dns

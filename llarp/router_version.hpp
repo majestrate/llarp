@@ -17,10 +17,10 @@ namespace llarp
     explicit RouterVersion(const Version_t& routerVersion, uint64_t protoVersion);
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     bool
-    BDecode(llarp_buffer_t* buf);
+    BDecode(std::span<const byte_t>& buf);
 
     /// return true if this router version is all zeros
     bool

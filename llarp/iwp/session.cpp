@@ -51,7 +51,7 @@ namespace llarp::iwp
     {
       ShortHash h{};
       MemWipe{&h};
-      CryptoManager::instance()->shorthash(h, llarp_buffer_t(rc.pubkey));
+      CryptoManager::instance()->shorthash(h, std::span<const byte_t>{rc.pubkey});
       m_SessionKey = h.data();
     }
   }
@@ -71,7 +71,7 @@ namespace llarp::iwp
     {
       ShortHash h{};
       MemWipe{&h};
-      CryptoManager::instance()->shorthash(h, llarp_buffer_t(pk));
+      CryptoManager::instance()->shorthash(h, std::span<const byte_t>{pk});
       m_SessionKey = h.data();
     }
   }
@@ -80,7 +80,7 @@ namespace llarp::iwp
   Session::Send_LL(const byte_t* buf, size_t sz)
   {
     log::debug(logcat, "send {} bytes to {}", sz, m_RemoteAddr);
-    const llarp_buffer_t pkt(buf, sz);
+    const std::span<const byte_t> pkt(buf, sz);
     m_Parent->SendTo_LL(m_RemoteAddr, pkt);
     m_LastTX = time_now_ms();
     m_TXRate += sz;
@@ -153,13 +153,14 @@ namespace llarp::iwp
       return;
     }
     ILinkSession::Message_t data(LinkIntroMessage::MaxSize + PacketOverhead);
-    llarp_buffer_t buf(data);
-    if (not msg.BEncode(&buf))
+    auto storage = std::span<byte_t>(data);
+    auto buf = storage;
+    if (not msg.BEncode(buf))
     {
       LogError("failed to encode LIM for ", m_RemoteAddr);
       return;
     }
-    data.resize(buf.cur - buf.base);
+    data.resize(llarp::span_consumed(storage, buf).size());
     if (not SendMessageBuffer(std::move(data), h))
     {
       LogError("failed to send LIM to ", m_RemoteAddr);
@@ -506,7 +507,7 @@ namespace llarp::iwp
       itr += e_pk.size();
       std::copy_n(N.data(), N.size(), itr);
       Signature Z;
-      llarp_buffer_t signbuf(req.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
+      std::span<byte_t> signbuf(req.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
       m_Parent->Sign(Z, signbuf);
       std::copy_n(Z.data(), Z.size(), req.data() + PacketOverhead + (INTROSIZE - Signature::SIZE));
       CryptoManager::instance()->randbytes(req.data() + HMACSIZE, TUNNONCESIZE);
@@ -571,7 +572,8 @@ namespace llarp::iwp
     ptr += TUNNONCESIZE;
     Signature Z;
     std::copy_n(ptr, Z.size(), Z.data());
-    const llarp_buffer_t verifybuf(pkt.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
+    const std::span<const byte_t> verifybuf(
+        pkt.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
     if (!CryptoManager::instance()->verify(m_ExpectedIdent, verifybuf, Z))
     {
       LogError(m_Parent->PrintableName(), " intro verify failed from ", m_RemoteAddr);
@@ -635,18 +637,16 @@ namespace llarp::iwp
       LogError("packet too small from ", m_RemoteAddr);
       return false;
     }
-    const llarp_buffer_t buf(pkt);
+    const std::span<byte_t> buf(pkt);
     ShortHash H;
-    llarp_buffer_t curbuf(buf.base, buf.sz);
-    curbuf.base += SHORTHASHSIZE;
-    curbuf.sz -= SHORTHASHSIZE;
+    auto curbuf = buf.subspan(SHORTHASHSIZE);
     if (not CryptoManager::instance()->hmac(H.data(), curbuf, m_SessionKey))
     {
       LogError("failed to caclulate keyed hash for ", m_RemoteAddr);
       return false;
     }
     ShortHash expected{};
-    std::copy_n(buf.base, expected.size(), expected.begin());
+    std::copy_n(buf.data(), expected.size(), expected.begin());
     if (H != expected)
     {
       LogDebug(
@@ -660,14 +660,13 @@ namespace llarp::iwp
           " state=",
           int(m_State),
           " size=",
-          buf.sz);
+          buf.size());
       return false;
     }
     TunnelNonce N{};
-    std::copy_n(curbuf.base, N.size(), N.begin());
-    curbuf.base += 32;
-    curbuf.sz -= 32;
-    LogTrace("decrypt: ", curbuf.sz, " bytes from ", m_RemoteAddr);
+    std::copy_n(curbuf.data(), N.size(), N.begin());
+    curbuf = curbuf.subspan(32);
+    LogTrace("decrypt: ", curbuf.size(), " bytes from ", m_RemoteAddr);
     return CryptoManager::instance()->xchacha20(curbuf, m_SessionKey, N);
   }
 
@@ -835,7 +834,7 @@ namespace llarp::iwp
         sz = std::min(sz, uint16_t{FragmentSize});
         if ((data.size() - XMITOverhead) == sz)
         {
-          const llarp_buffer_t buf(data.data() + (data.size() - sz), sz);
+          const std::span<const byte_t> buf(data.data() + (data.size() - sz), sz);
           itr->second.HandleData(0, buf, now);
           maybe_queue_verify(itr);
         }
@@ -875,7 +874,7 @@ namespace llarp::iwp
     }
 
     {
-      const llarp_buffer_t buf(
+      const std::span<const byte_t> buf(
           data.data() + PacketOverhead + 12, data.size() - (PacketOverhead + 12));
       itr->second.HandleData(sz, buf, m_Parent->Now());
     }

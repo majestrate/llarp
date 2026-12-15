@@ -7,20 +7,20 @@
 namespace llarp
 {
   bool
-  IPRange::BEncode(llarp_buffer_t* buf) const
+  IPRange::BEncode(std::span<byte_t>& buf) const
   {
     const auto str = oxenc::bt_serialize(ToString());
-    return buf->write(str.begin(), str.end());
+    return llarp::span_write(buf, str.begin(), str.end());
   }
 
   bool
-  IPRange::BDecode(llarp_buffer_t* buf)
+  IPRange::BDecode(std::span<const byte_t>& buf)
   {
-    const auto* start = buf->cur;
+    const auto* start = buf.data();
+    const auto before = buf.size();
     if (not bencode_discard(buf))
       return false;
-    std::string_view data{
-        reinterpret_cast<const char*>(start), static_cast<size_t>(buf->cur - start)};
+    std::string_view data{reinterpret_cast<const char*>(start), before - buf.size()};
     std::string str;
     try
     {

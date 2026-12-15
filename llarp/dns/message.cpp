@@ -18,35 +18,35 @@ namespace llarp
     static auto logcat = log::Cat("dns");
 
     bool
-    MessageHeader::Encode(llarp_buffer_t* buf) const
+    MessageHeader::Encode(std::span<byte_t>& buf) const
     {
-      if (!buf->put_uint16(id))
+      if (!llarp::span_put_uint16(buf, id))
         return false;
-      if (!buf->put_uint16(fields))
+      if (!llarp::span_put_uint16(buf, fields))
         return false;
-      if (!buf->put_uint16(qd_count))
+      if (!llarp::span_put_uint16(buf, qd_count))
         return false;
-      if (!buf->put_uint16(an_count))
+      if (!llarp::span_put_uint16(buf, an_count))
         return false;
-      if (!buf->put_uint16(ns_count))
+      if (!llarp::span_put_uint16(buf, ns_count))
         return false;
-      return buf->put_uint16(ar_count);
+      return llarp::span_put_uint16(buf, ar_count);
     }
 
     bool
-    MessageHeader::Decode(llarp_buffer_t* buf)
+    MessageHeader::Decode(std::span<byte_t>& buf)
     {
-      if (!buf->read_uint16(id))
+      if (!llarp::span_read_uint16(buf, id))
         return false;
-      if (!buf->read_uint16(fields))
+      if (!llarp::span_read_uint16(buf, fields))
         return false;
-      if (!buf->read_uint16(qd_count))
+      if (!llarp::span_read_uint16(buf, qd_count))
         return false;
-      if (!buf->read_uint16(an_count))
+      if (!llarp::span_read_uint16(buf, an_count))
         return false;
-      if (!buf->read_uint16(ns_count))
+      if (!llarp::span_read_uint16(buf, ns_count))
         return false;
-      if (!buf->read_uint16(ar_count))
+      if (!llarp::span_read_uint16(buf, ar_count))
         return false;
       return true;
     }
@@ -83,7 +83,7 @@ namespace llarp
     }
 
     bool
-    Message::Encode(llarp_buffer_t* buf) const
+    Message::Encode(std::span<byte_t>& buf) const
     {
       MessageHeader hdr;
       hdr.id = hdr_id;
@@ -108,7 +108,7 @@ namespace llarp
     }
 
     bool
-    Message::Decode(llarp_buffer_t* buf)
+    Message::Decode(std::span<byte_t>& buf)
     {
       for (auto& qd : questions)
       {
@@ -134,10 +134,11 @@ namespace llarp
     Message::ToBuffer() const
     {
       std::array<byte_t, 1500> tmp;
-      llarp_buffer_t buf{tmp};
-      if (not Encode(&buf))
+      auto storage = std::span<byte_t>{tmp};
+      auto buf = storage;
+      if (not Encode(buf))
         throw std::runtime_error("cannot encode dns message");
-      return OwnedBuffer::copy_used(buf);
+      return OwnedBuffer{llarp::span_consumed(storage, buf)};
     }
 
     void
@@ -200,12 +201,13 @@ namespace llarp
         rec.rr_class = qClassIN;
         rec.ttl = ttl;
         std::array<byte_t, 512> tmp = {{0}};
-        llarp_buffer_t buf(tmp);
-        if (EncodeNameTo(&buf, name))
+        auto buf_storage = std::span<byte_t>(tmp);
+        auto buf = buf_storage;
+        if (EncodeNameTo(buf, name))
         {
-          buf.sz = buf.cur - buf.base;
-          rec.rData.resize(buf.sz);
-          memcpy(rec.rData.data(), buf.base, buf.sz);
+          buf = llarp::span_consumed(buf_storage, buf);
+          rec.rData.resize(buf.size());
+          memcpy(rec.rData.data(), buf.data(), buf.size());
         }
       }
     }
@@ -225,12 +227,13 @@ namespace llarp
         rec.rr_class = qClassIN;
         rec.ttl = ttl;
         std::array<byte_t, 512> tmp = {{0}};
-        llarp_buffer_t buf(tmp);
-        if (EncodeNameTo(&buf, name))
+        auto buf_storage = std::span<byte_t>(tmp);
+        auto buf = buf_storage;
+        if (EncodeNameTo(buf, name))
         {
-          buf.sz = buf.cur - buf.base;
-          rec.rData.resize(buf.sz);
-          memcpy(rec.rData.data(), buf.base, buf.sz);
+          buf = llarp::span_consumed(buf_storage, buf);
+          rec.rData.resize(buf.size());
+          memcpy(rec.rData.data(), buf.data(), buf.size());
         }
       }
     }
@@ -250,12 +253,13 @@ namespace llarp
         rec.rr_class = qClassIN;
         rec.ttl = ttl;
         std::array<byte_t, 512> tmp = {{0}};
-        llarp_buffer_t buf(tmp);
-        if (EncodeNameTo(&buf, name))
+        auto buf_storage = std::span<byte_t>(tmp);
+        auto buf = buf_storage;
+        if (EncodeNameTo(buf, name))
         {
-          buf.sz = buf.cur - buf.base;
-          rec.rData.resize(buf.sz);
-          memcpy(rec.rData.data(), buf.base, buf.sz);
+          buf = llarp::span_consumed(buf_storage, buf);
+          rec.rData.resize(buf.size());
+          memcpy(rec.rData.data(), buf.data(), buf.size());
         }
       }
     }
@@ -275,13 +279,14 @@ namespace llarp
         rec.rr_class = qClassIN;
         rec.ttl = ttl;
         std::array<byte_t, 512> tmp = {{0}};
-        llarp_buffer_t buf(tmp);
-        buf.put_uint16(priority);
-        if (EncodeNameTo(&buf, name))
+        auto buf_storage = std::span<byte_t>(tmp);
+        auto buf = buf_storage;
+        llarp::span_put_uint16(buf, priority);
+        if (EncodeNameTo(buf, name))
         {
-          buf.sz = buf.cur - buf.base;
-          rec.rData.resize(buf.sz);
-          memcpy(rec.rData.data(), buf.base, buf.sz);
+          buf = llarp::span_consumed(buf_storage, buf);
+          rec.rData.resize(buf.size());
+          memcpy(rec.rData.data(), buf.data(), buf.size());
         }
       }
     }
@@ -309,11 +314,12 @@ namespace llarp
         rec.ttl = ttl;
 
         std::array<byte_t, 512> tmp = {{0}};
-        llarp_buffer_t buf(tmp);
+        auto buf_storage = std::span<byte_t>(tmp);
+        auto buf = buf_storage;
 
-        buf.put_uint16(srv.priority);
-        buf.put_uint16(srv.weight);
-        buf.put_uint16(srv.port);
+        llarp::span_put_uint16(buf, srv.priority);
+        llarp::span_put_uint16(buf, srv.weight);
+        llarp::span_put_uint16(buf, srv.port);
 
         std::string target;
         if (srv.target == "")
@@ -329,15 +335,15 @@ namespace llarp
           target = srv.target;
         }
 
-        if (not EncodeNameTo(&buf, target))
+        if (not EncodeNameTo(buf, target))
         {
           AddNXReply();
           return;
         }
 
-        buf.sz = buf.cur - buf.base;
-        rec.rData.resize(buf.sz);
-        memcpy(rec.rData.data(), buf.base, buf.sz);
+        buf = llarp::span_consumed(buf_storage, buf);
+        rec.rData.resize(buf.size());
+        memcpy(rec.rData.data(), buf.data(), buf.size());
       }
     }
 
@@ -350,21 +356,22 @@ namespace llarp
       rec.rr_type = qTypeTXT;
       rec.ttl = ttl;
       std::array<byte_t, 1024> tmp{};
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       while (not str.empty())
       {
         const auto left = std::min(str.size(), size_t{256});
         const auto sub = str.substr(0, left);
         uint8_t byte = left;
-        *buf.cur = byte;
-        buf.cur++;
-        if (not buf.write(sub.begin(), sub.end()))
+        buf[0] = byte;
+        buf = buf.subspan(1);
+        if (not llarp::span_write(buf, sub.begin(), sub.end()))
           throw std::length_error("text record too big");
         str = str.substr(left);
       }
-      buf.sz = buf.cur - buf.base;
-      rec.rData.resize(buf.sz);
-      std::copy_n(buf.base, buf.sz, rec.rData.data());
+      buf = llarp::span_consumed(buf_storage, buf);
+      rec.rData.resize(buf.size());
+      std::copy_n(buf.data(), buf.size(), rec.rData.data());
     }
 
     void
@@ -399,14 +406,14 @@ namespace llarp
     }
 
     std::optional<Message>
-    MaybeParseDNSMessage(llarp_buffer_t buf)
+    MaybeParseDNSMessage(std::span<byte_t> buf)
     {
       MessageHeader hdr{};
-      if (not hdr.Decode(&buf))
+      if (not hdr.Decode(buf))
         return std::nullopt;
 
       Message msg{hdr};
-      if (not msg.Decode(&buf))
+      if (not msg.Decode(buf))
         return std::nullopt;
       return msg;
     }

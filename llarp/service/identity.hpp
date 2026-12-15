@@ -33,7 +33,7 @@ namespace llarp
       RegenerateKeys();
 
       bool
-      BEncode(llarp_buffer_t* buf) const;
+      BEncode(std::span<byte_t>& buf) const;
 
       /// @param needBackup determines whether existing keys will be cycled
       void
@@ -47,13 +47,13 @@ namespace llarp
           const KeyExchangeNonce& N) const;
 
       bool
-      DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf);
+      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
 
       std::optional<EncryptedIntroSet>
       EncryptAndSignIntroSet(const IntroSet& i, llarp_time_t now) const;
 
       bool
-      Sign(Signature& sig, const llarp_buffer_t& buf) const;
+      Sign(Signature& sig, std::span<const byte_t> buf) const;
 
       /// zero out all secret key members
       void

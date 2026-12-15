@@ -71,13 +71,13 @@ namespace llarp
     }
 
     bool
-    GotIntroMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+    GotIntroMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
     {
-      if (key.startswith("I"))
+      if (llarp::span_starts_with(key, "I"))
       {
         return BEncodeReadList(found, buf);
       }
-      if (key.startswith("K"))
+      if (llarp::span_starts_with(key, "K"))
       {
         if (closer)  // duplicate key?
           return false;
@@ -96,7 +96,7 @@ namespace llarp
     }
 
     bool
-    GotIntroMessage::BEncode(llarp_buffer_t* buf) const
+    GotIntroMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;

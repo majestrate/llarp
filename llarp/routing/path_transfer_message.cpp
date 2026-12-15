@@ -9,7 +9,7 @@ namespace llarp
   namespace routing
   {
     bool
-    PathTransferMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+    PathTransferMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictEntry("P", P, read, key, val))
@@ -26,7 +26,7 @@ namespace llarp
     }
 
     bool
-    PathTransferMessage::BEncode(llarp_buffer_t* buf) const
+    PathTransferMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;

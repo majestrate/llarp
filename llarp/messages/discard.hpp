@@ -13,7 +13,7 @@ namespace llarp
     {}
 
     bool
-    BEncode(llarp_buffer_t* buf) const override
+    BEncode(std::span<byte_t>& buf) const override
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -37,16 +37,16 @@ namespace llarp
     }
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override
     {
-      if (key.startswith("a"))
+      if (llarp::span_starts_with(key, "a"))
       {
-        llarp_buffer_t strbuf;
-        if (!bencode_read_string(buf, &strbuf))
+        std::span<const byte_t> strbuf;
+        if (!bencode_read_string(buf, strbuf))
           return false;
-        if (strbuf.sz != 1)
+        if (strbuf.size() != 1)
           return false;
-        return *strbuf.cur == 'x';
+        return strbuf.front() == 'x';
       }
       return false;
     }
@@ -85,7 +85,7 @@ namespace llarp
       }
 
       bool
-      DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf) override
+      DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf) override
       {
         bool read = false;
         if (!BEncodeMaybeReadDictEntry("P", P, read, k, buf))
@@ -98,7 +98,7 @@ namespace llarp
       }
 
       bool
-      BEncode(llarp_buffer_t* buf) const override
+      BEncode(std::span<byte_t>& buf) const override
       {
         if (!bencode_start_dict(buf))
           return false;

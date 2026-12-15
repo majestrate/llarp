@@ -6,7 +6,7 @@ namespace llarp
   namespace exit
   {
     bool
-    Policy::BEncode(llarp_buffer_t* buf) const
+    Policy::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -22,7 +22,7 @@ namespace llarp
     }
 
     bool
-    Policy::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+    Policy::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("a", proto, read, k, buf))

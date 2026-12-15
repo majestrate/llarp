@@ -13,17 +13,17 @@ namespace llarp
 
   template <typename List_t>
   bool
-  BEncodeReadList(List_t& result, llarp_buffer_t* buf);
+  BEncodeReadList(List_t& result, std::span<const byte_t>& buf);
 
   inline bool
-  BEncodeWriteDictMsgType(llarp_buffer_t* buf, const char* k, const char* t)
+  BEncodeWriteDictMsgType(std::span<byte_t>& buf, const char* k, const char* t)
   {
     return bencode_write_bytestring(buf, k, 1) && bencode_write_bytestring(buf, t, 1);
   }
 
   template <typename Obj_t>
   bool
-  BEncodeWriteDictString(const char* k, const Obj_t& str, llarp_buffer_t* buf)
+  BEncodeWriteDictString(const char* k, const Obj_t& str, std::span<byte_t>& buf)
   {
     return bencode_write_bytestring(buf, k, 1)
         && bencode_write_bytestring(buf, str.data(), str.size());
@@ -31,7 +31,7 @@ namespace llarp
 
   template <typename Obj_t>
   bool
-  BEncodeWriteDictEntry(const char* k, const Obj_t& o, llarp_buffer_t* buf)
+  BEncodeWriteDictEntry(const char* k, const Obj_t& o, std::span<byte_t>& buf)
   {
     if (not bencode_write_bytestring(buf, k, 1))
       return false;
@@ -43,7 +43,7 @@ namespace llarp
 
   template <typename Int_t>
   bool
-  BEncodeWriteDictInt(const char* k, const Int_t& i, llarp_buffer_t* buf)
+  BEncodeWriteDictInt(const char* k, const Int_t& i, std::span<byte_t>& buf)
   {
     if (!bencode_write_bytestring(buf, k, 1))
       return false;
@@ -56,9 +56,13 @@ namespace llarp
   template <typename List_t>
   bool
   BEncodeMaybeReadDictList(
-      const char* k, List_t& item, bool& read, const llarp_buffer_t& key, llarp_buffer_t* buf)
+      const char* k,
+      List_t& item,
+      bool& read,
+      std::span<const byte_t> key,
+      std::span<const byte_t>& buf)
   {
-    if (key.startswith(k))
+    if (span_starts_with(key, k))
     {
       if (!BEncodeReadList(item, buf))
       {
@@ -77,18 +81,22 @@ namespace llarp
   template <typename Item_t>
   bool
   BEncodeMaybeReadDictEntry(
-      const char* k, Item_t& item, bool& read, const llarp_buffer_t& key, llarp_buffer_t* buf)
+      const char* k,
+      Item_t& item,
+      bool& read,
+      std::span<const byte_t> key,
+      std::span<const byte_t>& buf)
   {
-    if (key.startswith(k))
+    if (span_starts_with(key, k))
     {
       if constexpr (llarp::is_std_array<Item_t>)
       {
-        llarp_buffer_t str{};
-        if (not bencode_read_string(buf, &str))
+        std::span<const byte_t> str{};
+        if (not bencode_read_string(buf, str))
           return false;
-        if (str.sz != item.size())
+        if (str.size() != item.size())
           return false;
-        std::copy_n(str.base, item.size(), item.begin());
+        std::copy_n(str.data(), item.size(), item.begin());
       }
       else
       {
@@ -108,9 +116,13 @@ namespace llarp
   template <typename Int_t>
   bool
   BEncodeMaybeReadDictInt(
-      const char* k, Int_t& i, bool& read, const llarp_buffer_t& key, llarp_buffer_t* buf)
+      const char* k,
+      Int_t& i,
+      bool& read,
+      std::span<const byte_t> key,
+      std::span<const byte_t>& buf)
   {
-    if (key.startswith(k))
+    if (span_starts_with(key, k))
     {
       uint64_t read_i;
       if (!bencode_read_integer(buf, &read_i))
@@ -135,10 +147,10 @@ namespace llarp
       Item_t& item,
       uint64_t expect,
       bool& read,
-      const llarp_buffer_t& key,
-      llarp_buffer_t* buf)
+      std::span<const byte_t> key,
+      std::span<const byte_t>& buf)
   {
-    if (key.startswith(k))
+    if (span_starts_with(key, k))
     {
       if (!bencode_read_integer(buf, &item))
         return false;
@@ -149,7 +161,7 @@ namespace llarp
 
   template <typename List_t>
   bool
-  BEncodeWriteDictBEncodeList(const char* k, const List_t& l, llarp_buffer_t* buf)
+  BEncodeWriteDictBEncodeList(const char* k, const List_t& l, std::span<byte_t>& buf)
   {
     if (!bencode_write_bytestring(buf, k, 1))
       return false;
@@ -164,7 +176,7 @@ namespace llarp
 
   template <typename Array>
   bool
-  BEncodeWriteDictArray(const char* k, const Array& array, llarp_buffer_t* buf)
+  BEncodeWriteDictArray(const char* k, const Array& array, std::span<byte_t>& buf)
   {
     if (!bencode_write_bytestring(buf, k, 1))
       return false;
@@ -179,7 +191,7 @@ namespace llarp
 
   template <typename Iter>
   bool
-  BEncodeWriteList(Iter itr, Iter end, llarp_buffer_t* buf)
+  BEncodeWriteList(Iter itr, Iter end, std::span<byte_t>& buf)
   {
     if (not bencode_start_list(buf))
       return false;
@@ -194,17 +206,17 @@ namespace llarp
 
   template <typename Sink>
   bool
-  bencode_read_dict(Sink&& sink, llarp_buffer_t* buffer)
+  bencode_read_dict(Sink&& sink, std::span<const byte_t>& buffer)
   {
-    if (buffer->size_left() < 2)  // minimum case is 'de'
+    if (buffer.size() < 2)  // minimum case is 'de'
       return false;
-    if (*buffer->cur != 'd')  // ensure is a dictionary
+    if (buffer.front() != 'd')  // ensure is a dictionary
       return false;
-    buffer->cur++;
-    while (buffer->size_left() && *buffer->cur != 'e')
+    buffer = buffer.subspan(1);
+    while (!buffer.empty() && buffer.front() != 'e')
     {
-      llarp_buffer_t strbuf;  // temporary buffer for current element
-      if (bencode_read_string(buffer, &strbuf))
+      std::span<const byte_t> strbuf;  // temporary buffer for current element
+      if (bencode_read_string(buffer, strbuf))
       {
         if (!sink(buffer, &strbuf))  // check for early abort
           return false;
@@ -213,22 +225,22 @@ namespace llarp
         return false;
     }
 
-    if (*buffer->cur != 'e')
+    if (buffer.empty() || buffer.front() != 'e')
     {
       log::warning(bencode_detail::logcat, "reading dict not ending in 'e'");
       // make sure we're at dictionary end
       return false;
     }
-    buffer->cur++;
+    buffer = buffer.subspan(1);
     return sink(buffer, nullptr);
   }
 
   template <typename Sink>
   bool
-  bencode_decode_dict(Sink&& sink, llarp_buffer_t* buff)
+  bencode_decode_dict(Sink&& sink, std::span<const byte_t>& buff)
   {
     return bencode_read_dict(
-        [&sink](llarp_buffer_t* buffer, llarp_buffer_t* key) {
+        [&sink](std::span<const byte_t>& buffer, const std::span<const byte_t>* key) {
           if (key == nullptr)
             return true;
           if (sink.DecodeKey(*key, buffer))
@@ -236,7 +248,7 @@ namespace llarp
           log::warning(
               bencode_detail::logcat,
               "undefined key '{}' for entry in dict",
-              static_cast<char>(*key->cur));
+              static_cast<char>(key->front()));
           return false;
         },
         buff);
@@ -244,38 +256,38 @@ namespace llarp
 
   template <typename Sink>
   bool
-  bencode_read_list(Sink&& sink, llarp_buffer_t* buffer)
+  bencode_read_list(Sink&& sink, std::span<const byte_t>& buffer)
   {
-    if (buffer->size_left() < 2)  // minimum case is 'le'
+    if (buffer.size() < 2)  // minimum case is 'le'
       return false;
-    if (*buffer->cur != 'l')  // ensure is a list
+    if (buffer.front() != 'l')  // ensure is a list
     {
       log::warning(
           bencode_detail::logcat,
           "bencode::bencode_read_list - expecting list got '{}'",
-          static_cast<char>(*buffer->cur));
+          static_cast<char>(buffer.front()));
       return false;
     }
 
-    buffer->cur++;
-    while (buffer->size_left() && *buffer->cur != 'e')
+    buffer = buffer.subspan(1);
+    while (!buffer.empty() && buffer.front() != 'e')
     {
       if (!sink(buffer, true))  // check for early abort
         return false;
     }
-    if (*buffer->cur != 'e')  // make sure we're at a list end
+    if (buffer.empty() || buffer.front() != 'e')  // make sure we're at a list end
       return false;
-    buffer->cur++;
+    buffer = buffer.subspan(1);
     return sink(buffer, false);
   }
 
   template <typename Array>
   bool
-  BEncodeReadArray(Array& array, llarp_buffer_t* buf)
+  BEncodeReadArray(Array& array, std::span<const byte_t>& buf)
   {
     size_t idx = 0;
     return bencode_read_list(
-        [&array, &idx](llarp_buffer_t* buffer, bool has) {
+        [&array, &idx](std::span<const byte_t>& buffer, bool has) {
           if (has)
           {
             if (idx >= array.size())
@@ -289,10 +301,10 @@ namespace llarp
   }
   template <typename List_t>
   bool
-  BEncodeReadList(List_t& result, llarp_buffer_t* buf)
+  BEncodeReadList(List_t& result, std::span<const byte_t>& buf)
   {
     return bencode_read_list(
-        [&result](llarp_buffer_t* buffer, bool has) {
+        [&result](std::span<const byte_t>& buffer, bool has) {
           if (has)
           {
             auto& ent = result.emplace_back();
@@ -307,10 +319,10 @@ namespace llarp
   /// read a std::set of decodable entities and deny duplicates
   template <typename Set_t>
   bool
-  BEncodeReadSet(Set_t& set, llarp_buffer_t* buffer)
+  BEncodeReadSet(Set_t& set, std::span<const byte_t>& buffer)
   {
     return bencode_read_list(
-        [&set](llarp_buffer_t* buf, bool more) {
+        [&set](std::span<const byte_t>& buf, bool more) {
           if (more)
           {
             typename Set_t::value_type item;
@@ -327,7 +339,7 @@ namespace llarp
   /// write an iterable container as a list
   template <typename Set_t>
   bool
-  BEncodeWriteSet(const Set_t& set, llarp_buffer_t* buffer)
+  BEncodeWriteSet(const Set_t& set, std::span<byte_t>& buffer)
   {
     if (not bencode_start_list(buffer))
       return false;
@@ -343,7 +355,7 @@ namespace llarp
 
   template <typename List_t>
   bool
-  BEncodeWriteDictList(const char* k, List_t& list, llarp_buffer_t* buf)
+  BEncodeWriteDictList(const char* k, List_t& list, std::span<byte_t>& buf)
   {
     return bencode_write_bytestring(buf, k, 1) && BEncodeWriteList(list.begin(), list.end(), buf);
   }
@@ -353,11 +365,10 @@ namespace llarp
   Dump(const T& val)
   {
     std::array<byte_t, bufsz> tmp;
-    llarp_buffer_t buf(tmp);
-    if (val.BEncode(&buf))
-    {
-      llarp::DumpBuffer<decltype(buf), 128>(buf);
-    }
+    auto storage = std::span<byte_t>{tmp};
+    auto buf = storage;
+    if (val.BEncode(buf))
+      llarp::DumpBuffer(span_consumed(storage, buf));
   }
 
   /// read entire file and decode its contents into t
@@ -374,8 +385,8 @@ namespace llarp
     {
       return false;
     }
-    llarp_buffer_t buf(content);
-    return t.BDecode(&buf);
+    auto buf = span_const_cast(content);
+    return t.BDecode(buf);
   }
 
   /// bencode and write to file
@@ -383,11 +394,13 @@ namespace llarp
   bool
   BEncodeWriteFile(const fs::path fpath, const T& t)
   {
-    std::string tmp(bufsz, 0);
-    llarp_buffer_t buf(tmp);
-    if (!t.BEncode(&buf))
+    std::vector<byte_t> raw(bufsz);
+    auto storage = std::span<byte_t>{raw};
+    auto buf = storage;
+    if (!t.BEncode(buf))
       return false;
-    tmp.resize(buf.cur - buf.base);
+    auto written = span_consumed(storage, buf);
+    std::string tmp{reinterpret_cast<const char*>(written.data()), written.size()};
     try
     {
       util::dump_file(fpath, tmp);
@@ -401,26 +414,21 @@ namespace llarp
 
   /// seek for an int in a dict with a key k used for version
   /// set v to parsed value if found
-  /// this call rewinds the buffer unconditionally before return
-  /// returns false only if there was
+  /// does not advance the caller's span (walks a copy of the view)
   template <typename Int_t>
   bool
-  BEncodeSeekDictVersion(Int_t& v, llarp_buffer_t* buf, const byte_t k)
+  BEncodeSeekDictVersion(Int_t& v, std::span<const byte_t> buf, const byte_t k)
   {
-    const auto ret = bencode_read_dict(
-        [&v, k](llarp_buffer_t* buffer, llarp_buffer_t* key) -> bool {
+    auto cursor = buf;
+    return bencode_read_dict(
+        [&v, k](std::span<const byte_t>& buffer, const std::span<const byte_t>* key) -> bool {
           if (key == nullptr)
             return true;
-          if (key->sz == 1 && *key->cur == k)
-          {
+          if (key->size() == 1 && key->front() == k)
             return bencode_read_integer(buffer, &v);
-          }
           return bencode_discard(buffer);
         },
-        buf);
-    // rewind
-    buf->cur = buf->base;
-    return ret;
+        cursor);
   }
 
 }  // namespace llarp

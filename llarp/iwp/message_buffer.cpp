@@ -123,15 +123,15 @@ namespace llarp
     {}
 
     void
-    InboundMessage::HandleData(uint16_t idx, const llarp_buffer_t& buf, llarp_time_t now)
+    InboundMessage::HandleData(uint16_t idx, std::span<const byte_t> buf, llarp_time_t now)
     {
-      if (idx + buf.sz > m_Data.size())
+      if (idx + buf.size() > m_Data.size())
       {
         LogWarn("invalid fragment offset ", idx);
         return;
       }
       byte_t* dst = m_Data.data() + idx;
-      std::copy_n(buf.base, buf.sz, dst);
+      std::copy_n(buf.data(), buf.size(), dst);
       m_Acks.set(idx / FragmentSize);
       LogTrace("got fragment ", idx / FragmentSize);
       m_LastActiveAt = now;
@@ -187,7 +187,7 @@ namespace llarp
     InboundMessage::Verify() const
     {
       ShortHash gotten;
-      const llarp_buffer_t buf(m_Data);
+      const std::span<const byte_t> buf(m_Data);
       CryptoManager::instance()->shorthash(gotten, buf);
       return gotten == m_Digset;
     }

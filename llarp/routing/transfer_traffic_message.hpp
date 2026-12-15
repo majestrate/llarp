@@ -36,13 +36,13 @@ namespace llarp
 
       /// append buffer to X
       bool
-      PutBuffer(const llarp_buffer_t& buf, uint64_t counter);
+      PutBuffer(std::span<const byte_t> buf, uint64_t counter);
 
       bool
-      BEncode(llarp_buffer_t* buf) const override;
+      BEncode(std::span<byte_t>& buf) const override;
 
       bool
-      DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* val) override;
+      DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& val) override;
 
       bool
       HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;

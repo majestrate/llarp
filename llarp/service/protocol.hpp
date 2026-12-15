@@ -47,16 +47,16 @@ namespace llarp
       EncodeAuthInfo() const;
 
       bool
-      DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val);
+      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val);
 
       bool
-      BEncode(llarp_buffer_t* buf) const;
+      BEncode(std::span<byte_t>& buf) const;
 
       bool
-      BDecode(llarp_buffer_t* buf);
+      BDecode(std::span<const byte_t>& buf);
 
       void
-      PutBuffer(const llarp_buffer_t& payload);
+      PutBuffer(std::span<const byte_t> payload);
 
       static void
       ProcessAsync(path::Path_ptr p, PathID_t from, std::shared_ptr<ProtocolMessage> self);
@@ -141,13 +141,13 @@ namespace llarp
       DecryptPayloadInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into) const;
 
       bool
-      DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val) override;
+      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
       bool
-      BEncode(llarp_buffer_t* buf) const override;
+      BEncode(std::span<byte_t>& buf) const override;
 
       bool
-      BDecode(llarp_buffer_t* buf)
+      BDecode(std::span<const byte_t>& buf)
       {
         return bencode_decode_dict(*this, buf);
       }

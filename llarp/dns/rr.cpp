@@ -36,19 +36,19 @@ namespace llarp
     {}
 
     bool
-    ResourceRecord::Encode(llarp_buffer_t* buf) const
+    ResourceRecord::Encode(std::span<byte_t>& buf) const
     {
       if (not EncodeNameTo(buf, rr_name))
         return false;
-      if (!buf->put_uint16(rr_type))
+      if (!llarp::span_put_uint16(buf, rr_type))
       {
         return false;
       }
-      if (!buf->put_uint16(rr_class))
+      if (!llarp::span_put_uint16(buf, rr_class))
       {
         return false;
       }
-      if (!buf->put_uint32(ttl))
+      if (!llarp::span_put_uint32(buf, ttl))
       {
         return false;
       }
@@ -60,22 +60,22 @@ namespace llarp
     }
 
     bool
-    ResourceRecord::Decode(llarp_buffer_t* buf)
+    ResourceRecord::Decode(std::span<byte_t>& buf)
     {
       uint16_t discard;
-      if (!buf->read_uint16(discard))
+      if (!llarp::span_read_uint16(buf, discard))
         return false;
-      if (!buf->read_uint16(rr_type))
+      if (!llarp::span_read_uint16(buf, rr_type))
       {
         log::debug(logcat, "failed to decode rr type");
         return false;
       }
-      if (!buf->read_uint16(rr_class))
+      if (!llarp::span_read_uint16(buf, rr_class))
       {
         log::debug(logcat, "failed to decode rr class");
         return false;
       }
-      if (!buf->read_uint32(ttl))
+      if (!llarp::span_read_uint32(buf, ttl))
       {
         log::debug(logcat, "failed to decode ttl");
         return false;
@@ -105,8 +105,9 @@ namespace llarp
     {
       if (rr_type != qTypeCNAME)
         return false;
-      llarp_buffer_t buf(rData);
-      if (auto name = DecodeName(&buf))
+      std::vector<byte_t> raw{rData.begin(), rData.end()};
+      std::span<byte_t> buf{raw};
+      if (auto name = DecodeName(buf))
         return name->rfind(tld) == name->size() - tld.size() - 1;
       return false;
     }

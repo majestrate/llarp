@@ -40,7 +40,7 @@ namespace llarp
   bool
   LinkManager::SendTo(
       const RouterID& remote,
-      const llarp_buffer_t& buf,
+      std::span<const byte_t> buf,
       ILinkSession::CompletionHandler completed,
       uint16_t priority)
   {

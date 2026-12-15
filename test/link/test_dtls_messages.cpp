@@ -9,16 +9,15 @@ namespace
   RoundTrip(const llarp::dtls::DialbackFrame& input)
   {
     std::array<byte_t, 512> storage{};
-    llarp_buffer_t writeBuf{storage};
-    REQUIRE(input.BEncode(&writeBuf));
+    auto writeStorage = std::span<byte_t>{storage};
+    auto writeBuf = writeStorage;
+    REQUIRE(input.BEncode(writeBuf));
 
-    const auto written = writeBuf.cur - writeBuf.base;
-    std::vector<byte_t> encoded{storage.begin(), storage.begin() + written};
-
-    llarp_buffer_t readBuf{encoded};
+    const auto written = llarp::span_consumed(writeStorage, writeBuf);
+    auto readBuf = llarp::span_const_cast(written);
     llarp::dtls::DialbackFrame decoded;
-    REQUIRE(decoded.BDecode(&readBuf));
-    REQUIRE(readBuf.cur == readBuf.base + readBuf.sz);
+    REQUIRE(decoded.BDecode(readBuf));
+    REQUIRE(readBuf.empty());
     return decoded;
   }
 }  // namespace
@@ -85,17 +84,18 @@ TEST_CASE("DTLS dialback rejects invalid action")
   frame.timestamp = 1;
   frame.signature.Fill(0x01);
 
-  llarp_buffer_t writeBuf{storage};
-  REQUIRE(frame.BEncode(&writeBuf));
+  auto writeStorage = std::span<byte_t>{storage};
+  auto writeBuf = writeStorage;
+  REQUIRE(frame.BEncode(writeBuf));
 
-  const auto written = writeBuf.cur - writeBuf.base;
-  std::vector<byte_t> encoded{storage.begin(), storage.begin() + written};
+  const auto written = llarp::span_consumed(writeStorage, writeBuf);
+  std::vector<byte_t> encoded{written.begin(), written.end()};
 
   auto itr = std::find(encoded.begin(), encoded.end(), static_cast<byte_t>('#'));
   REQUIRE(itr != encoded.end());
   *itr = static_cast<byte_t>('X');
 
-  llarp_buffer_t readBuf{encoded};
+  auto readBuf = llarp::span_const_cast(encoded);
   llarp::dtls::DialbackFrame decoded;
-  REQUIRE_FALSE(decoded.BDecode(&readBuf));
+  REQUIRE_FALSE(decoded.BDecode(readBuf));
 }

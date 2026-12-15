@@ -19,7 +19,7 @@ namespace llarp
   }
 
   bool
-  RouterVersion::BEncode(llarp_buffer_t* buf) const
+  RouterVersion::BEncode(std::span<byte_t>& buf) const
   {
     if (not bencode_start_list(buf))
       return false;
@@ -51,13 +51,13 @@ namespace llarp
   }
 
   bool
-  RouterVersion::BDecode(llarp_buffer_t* buf)
+  RouterVersion::BDecode(std::span<const byte_t>& buf)
   {
     // clear before hand
     Clear();
     size_t idx = 0;
     if (not bencode_read_list(
-            [this, &idx](llarp_buffer_t* buffer, bool has) {
+            [this, &idx](std::span<const byte_t>& buffer, bool has) {
               if (has)
               {
                 uint64_t i;

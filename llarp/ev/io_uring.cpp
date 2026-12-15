@@ -249,12 +249,13 @@ namespace llarp::io_uring
       }
 
       void
-      copy_buffer(const llarp_buffer_t& buf)
+      copy_buffer(std::span<const byte_t> buf)
       {
-        if (buf.sz > _buf.size())
-          throw std::range_error{fmt::format("udp buffer too large: {} > {}", buf.sz, _buf.size())};
-        inner.vec.iov_len = buf.sz;
-        std::copy_n(buf.base, buf.sz, data());
+        if (buf.size() > _buf.size())
+          throw std::range_error{
+              fmt::format("udp buffer too large: {} > {}", buf.size(), _buf.size())};
+        inner.vec.iov_len = buf.size();
+        std::copy_n(buf.data(), buf.size(), data());
       }
     };
 
@@ -333,15 +334,15 @@ namespace llarp::io_uring
       }
 
       bool
-      sendmsg(const SockAddr& to, const llarp_buffer_t& pkt)
+      sendmsg(const SockAddr& to, std::span<const byte_t> pkt)
       {
         if (m_Stop)
           return false;
         auto& m_FD = m_Sock.m_FD;
-        log::debug(cat, "sendmsg fd={} to={} sz={}", m_FD, to, pkt.sz);
+        log::debug(cat, "sendmsg fd={} to={} sz={}", m_FD, to, pkt.size());
         try
         {
-          m_SendQueue.emplace_back(to, pkt.base, pkt.sz);
+          m_SendQueue.emplace_back(to, pkt.data(), pkt.size());
         }
         catch (std::bad_alloc&)
         {
@@ -388,7 +389,7 @@ namespace llarp::io_uring
     }
 
     bool
-    send(const SockAddr& dest, const llarp_buffer_t& buf) override
+    send(const SockAddr& dest, std::span<const byte_t> buf) override
     {
       // in event loop thread, no need to make copy of buf.
       if (m_Loop.inEventLoop())
@@ -399,7 +400,7 @@ namespace llarp::io_uring
         return true;
       }
       // outside event loop thread, we have to copy buf.
-      m_Loop.call([this, dest = SockAddr{dest}, buf = buf.copy()] {
+      m_Loop.call([this, dest = SockAddr{dest}, buf = llarp::span_copy(buf)] {
         if (m_Sender->sendmsg(dest, buf))
           m_SendWaker->Trigger();
       });

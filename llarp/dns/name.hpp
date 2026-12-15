@@ -12,11 +12,11 @@ namespace llarp
   {
     /// decode name from buffer; return nullopt on failure
     std::optional<std::string>
-    DecodeName(llarp_buffer_t* buf, bool trimTrailingDot = false);
+    DecodeName(std::span<byte_t>& buf, bool trimTrailingDot = false);
 
     /// encode name to buffer
     bool
-    EncodeNameTo(llarp_buffer_t* buf, std::string_view name);
+    EncodeNameTo(std::span<byte_t>& buf, std::string_view name);
 
     std::optional<huint128_t>
     DecodePTR(std::string_view name);

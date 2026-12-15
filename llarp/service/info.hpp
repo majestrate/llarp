@@ -27,7 +27,7 @@ namespace llarp::service
     }
 
     bool
-    Verify(const llarp_buffer_t& payload, const Signature& sig) const;
+    Verify(std::span<const byte_t> payload, const Signature& sig) const;
 
     const PubKey&
     EncryptionPublicKey() const
@@ -90,7 +90,7 @@ namespace llarp::service
     CalculateAddress(std::array<byte_t, 32>& data) const;
 
     bool
-    BDecode(llarp_buffer_t* buf)
+    BDecode(std::span<const byte_t>& buf)
     {
       if (not bencode_decode_dict(*this, buf))
         return false;
@@ -98,10 +98,10 @@ namespace llarp::service
     }
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf);
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
   };
 }  // namespace llarp::service
 

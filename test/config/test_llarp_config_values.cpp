@@ -235,7 +235,8 @@ public-port=443
 [bind]
 inbound=0.0.0.0:443
 )";
-    REQUIRE_THROWS(run_config_test(env, ini_str));
+    // Wildcard listen is not a second public address, so public-ip may override it.
+    REQUIRE_NOTHROW(run_config_test(env, ini_str));
   }
 }
 

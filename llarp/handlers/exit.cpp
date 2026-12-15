@@ -96,7 +96,7 @@ namespace llarp
 
     bool
     ExitEndpoint::SendToOrQueue(
-        service::ConvoTag tag, const llarp_buffer_t& payload, service::ProtocolType type)
+        service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType type)
     {
       if (auto maybeAddr = GetEndpointWithConvoTag(tag))
       {
@@ -108,7 +108,7 @@ namespace llarp
           {
             if (not itr->second->LooksDead(Now()))
             {
-              if (itr->second->QueueInboundTraffic(payload.copy(), type))
+              if (itr->second->QueueInboundTraffic(llarp::span_copy(payload), type))
                 return true;
             }
           }
@@ -116,7 +116,7 @@ namespace llarp
           if (not m_Router->PathToRouterAllowed(*rid))
             return false;
 
-          ObtainSNodeSession(*rid, [pkt = payload.copy(), type](auto session) mutable {
+          ObtainSNodeSession(*rid, [pkt = llarp::span_copy(payload), type](auto session) mutable {
             if (session and session->IsReady())
             {
               session->SendPacketToRemote(std::move(pkt), type);
@@ -648,9 +648,9 @@ namespace llarp
     }
 
     bool
-    ExitEndpoint::QueueSNodePacket(const llarp_buffer_t& buf, net::ipv6addr_t from)
+    ExitEndpoint::QueueSNodePacket(std::span<const byte_t> buf, net::ipv6addr_t from)
     {
-      net::IPPacket pkt{buf.view_all()};
+      net::IPPacket pkt{buf};
       if (pkt.empty())
         return false;
       // rewrite ip

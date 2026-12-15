@@ -50,16 +50,17 @@ TEST_CASE("RouterContact Decode Version 1", "[RC][RouterContact][V1]")
   REQUIRE(rc.Sign(sign));
 
   std::array<byte_t, 5000> encoded_buffer;
-  llarp_buffer_t encoded_llarp(encoded_buffer);
+  auto encoded_llarp_storage = std::span<byte_t>(encoded_buffer);
+  auto encoded_llarp = encoded_llarp_storage;
 
-  rc.BEncode(&encoded_llarp);
+  rc.BEncode(encoded_llarp);
 
-  encoded_llarp.sz = encoded_llarp.cur - encoded_llarp.base;
-  encoded_llarp.cur = encoded_llarp.base;
+  encoded_llarp = llarp::span_consumed(encoded_llarp_storage, encoded_llarp);
 
   RouterContact decoded_rc;
 
-  REQUIRE(decoded_rc.BDecode(&encoded_llarp));
+  auto encoded_view = span_const_cast(encoded_llarp);
+  REQUIRE(decoded_rc.BDecode(encoded_view));
 
   REQUIRE(decoded_rc.Verify(time_now_ms()));
 
@@ -108,15 +109,16 @@ TEST_CASE("RouterContact Decode Mixed Versions", "[RC][RouterContact]")
   rc_vec.push_back(rc4);
 
   std::array<byte_t, 20000> encoded_buffer;
-  llarp_buffer_t encoded_llarp(encoded_buffer);
+  auto encoded_llarp_storage = std::span<byte_t>(encoded_buffer);
+  auto encoded_llarp = encoded_llarp_storage;
 
-  BEncodeWriteList(rc_vec.begin(), rc_vec.end(), &encoded_llarp);
-  encoded_llarp.sz = encoded_llarp.cur - encoded_llarp.base;
-  encoded_llarp.cur = encoded_llarp.base;
+  BEncodeWriteList(rc_vec.begin(), rc_vec.end(), encoded_llarp);
+  encoded_llarp = llarp::span_consumed(encoded_llarp_storage, encoded_llarp);
 
   std::vector<RouterContact> rc_vec_out;
 
-  BEncodeReadList(rc_vec_out, &encoded_llarp);
+  auto encoded_view = span_const_cast(encoded_llarp);
+  BEncodeReadList(rc_vec_out, encoded_view);
 
   REQUIRE(rc_vec.size() == rc_vec_out.size());
   for (size_t i=0; i<4; i++)

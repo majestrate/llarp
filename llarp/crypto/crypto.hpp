@@ -29,12 +29,12 @@ namespace llarp
 
     /// xchacha symmetric cipher
     virtual bool
-    xchacha20(const llarp_buffer_t&, const SharedSecret&, const TunnelNonce&) = 0;
+    xchacha20(std::span<byte_t>, const SharedSecret&, const TunnelNonce&) = 0;
 
     /// xchacha symmetric cipher (multibuffer)
     virtual bool
     xchacha20_alt(
-        const llarp_buffer_t&, const llarp_buffer_t&, const SharedSecret&, const byte_t*) = 0;
+        std::span<byte_t>, std::span<const byte_t>, const SharedSecret&, const byte_t*) = 0;
 
     /// path dh creator's side
     virtual bool
@@ -50,19 +50,19 @@ namespace llarp
     transport_dh_server(SharedSecret&, const PubKey&, const SecretKey&, const TunnelNonce&) = 0;
     /// blake2b 256 bit
     virtual bool
-    shorthash(ShortHash&, const llarp_buffer_t&) = 0;
+    shorthash(ShortHash&, std::span<const byte_t>) = 0;
     /// blake2s 256 bit "hmac" (keyed hash)
     virtual bool
-    hmac(byte_t*, const llarp_buffer_t&, const SharedSecret&) = 0;
+    hmac(byte_t*, std::span<const byte_t>, const SharedSecret&) = 0;
     /// ed25519 sign
     virtual bool
-    sign(Signature&, const SecretKey&, const llarp_buffer_t&) = 0;
+    sign(Signature&, const SecretKey&, std::span<const byte_t>) = 0;
     /// ed25519 sign (custom with derived keys)
     virtual bool
-    sign(Signature&, const PrivateKey&, const llarp_buffer_t&) = 0;
+    sign(Signature&, const PrivateKey&, std::span<const byte_t>) = 0;
     /// ed25519 verify
     virtual bool
-    verify(const PubKey&, const llarp_buffer_t&, const Signature&) = 0;
+    verify(const PubKey&, std::span<const byte_t>, const Signature&) = 0;
 
     /// derive sub keys for public keys
     virtual bool
@@ -77,8 +77,7 @@ namespace llarp
     virtual bool
     seed_to_secretkey(llarp::SecretKey&, const llarp::IdentitySecret&) = 0;
     /// randomize buffer
-    virtual void
-    randomize(const llarp_buffer_t&) = 0;
+    virtual void randomize(std::span<byte_t>) = 0;
     /// randomizer memory
     virtual void
     randbytes(byte_t*, size_t) = 0;

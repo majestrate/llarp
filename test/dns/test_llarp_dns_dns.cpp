@@ -91,7 +91,7 @@ TEST_CASE("Test Get Subdomains" , "[dns]")
 TEST_CASE("Test PTR records", "[dns]")
 {
   llarp::huint128_t expected =
-      llarp::ToHost(llarp::net::ExpandV4(llarp::net::ipaddr_ipv4_bits(10, 10, 10, 1)));
+      llarp::net::ToHost(llarp::net::ExpandV4(llarp::net::ipaddr_ipv4_bits(10, 10, 10, 1)));
   auto ip = llarp::dns::DecodePTR("1.10.10.10.in-addr.arpa.");
   CHECK(ip);
   CHECK(*ip == expected);
@@ -108,7 +108,8 @@ TEST_CASE("Test PTR records", "[dns]")
 TEST_CASE("Test Serialize Header", "[dns]")
 {
   std::array<byte_t, 1500> data{};
-  llarp_buffer_t buf(data);
+  auto storage = std::span<byte_t>(data);
+  auto buf = storage;
   llarp::dns::MessageHeader hdr, other;
   hdr.id       = 0x1234;
   hdr.fields   = (1 << 15);
@@ -117,13 +118,13 @@ TEST_CASE("Test Serialize Header", "[dns]")
   hdr.ns_count = 0;
   hdr.ar_count = 0;
   
-  CHECK(hdr.Encode(&buf));
-  CHECK((buf.cur - buf.base) == llarp::dns::MessageHeader::Size);
+  CHECK(hdr.Encode(buf));
+  CHECK(llarp::span_consumed(storage, buf).size() == llarp::dns::MessageHeader::Size);
 
   // rewind
-  buf.cur = buf.base;
+  buf = storage;
 
-  CHECK(other.Decode(&buf));
+  CHECK(other.Decode(buf));
   CHECK(hdr == other);
   CHECK(other.id == 0x1234);
   CHECK(other.fields == (1 << 15));
@@ -134,27 +135,27 @@ TEST_CASE("Test Serialize Name" , "[dns]")
   const std::string name     = "whatever.tld";
   const std::string expected = "whatever.tld.";
   std::array<byte_t, 1500> data{};
-  llarp_buffer_t buf(data);
+  std::span<byte_t> buf(data);
   
-  CHECK(llarp::dns::EncodeNameTo(&buf, name));
+  CHECK(llarp::dns::EncodeNameTo(buf, name));
 
-  buf.cur = buf.base;
+  buf = std::span<byte_t>{data};
   
-  CHECK(buf.base[0] == 8);
-  CHECK(buf.base[1] == 'w');
-  CHECK(buf.base[2] == 'h');
-  CHECK(buf.base[3] == 'a');
-  CHECK(buf.base[4] == 't');
-  CHECK(buf.base[5] == 'e');
-  CHECK(buf.base[6] == 'v');
-  CHECK(buf.base[7] == 'e');
-  CHECK(buf.base[8] == 'r');
-  CHECK(buf.base[9] == 3);
-  CHECK(buf.base[10] == 't');
-  CHECK(buf.base[11] == 'l');
-  CHECK(buf.base[12] == 'd');
-  CHECK(buf.base[13] == 0);
-  auto other = llarp::dns::DecodeName(&buf);
+  CHECK(buf.data()[0] == 8);
+  CHECK(buf.data()[1] == 'w');
+  CHECK(buf.data()[2] == 'h');
+  CHECK(buf.data()[3] == 'a');
+  CHECK(buf.data()[4] == 't');
+  CHECK(buf.data()[5] == 'e');
+  CHECK(buf.data()[6] == 'v');
+  CHECK(buf.data()[7] == 'e');
+  CHECK(buf.data()[8] == 'r');
+  CHECK(buf.data()[9] == 3);
+  CHECK(buf.data()[10] == 't');
+  CHECK(buf.data()[11] == 'l');
+  CHECK(buf.data()[12] == 'd');
+  CHECK(buf.data()[13] == 0);
+  auto other = llarp::dns::DecodeName(buf);
   CHECK(other);
   CHECK(expected == *other);
 }
@@ -166,16 +167,16 @@ TEST_CASE("Test serialize question", "[dns]")
   llarp::dns::Question q, other;
 
   std::array<byte_t, 1500> data{};
-  llarp_buffer_t buf(data);
+  std::span<byte_t> buf(data);
   
   q.qname  = name;
   q.qclass = 1;
   q.qtype  = 1;
-  CHECK(q.Encode(&buf));
+  CHECK(q.Encode(buf));
 
-  buf.cur = buf.base;
+  buf = std::span<byte_t>{data};
   
-  CHECK(other.Decode(&buf));
+  CHECK(other.Decode(buf));
   CHECK(other.qname == expected_name);
   CHECK(q.qclass == other.qclass);
   CHECK(q.qtype == other.qtype);
@@ -184,19 +185,20 @@ TEST_CASE("Test serialize question", "[dns]")
 TEST_CASE("Test Encode/Decode RData" , "[dns]")
 {
   std::array<byte_t, 1500> data{};
-  llarp_buffer_t buf(data);
+  std::span<byte_t> buf(data);
 
   static constexpr size_t rdatasize = 32;
   llarp::dns::RR_RData_t rdata(rdatasize);
   std::fill(rdata.begin(), rdata.end(), 'a');
   llarp::dns::RR_RData_t other_rdata;
 
-  CHECK(llarp::dns::EncodeRData(&buf, rdata));
-  CHECK(buf.cur - buf.base == rdatasize + sizeof(uint16_t));
+  auto storage = buf;
+  CHECK(llarp::dns::EncodeRData(buf, rdata));
+  CHECK(llarp::span_consumed(storage, buf).size() == rdatasize + sizeof(uint16_t));
 
-  buf.cur = buf.base;
+  buf = storage;
   
-  CHECK(llarp::dns::DecodeRData(&buf, other_rdata));
+  CHECK(llarp::dns::DecodeRData(buf, other_rdata));
   CHECK(rdata == other_rdata);
 }
 

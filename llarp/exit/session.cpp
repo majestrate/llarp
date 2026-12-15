@@ -15,7 +15,7 @@ namespace llarp
   {
     BaseSession::BaseSession(
         const llarp::RouterID& routerId,
-        std::function<bool(const llarp_buffer_t&)> writepkt,
+        std::function<bool(std::span<const byte_t>)> writepkt,
         AbstractRouter* r,
         size_t numpaths,
         size_t hoplen,
@@ -185,7 +185,7 @@ namespace llarp
     bool
     BaseSession::HandleTraffic(
         llarp::path::Path_ptr path,
-        const llarp_buffer_t& buf,
+        std::span<const byte_t> buf,
         uint64_t counter,
         service::ProtocolType t)
     {
@@ -198,7 +198,7 @@ namespace llarp
 
       if (m_WritePacket)
       {
-        llarp::net::IPPacket pkt{buf.view_all()};
+        llarp::net::IPPacket pkt{buf};
         if (pkt.empty())
           return false;
         m_LastUse = m_router->Now();
@@ -228,7 +228,7 @@ namespace llarp
       {
         queue.emplace_back();
         queue.back().protocol = t;
-        return queue.back().PutBuffer(llarp_buffer_t{pkt}, m_Counter++);
+        return queue.back().PutBuffer(std::span<const byte_t>{pkt.data(), pkt.size()}, m_Counter++);
       }
       auto& back = queue.back();
       // pack to nearest N
@@ -236,10 +236,10 @@ namespace llarp
       {
         queue.emplace_back();
         queue.back().protocol = t;
-        return queue.back().PutBuffer(llarp_buffer_t{pkt}, m_Counter++);
+        return queue.back().PutBuffer(std::span<const byte_t>{pkt.data(), pkt.size()}, m_Counter++);
       }
       back.protocol = t;
-      return back.PutBuffer(llarp_buffer_t{pkt}, m_Counter++);
+      return back.PutBuffer(std::span<const byte_t>{pkt.data(), pkt.size()}, m_Counter++);
     }
 
     bool
@@ -323,7 +323,7 @@ namespace llarp
 
     SNodeSession::SNodeSession(
         const llarp::RouterID& snodeRouter,
-        std::function<bool(const llarp_buffer_t&)> writepkt,
+        std::function<bool(std::span<const byte_t>)> writepkt,
         AbstractRouter* r,
         size_t numpaths,
         size_t hoplen,
@@ -350,9 +350,9 @@ namespace llarp
     }
 
     void
-    SNodeSession::SendPacketToRemote(const llarp_buffer_t& buf, service::ProtocolType t)
+    SNodeSession::SendPacketToRemote(std::span<const byte_t> buf, service::ProtocolType t)
     {
-      net::IPPacket pkt{buf.view_all()};
+      net::IPPacket pkt{buf};
       if (pkt.empty())
         return;
       pkt.ZeroAddresses();
@@ -360,9 +360,9 @@ namespace llarp
     }
 
     void
-    ExitSession::SendPacketToRemote(const llarp_buffer_t& buf, service::ProtocolType t)
+    ExitSession::SendPacketToRemote(std::span<const byte_t> buf, service::ProtocolType t)
     {
-      net::IPPacket pkt{buf.view_all()};
+      net::IPPacket pkt{buf};
       if (pkt.empty())
         return;
 

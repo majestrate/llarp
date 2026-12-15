@@ -36,17 +36,17 @@ namespace llarp
     uint64_t version = 0;
 
     bool
-    BDecode(llarp_buffer_t* buf);
+    BDecode(std::span<const byte_t>& buf);
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     bool
     operator==(const LR_StatusRecord& other) const;
 
    private:
     bool
-    OnKey(llarp_buffer_t* buffer, llarp_buffer_t* key);
+    OnKey(std::span<const byte_t>& buffer, const std::span<const byte_t>* key);
   };
 
   std::string
@@ -72,10 +72,10 @@ namespace llarp
     Clear() override;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
     HandleMessage(AbstractRouter* router) const override;
