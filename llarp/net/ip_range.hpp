@@ -114,9 +114,9 @@ namespace llarp
     {
       if (IsV4())
       {
-        return ToNet(ToHost(net::TruncateV6(addr)) + huint32_t{1});
+        return net::ToNet(net::ToHost(net::TruncateV6(addr)) + huint32_t{1});
       }
-      return ToNet(ToHost(addr) + huint128_t{1});
+      return net::ToNet(net::ToHost(addr) + huint128_t{1});
     }
 
     inline bool
@@ -129,18 +129,18 @@ namespace llarp
     inline Addr_t
     HighestAddr() const
     {
-      return ToNet(
-          ToHost(addr & netmask_bits)
+      return net::ToNet(
+        net::ToHost(addr & netmask_bits)
           + (huint128_t{1} << (128 - bits::count_bits_128(netmask_bits.n))) - huint128_t{1});
     }
 
     inline bool
     operator<(const IPRange& other) const
     {
-      const auto maskedA = ToHost(addr & netmask_bits),
-                 maskedB = ToHost(other.addr & other.netmask_bits);
-      const auto h_net_bits = ToHost(netmask_bits);
-      const auto h_other_bits = ToHost(other.netmask_bits);
+      const auto maskedA = net::ToHost(addr & netmask_bits),
+                 maskedB = net::ToHost(other.addr & other.netmask_bits);
+      const auto h_net_bits = net::ToHost(netmask_bits);
+      const auto h_other_bits = net::ToHost(other.netmask_bits);
       return std::tie(maskedA, h_net_bits) < std::tie(maskedB, h_other_bits);
     }
 

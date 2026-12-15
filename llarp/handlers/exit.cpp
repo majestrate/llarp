@@ -179,7 +179,7 @@ namespace llarp
       if (msg.questions[0].qtype == dns::qTypePTR)
       {
         if (auto ip = dns::DecodePTR(msg.questions[0].qname))
-          return m_OurRange.Contains(ToNet(*ip));
+          return m_OurRange.Contains(net::ToNet(*ip));
         return false;
       }
       if (msg.questions[0].qtype == dns::qTypeA || msg.questions[0].qtype == dns::qTypeCNAME
@@ -217,7 +217,7 @@ namespace llarp
         auto maybe = dns::DecodePTR(msg.questions[0].qname);
         if (not maybe)
           return false;
-        auto ip = ToNet(*maybe);
+        auto ip = net::ToNet(*maybe);
         if (ip == m_IfAddr)
         {
           const RouterID us{GetRouter()->PublicKey()};
@@ -264,7 +264,7 @@ namespace llarp
           {
             msg.AddCNAMEReply(random.ToString(), 1);
             auto ip = ObtainServiceNodeIP(random);
-            msg.AddINReply(ToHost(ip), false);
+            msg.AddINReply(net::ToHost(ip), false);
           }
           else
             msg.AddNXReply();
@@ -273,7 +273,7 @@ namespace llarp
         }
         if (msg.questions[0].IsName("localhost.loki"))
         {
-          msg.AddINReply(ToHost(GetIfAddr()), isV6);
+          msg.AddINReply(net::ToHost(GetIfAddr()), isV6);
           reply(msg);
           return true;
         }
@@ -296,7 +296,7 @@ namespace llarp
                     std::shared_ptr<exit::BaseSession> session) {
                   if (session && session->IsReady())
                   {
-                    msg->AddINReply(ToHost(m_KeyToIP[pubKey]), isV6);
+                    msg->AddINReply(net::ToHost(m_KeyToIP[pubKey]), isV6);
                   }
                   else
                   {
@@ -313,7 +313,7 @@ namespace llarp
             if (itr != m_KeyToIP.end())
             {
               ip = itr->second;
-              msg.AddINReply(ToHost(ip), isV6);
+              msg.AddINReply(net::ToHost(ip), isV6);
             }
             else  // fallback case that should never happen (probably)
               msg.AddNXReply();
@@ -544,8 +544,8 @@ namespace llarp
     net::ipv6addr_t
     ExitEndpoint::AllocateNewAddress()
     {
-      if (m_NextAddr < ToHost(m_HigestAddr))
-        return ToNet(++m_NextAddr);
+      if (m_NextAddr < net::ToHost(m_HigestAddr))
+        return net::ToNet(++m_NextAddr);
 
       // find oldest activity ip address
       net::ipv6addr_t found = {0};
@@ -729,7 +729,7 @@ namespace llarp
       const auto host_str = m_OurRange.BaseAddressString();
       // string, or just a plain char array?
       m_IfAddr = m_OurRange.addr;
-      m_NextAddr = ToHost(m_IfAddr);
+      m_NextAddr = net::ToHost(m_IfAddr);
       m_HigestAddr = m_OurRange.HighestAddr();
       m_UseV6 = not m_OurRange.IsV4();
 

@@ -24,8 +24,8 @@ namespace llarp
   bool
   operator<(const AddressInfo& lhs, const AddressInfo& rhs)
   {
-    const auto l_ip = ToHost(lhs.ip);
-    const auto r_ip = ToHost(rhs.ip);
+    const auto l_ip = net::ToHost(lhs.ip);
+    const auto r_ip = net::ToHost(rhs.ip);
     return std::tie(lhs.rank, l_ip, lhs.port) < std::tie(rhs.rank, r_ip, rhs.port);
   }
 

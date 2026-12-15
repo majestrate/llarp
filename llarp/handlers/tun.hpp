@@ -271,7 +271,7 @@ namespace llarp
         {
           auto ip = ObtainIPForAddr(addr);
           query->answers.clear();
-          query->AddINReply(ToHost(ip), sendIPv6);
+          query->AddINReply(net::ToHost(ip), sendIPv6);
         }
         else
           query->AddNXReply();

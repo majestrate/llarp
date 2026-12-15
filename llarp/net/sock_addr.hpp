@@ -148,7 +148,7 @@ namespace llarp
     inline uint16_t
     getPort() const
     {
-      return ToHost(port()).h;
+      return net::ToHost(port()).h;
     }
 
     /// True if this stores an IPv6 address, false if IPv4.

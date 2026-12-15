@@ -373,8 +373,8 @@ namespace llarp
                 m_SNodes[snode->as_array()] = true;
                 LogInfo(Name(), " remapped ", ip, " to ", *snode);
               }
-              if (m_NextIP < ToHost(ip))
-                m_NextIP = ToHost(ip);
+              if (m_NextIP < net::ToHost(ip))
+                m_NextIP = net::ToHost(ip);
               // make sure we dont unmap this guy
               MarkIPActive(ip);
             }
@@ -709,7 +709,7 @@ namespace llarp
               {
                 m_ExitMap.ForEachEntry(
                     [&msg](const auto&, const auto& exit) { msg.AddCNAMEReply(exit.ToString()); });
-                msg.AddINReply(ToHost(ip), isV6);
+                msg.AddINReply(net::ToHost(ip), isV6);
               }
               else
               {
@@ -719,7 +719,7 @@ namespace llarp
             else
             {
               msg.AddCNAMEReply(m_Identity.pub.Name(), 1);
-              msg.AddINReply(ToHost(ip), isV6);
+              msg.AddINReply(net::ToHost(ip), isV6);
             }
           }
           else
@@ -781,7 +781,7 @@ namespace llarp
         // reverse dns
         if (auto ip = dns::DecodePTR(msg.questions[0].qname))
         {
-          if (auto maybe = ObtainAddrForIP(ToNet(*ip)))
+          if (auto maybe = ObtainAddrForIP(net::ToNet(*ip)))
           {
             var::visit([&msg](auto&& result) { msg.AddAReply(result.ToString()); }, *maybe);
             reply(msg);
@@ -857,7 +857,7 @@ namespace llarp
         {
           if (auto maybe = dns::DecodePTR(msg.questions[0].qname))
           {
-            auto ip = ToNet(*maybe);
+            auto ip = net::ToNet(*maybe);
             return m_OurRange.Contains(ip) or ip == m_OurIPv6;
           }
           return false;
@@ -916,7 +916,7 @@ namespace llarp
     bool
     TunEndpoint::SetupTun()
     {
-      m_NextIP = ToHost(m_OurIP);
+      m_NextIP = net::ToHost(m_OurIP);
       m_MaxIP = m_OurRange.HighestAddr();
       llarp::LogInfo(Name(), " set ", m_IfName, " to have address ", m_OurIP);
       llarp::LogInfo(Name(), " allocated up to ", m_MaxIP, " on range ", m_OurRange);
@@ -969,7 +969,7 @@ namespace llarp
 
       m_OurIPv6 = net::ipv6addr_t::from_host(
           llarp::uint128_t{
-              0xfd2e'6c6f'6b69'0000, ToHost(llarp::net::TruncateV6(m_OurRange.addr)).h});
+              0xfd2e'6c6f'6b69'0000, net::ToHost(llarp::net::TruncateV6(m_OurRange.addr)).h});
 
       if (auto maybe = m_router->Net().GetInterfaceIPv6Address(m_IfName))
       {
@@ -1370,13 +1370,13 @@ namespace llarp
         }
       }
       // allocate new address
-      if (m_NextIP < ToHost(m_MaxIP))
+      if (m_NextIP < net::ToHost(m_MaxIP))
       {
         do
         {
-          nextIP = ToNet(++m_NextIP);
-        } while (m_IPToAddr.find(nextIP) != m_IPToAddr.end() && m_NextIP < ToHost(m_MaxIP));
-        if (ToHost(nextIP) < ToHost(m_MaxIP))
+          nextIP = net::ToNet(++m_NextIP);
+        } while (m_IPToAddr.find(nextIP) != m_IPToAddr.end() && m_NextIP < net::ToHost(m_MaxIP));
+        if (net::ToHost(nextIP) < net::ToHost(m_MaxIP))
         {
           m_AddrToIP[ident] = nextIP;
           m_IPToAddr[nextIP] = ident;

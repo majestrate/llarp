@@ -51,7 +51,7 @@ namespace llarp
     setPort(port);
   }
 
-  SockAddr::SockAddr(huint32_t ip, huint16_t port) : SockAddr{ToNet(ip), ToNet(port)}
+  SockAddr::SockAddr(huint32_t ip, huint16_t port) : SockAddr{net::ToNet(ip), net::ToNet(port)}
   {}
 
   SockAddr::SockAddr(huint128_t ip, huint16_t port)
@@ -356,7 +356,7 @@ namespace llarp
   void
   SockAddr::setIPv4(huint32_t ip)
   {
-    setIPv4(ToNet(ip));
+    setIPv4(net::ToNet(ip));
   }
 
   void
@@ -379,7 +379,7 @@ namespace llarp
   void
   SockAddr::setIPv6(huint128_t ip)
   {
-    return setIPv6(ToNet(ip));
+    return setIPv6(net::ToNet(ip));
   }
 
   void
@@ -407,7 +407,7 @@ namespace llarp
   void
   SockAddr::setPort(huint16_t port)
   {
-    setPort(ToNet(port));
+    setPort(net::ToNet(port));
   }
 
   net::port_t

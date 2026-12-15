@@ -73,7 +73,7 @@ namespace llarp::vpn
     {
       m_IPProtoHandler.emplace(udp_proto, std::make_unique<UDPPacketHandler>(m_BaseHandler));
     }
-    m_IPProtoHandler[udp_proto]->AddSubHandler(ToNet(localport), func);
+    m_IPProtoHandler[udp_proto]->AddSubHandler(net::ToNet(localport), func);
   }
 
   void
