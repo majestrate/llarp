@@ -1,6 +1,7 @@
 #pragma once
 #include <llarp/path/path_types.hpp>
 #include <functional>
+#include <string_view>
 
 namespace llarp
 {
@@ -13,6 +14,27 @@ namespace llarp
     RouterNotFound,
     Congestion
   };
+
+  inline constexpr std::string_view
+  SendStatusToString(SendStatus status)
+  {
+    switch (status)
+    {
+      case SendStatus::Success:
+        return "Success";
+      case SendStatus::Timeout:
+        return "Timeout";
+      case SendStatus::NoLink:
+        return "NoLink";
+      case SendStatus::InvalidRouter:
+        return "InvalidRouter";
+      case SendStatus::RouterNotFound:
+        return "RouterNotFound";
+      case SendStatus::Congestion:
+        return "Congestion";
+    }
+    return "Unknown";
+  }
 
   struct ILinkMessage;
   struct RouterID;

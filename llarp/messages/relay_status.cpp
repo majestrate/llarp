@@ -240,8 +240,10 @@ namespace llarp
         llarp::LogError(
             "Failed to propagate LR_Status message to ",
             nextHop,
-            " status=",
-            LRStatusCodeToString(msg->status));
+            " reason=",
+            LRStatusCodeToString(msg->status),
+            " send-status=",
+            SendStatusToString(status));
         hop->QueueDestroySelf(router);
       }
     };
