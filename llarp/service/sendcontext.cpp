@@ -114,6 +114,7 @@ namespace llarp
                                        shared,
                                        path,
                                        ident = m_Endpoint->GetIdentity(),
+                                       self_ref = SelfRef(),
                                        this]() mutable {
         while (not msgs.empty())
         {
@@ -176,6 +177,8 @@ namespace llarp
       }
       else
       {
+        if (msgs.empty())
+          return;
         std::span<byte_t> buf{msgs[0]};
         AsyncGenIntro(buf, protocol);
       }

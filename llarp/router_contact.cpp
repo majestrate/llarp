@@ -241,6 +241,9 @@ namespace llarp
   {
     Clear();
 
+    if (buf.empty())
+      return false;
+
     if (buf.front() == 'd')  // old format
     {
       return DecodeVersion_0(buf);
@@ -551,17 +554,18 @@ namespace llarp
   bool
   RouterContact::Read(const fs::path& fname)
   {
-    std::array<byte_t, MAX_RC_SIZE> tmp;
+    std::array<byte_t, MAX_RC_SIZE> tmp{};
+    size_t read_sz = 0;
     try
     {
-      util::slurp_file(fname, tmp.data(), tmp.size());
+      read_sz = util::slurp_file(fname, tmp.data(), tmp.size());
     }
     catch (const std::exception& e)
     {
       log::error(logcat, "Failed to read RC from {}: {}", fname, e.what());
       return false;
     }
-    auto buf = span_const_cast(tmp);
+    std::span<const byte_t> buf{tmp.data(), read_sz};
     return BDecode(buf);
   }
 

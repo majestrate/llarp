@@ -111,6 +111,7 @@ namespace llarp::uv
     std::shared_ptr<uvw::AsyncHandle> m_WakeUp;
     std::atomic<bool> m_Run;
     using AtomicQueue_t = llarp::thread::Queue<std::function<void(void)>>;
+
     AtomicQueue_t m_LogicCalls;
     AtomicQueue_t m_DiskCalls;
     AtomicQueue_t m_WorkCalls;

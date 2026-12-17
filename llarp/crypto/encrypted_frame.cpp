@@ -9,6 +9,8 @@ namespace llarp
   bool
   EncryptedFrame::DoEncrypt(const SharedSecret& shared, bool noDH)
   {
+    if (size() <= EncryptedFrameOverheadSize)
+      return false;
     byte_t* hash = data();
     byte_t* noncePtr = hash + SHORTHASHSIZE;
     byte_t* pubkey = noncePtr + TUNNONCESIZE;
@@ -52,6 +54,9 @@ namespace llarp
   bool
   EncryptedFrame::EncryptInPlace(const SecretKey& ourSecretKey, const PubKey& otherPubkey)
   {
+    if (size() <= EncryptedFrameOverheadSize)
+      return false;
+
     // format of frame is
     // <32 bytes keyed hash of following data>
     // <32 bytes nonce>
@@ -87,6 +92,9 @@ namespace llarp
   bool
   EncryptedFrame::DoDecrypt(const SharedSecret& shared)
   {
+    if (size() <= EncryptedFrameOverheadSize)
+      return false;
+
     ShortHash hash{};
     std::copy_n(data(), hash.size(), hash.begin());
 
@@ -128,6 +136,9 @@ namespace llarp
   bool
   EncryptedFrame::DecryptInPlace(const SecretKey& ourSecretKey)
   {
+    if (size() <= EncryptedFrameOverheadSize)
+      return false;
+
     // format of frame is
     // <32 bytes keyed hash of following data>
     // <32 bytes nonce>

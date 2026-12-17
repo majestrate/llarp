@@ -5,7 +5,7 @@
 void*
 operator new(std::size_t size)
 {
-  void* ptr = ::malloc(size);
+  void* ptr = ::malloc(size == 0 ? 1 : size);
   if (!ptr)
   {
     throw std::bad_alloc();
@@ -13,16 +13,63 @@ operator new(std::size_t size)
   return ptr;
 }
 
+void*
+operator new(std::size_t size, const std::nothrow_t&) noexcept
+{
+  return ::malloc(size == 0 ? 1 : size);
+}
+
 // Override global operator new[]
 void*
 operator new[](std::size_t size)
 {
-  void* ptr = ::malloc(size);
+  void* ptr = ::malloc(size == 0 ? 1 : size);
   if (!ptr)
   {
     throw std::bad_alloc();
   }
   return ptr;
+}
+
+void*
+operator new[](std::size_t size, const std::nothrow_t&) noexcept
+{
+  return ::malloc(size == 0 ? 1 : size);
+}
+
+// Override C++17 over-aligned operator new / new[]
+void*
+operator new(std::size_t size, std::align_val_t al)
+{
+  void* ptr = ::mallocx(size == 0 ? 1 : size, MALLOCX_ALIGN(static_cast<std::size_t>(al)));
+  if (!ptr)
+  {
+    throw std::bad_alloc();
+  }
+  return ptr;
+}
+
+void*
+operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept
+{
+  return ::mallocx(size == 0 ? 1 : size, MALLOCX_ALIGN(static_cast<std::size_t>(al)));
+}
+
+void*
+operator new[](std::size_t size, std::align_val_t al)
+{
+  void* ptr = ::mallocx(size == 0 ? 1 : size, MALLOCX_ALIGN(static_cast<std::size_t>(al)));
+  if (!ptr)
+  {
+    throw std::bad_alloc();
+  }
+  return ptr;
+}
+
+void*
+operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept
+{
+  return ::mallocx(size == 0 ? 1 : size, MALLOCX_ALIGN(static_cast<std::size_t>(al)));
 }
 
 // Override global operator delete
@@ -43,13 +90,44 @@ operator delete[](void* ptr) noexcept
 void
 operator delete(void* ptr, std::size_t size) noexcept
 {
-  ::sdallocx(ptr, size, 0);
+  if (ptr)
+    ::sdallocx(ptr, size == 0 ? 1 : size, 0);
 }
 
 void
 operator delete[](void* ptr, std::size_t size) noexcept
 {
-  ::sdallocx(ptr, size, 0);
+  if (ptr)
+    ::sdallocx(ptr, size == 0 ? 1 : size, 0);
+}
+
+// Override C++17 over-aligned delete / sized delete
+void
+operator delete(void* ptr, std::align_val_t al) noexcept
+{
+  if (ptr)
+    ::dallocx(ptr, MALLOCX_ALIGN(static_cast<std::size_t>(al)));
+}
+
+void
+operator delete[](void* ptr, std::align_val_t al) noexcept
+{
+  if (ptr)
+    ::dallocx(ptr, MALLOCX_ALIGN(static_cast<std::size_t>(al)));
+}
+
+void
+operator delete(void* ptr, std::size_t size, std::align_val_t al) noexcept
+{
+  if (ptr)
+    ::sdallocx(ptr, size == 0 ? 1 : size, MALLOCX_ALIGN(static_cast<std::size_t>(al)));
+}
+
+void
+operator delete[](void* ptr, std::size_t size, std::align_val_t al) noexcept
+{
+  if (ptr)
+    ::sdallocx(ptr, size == 0 ? 1 : size, MALLOCX_ALIGN(static_cast<std::size_t>(al)));
 }
 
 #endif

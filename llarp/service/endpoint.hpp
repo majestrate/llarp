@@ -67,6 +67,12 @@ namespace llarp
       Endpoint(AbstractRouter* r, Context* parent);
       ~Endpoint() override;
 
+      std::weak_ptr<bool>
+      AliveToken() const
+      {
+        return m_Alive;
+      }
+
       /// return true if we are ready to recv packets from the void.
       /// really should be ReadyForInboundTraffic() but the diff is HUGE and we need to rewrite this
       /// component anyways.
@@ -580,6 +586,8 @@ namespace llarp
      private:
       void
       FlushPendingTraffic();
+
+      std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
 
      protected:
       std::shared_ptr<EventLoopWakeup> m_RecvQueueFlusher, m_TrafficFlusher, m_PumpFlusher;

@@ -92,6 +92,8 @@ namespace llarp
 
       MsgID_t hdr_id;
       Fields_t hdr_fields;
+      Count_t expected_qd_count{0};
+      Count_t expected_an_count{0};
       std::vector<Question> questions;
       std::vector<ResourceRecord> answers;
       std::vector<ResourceRecord> authorities;

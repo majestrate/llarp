@@ -82,8 +82,8 @@ namespace llarp::iwp
     log::debug(logcat, "send {} bytes to {}", sz, m_RemoteAddr);
     const std::span<const byte_t> pkt(buf, sz);
     m_Parent->SendTo_LL(m_RemoteAddr, pkt);
-    m_LastTX = time_now_ms();
-    m_TXRate += sz;
+    m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
+    m_TXRate.fetch_add(sz, std::memory_order_relaxed);
   }
 
   bool
@@ -204,7 +204,7 @@ namespace llarp::iwp
   Session::SendMessageBuffer(
       ILinkSession::Message_t buf, ILinkSession::CompletionHandler completed, uint16_t priority)
   {
-    if (m_TXMsgs.size() >= MaxSendQueueSize)
+    if (buf.size() > MAX_LINK_MSG_SIZE || m_TXMsgs.size() >= MaxSendQueueSize)
     {
       if (completed)
         completed(ILinkSession::DeliveryStatus::eDeliveryDropped);
@@ -393,7 +393,7 @@ namespace llarp::iwp
     if (m_State == State::Ready)
     {
       const auto now = m_Parent->Now();
-      return now - m_LastTX > PingInterval;
+      return now - llarp_time_t{m_LastTX.load(std::memory_order_relaxed)} > PingInterval;
     }
     return false;
   }
@@ -427,10 +427,9 @@ namespace llarp::iwp
   void
   Session::ResetRates()
   {
-    m_Stats.currentRateTX = m_TXRate;
+    m_Stats.currentRateTX = m_TXRate.exchange(0, std::memory_order_relaxed);
     m_Stats.currentRateRX = m_RXRate;
     m_RXRate = 0;
-    m_TXRate = 0;
   }
 
   void
@@ -810,6 +809,11 @@ namespace llarp::iwp
     pos += sizeof(rxid);
     auto p2 = pos + SHORTHASHSIZE;
     assert(p2 == data.data() + XMITOverhead);
+    if (sz == 0 || sz > MAX_LINK_MSG_SIZE)
+    {
+      LogWarn("dropping XMIT with invalid size ", sz, " from ", m_RemoteAddr);
+      return;
+    }
     LogTrace("rxid=", rxid, " sz=", sz, " h=", oxenc::to_hex(pos, p2), " from ", m_RemoteAddr);
     {
       // check for replay
@@ -826,6 +830,11 @@ namespace llarp::iwp
       auto itr = m_RXMsgs.find(rxid);
       if (itr == m_RXMsgs.end())
       {
+        if (m_RXMsgs.size() >= MaxSendQueueSize)
+        {
+          LogWarn("dropping XMIT rxid=", rxid, " from ", m_RemoteAddr, ": RX queue full");
+          return;
+        }
         ShortHash h{};
         std::copy_n(pos, h.size(), h.begin());
         itr = m_RXMsgs.emplace(rxid, InboundMessage{rxid, sz, std::move(h), m_Parent->Now()}).first;

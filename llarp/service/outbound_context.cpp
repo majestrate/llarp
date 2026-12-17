@@ -436,11 +436,14 @@ namespace llarp
       }
       if (m_ReadyHooks.empty())
       {
-        m_router->loop()->call_later(timeout, [this]() {
-          LogWarn(Name(), " did not obtain session in time");
-          for (const auto& hook : m_ReadyHooks)
+        m_router->loop()->call_later(timeout, [weak = weak_from_this()]() {
+          auto self = weak.lock();
+          if (not self)
+            return;
+          LogWarn(self->Name(), " did not obtain session in time");
+          for (const auto& hook : self->m_ReadyHooks)
             hook(nullptr);
-          m_ReadyHooks.clear();
+          self->m_ReadyHooks.clear();
         });
       }
       m_ReadyHooks.push_back(hook);

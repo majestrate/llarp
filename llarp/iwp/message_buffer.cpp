@@ -68,15 +68,17 @@ namespace llarp
     {
       /// overhead for a data packet in plaintext
       static constexpr size_t Overhead = 10;
-      uint16_t idx = 0;
       const auto datasz = m_Data.size();
-      while (idx < datasz)
+      for (size_t idx = 0; idx < datasz; idx += FragmentSize)
       {
-        if (not m_Acks[idx / FragmentSize])
+        const size_t frag_idx = idx / FragmentSize;
+        if (frag_idx >= m_Acks.size())
+          break;
+        if (not m_Acks.test(frag_idx))
         {
           const size_t fragsz = idx + FragmentSize < datasz ? FragmentSize : datasz - idx;
           auto frag = CreatePacket(Command::eDATA, fragsz + Overhead, 0, 0);
-          oxenc::write_host_as_big(idx, frag.data() + 2 + PacketOverhead);
+          oxenc::write_host_as_big(static_cast<uint16_t>(idx), frag.data() + 2 + PacketOverhead);
           oxenc::write_host_as_big(m_MsgID, frag.data() + 4 + PacketOverhead);
           std::copy(
               m_Data.begin() + idx,
@@ -84,7 +86,6 @@ namespace llarp
               frag.data() + PacketOverhead + Overhead + 2);
           sendpkt(std::move(frag));
         }
-        idx += FragmentSize;
       }
       m_LastFlush = now;
     }
@@ -93,9 +94,10 @@ namespace llarp
     OutboundMessage::IsTransmitted() const
     {
       const auto sz = m_Data.size();
-      for (uint16_t idx = 0; idx < sz; idx += FragmentSize)
+      for (size_t idx = 0; idx < sz; idx += FragmentSize)
       {
-        if (not m_Acks.test(idx / FragmentSize))
+        const size_t frag_idx = idx / FragmentSize;
+        if (frag_idx >= m_Acks.size() || not m_Acks.test(frag_idx))
           return false;
       }
       return true;
@@ -125,15 +127,16 @@ namespace llarp
     void
     InboundMessage::HandleData(uint16_t idx, std::span<const byte_t> buf, llarp_time_t now)
     {
-      if (idx + buf.size() > m_Data.size())
+      const size_t frag_idx = size_t{idx} / FragmentSize;
+      if (frag_idx >= m_Acks.size() || size_t{idx} + buf.size() > m_Data.size())
       {
         LogWarn("invalid fragment offset ", idx);
         return;
       }
       byte_t* dst = m_Data.data() + idx;
       std::copy_n(buf.data(), buf.size(), dst);
-      m_Acks.set(idx / FragmentSize);
-      LogTrace("got fragment ", idx / FragmentSize);
+      m_Acks.set(frag_idx);
+      LogTrace("got fragment ", frag_idx);
       m_LastActiveAt = now;
     }
 
@@ -158,7 +161,8 @@ namespace llarp
       const auto sz = m_Data.size();
       for (size_t idx = 0; idx < sz; idx += FragmentSize)
       {
-        if (not m_Acks.test(idx / FragmentSize))
+        const size_t frag_idx = idx / FragmentSize;
+        if (frag_idx >= m_Acks.size() || not m_Acks.test(frag_idx))
           return false;
       }
       return true;

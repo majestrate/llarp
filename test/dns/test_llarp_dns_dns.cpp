@@ -218,3 +218,69 @@ TEST_CASE("Test reserved names", "[dns]")
     CHECK_FALSE(NameIsReserved("alltheloki.loki"));
     CHECK_FALSE(NameIsReserved("alltheloki.loki."));
 }
+
+TEST_CASE("DNS bounds and malformed input safety", "[dns]")
+{
+  SECTION("DecodeName handles root-only name with trimTrailingDot")
+  {
+    std::array<byte_t, 1> raw{0x00};
+    std::span<byte_t> buf{raw};
+    auto res = llarp::dns::DecodeName(buf, true);
+    REQUIRE(res.has_value());
+    CHECK(res->empty());
+  }
+
+  SECTION("DecodeName rejects truncated name without null terminator")
+  {
+    std::array<byte_t, 4> raw{0x03, 'a', 'b', 'c'};
+    std::span<byte_t> buf{raw};
+    auto res = llarp::dns::DecodeName(buf, true);
+    CHECK_FALSE(res.has_value());
+  }
+
+  SECTION("EncodeNameTo checks buffer bounds before writing length and terminator")
+  {
+    std::array<byte_t, 4> exact_no_term{};
+    std::span<byte_t> buf{exact_no_term};
+    // "abc" needs 1 (len) + 3 ("abc") + 1 (root 0) = 5 bytes; 4 bytes must fail safely.
+    CHECK_FALSE(llarp::dns::EncodeNameTo(buf, "abc"));
+
+    std::span<byte_t> empty_buf{};
+    CHECK_FALSE(llarp::dns::EncodeNameTo(empty_buf, "abc"));
+  }
+
+  SECTION("AddTXTReply rejects oversized text without OOB write")
+  {
+    llarp::dns::Question q{};
+    q.qname = "txt.loki.";
+    q.qtype = llarp::dns::qTypeTXT;
+    q.qclass = llarp::dns::qClassIN;
+    llarp::dns::Message msg{q};
+    CHECK_THROWS_AS(msg.AddTXTReply(std::string(2048, 'x')), std::length_error);
+
+    // 300-byte TXT should split into 255 + 45 chunks cleanly
+    llarp::dns::Message msg2{q};
+    REQUIRE_NOTHROW(msg2.AddTXTReply(std::string(300, 'a')));
+    REQUIRE(msg2.answers.size() == 1);
+    REQUIRE(msg2.answers[0].rData.size() == 1 + 255 + 1 + 45);
+    CHECK(msg2.answers[0].rData[0] == 255);
+    CHECK(msg2.answers[0].rData[256] == 45);
+  }
+
+  SECTION("MaybeParseDNSMessage rejects forged huge counts without giant allocation")
+  {
+    std::array<byte_t, llarp::dns::MessageHeader::Size> raw{};
+    auto buf = std::span<byte_t>{raw};
+    llarp::dns::MessageHeader hdr{};
+    hdr.id = 0x4242;
+    hdr.fields = 0;
+    hdr.qd_count = 65535;
+    hdr.an_count = 65535;
+    hdr.ns_count = 65535;
+    hdr.ar_count = 65535;
+    REQUIRE(hdr.Encode(buf));
+
+    auto parsed = llarp::dns::MaybeParseDNSMessage(std::span<byte_t>{raw});
+    CHECK_FALSE(parsed.has_value());
+  }
+}

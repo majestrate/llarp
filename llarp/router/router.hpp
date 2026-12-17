@@ -37,7 +37,7 @@ namespace llarp
   struct Router : public AbstractRouter
   {
     llarp_time_t _lastPump = 0s;
-    bool ready;
+
     // transient iwp encryption key
     fs::path transport_keyfile;
 
@@ -49,14 +49,8 @@ namespace llarp
     // path to write our self signed rc to
     fs::path our_rc_file;
 
-    // use file based logging?
-    bool m_UseFileLogging = false;
-
     // our router contact
     RouterContact _rc;
-
-    /// should we obey the service node whitelist?
-    bool whitelistRouters = false;
 
     path::BuildLimiter m_PathBuildLimiter;
 
@@ -240,9 +234,6 @@ namespace llarp
     /// how often do we resign our RC? milliseconds.
     // TODO: make configurable
     llarp_time_t rcRegenInterval = 1h;
-
-    // should we be sending padded messages every interval?
-    bool sendPadding = false;
 
     LinkMessageParser inbound_link_msg_parser;
     routing::InboundMessageParser inbound_routing_msg_parser;
@@ -540,11 +531,6 @@ namespace llarp
     int m_OutboundUDPSocket = -1;
 
    private:
-    std::atomic<bool> _stopping;
-    std::atomic<bool> _running;
-
-    bool m_isServiceNode = false;
-
     llarp_time_t m_LastStatsReport = 0s;
     std::shared_ptr<llarp::KeyManager> m_keyManager;
 
@@ -569,6 +555,21 @@ namespace llarp
 
     bool
     TooFewPeers() const;
+
+    std::atomic<bool> _stopping;
+    std::atomic<bool> _running;
+    bool ready = false;
+
+    // use file based logging?
+    bool m_UseFileLogging = false;
+
+    /// should we obey the service node whitelist?
+    bool whitelistRouters = false;
+
+    bool m_isServiceNode = false;
+
+    // should we be sending padded messages every interval?
+    bool sendPadding = false;
 
    protected:
     virtual void

@@ -23,7 +23,10 @@ namespace llarp
       m_ShouldInitTun = true;
     }
 
-    ExitEndpoint::~ExitEndpoint() = default;
+    ExitEndpoint::~ExitEndpoint()
+    {
+      m_Alive.reset();
+    }
 
     void
     ExitEndpoint::LookupNameAsync(
@@ -292,8 +295,14 @@ namespace llarp
             // we do not have it mapped, async obtain it
             ObtainSNodeSession(
                 r,
-                [&, msg = std::make_shared<dns::Message>(msg), reply](
-                    std::shared_ptr<exit::BaseSession> session) {
+                [this,
+                 alive = std::weak_ptr<bool>{m_Alive},
+                 isV6 = isV6,
+                 pubKey = pubKey,
+                 msg = std::make_shared<dns::Message>(msg),
+                 reply](std::shared_ptr<exit::BaseSession> session) {
+                  if (not alive.lock())
+                    return;
                   if (session && session->IsReady())
                   {
                     msg->AddINReply(net::ToHost(m_KeyToIP[pubKey]), isV6);
@@ -334,8 +343,25 @@ namespace llarp
         obtainCb(nullptr);
         return;
       }
-      ObtainServiceNodeIP(router);
-      m_SNodeSessions[router]->AddReadyHook(obtainCb);
+      auto ip = ObtainServiceNodeIP(router);
+      auto itr = m_SNodeSessions.find(router);
+      if (itr == m_SNodeSessions.end() || not itr->second)
+      {
+        auto session = std::make_shared<exit::SNodeSession>(
+            router,
+            [this, alive = std::weak_ptr<bool>{m_Alive}, ip](const auto& buf) {
+              if (not alive.lock())
+                return false;
+              return QueueSNodePacket(buf, ip);
+            },
+            GetRouter(),
+            2,
+            1,
+            true,
+            this);
+        itr = m_SNodeSessions.insert_or_assign(router, std::move(session)).first;
+      }
+      itr->second->AddReadyHook(obtainCb);
     }
 
     llarp_time_t
@@ -465,12 +491,18 @@ namespace llarp
         return false;
       }
       if (not GetRouter()->loop()->add_network_interface(
-              m_NetIf, [this](net::IPPacket pkt) { OnInetPacket(std::move(pkt)); }))
+              m_NetIf, [this, alive = std::weak_ptr<bool>{m_Alive}](net::IPPacket pkt) {
+                if (alive.lock())
+                  OnInetPacket(std::move(pkt));
+              }))
       {
         llarp::LogWarn("Could not create tunnel for exit endpoint");
         return false;
       }
-      GetRouter()->loop()->add_ticker([this] { Flush(); });
+      GetRouter()->loop()->add_ticker([this, alive = std::weak_ptr<bool>{m_Alive}] {
+        if (alive.lock())
+          Flush();
+      });
       return true;
     }
 
@@ -761,7 +793,11 @@ namespace llarp
       {
         auto session = std::make_shared<exit::SNodeSession>(
             other,
-            [this, ip](const auto& buf) { return QueueSNodePacket(buf, ip); },
+            [this, alive = std::weak_ptr<bool>{m_Alive}, ip](const auto& buf) {
+              if (not alive.lock())
+                return false;
+              return QueueSNodePacket(buf, ip);
+            },
             GetRouter(),
             2,
             1,

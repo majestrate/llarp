@@ -51,7 +51,7 @@ namespace llarp::vpn
         ifr.ifr_flags = IFF_TUN | IFF_NO_PI;
         std::copy_n(
             m_Info.ifname.c_str(),
-            std::min(m_Info.ifname.size(), sizeof(ifr.ifr_name)),
+            std::min(m_Info.ifname.size(), sizeof(ifr.ifr_name) - 1),
             ifr.ifr_name);
         util::IOCTL ioc{*m_FD};
         ioc.ioctl(TUNSETIFF, &ifr);
@@ -119,7 +119,7 @@ namespace llarp::vpn
     {
       std::vector<byte_t> pkt;
       pkt.resize(net::IPPacket::MaxSize);
-      const auto sz = read(m_FD->fd(), pkt.data(), pkt.capacity());
+      const auto sz = read(m_FD->fd(), pkt.data(), pkt.size());
       if (sz < 0)
       {
         if (errno == EAGAIN or errno == EWOULDBLOCK)
@@ -129,7 +129,7 @@ namespace llarp::vpn
         }
         throw std::error_code{errno, std::system_category()};
       }
-      pkt.resize(sz);
+      pkt.resize(static_cast<size_t>(sz));
       return pkt;
     }
 
@@ -414,6 +414,8 @@ namespace llarp::vpn
       for (std::string line; std::getline(inf, line);)
       {
         const auto parts = split(line, "\t");
+        if (parts.size() < 3)
+          continue;
         if (parts[1].find_first_not_of('0') == std::string::npos and parts[0] != ifname)
         {
           const auto& ip = parts[2];

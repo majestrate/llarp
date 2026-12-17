@@ -1,4 +1,9 @@
 #ifdef WITH_IO_URING
+#include <atomic>
+#include <deque>
+#include <stdexcept>
+#include <unordered_map>
+#include "../net/sock_addr.hpp"
 #include "io_uring.hpp"
 #include <liburing.h>
 #include <sys/socket.h>
@@ -22,49 +27,6 @@ namespace llarp::io_uring
 {
   auto cat = llarp::log::Cat("io_uring");
 
-  class Submission
-  {
-    ::io_uring* m_Ring;
-    Resource* const m_Res;
-    ::io_uring_sqe*
-    make_sqe()
-    {
-      auto* sqe = io_uring_get_sqe(m_Ring);
-      io_uring_sqe_set_data(sqe, m_Res);
-      return sqe;
-    };
-
-   public:
-    Submission(Loop& loop, Resource* res) : m_Ring{loop.ring()}, m_Res{res}
-    {}
-
-    ~Submission()
-    {
-      io_uring_submit(m_Ring);
-    }
-
-    void
-    poll(int fd, short events)
-    {
-      llarp::log::debug(cat, "poll() fd={} events={}", fd, int{events});
-      io_uring_prep_poll_add(make_sqe(), fd, events);
-    }
-
-    void
-    sendmsg(int fd, const msghdr* msg, unsigned int flags)
-    {
-      llarp::log::debug(cat, "sendmsg() fd={} flags={}", fd, flags);
-      io_uring_prep_sendmsg(make_sqe(), fd, msg, flags);
-    }
-
-    void
-    recvmsg(int fd, msghdr* msg, unsigned int flags)
-    {
-      llarp::log::debug(cat, "recvmsg() fd={} flags={}", fd, flags);
-      io_uring_prep_recvmsg(make_sqe(), fd, msg, flags);
-    }
-  };
-
   class Resource : public std::enable_shared_from_this<Resource>
   {
    protected:
@@ -80,6 +42,8 @@ namespace llarp::io_uring
     explicit Resource(Loop& loop) : m_Loop{loop}
     {}
 
+    virtual ~Resource() = default;
+
     constexpr ::io_uring*
     ring()
     {
@@ -89,6 +53,13 @@ namespace llarp::io_uring
     /// handle event completion.
     virtual void
     completed(int res) = 0;
+
+    /// handle tagged event completion (defaults to untagged completed).
+    virtual void
+    completed(int res, uint64_t /*tag*/)
+    {
+      completed(res);
+    }
 
     /// return if this resource should wake up tickers.
     virtual bool
@@ -110,6 +81,77 @@ namespace llarp::io_uring
     name() const = 0;
   };
 
+  struct InFlightOp
+  {
+    std::shared_ptr<Resource> res;
+    uint64_t tag{0};
+  };
+
+  class Submission
+  {
+    ::io_uring* m_Ring;
+    std::shared_ptr<Resource> m_Res;
+
+    ::io_uring_sqe*
+    make_sqe(uint64_t tag = 0)
+    {
+      auto* sqe = io_uring_get_sqe(m_Ring);
+      if (sqe == nullptr)
+      {
+        io_uring_submit(m_Ring);
+        sqe = io_uring_get_sqe(m_Ring);
+        if (sqe == nullptr)
+          return nullptr;
+      }
+      auto* op = new InFlightOp{m_Res, tag};
+      io_uring_sqe_set_data(sqe, op);
+      return sqe;
+    };
+
+   public:
+    Submission(Loop& loop, std::shared_ptr<Resource> res)
+        : m_Ring{loop.ring()}, m_Res{std::move(res)}
+    {}
+
+    ~Submission()
+    {
+      io_uring_submit(m_Ring);
+    }
+
+    bool
+    poll(int fd, short events, uint64_t tag = 0)
+    {
+      auto* sqe = make_sqe(tag);
+      if (sqe == nullptr)
+        return false;
+      llarp::log::debug(cat, "poll() fd={} events={}", fd, int{events});
+      io_uring_prep_poll_add(sqe, fd, events);
+      return true;
+    }
+
+    bool
+    sendmsg(int fd, const msghdr* msg, unsigned int flags, uint64_t tag = 0)
+    {
+      auto* sqe = make_sqe(tag);
+      if (sqe == nullptr)
+        return false;
+      llarp::log::debug(cat, "sendmsg() fd={} flags={}", fd, flags);
+      io_uring_prep_sendmsg(sqe, fd, msg, flags);
+      return true;
+    }
+
+    bool
+    recvmsg(int fd, msghdr* msg, unsigned int flags, uint64_t tag = 0)
+    {
+      auto* sqe = make_sqe(tag);
+      if (sqe == nullptr)
+        return false;
+      llarp::log::debug(cat, "recvmsg() fd={} flags={}", fd, flags);
+      io_uring_prep_recvmsg(sqe, fd, msg, flags);
+      return true;
+    }
+  };
+
   class Poller : public EventLoopPoller, public Resource
   {
     int m_FD;
@@ -121,7 +163,7 @@ namespace llarp::io_uring
     {
       if (m_Stop)
         return;
-      Submission sub{m_Loop, this};
+      Submission sub{m_Loop, shared_from_this()};
       sub.poll(m_FD, POLL_IN);
     }
 
@@ -178,7 +220,6 @@ namespace llarp::io_uring
     void
     close() override
     {
-      submit();
       shutdown();
     }
   };
@@ -222,11 +263,31 @@ namespace llarp::io_uring
       std::array<byte_t, ent_size - sizeof(buffer_inner)> _buf{};
       buffer_inner inner;
 
+      send_buffer_t(const send_buffer_t&) = delete;
+      send_buffer_t&
+      operator=(const send_buffer_t&) = delete;
+      send_buffer_t(send_buffer_t&&) = delete;
+      send_buffer_t&
+      operator=(send_buffer_t&&) = delete;
+
       explicit send_buffer_t(const SockAddr& addr, byte_t* ptr, size_t sz)
           : inner{addr, _buf.data(), sz}
       {
+        if (sz > size())
+          throw std::range_error{
+              fmt::format("send_buffer_t() buffer too big: {} > {}", sz, _buf.size())};
         std::copy_n(ptr, sz, data());
       }
+
+      explicit send_buffer_t(const SockAddr& addr) : inner{addr, _buf.data(), 0}
+      {}
+
+      constexpr size_t
+      size() const
+      {
+        return _buf.size();
+      }
+
       constexpr byte_t*
       data()
       {
@@ -251,7 +312,7 @@ namespace llarp::io_uring
       void
       copy_buffer(std::span<const byte_t> buf)
       {
-        if (buf.size() > _buf.size())
+        if (buf.size() > size())
           throw std::range_error{
               fmt::format("udp buffer too large: {} > {}", buf.size(), _buf.size())};
         inner.vec.iov_len = buf.size();
@@ -286,18 +347,33 @@ namespace llarp::io_uring
 
     struct UDPSender : public Resource
     {
-      UDPSocket& m_Sock;
-      std::deque<send_buffer_t> m_SendQueue;
+      int m_FD{-1};
+      std::deque<std::unique_ptr<send_buffer_t>> m_SendQueue;
+      std::unordered_map<uint64_t, std::unique_ptr<send_buffer_t>> m_InFlight;
+      uint64_t m_NextTag{1};
       bool m_Stop{false};
-      UDPSender(UDPSocket& sock, Loop& loop) : Resource{loop}, m_Sock{sock}, m_SendQueue{} {};
+      UDPSender(Loop& loop) : Resource{loop}, m_SendQueue{}, m_InFlight{} {};
+
+      void
+      set_fd(int fd)
+      {
+        m_FD = fd;
+      }
 
       void
       completed(int st) override
       {
-        log::debug(cat, "udp send completion: fd={} result={}", m_Sock.m_FD, st);
-        m_SendQueue.pop_front();
+        log::debug(cat, "udp send completion (untagged): fd={} result={}", m_FD, st);
         submit();
-      };
+      }
+
+      void
+      completed(int st, uint64_t tag) override
+      {
+        log::debug(cat, "udp send completion: fd={} tag={} result={}", m_FD, tag, st);
+        m_InFlight.erase(tag);
+        submit();
+      }
 
       std::string_view
       name() const override
@@ -308,23 +384,34 @@ namespace llarp::io_uring
       void
       submit() override
       {
+        if (m_Stop || m_FD == -1)
+          return;
         if (m_SendQueue.empty())
           return;
-        Submission sub{m_Loop, this};
-        auto& front = m_SendQueue.front();
-        sub.sendmsg(m_Sock.m_FD, front.send_hdr(), 0);
+        Submission sub{m_Loop, shared_from_this()};
+        while (not m_SendQueue.empty())
+        {
+          auto& front = m_SendQueue.front();
+          const uint64_t tag = m_NextTag++;
+          if (not sub.sendmsg(m_FD, front->send_hdr(), 0, tag))
+            break;
+          m_InFlight.emplace(tag, std::move(front));
+          m_SendQueue.pop_front();
+        }
       }
 
       void
       shutdown() override
       {
         m_Stop = true;
+        m_FD = -1;
+        m_SendQueue.clear();
       };
 
       bool
       done() const override
       {
-        return false;  // we aren't added to the event loop.
+        return m_Stop && m_InFlight.empty();
       }
 
       bool
@@ -336,17 +423,23 @@ namespace llarp::io_uring
       bool
       sendmsg(const SockAddr& to, std::span<const byte_t> pkt)
       {
-        if (m_Stop)
+        if (m_Stop || m_FD == -1)
           return false;
-        auto& m_FD = m_Sock.m_FD;
         log::debug(cat, "sendmsg fd={} to={} sz={}", m_FD, to, pkt.size());
         try
         {
-          m_SendQueue.emplace_back(to, pkt.data(), pkt.size());
+          auto buf = std::make_unique<send_buffer_t>(to);
+          buf->copy_buffer(pkt);
+          m_SendQueue.emplace_back(std::move(buf));
         }
         catch (std::bad_alloc&)
         {
           log::warning(cat, "std::bad_alloc while doing UDPSocket::sendmsg()");
+          return false;
+        }
+        catch (std::range_error&)
+        {
+          log::warning(cat, "UDPSender::sendmsg() packet too big: {}", pkt.size());
           return false;
         }
         return true;
@@ -365,8 +458,16 @@ namespace llarp::io_uring
     UDPSocket(Loop& loop, EventLoop::UDPReceiveFunc recv)
         : llarp::UDPHandle{std::move(recv)}, Resource{loop}
     {
-      m_Sender = std::make_shared<UDPSender>(*this, loop);
-      m_SendWaker = m_Loop.make_waker([sender = m_Sender]() { sender->submit(); });
+      m_Sender = std::make_shared<UDPSender>(loop);
+      m_SendWaker = m_Loop.make_waker([sender = std::weak_ptr<UDPSender>{m_Sender}]() {
+        if (auto s = sender.lock())
+          s->submit();
+      });
+    }
+
+    ~UDPSocket() override
+    {
+      close();
     }
 
     bool
@@ -381,9 +482,12 @@ namespace llarp::io_uring
           err < 0)
       {
         llarp::log::error(cat, "failed to bind udp socket to {}: {}", m_LocalAddr, strerror(errno));
+        ::close(m_FD);
+        m_FD = -1;
         errno = 0;
         return false;
       }
+      m_Sender->set_fd(m_FD);
       submit();
       return true;
     }
@@ -400,9 +504,12 @@ namespace llarp::io_uring
         return true;
       }
       // outside event loop thread, we have to copy buf.
-      m_Loop.call([this, dest = SockAddr{dest}, buf = llarp::span_copy(buf)] {
-        if (m_Sender->sendmsg(dest, buf))
-          m_SendWaker->Trigger();
+      m_Loop.call([weak = weak_from_this(), dest = SockAddr{dest}, buf = llarp::span_copy(buf)] {
+        if (auto self = std::dynamic_pointer_cast<UDPSocket>(weak.lock()))
+        {
+          if (self->m_Sender->sendmsg(dest, buf))
+            self->m_SendWaker->Trigger();
+        }
       });
       return true;
     }
@@ -422,8 +529,10 @@ namespace llarp::io_uring
     void
     recvfrom()
     {
+      if (m_Done || m_FD == -1)
+        return;
       m_RecvMsg->recv_hdr()->msg_namelen = m_LocalAddr.sockaddr_len();
-      Submission sub{m_Loop, this};
+      Submission sub{m_Loop, shared_from_this()};
       sub.recvmsg(m_FD, m_RecvMsg->recv_hdr(), 0);
     }
 
@@ -473,6 +582,8 @@ namespace llarp::io_uring
     close() override
     {
       m_Done = true;
+      if (m_Sender)
+        m_Sender->shutdown();
       if (m_FD == -1)
         return;
       ::close(m_FD);
@@ -500,7 +611,7 @@ namespace llarp::io_uring
 
   class Wakeup : public EventLoopWakeup, public Resource
   {
-    std::array<int, 2> m_Pipe;
+    std::array<std::atomic<int>, 2> m_Pipe{-1, -1};
     std::function<void()> m_Callback;
     std::atomic_flag m_Flag;
     const bool m_Ticker;
@@ -509,25 +620,37 @@ namespace llarp::io_uring
     Wakeup(Loop& loop, std::function<void(void)> func, bool is_ticker)
         : Resource{loop}, m_Callback{std::move(func)}, m_Ticker{is_ticker}
     {
-      pipe(m_Pipe.data());
+      int fds[2]{-1, -1};
+      if (::pipe(fds) != 0)
+        throw std::runtime_error{fmt::format("pipe(): {}", strerror(errno))};
+      m_Pipe[0].store(fds[0], std::memory_order_release);
+      m_Pipe[1].store(fds[1], std::memory_order_release);
       m_Flag.clear();
+    }
+
+    ~Wakeup() override
+    {
+      shutdown();
     }
 
     void
     completed(int result) override
     {
-      if (result == -1)
+      if (result < 0)
       {
-        if (m_Pipe[0] != -1)
-          ::close(m_Pipe[0]);
-        m_Pipe[0] = -1;
+        const int rfd = m_Pipe[0].exchange(-1, std::memory_order_acq_rel);
+        if (rfd != -1)
+          ::close(rfd);
         return;
       }
-      m_Flag.clear();
-      if (m_Pipe[0] != -1)
+      const int rfd = m_Pipe[0].load(std::memory_order_acquire);
+      if (rfd != -1)
       {
         int i{};
-        ::read(m_Pipe[0], &i, sizeof(i));
+        if (::read(rfd, &i, sizeof(i)) < 0)
+          return;
+        m_Flag.clear(std::memory_order_release);
+        submit();
         m_Callback();
       }
     }
@@ -547,39 +670,41 @@ namespace llarp::io_uring
     bool
     done() const override
     {
-      return m_Pipe[1] == -1 and m_Pipe[0] == -1;
+      return m_Pipe[1].load(std::memory_order_acquire) == -1
+          and m_Pipe[0].load(std::memory_order_acquire) == -1;
     }
 
     void
     shutdown() override
     {
-      if (m_Pipe[1] != -1)
-        ::close(m_Pipe[1]);
-      m_Pipe[1] = -1;
-      if (m_Pipe[0] != -1)
-        ::close(m_Pipe[0]);
-      m_Pipe[0] = -1;
+      const int wfd = m_Pipe[1].exchange(-1, std::memory_order_acq_rel);
+      if (wfd != -1)
+        ::close(wfd);
+      const int rfd = m_Pipe[0].exchange(-1, std::memory_order_acq_rel);
+      if (rfd != -1)
+        ::close(rfd);
     }
 
     void
     Trigger() override
     {
-      if (m_Flag.test_and_set())
+      if (m_Flag.test_and_set(std::memory_order_acq_rel))
         return;
-      if (m_Pipe[1] == -1)
+      const int wfd = m_Pipe[1].load(std::memory_order_acquire);
+      if (wfd == -1)
         return;
       int i{1};
-      ::write(m_Pipe[1], &i, sizeof(i));
-      submit();
+      [[maybe_unused]] const auto written = ::write(wfd, &i, sizeof(i));
     }
 
     void
     submit() override
     {
-      if (m_Pipe[0] == -1)
+      const int rfd = m_Pipe[0].load(std::memory_order_acquire);
+      if (rfd == -1)
         return;
-      Submission sub{m_Loop, this};
-      sub.poll(m_Pipe[0], POLL_IN);
+      Submission sub{m_Loop, shared_from_this()};
+      sub.poll(rfd, POLL_IN);
     }
   };
 
@@ -619,37 +744,44 @@ namespace llarp::io_uring
     }
 
     void
+    stop() override
+    {
+      shutdown();
+      remove_from_loop();
+    }
+
+    void
     submit() override
     {
       if (m_FD == -1)
         return;
-      Submission sub{m_Loop, this};
+      Submission sub{m_Loop, shared_from_this()};
       sub.poll(m_FD, POLL_IN);
     }
 
     void
     completed(int res) override
     {
-      if (res < 0)
+      if (res < 0 || m_FD == -1)
       {
         shutdown();
         return;
       }
       uint64_t val;
-      read(m_FD, &val, sizeof(val));
-      m_Callback();
+      if (::read(m_FD, &val, sizeof(val)) < 0)
+      {
+        shutdown();
+        return;
+      }
+      auto cb = m_Callback;
+      if (cb)
+        cb();
       if (m_Oneshot)
       {
-        m_Loop.remove_handles_where([fd = m_FD](const auto& h) -> bool {
-          if (auto self = std::dynamic_pointer_cast<Repeater>(h))
-          {
-            return self->m_FD == fd;
-          }
-          return false;
-        });
+        remove_from_loop();
         shutdown();
       }
-      else
+      else if (m_FD != -1)
         submit();
     }
 
@@ -679,7 +811,7 @@ namespace llarp::io_uring
   {
     template <typename Queue_t>
     void
-    run_thread_worker(Queue_t* queue, std::string name)
+    run_thread_worker(Queue_t queue, std::string name)
     {
       llarp::util::SetThreadName(name);
       llarp::log::info(cat, "running {} thread", name);
@@ -697,16 +829,51 @@ namespace llarp::io_uring
   }  // namespace
 
   Loop::Loop(size_t queue_size, size_t worker_threads)
-      : llarp::EventLoop{}
-      , m_EventLoopThreadID{std::nullopt}
-      , m_LogicCalls{queue_size}
-      , m_DiskCalls{128}
-      , m_WorkCalls{256}
-      , m_Now{llarp::time_now_ms()}
+      : llarp::EventLoop{}, m_EventLoopThreadID{std::nullopt}, m_Now{llarp::time_now_ms()}
   {
-    ::io_uring_queue_init(1024, &m_Ring, 0);
+    if (int err = ::io_uring_queue_init(1024, &m_Ring, 0); err < 0)
+      throw std::runtime_error{fmt::format("io_uring_queue_init(): {}", strerror(-err))};
+    m_RingInitialized = true;
     m_Run = false;
     m_WorkerThreads.reserve(worker_threads);
+    m_LogicCalls = std::make_shared<AtomicQueue_t>(queue_size);
+    m_DiskCalls = std::make_shared<AtomicQueue_t>(128);
+    m_WorkCalls = std::make_shared<AtomicQueue_t>(256);
+  }
+
+  Loop::~Loop()
+  {
+    if (m_WorkCalls)
+      m_WorkCalls->disable();
+    for (auto& worker : m_WorkerThreads)
+    {
+      if (worker && worker->joinable())
+        worker->join();
+    }
+    m_WorkerThreads.clear();
+
+    if (m_DiskCalls)
+      m_DiskCalls->disable();
+    if (m_DiskThread && m_DiskThread->joinable())
+      m_DiskThread->join();
+    m_DiskThread.reset();
+
+    for (auto& handle : m_Handles)
+    {
+      if (handle)
+        handle->shutdown();
+    }
+    m_Handles.clear();
+    m_Timers.clear();
+    m_Tickers.clear();
+    m_LogicWaker.reset();
+    m_TickerWaker.reset();
+
+    if (m_RingInitialized)
+    {
+      ::io_uring_queue_exit(&m_Ring);
+      m_RingInitialized = false;
+    }
   }
 
   llarp_time_t
@@ -740,15 +907,14 @@ namespace llarp::io_uring
   {
     struct Work
     {
-      EventLoopWork* _work;
+      std::shared_ptr<EventLoopWork> _work;
       Loop* _loop;
 
       void
       operator()() const
       {
         _work->work();
-        _loop->call_soon([w = _work]() {
-          std::unique_ptr<EventLoopWork> work{w};
+        _loop->call_soon([work = _work]() {
           work->cleanup(false);
           log::debug(cat, "work cleaned up");
         });
@@ -759,14 +925,18 @@ namespace llarp::io_uring
   void
   Loop::queue_work(std::unique_ptr<EventLoopWork> work)
   {
+    if (not m_WorkCalls || not m_WorkCalls->enabled())
+      return;
     log::debug(cat, "queue work");
-    m_WorkCalls.pushBack(Work{work.release(), this});
+    m_WorkCalls->pushBack(Work{std::shared_ptr<EventLoopWork>(work.release()), this});
   }
 
   void
   Loop::queue_slow_work(std::unique_ptr<EventLoopWork> work)
   {
-    m_DiskCalls.pushBack(Work{work.release(), this});
+    if (not m_DiskCalls || not m_DiskCalls->enabled())
+      return;
+    m_DiskCalls->pushBack(Work{std::shared_ptr<EventLoopWork>(work.release()), this});
   }
 
   bool
@@ -781,7 +951,9 @@ namespace llarp::io_uring
   void
   Loop::call_soon(std::function<void(void)> f)
   {
-    m_LogicCalls.pushBack(std::move(f));
+    if (not m_LogicCalls || not m_LogicCalls->enabled())
+      return;
+    m_LogicCalls->pushBack(std::move(f));
     if (m_LogicWaker)
       m_LogicWaker->Trigger();
   }
@@ -813,16 +985,19 @@ namespace llarp::io_uring
   Loop::make_waker(std::function<void()> callback)
   {
     auto h = std::make_shared<Wakeup>(*this, std::move(callback), false);
-    call([h, self = this]() { self->m_Handles.emplace_back(h); });
+    call([h, self = this]() {
+      self->m_Handles.emplace_back(h);
+      h->submit();
+    });
     return h;
   }
 
   void
   Loop::flush_logic()
   {
-    while (not m_LogicCalls.empty())
+    while (m_LogicCalls && not m_LogicCalls->empty())
     {
-      auto job = m_LogicCalls.popFront();
+      auto job = m_LogicCalls->popFront();
       job();
     }
   }
@@ -834,8 +1009,14 @@ namespace llarp::io_uring
     m_EventLoopThreadID = std::this_thread::get_id();
     llarp::util::SetThreadName("llarpd-mainloop");
 
-    m_LogicWaker = std::make_shared<Wakeup>(*this, [self = this]() { self->flush_logic(); }, false);
-    m_TickerWaker = std::make_shared<Wakeup>(*this, [self = this]() { self->io_wakeup(); }, true);
+    auto logic_waker =
+        std::make_shared<Wakeup>(*this, [self = this]() { self->flush_logic(); }, false);
+    auto ticker_waker =
+        std::make_shared<Wakeup>(*this, [self = this]() { self->io_wakeup(); }, true);
+    m_LogicWaker = logic_waker;
+    m_TickerWaker = ticker_waker;
+    logic_waker->submit();
+    ticker_waker->submit();
 
     auto cleanup_handles = make_repeater();
     cleanup_handles->start(1s, [self = this]() {
@@ -850,11 +1031,11 @@ namespace llarp::io_uring
     for (size_t idx = 0; idx < worker_threads; ++idx)
     {
       auto t = std::make_shared<std::thread>(
-          [queue = &m_WorkCalls]() { run_thread_worker(queue, "llarp-worker"); });
+          [queue = m_WorkCalls]() { run_thread_worker(queue, "llarp-worker"); });
       m_WorkerThreads.push_back(t);
     }
     m_DiskThread = std::make_shared<std::thread>(
-        [queue = &m_DiskCalls]() { run_thread_worker(queue, "llarpd-disk"); });
+        [queue = m_DiskCalls]() { run_thread_worker(queue, "llarpd-disk"); });
 
     m_LogicWaker->Trigger();
     std::vector<std::shared_ptr<Wakeup>> wakeups;
@@ -879,9 +1060,15 @@ namespace llarp::io_uring
         for (size_t idx = 0; idx < num_events; ++idx)
         {
           cqe = events[idx];
-          auto resource =
-              reinterpret_cast<Resource*>(io_uring_cqe_get_data(cqe))->shared_from_this();
-          log::debug(cat, "event loop pump from {} res={}", resource->name(), cqe->res);
+          std::unique_ptr<InFlightOp> op{reinterpret_cast<InFlightOp*>(io_uring_cqe_get_data(cqe))};
+          const int cqe_res = cqe->res;
+          io_uring_cqe_seen(ring(), cqe);
+
+          if (not op || not op->res)
+            continue;
+          auto resource = std::move(op->res);
+          const uint64_t tag = op->tag;
+          log::debug(cat, "event loop pump from {} res={}", resource->name(), cqe_res);
 
           // trigger tickers.
           if (resource->should_wake_tickers())
@@ -895,9 +1082,8 @@ namespace llarp::io_uring
           }
           else
           {
-            resource->completed(cqe->res);
+            resource->completed(cqe_res, tag);
           }
-          io_uring_cqe_seen(ring(), cqe);
           if (resource->done())
           {
             remove_handles_where([resource](auto h) { return h.get() == resource.get(); });
@@ -924,19 +1110,22 @@ namespace llarp::io_uring
       flush_logic();
     } while (m_Run.load() and not m_Handles.empty());
 
-    m_WorkCalls.disable();
+    if (m_WorkCalls)
+      m_WorkCalls->disable();
     for (auto& worker : m_WorkerThreads)
     {
-      if (worker)
+      if (worker && worker->joinable())
         worker->join();
     }
 
     m_WorkerThreads.clear();
 
-    m_DiskCalls.disable();
+    if (m_DiskCalls)
+      m_DiskCalls->disable();
     if (m_DiskThread)
     {
-      m_DiskThread->join();
+      if (m_DiskThread->joinable())
+        m_DiskThread->join();
       m_DiskThread = nullptr;
     }
 
@@ -946,6 +1135,7 @@ namespace llarp::io_uring
         handle->shutdown();
     }
     m_Handles.clear();
+    m_Timers.clear();
     m_Tickers.clear();
 
     m_LogicWaker = nullptr;
@@ -1002,8 +1192,11 @@ namespace llarp::io_uring
   void
   Loop::stop()
   {
-    for (auto handle : m_Timers)
-      handle->shutdown();
+    for (auto& weak : m_Timers)
+    {
+      if (auto handle = weak.lock())
+        handle->shutdown();
+    }
     m_Timers.clear();
     m_Run = false;
   }

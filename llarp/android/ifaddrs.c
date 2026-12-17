@@ -235,6 +235,7 @@ getResultList(int p_socket, int p_request)
     NetlinkList* l_item = newListItem(l_hdr, l_size);
     if (!l_item)
     {
+      free(l_hdr);
       freeResultList(l_list);
       return NULL;
     }
@@ -280,9 +281,13 @@ makeSockaddr(sa_family_t p_family, struct sockaddr* p_dest, void* p_data, size_t
   switch (p_family)
   {
     case AF_INET:
+      if (p_size > sizeof(((struct sockaddr_in*)p_dest)->sin_addr))
+        p_size = sizeof(((struct sockaddr_in*)p_dest)->sin_addr);
       memcpy(&((struct sockaddr_in*)p_dest)->sin_addr, p_data, p_size);
       break;
     case AF_INET6:
+      if (p_size > sizeof(((struct sockaddr_in6*)p_dest)->sin6_addr))
+        p_size = sizeof(((struct sockaddr_in6*)p_dest)->sin6_addr);
       memcpy(&((struct sockaddr_in6*)p_dest)->sin6_addr, p_data, p_size);
       break;
     case AF_PACKET:
@@ -677,6 +682,8 @@ getifaddrs(struct ifaddrs** ifap)
   int l_numLinks = interpretLinks(l_socket, l_linkResults, ifap);
   if (l_numLinks == -1 || interpretAddrs(l_socket, l_addrResults, ifap, l_numLinks) == -1)
   {
+    freeifaddrs(*ifap);
+    *ifap = NULL;
     l_result = -1;
   }
 

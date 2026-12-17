@@ -37,6 +37,12 @@ namespace llarp
         return shared_from_this();
       }
 
+      std::shared_ptr<void>
+      SelfRef() override
+      {
+        return shared_from_this();
+      }
+
       std::weak_ptr<path::PathSet>
       GetWeak() override
       {

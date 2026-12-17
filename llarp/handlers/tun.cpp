@@ -1181,7 +1181,9 @@ namespace llarp
       // will fail if it's an inbound convo
       EnsurePathTo(
           to,
-          [pkt, type, dst, to, this](auto maybe) {
+          [pkt, type, dst, to, alive = AliveToken(), this](auto maybe) {
+            if (not alive.lock())
+              return;
             if (not maybe)
             {
               var::visit(
@@ -1189,6 +1191,7 @@ namespace llarp
                     LogWarn(Name(), " failed to ensure path to ", addr, " no convo tag found");
                   },
                   to);
+              return;
             }
             if (SendToOrQueue(*maybe, pkt.ConstBuffer(), type))
             {
@@ -1392,27 +1395,34 @@ namespace llarp
       // we are full
       // expire least active ip
       // TODO: prevent DoS
-      std::pair<net::ipv6addr_t, llarp_time_t> oldest = {net::ipv6addr_t{}, 0s};
+      bool found = false;
+      net::ipv6addr_t oldest_ip{};
+      llarp_time_t oldest_age = 0s;
 
       // find oldest entry
-      auto itr = m_IPActivity.begin();
-      while (itr != m_IPActivity.end())
+      for (const auto& [ip, last_active] : m_IPActivity)
       {
-        if (itr->second <= now)
+        if (last_active <= now)
         {
-          if ((now - itr->second) > oldest.second)
+          const auto age = now - last_active;
+          if (not found || age > oldest_age)
           {
-            oldest.first = itr->first;
-            oldest.second = itr->second;
+            found = true;
+            oldest_ip = ip;
+            oldest_age = age;
           }
         }
-        ++itr;
+      }
+      if (not found)
+      {
+        llarp::LogWarn(Name(), " IP pool exhausted with no evictable entries");
+        return net::ipv6addr_t{};
       }
       // remap address
-      m_IPToAddr[oldest.first] = ident;
-      m_AddrToIP[ident] = oldest.first;
+      m_IPToAddr[oldest_ip] = ident;
+      m_AddrToIP[ident] = oldest_ip;
       m_SNodes[ident] = snode;
-      nextIP = oldest.first;
+      nextIP = oldest_ip;
 
       // mark ip active
       m_IPActivity[nextIP] = std::max(m_IPActivity[nextIP], now);

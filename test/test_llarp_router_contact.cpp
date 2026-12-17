@@ -2,6 +2,7 @@
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/crypto/crypto_libsodium.hpp>
+#include <llarp/bootstrap.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/net/net_int.hpp>
 #include <llarp/util/time.hpp>
@@ -123,6 +124,16 @@ TEST_CASE("RouterContact Decode Mixed Versions", "[RC][RouterContact]")
   REQUIRE(rc_vec.size() == rc_vec_out.size());
   for (size_t i=0; i<4; i++)
     REQUIRE(rc_vec[i] == rc_vec_out[i]);
+}
+
+TEST_CASE("RouterContact and BootstrapList reject empty spans safely", "[RC][RouterContact]")
+{
+  std::span<const byte_t> empty{};
+  RouterContact rc;
+  CHECK_FALSE(rc.BDecode(empty));
+
+  BootstrapList bl;
+  CHECK_FALSE(bl.BDecode(empty));
 }
 
 } // namespace llarp

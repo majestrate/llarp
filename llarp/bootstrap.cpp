@@ -18,6 +18,8 @@ namespace llarp
   bool
   BootstrapList::BDecode(std::span<const byte_t>& buf)
   {
+    if (buf.empty())
+      return false;
     std::unique_ptr<RouterContact> rc;
     switch (static_cast<char>(buf.front()))
     {

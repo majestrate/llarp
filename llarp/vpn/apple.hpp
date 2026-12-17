@@ -529,13 +529,15 @@ namespace llarp::vpn
         return sa->sa_len ? ((sa->sa_len + align - 1) & ~(align - 1)) : align;
       };
 
-      for (char* ptr = buf.data(); ptr + sizeof(rt_msghdr) <= buf.data() + needed;)
+      char* const buf_end = buf.data() + needed;
+      for (char* ptr = buf.data(); ptr + sizeof(rt_msghdr) <= buf_end;)
       {
         auto* rtm = reinterpret_cast<rt_msghdr*>(ptr);
-        if (rtm->rtm_msglen == 0)
+        if (rtm->rtm_msglen < sizeof(rt_msghdr) || ptr + rtm->rtm_msglen > buf_end)
           break;
         char* addrs = ptr + sizeof(rt_msghdr);
-        ptr += rtm->rtm_msglen;
+        char* const msg_end = ptr + rtm->rtm_msglen;
+        ptr = msg_end;
 
         if (rtm->rtm_version != RTM_VERSION)
           continue;
@@ -553,18 +555,25 @@ namespace llarp::vpn
         {
           if (not(rtm->rtm_addrs & (1 << i)))
             continue;
+          if (sa_ptr + sizeof(sockaddr) > msg_end)
+            break;
           auto* sa = reinterpret_cast<const sockaddr*>(sa_ptr);
+          const size_t step = sa_size(sa);
+          if (sa_ptr + step > msg_end)
+            break;
           if (i == RTAX_DST)
             dst = sa;
           else if (i == RTAX_GATEWAY)
             gw = sa;
-          sa_ptr += sa_size(sa);
+          sa_ptr += step;
         }
         if (not dst or not gw)
           continue;
 
         // only default routes (dst 0.0.0.0); the poker only consumes IPv4
         if (dst->sa_family != AF_INET or gw->sa_family != AF_INET)
+          continue;
+        if (dst->sa_len < sizeof(sockaddr_in) or gw->sa_len < sizeof(sockaddr_in))
           continue;
         if (reinterpret_cast<const sockaddr_in*>(dst)->sin_addr.s_addr != 0)
           continue;

@@ -232,6 +232,7 @@ namespace llarp
       PacketQueue_t m_InetToNetwork;
       bool m_UseV6;
       DnsConfig m_DNSConf;
+      std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
     };
   }  // namespace handlers
 }  // namespace llarp

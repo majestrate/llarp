@@ -186,11 +186,11 @@ namespace llarp::iwp
     PubKey m_ExpectedIdent;
     PubKey m_RemoteOnionKey;
 
-    llarp_time_t m_LastTX = 0s;
+    std::atomic<llarp_time_t::rep> m_LastTX{0};
     llarp_time_t m_LastRX = 0s;
 
     // accumulate for periodic rate calculation
-    uint64_t m_TXRate = 0;
+    std::atomic<uint64_t> m_TXRate{0};
     uint64_t m_RXRate = 0;
 
     llarp_time_t m_ResetRatesAt = 0s;

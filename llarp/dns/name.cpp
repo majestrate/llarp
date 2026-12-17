@@ -12,13 +12,15 @@ namespace llarp
     std::optional<std::string>
     DecodeName(std::span<byte_t>& buf, bool trimTrailingDot)
     {
-      if (buf.size() < 1)
+      if (buf.empty())
         return std::nullopt;
       auto result = std::make_optional<std::string>();
       auto& name = *result;
       size_t l;
       do
       {
+        if (buf.empty())
+          return std::nullopt;
         l = buf.front();
         buf = buf.subspan(1);
         if (l)
@@ -32,7 +34,7 @@ namespace llarp
         buf = buf.subspan(l);
       } while (l);
       /// trim off last dot
-      if (trimTrailingDot)
+      if (trimTrailingDot && not name.empty())
         name.pop_back();
       return result;
     }
@@ -46,12 +48,10 @@ namespace llarp
       for (auto part : llarp::split(name, "."))
       {
         size_t l = part.length();
-        if (l > 63)
+        if (l > 63 || buf.size() < 1 + l)
           return false;
         buf[0] = static_cast<byte_t>(l);
         buf = buf.subspan(1);
-        if (buf.size() < l)
-          return false;
         if (l)
         {
           std::memcpy(buf.data(), part.data(), l);
@@ -60,6 +60,8 @@ namespace llarp
         else
           break;
       }
+      if (buf.empty())
+        return false;
       buf[0] = 0;
       buf = buf.subspan(1);
       return true;

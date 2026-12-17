@@ -209,6 +209,12 @@ namespace llarp::dtls
     const auto err = SSL_get_error(m_SSL.get(), rc);
     if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
     {
+      if (m_SendQueue.size() >= MaxSendQueueSize)
+      {
+        if (handler)
+          handler(DeliveryStatus::eDeliveryDropped);
+        return false;
+      }
       m_SendQueue.emplace_back(PendingSend{msg, std::move(handler), 0});
       return true;
     }
@@ -227,6 +233,12 @@ namespace llarp::dtls
 
     if (not m_Established)
     {
+      if (m_SendQueue.size() >= MaxSendQueueSize)
+      {
+        if (handler)
+          handler(DeliveryStatus::eDeliveryDropped);
+        return false;
+      }
       m_SendQueue.emplace_back(PendingSend{std::move(msg), std::move(handler), priority});
       return true;
     }
