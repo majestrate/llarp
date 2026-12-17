@@ -237,7 +237,11 @@ namespace llarp
       if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS
           or status != SendStatus::Success)
       {
-        llarp::LogError("Failed to propagate LR_Status message to ", nextHop);
+        llarp::LogError(
+            "Failed to propagate LR_Status message to ",
+            nextHop,
+            " status=",
+            LRStatusCodeToString(msg->status));
         hop->QueueDestroySelf(router);
       }
     };
