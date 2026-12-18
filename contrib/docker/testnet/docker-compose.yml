@@ -1,0 +1,121 @@
+# Local Docker Compose test network for llarpd:
+#   - 1 bootstrap (seed) node started first
+#   - Variable number of relays (default: 10; override via RELAY_COUNT=N or --scale relay=N)
+#   - 2 clients (client1, client2) with TUN interfaces and reachable .loki addresses
+#
+# Usage:
+#   docker compose up
+#   RELAY_COUNT=50 docker compose up
+#   docker compose up --scale relay=8
+#   LLARP_IMAGE=ghcr.io/majestrate/llarp:stable RELAY_COUNT=6 docker compose up
+#
+# Note: non-TESTNET builds exclude the bootstrap node from first-hop selection, and
+# default client paths use 4 hops (LLARP_PATH_LEN=4). Use at least 4 relays (6+ recommended)
+# for default 4-hop paths, or lower LLARP_PATH_LEN when testing with fewer relays.
+
+x-llarp-common: &llarp-common
+  image: ${LLARP_IMAGE:-ghcr.io/majestrate/llarp:dev}
+  entrypoint: ["/bin/bash", "/scripts/entrypoint.sh"]
+  networks:
+    - llarp-testnet
+  restart: unless-stopped
+
+services:
+  bootstrap:
+    <<: *llarp-common
+    environment:
+      LLARP_ROLE: bootstrap
+      LLARP_NETID: ${LLARP_NETID:-docknet}
+      LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
+      LLARP_PORT: ${LLARP_PORT:-1090}
+      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-2}
+    volumes:
+      - ./entrypoint.sh:/scripts/entrypoint.sh:ro
+      - bootstrap-data:/bootstrap
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /bootstrap/bootstrap.signed"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+      start_period: 1s
+
+  relay:
+    <<: *llarp-common
+    depends_on:
+      bootstrap:
+        condition: service_healthy
+    deploy:
+      replicas: ${RELAY_COUNT:-10}
+    environment:
+      LLARP_ROLE: relay
+      LLARP_NETID: ${LLARP_NETID:-docknet}
+      LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
+      LLARP_PORT: ${LLARP_PORT:-1090}
+      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-2}
+    volumes:
+      - ./entrypoint.sh:/scripts/entrypoint.sh:ro
+      - bootstrap-data:/bootstrap:ro
+
+  client1:
+    <<: *llarp-common
+    depends_on:
+      bootstrap:
+        condition: service_healthy
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      LLARP_ROLE: client
+      LLARP_CLIENT_NAME: client1
+      LLARP_PEER_CLIENT: client2
+      LLARP_PING_INTERVAL: ${LLARP_PING_INTERVAL:-5}
+      LLARP_NETID: ${LLARP_NETID:-docknet}
+      LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
+      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-2}
+      LLARP_IFNAME: ${LLARP_IFNAME:-llarp0}
+      LLARP_IFADDR: ${LLARP_CLIENT1_IFADDR:-10.200.0.1/16}
+      LLARP_PATH_LEN: ${LLARP_PATH_LEN:-4}
+      LLARP_PATH_COUNT: ${LLARP_PATH_COUNT:-6}
+      LLARP_UNIQUE_RANGE_SIZE: ${LLARP_UNIQUE_RANGE_SIZE:-32}
+    volumes:
+      - ./entrypoint.sh:/scripts/entrypoint.sh:ro
+      - bootstrap-data:/bootstrap:ro
+      - client-addrs:/clients
+
+  client2:
+    <<: *llarp-common
+    depends_on:
+      bootstrap:
+        condition: service_healthy
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      LLARP_ROLE: client
+      LLARP_CLIENT_NAME: client2
+      LLARP_PEER_CLIENT: client1
+      LLARP_PING_INTERVAL: ${LLARP_PING_INTERVAL:-5}
+      LLARP_NETID: ${LLARP_NETID:-docknet}
+      LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
+      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-2}
+      LLARP_IFNAME: ${LLARP_IFNAME:-llarp0}
+      LLARP_IFADDR: ${LLARP_CLIENT2_IFADDR:-10.200.0.1/16}
+      LLARP_PATH_LEN: ${LLARP_PATH_LEN:-4}
+      LLARP_PATH_COUNT: ${LLARP_PATH_COUNT:-6}
+      LLARP_UNIQUE_RANGE_SIZE: ${LLARP_UNIQUE_RANGE_SIZE:-32}
+    volumes:
+      - ./entrypoint.sh:/scripts/entrypoint.sh:ro
+      - bootstrap-data:/bootstrap:ro
+      - client-addrs:/clients
+
+volumes:
+  bootstrap-data:
+  client-addrs:
+
+networks:
+  llarp-testnet:
+    driver: bridge

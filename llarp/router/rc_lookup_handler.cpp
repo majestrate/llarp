@@ -287,12 +287,15 @@ namespace llarp
   void
   RCLookupHandler::ExploreNetwork()
   {
+    constexpr size_t MinNonBootstrapPeers = 4;
     const size_t known = _nodedb->NumLoaded();
+    const size_t minKnownForBootstrap =
+        _bootstrapRCList.size() + (isServiceNode ? 1 : 0) + MinNonBootstrapPeers;
     if (_bootstrapRCList.empty() && known == 0)
     {
       LogError("we have no bootstrap nodes specified");
     }
-    else if (known <= _bootstrapRCList.size())
+    else if (not _bootstrapRCList.empty() && known < minKnownForBootstrap)
     {
       for (const auto& rc : _bootstrapRCList)
       {
@@ -333,21 +336,25 @@ namespace llarp
         GetRC(r, nullptr, true);
       return;
     }
-    // service nodes gossip, not explore
-    if (_dht->impl->GetRouter()->IsServiceNode())
-      return;
 
-    // explore via every connected peer
-    _linkManager->ForEachPeer([&](ILinkSession* s) {
-      if (!s->IsEstablished())
-        return;
-      const RouterContact rc = s->GetRemoteRC();
-      if (rc.IsPublicRouter() && (_bootstrapRCList.find(rc) == _bootstrapRCList.end()))
-      {
-        LogDebug("Doing explore via public node: ", RouterID(rc.pubkey));
-        _dht->impl->ExploreNetworkVia(dht::Key_t{rc.pubkey});
-      }
-    });
+    // explore via connected public peers (cap relays to a random subset per tick)
+    constexpr size_t MaxRelayExplorePeers = 4;
+    size_t explored = 0;
+    _linkManager->ForEachPeer(
+        [&](const ILinkSession* s, bool) {
+          if (isServiceNode && explored >= MaxRelayExplorePeers)
+            return;
+          if (!s || !s->IsEstablished())
+            return;
+          const RouterContact rc = s->GetRemoteRC();
+          if (rc.IsPublicRouter() && (_bootstrapRCList.find(rc) == _bootstrapRCList.end()))
+          {
+            LogDebug("Doing explore via public node: ", RouterID(rc.pubkey));
+            _dht->impl->ExploreNetworkVia(dht::Key_t{rc.pubkey});
+            ++explored;
+          }
+        },
+        true);
   }
 
   void
