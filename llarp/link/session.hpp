@@ -35,7 +35,8 @@ namespace llarp
     enum class DeliveryStatus
     {
       eDeliverySuccess = 0,
-      eDeliveryDropped = 1
+      eDeliveryDropped = 1,
+      eDeliveryTimeout = 2
     };
 
     /// hook for utp for when we have established a connection

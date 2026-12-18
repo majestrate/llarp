@@ -607,6 +607,8 @@ namespace llarp::uv
           auto self = weak.lock();
           if (not self)
             return;
+          if (self->m_SendQueue.empty())
+            return;
           std::vector<::mmsghdr> msgs{};
           std::vector<::iovec> send_vecs;
           send_vecs.resize(self->m_SendQueue.size());
@@ -633,7 +635,6 @@ namespace llarp::uv
             hdr.msg_iov = start;
             hdr.msg_iovlen = 1;
           }
-          int ret{};
           log::debug(
               logcat,
               "UDPHandle sendmmsg(): send {} addrs {} vecs | sendq={}",
@@ -641,19 +642,64 @@ namespace llarp::uv
               idx,
               self->m_SendQueue.size());
 
+          size_t offset = 0;
+          bool transient_backpressure = false;
           if (auto maybe_fd = self->file_descriptor())
           {
-            if (ret = ::sendmmsg(*maybe_fd, msgs.data(), msgs.size(), send_flags); ret == -1)
+            while (offset < msgs.size())
             {
-              log::error(logcat, "UPDHandle sendmmsg(): ", strerror(errno));
-              errno = 0;
+              const int ret =
+                  ::sendmmsg(*maybe_fd, msgs.data() + offset, msgs.size() - offset, send_flags);
+              if (ret < 0)
+              {
+                const int err = errno;
+                errno = 0;
+                if (err == EINTR)
+                  continue;
+                if (err == EAGAIN || err == EWOULDBLOCK || err == ENOBUFS)
+                {
+                  transient_backpressure = true;
+                  log::warning(
+                      logcat,
+                      "UDPHandle sendmmsg() backpressure ({}), {} packets deferred",
+                      strerror(err),
+                      msgs.size() - offset);
+                  break;
+                }
+                log::error(logcat, "UDPHandle sendmmsg(): {}", strerror(err));
+                // skip only the failing packet so remaining peers in batch still send
+                ++offset;
+                continue;
+              }
+              if (ret == 0)
+                break;
+              offset += static_cast<size_t>(ret);
             }
-            log::debug(logcat, "sendmmsg(): {}", ret);
+            log::debug(logcat, "sendmmsg(): sent {}/{}", offset, msgs.size());
           }
           else
             log::warning(logcat, "sendmmsg(): no file descriptor");
 
-          self->m_SendQueue.clear();
+          if (transient_backpressure && offset < self->m_SendQueue.size())
+          {
+            static constexpr size_t MaxDeferredSendQueue = 4096;
+            const size_t total = self->m_SendQueue.size();
+            const size_t start =
+                (total - offset > MaxDeferredSendQueue) ? (total - MaxDeferredSendQueue) : offset;
+            std::vector<Event_t> remaining;
+            remaining.reserve(total - start);
+            for (size_t i = start; i < total; ++i)
+              remaining.emplace_back(std::move(self->m_SendQueue[i]));
+            self->m_SendQueue.swap(remaining);
+            self->m_Loop.call_later(1ms, [weak = self->weak_from_this()]() {
+              if (auto s = weak.lock(); s && s->m_SendWakeup && !s->m_SendQueue.empty())
+                s->m_SendWakeup->Trigger();
+            });
+          }
+          else
+          {
+            self->m_SendQueue.clear();
+          }
         });
       }
 
@@ -741,13 +787,22 @@ namespace llarp::uv
               log::debug(logcat, "UPDHandle from_ptr == nullptr");
               continue;
             }
-            m_RecvWakeup->Trigger();
             SockAddr from{*from_ptr};
             OwnedBuffer pkt{static_cast<byte_t*>(hdr.msg_iov->iov_base), static_cast<size_t>(ret)};
             auto result = m_Gather.tryPushBack(std::make_pair(from, std::move(pkt)));
-            if (result == thread::QueueReturn::QueueDisabled)
+            if (result == thread::QueueReturn::Success)
+            {
+              m_RecvWakeup->Trigger();
+            }
+            else if (result == thread::QueueReturn::QueueDisabled)
             {
               log::debug(logcat, "UPDHandle m_Gater has been disabled");
+            }
+            else
+            {
+              log::warning(
+                  logcat, "UDPHandle m_Gather full, dropping {}B packet from {}", ret, from);
+              m_RecvWakeup->Trigger();
             }
           }
           log::info(logcat, "UDP worker ended");
