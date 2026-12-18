@@ -237,21 +237,27 @@ namespace llarp
       if (status != SendStatus::Success)
       {
         llarp::LogError(
-            "Failed to propagate LR_Status message to ",
+            "Failed to send LR_Status to ",
             nextHop,
-            " reason=",
+            " (send=",
+            SendStatusToString(status),
+            ", build=",
             LRStatusCodeToString(msg->status),
-            " send-status=",
-            SendStatusToString(status));
+            ", pathid=",
+            msg->pathid,
+            "); destroying hop");
         hop->QueueDestroySelf(router);
       }
       else if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS)
       {
         llarp::LogDebug(
-            "Propagated failed LR_Status message to ",
+            "Sent path-build failure LR_Status to ",
             nextHop,
-            " reason=",
-            LRStatusCodeToString(msg->status));
+            " (build=",
+            LRStatusCodeToString(msg->status),
+            ", pathid=",
+            msg->pathid,
+            "); destroying hop");
         hop->QueueDestroySelf(router);
       }
     };

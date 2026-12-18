@@ -204,8 +204,10 @@ namespace llarp::iwp
   Session::SendMessageBuffer(
       ILinkSession::Message_t buf, ILinkSession::CompletionHandler completed, uint16_t priority)
   {
-    if (buf.size() > MAX_LINK_MSG_SIZE || m_TXMsgs.size() >= MaxSendQueueSize)
+    if (buf.empty() || buf.size() > MAX_LINK_MSG_SIZE || m_TXMsgs.size() >= MaxSendQueueSize)
     {
+      if (buf.empty())
+        LogWarn("dropping zero-size message to ", m_RemoteAddr);
       if (completed)
         completed(ILinkSession::DeliveryStatus::eDeliveryDropped);
       return false;
