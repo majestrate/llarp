@@ -3,6 +3,7 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/config/config.hpp>
 #include <llarp/config/key_manager.hpp>
 #include <memory>
 #include <llarp/util/fs.hpp>
@@ -161,6 +162,9 @@ namespace llarp
           std::copy_n(buf.data(), buf.size(), pkt.data());
           RecvFrom(from, std::move(pkt));
         });
+
+    if (const auto& conf = m_Router->GetConfig(); conf and conf->network.m_RecvBufferSize > 0)
+      m_udp->set_recv_buffer_size(conf->network.m_RecvBufferSize);
 
     if (m_udp->listen(m_ourAddr))
       return;

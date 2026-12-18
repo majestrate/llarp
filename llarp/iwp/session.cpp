@@ -264,12 +264,10 @@ namespace llarp::iwp
   }
 
   void
-  Session::RecvHashed(std::vector<OutboundMessage> msgs)
+  Session::RecvHashed(const OutboundMessage& msg)
   {
-    log::trace(logcat, "got {} messages ready to send to {}", msgs.size(), m_RemoteAddr);
-    for (auto& msg : msgs)
-      HandleGeneratedHash(msg);
-    Pump();
+    log::trace(logcat, "got message {} ready to send to {}", msg.m_MsgID, m_RemoteAddr);
+    HandleGeneratedHash(msg);
   }
 
   void
@@ -366,17 +364,18 @@ namespace llarp::iwp
     std::priority_queue<
         OutboundMessage*,
         std::vector<OutboundMessage*>,
-        ComparePtr<OutboundMessage*>>
+        ComparePtr<OutboundMessage*, std::greater<>>>
         to_resend;
     for (auto& [id, msg] : m_TXMsgs)
     {
       if (msg.ShouldFlush(now))
         to_resend.push(&msg);
     }
-    if (not to_resend.empty())
+    while (not to_resend.empty())
     {
-      for (auto& msg = to_resend.top(); not to_resend.empty(); to_resend.pop())
-        msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
+      auto* msg = to_resend.top();
+      to_resend.pop();
+      msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
     }
 
     if (not m_EncryptNext.empty())

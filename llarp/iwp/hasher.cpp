@@ -82,24 +82,19 @@ namespace llarp::iwp
     return msg.msg.m_Digest;
   }
 
-  std::vector<Hasher::VerifyResult>
+  util::descending_priority_queue<Hasher::VerifyResult>
   Hasher::poll_verified()
   {
-    std::vector<VerifyResult> verified;
-    llarp::util::with_inplace_priority_queue<VerifyResult>(verified, [self = this](auto& queue) {
-      do
-      {
-        auto maybe = self->m_ProcessVerified.tryPopFront();
-        if (not maybe)
-          break;
-        queue.emplace(std::move(*maybe));
-      } while (true);
-    });
+    util::descending_priority_queue<VerifyResult> verified;
+    while (auto maybe = m_ProcessVerified.tryPopFront())
+    {
+      verified.emplace(std::move(*maybe));
+    }
 
     return verified;
   }
 
-  std::vector<Hasher::HashedMessage>
+  util::descending_priority_queue<Hasher::HashedMessage>
   Hasher::poll_hashed()
   {
     return m_Hasher.poll_hashed_data();
@@ -130,29 +125,33 @@ namespace llarp::iwp
   HandleWorkerCompletion(Hasher& hasher)
   {
     log::debug(logcat, "handle worker completion");
-    std::unordered_map<std::shared_ptr<Session>, std::vector<OutboundMessage>> hashed;
     std::unordered_map<std::shared_ptr<Session>, std::vector<uint64_t>> verified;
     std::unordered_map<std::shared_ptr<Session>, std::vector<uint64_t>> drop;
-    for (const auto& result : hasher.poll_verified())
+    auto verified_queue = hasher.poll_verified();
+    while (not verified_queue.empty())
     {
-      auto ptr = result.session.lock();
-      if (not ptr)
-        continue;
-      if (result.result)
-        verified[ptr].emplace_back(result.msgid);
-      else
-        drop[ptr].emplace_back(result.msgid);
-    }
-    for (auto& result : hasher.poll_hashed())
-    {
+      const auto& result = verified_queue.top();
       if (auto ptr = result.session.lock())
-        hashed[ptr].emplace_back(std::move(result.msg));
+      {
+        if (result.result)
+          verified[ptr].emplace_back(result.msgid);
+        else
+          drop[ptr].emplace_back(result.msgid);
+      }
+      verified_queue.pop();
     }
+
     std::unordered_set<std::shared_ptr<Session>, LinkLayer::SessionAddrHash> should_pump;
-    for (auto& [session, msgs] : hashed)
+    auto hashed_queue = hasher.poll_hashed();
+    while (not hashed_queue.empty())
     {
-      session->RecvHashed(std::move(msgs));
-      should_pump.emplace(session);
+      const auto& result = hashed_queue.top();
+      if (auto ptr = result.session.lock())
+      {
+        ptr->RecvHashed(result.msg);
+        should_pump.emplace(std::move(ptr));
+      }
+      hashed_queue.pop();
     }
 
     std::unordered_set<std::shared_ptr<Session>, LinkLayer::SessionAddrHash> send_flush;

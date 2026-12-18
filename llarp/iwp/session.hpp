@@ -5,6 +5,7 @@
 #include "message_buffer.hpp"
 
 #include <map>
+#include <set>
 #include <unordered_set>
 
 #include <llarp/util/priority_queue.hpp>
@@ -148,7 +149,7 @@ namespace llarp::iwp
     SendMACK();
 
     void
-    RecvHashed(std::vector<OutboundMessage> msgs);
+    RecvHashed(const OutboundMessage& msg);
     using PlaintextEvent_t = std::pair<uint64_t, Packet_t>;
 
    private:
@@ -222,7 +223,7 @@ namespace llarp::iwp
     std::atomic_flag m_PlaintextEmpty;
 
     llarp::thread::Queue<PlaintextEvent_t> m_PlaintextRecv;
-    std::unordered_set<uint64_t> m_ToHash;
+    std::set<uint64_t> m_ToHash;
     std::unordered_set<uint64_t> m_PendingHash;
     std::atomic_flag m_SentClosed;
 

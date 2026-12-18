@@ -58,7 +58,7 @@ namespace llarp
 
     bool m_blockBogons = false;
 
-    int m_workerThreads = -1;
+    int m_workerThreads = 1;
     int m_numNetThreads = -1;
 
     size_t m_JobQueueSize = 0;
@@ -150,6 +150,8 @@ namespace llarp
 
     bool m_EnableRoutePoker;
     bool m_BlackholeRoutes;
+
+    int m_RecvBufferSize = 4 * 1024 * 1024;
 
     void
     defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);

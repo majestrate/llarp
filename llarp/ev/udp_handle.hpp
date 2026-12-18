@@ -37,6 +37,20 @@ namespace llarp
     virtual std::optional<SockAddr>
     LocalAddr() const = 0;
 
+    // Sets the desired SO_RCVBUF size in bytes for the UDP socket (0 = OS default).
+    // Must be called before listen().
+    void
+    set_recv_buffer_size(int bytes)
+    {
+      m_RecvBufferSize = bytes;
+    }
+
+    int
+    recv_buffer_size() const
+    {
+      return m_RecvBufferSize;
+    }
+
     // Base class destructor
     virtual ~UDPHandle() = default;
 
@@ -49,5 +63,6 @@ namespace llarp
 
     // Callback to invoke when data is received
     ReceiveFunc on_recv;
+    int m_RecvBufferSize = 0;
   };
 }  // namespace llarp

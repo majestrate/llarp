@@ -28,7 +28,7 @@ services:
       LLARP_NETID: ${LLARP_NETID:-docknet}
       LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
       LLARP_PORT: ${LLARP_PORT:-1090}
-      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-2}
+      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-1}
     volumes:
       - ./entrypoint.sh:/scripts/entrypoint.sh:ro
       - bootstrap-data:/bootstrap
@@ -51,7 +51,7 @@ services:
       LLARP_NETID: ${LLARP_NETID:-docknet}
       LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
       LLARP_PORT: ${LLARP_PORT:-1090}
-      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-2}
+      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-1}
     volumes:
       - ./entrypoint.sh:/scripts/entrypoint.sh:ro
       - bootstrap-data:/bootstrap:ro
@@ -73,7 +73,7 @@ services:
       LLARP_PING_INTERVAL: ${LLARP_PING_INTERVAL:-5}
       LLARP_NETID: ${LLARP_NETID:-docknet}
       LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
-      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-2}
+      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-1}
       LLARP_IFNAME: ${LLARP_IFNAME:-llarp0}
       LLARP_IFADDR: ${LLARP_CLIENT1_IFADDR:-10.200.0.1/16}
       LLARP_PATH_LEN: ${LLARP_PATH_LEN:-4}
@@ -101,7 +101,7 @@ services:
       LLARP_PING_INTERVAL: ${LLARP_PING_INTERVAL:-5}
       LLARP_NETID: ${LLARP_NETID:-docknet}
       LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
-      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-2}
+      LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-1}
       LLARP_IFNAME: ${LLARP_IFNAME:-llarp0}
       LLARP_IFADDR: ${LLARP_CLIENT2_IFADDR:-10.200.0.1/16}
       LLARP_PATH_LEN: ${LLARP_PATH_LEN:-4}

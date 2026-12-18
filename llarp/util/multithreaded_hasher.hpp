@@ -57,19 +57,14 @@ namespace llarp::util
       vec.clear();
     }
 
-    std::vector<T>
+    descending_priority_queue<T>
     poll_hashed_data()
     {
-      std::vector<T> hashed;
-      with_inplace_priority_queue<T>(hashed, [self = this](auto& queue) {
-        do
-        {
-          auto maybe = self->m_HashedData.tryPopFront();
-          if (not maybe)
-            break;
-          queue.emplace(std::move(*maybe));
-        } while (true);
-      });
+      descending_priority_queue<T> hashed;
+      while (auto maybe = m_HashedData.tryPopFront())
+      {
+        hashed.emplace(std::move(*maybe));
+      }
       return hashed;
     }
 
