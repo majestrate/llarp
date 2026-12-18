@@ -305,3 +305,33 @@ mock0=443
     REQUIRE_NOTHROW(run_config_test(env, ini_str));
   }
 }
+
+TEST_CASE("worker-threads and network recv-buffer-size config options", "[config]")
+{
+  std::unordered_multimap<std::string, llarp::IPRange> env{
+      {"mock0", llarp::IPRange::FromIPv4(1, 1, 1, 1, 32)},
+      {"lo", llarp::IPRange::FromIPv4(127, 0, 0, 1, 8)},
+  };
+
+  SECTION("defaults")
+  {
+    auto conf = make_config(env, ini_minimal);
+    REQUIRE(conf->router.m_workerThreads == 1);
+    REQUIRE(conf->router.num_worker_threads() == 1);
+    REQUIRE(conf->network.m_RecvBufferSize == 4 * 1024 * 1024);
+  }
+
+  SECTION("explicit recv-buffer-size and 0 for OS default")
+  {
+    auto conf_zero = make_config(env, "[network]\nrecv-buffer-size=0\n");
+    REQUIRE(conf_zero->network.m_RecvBufferSize == 0);
+
+    auto conf_custom = make_config(env, "[network]\nrecv-buffer-size=8388608\n");
+    REQUIRE(conf_custom->network.m_RecvBufferSize == 8388608);
+  }
+
+  SECTION("negative recv-buffer-size rejected")
+  {
+    REQUIRE_THROWS(make_config(env, "[network]\nrecv-buffer-size=-1\n"));
+  }
+}

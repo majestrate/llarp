@@ -5,6 +5,7 @@
 #include <llarp/path/ihophandler.hpp>
 #include <llarp/routing/transfer_traffic_message.hpp>
 #include <llarp/service/protocol_type.hpp>
+#include <llarp/util/priority_queue.hpp>
 #include <llarp/util/time.hpp>
 
 #include <queue>
@@ -126,13 +127,13 @@ namespace llarp
         uint64_t counter;
 
         bool
-        operator<(const UpstreamBuffer& other) const
+        operator>(const UpstreamBuffer& other) const
         {
-          return counter < other.counter;
+          return counter > other.counter;
         }
       };
 
-      using UpstreamQueue_t = std::priority_queue<UpstreamBuffer>;
+      using UpstreamQueue_t = util::descending_priority_queue<UpstreamBuffer>;
       UpstreamQueue_t m_UpstreamQueue;
       uint64_t m_Counter;
     };

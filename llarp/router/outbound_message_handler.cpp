@@ -35,6 +35,7 @@ namespace llarp
     ent.inform = std::move(callback);
     ent.pathid = msg.pathid;
     ent.priority = msg.Priority();
+    ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
 
     std::array<byte_t, MAX_LINK_MSG_SIZE> linkmsg_buffer;
     auto buf_storage = std::span<byte_t>{linkmsg_buffer};

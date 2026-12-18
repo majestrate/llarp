@@ -1112,6 +1112,43 @@ namespace llarp::uv
     int fd = ::socket(addr.Family(), SOCK_DGRAM, IPPROTO_UDP);
     if (fd < 0)
       return false;
+
+    if (m_RecvBufferSize > 0)
+    {
+      const int rcvbuf = m_RecvBufferSize;
+      if (::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf)) == -1)
+      {
+        log::warning(
+            logcat,
+            "UDPHandle failed to set SO_RCVBUF={} on {}: {}",
+            m_RecvBufferSize,
+            addr,
+            strerror(errno));
+      }
+      else
+      {
+        int actual = 0;
+        socklen_t len = sizeof(actual);
+        if (::getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &actual, &len) == 0)
+        {
+          if (actual < m_RecvBufferSize)
+            log::warning(
+                logcat,
+                "UDPHandle SO_RCVBUF on {} clamped by OS: requested={} actual={}",
+                addr,
+                m_RecvBufferSize,
+                actual);
+          else
+            log::debug(
+                logcat,
+                "UDPHandle SO_RCVBUF on {}: requested={} actual={}",
+                addr,
+                m_RecvBufferSize,
+                actual);
+        }
+      }
+    }
+
     if (::bind(fd, addr.operator const sockaddr*(), addr.sockaddr_len()) == -1)
     {
       ::close(fd);

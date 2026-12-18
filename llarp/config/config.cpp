@@ -94,7 +94,7 @@ namespace llarp
   RouterConfig::defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params)
   {
     constexpr Default DefaultJobQueueSize{1024 * 8};
-    constexpr Default DefaultWorkerThreads{0};
+    constexpr Default DefaultWorkerThreads{1};
     constexpr Default DefaultBlockBogons{true};
 
     conf.defineOption<int>(
@@ -313,6 +313,7 @@ namespace llarp
     static constexpr Default HopsDefault{4};
     static constexpr Default PathsDefault{6};
     static constexpr Default IP6RangeDefault{"fd00::"};
+    static constexpr Default RecvBufferSizeDefault{4 * 1024 * 1024};
     const Default DefaultEndpointType{params.isRelay ? "null" : "tun"};
 
     conf.defineOption<std::string>(
@@ -838,6 +839,24 @@ namespace llarp
           if (arg.empty())
             throw std::invalid_argument("persist-addrmap-file cannot be empty");
           m_AddrMapPersistFile = arg;
+        });
+
+    conf.defineOption<int>(
+        "network",
+        "recv-buffer-size",
+        RecvBufferSizeDefault,
+        Env{"LLARP_UDP_RCVBUF", get_env},
+        Comment{
+            "UDP socket receive buffer size (SO_RCVBUF) in bytes for inbound and outbound link",
+            "sockets. Set to 0 to use the OS default. Values above the OS limit (e.g.",
+            "net.core.rmem_max on Linux) may be clamped by the kernel.",
+            "",
+            "env-var: LLARP_UDP_RCVBUF",
+        },
+        [this](int arg) {
+          if (arg < 0)
+            throw std::invalid_argument{"[network]:recv-buffer-size must be >= 0"};
+          m_RecvBufferSize = arg;
         });
 
     // Deprecated options:

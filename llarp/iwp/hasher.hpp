@@ -4,6 +4,7 @@
 #include "message_buffer.hpp"
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/util/multithreaded_hasher.hpp>
+#include <llarp/util/priority_queue.hpp>
 #include <thread>
 #include <vector>
 namespace llarp::iwp
@@ -32,9 +33,9 @@ namespace llarp::iwp
       bool result;
 
       bool
-      operator<(const VerifyResult& other) const
+      operator>(const VerifyResult& other) const
       {
-        return msgid < other.msgid;
+        return msgid > other.msgid;
       }
     };
 
@@ -55,9 +56,9 @@ namespace llarp::iwp
       }
 
       bool
-      operator<(const HashedMessage& other) const
+      operator>(const HashedMessage& other) const
       {
-        return msg.m_MsgID < other.msg.m_MsgID;
+        return msg.m_MsgID > other.msg.m_MsgID;
       }
     };
 
@@ -87,10 +88,10 @@ namespace llarp::iwp
     bool
     is_running() const;
 
-    std::vector<VerifyResult>
+    util::descending_priority_queue<VerifyResult>
     poll_verified();
 
-    std::vector<HashedMessage>
+    util::descending_priority_queue<HashedMessage>
     poll_hashed();
 
     void

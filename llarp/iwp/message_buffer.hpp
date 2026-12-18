@@ -67,12 +67,12 @@ namespace llarp
       }
 
       bool
-      operator<(const OutboundMessage& other) const
+      operator>(const OutboundMessage& other) const
       {
-        // yes, the first order is reversed as higher means more important
-        // second part is for queue order
-        int prioA = -m_ResendPriority, prioB = -other.m_ResendPriority;
-        return std::tie(prioA, m_MsgID) < std::tie(prioB, other.m_MsgID);
+        // higher m_ResendPriority first, then lower m_MsgID (oldest first)
+        if (m_ResendPriority != other.m_ResendPriority)
+          return m_ResendPriority < other.m_ResendPriority;
+        return m_MsgID > other.m_MsgID;
       }
 
       ILinkSession::Packet_t
