@@ -67,8 +67,15 @@ namespace llarp
     void
     OutboundMessage::Ack(byte_t bitmask)
     {
-      m_Acks = std::bitset<8>(bitmask);
-      m_ReceivedACK = true;
+      if (not m_ReceivedACK)
+      {
+        m_Acks = std::bitset<8>(bitmask);
+        m_ReceivedACK = true;
+      }
+      else
+      {
+        m_Acks |= std::bitset<8>(bitmask);
+      }
     }
 
     void
@@ -126,7 +133,7 @@ namespace llarp
     {
       if (m_Completed)
       {
-        m_Completed(ILinkSession::DeliveryStatus::eDeliveryDropped);
+        m_Completed(ILinkSession::DeliveryStatus::eDeliveryTimeout);
       }
       m_Completed = nullptr;
     }

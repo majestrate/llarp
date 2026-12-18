@@ -371,6 +371,12 @@ namespace llarp
             return;
           }
         }
+        if (m_LastLatencyTestID != 0 && now >= m_LastLatencyTestTime + 2s)
+        {
+          LogDebug(Name(), " retrying initial latency test while building");
+          SendLatencyMessage(r);
+        }
+        return;
       }
       // check to see if this path is dead
       if (_status == ePathEstablished)

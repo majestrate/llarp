@@ -183,10 +183,10 @@ namespace llarp
         [this, callback](ILinkSession::DeliveryStatus status) {
           if (status == ILinkSession::DeliveryStatus::eDeliverySuccess)
             DoCallback(callback, SendStatus::Success);
+          else if (status == ILinkSession::DeliveryStatus::eDeliveryTimeout)
+            DoCallback(callback, SendStatus::Timeout);
           else
-          {
             DoCallback(callback, SendStatus::Congestion);
-          }
         },
         ent.priority);
   }
@@ -313,7 +313,7 @@ namespace llarp
         message_queue.pop();
 
         consecutive_empty = 0;
-        consecutive_empty++;
+        sent_count++;
       }
       else
       {
