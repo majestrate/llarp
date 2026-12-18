@@ -79,7 +79,6 @@ namespace llarp
     // filter check
     if (m_Filter.Contains(pubkey))
       return false;
-    m_Filter.Insert(pubkey);
 
     const auto now = time_now_ms();
     // is this our rc?
@@ -91,13 +90,7 @@ namespace llarp
         // nah drop it
         return false;
       }
-      // ya pop it
-      m_LastGossipedOurRC = now;
     }
-
-    // send a GRCM as gossip method
-    DHTImmediateMessage gossip;
-    gossip.msgs.emplace_back(new dht::GotRouterMessage(dht::Key_t{}, 0, {rc}, false));
 
     std::vector<RouterID> gossipTo;
 
@@ -111,9 +104,23 @@ namespace llarp
           const auto other_rc = peerSession->GetRemoteRC();
           if (not other_rc.IsPublicRouter())
             return;
+          // don't gossip a router's RC back to itself
+          if (other_rc.pubkey == pubkey)
+            return;
           gossipTo.emplace_back(other_rc.pubkey);
         },
         true);
+
+    if (gossipTo.empty())
+      return false;
+
+    m_Filter.Insert(pubkey);
+    if (IsOurRC(rc))
+      m_LastGossipedOurRC = now;
+
+    // send a GRCM as gossip method
+    DHTImmediateMessage gossip;
+    gossip.msgs.emplace_back(new dht::GotRouterMessage(dht::Key_t{}, 0, {rc}, false));
 
     std::unordered_set<RouterID> keys;
     // grab the keys we want to use
