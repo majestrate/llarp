@@ -30,14 +30,13 @@ namespace llarp::net
     void
     iter_all(Visit_t&& visit) const
     {
-      ifaddrs* addrs{nullptr};
-      if (getifaddrs(&addrs))
+      ifaddrs* raw_addrs{nullptr};
+      if (getifaddrs(&raw_addrs))
         throw std::runtime_error{fmt::format("getifaddrs(): {}", strerror(errno))};
 
-      for (auto next = addrs; next; next = next->ifa_next)
+      std::unique_ptr<ifaddrs, decltype(&::freeifaddrs)> addrs{raw_addrs, &::freeifaddrs};
+      for (auto next = addrs.get(); next; next = next->ifa_next)
         visit(next);
-
-      freeifaddrs(addrs);
     }
 
    public:
@@ -84,7 +83,7 @@ namespace llarp::net
     {
       std::set<IPRange> currentRanges;
       iter_all([&currentRanges](auto i) {
-        if (i and i->ifa_addr and i->ifa_addr->sa_family == AF_INET)
+        if (i and i->ifa_addr and i->ifa_netmask and i->ifa_addr->sa_family == AF_INET)
         {
           ipv4addr_t addr{reinterpret_cast<sockaddr_in*>(i->ifa_addr)->sin_addr.s_addr};
           ipv4addr_t mask{reinterpret_cast<sockaddr_in*>(i->ifa_netmask)->sin_addr.s_addr};
@@ -164,6 +163,9 @@ namespace llarp::net
 
         if (not(i and i->ifa_addr))
           return;
+        const auto fam = i->ifa_addr->sa_family;
+        if (fam != AF_INET and fam != AF_INET6)
+          return;
         const SockAddr addr{*i->ifa_addr};
         found = std::visit(
             [&ip](auto&& x) {
@@ -185,7 +187,7 @@ namespace llarp::net
     {
       std::unordered_map<std::string, InterfaceInfo> ifmap;
       iter_all([&ifmap](auto* i) {
-        if (i == nullptr or i->ifa_addr == nullptr)
+        if (i == nullptr or i->ifa_addr == nullptr or i->ifa_netmask == nullptr)
           return;
 
         const auto fam = i->ifa_addr->sa_family;

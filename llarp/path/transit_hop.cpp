@@ -73,25 +73,24 @@ namespace llarp::path
       return false;
 
     std::array<byte_t, MAX_LINK_MSG_SIZE - 128> tmp{};
-    llarp_buffer_t buf(tmp);
-    if (!msg.BEncode(&buf))
+    auto buf_storage = std::span<byte_t>(tmp);
+    auto buf = buf_storage;
+    if (!msg.BEncode(buf))
     {
       llarp::LogError("failed to encode routing message");
       return false;
     }
     TunnelNonce N;
     Randomize(N);
-    buf.sz = buf.cur - buf.base;
+    buf = llarp::span_consumed(buf_storage, buf);
     // pad to nearest MESSAGE_PAD_SIZE bytes
-    auto dlt = buf.sz % pad_size;
+    auto dlt = buf.size() % pad_size;
     if (dlt)
     {
       dlt = pad_size - dlt;
-      // randomize padding
-      CryptoManager::instance()->randbytes(buf.cur, dlt);
-      buf.sz += dlt;
+      CryptoManager::instance()->randbytes(buf_storage.data() + buf.size(), dlt);
+      buf = buf_storage.first(buf.size() + dlt);
     }
-    buf.cur = buf.base;
     return HandleDownstream(buf, N, r);
   }
 
@@ -107,7 +106,7 @@ namespace llarp::path
       auto& ev = maybe->second;
       auto transit_hop_ptr = maybe->first.lock();
       RelayDownstreamMessage msg{};
-      const llarp_buffer_t buf(ev.first);
+      const std::span<byte_t> buf(ev.first);
       msg.pathid = PathID_t{transit_hop_ptr->info.rxID};
       msg.Y = ev.second ^ transit_hop_ptr->nonceXOR;
       CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
@@ -129,7 +128,7 @@ namespace llarp::path
         continue;
       auto transit_hop_ptr = maybe->first.lock();
       auto& ev = maybe->second;
-      const llarp_buffer_t buf(ev.first);
+      const std::span<byte_t> buf(ev.first);
       RelayUpstreamMessage msg{};
       CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
       msg.pathid = PathID_t{transit_hop_ptr->info.txID};
@@ -173,11 +172,11 @@ namespace llarp::path
 
   // handle data in upstream direction
   bool
-  TransitHop::HandleUpstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter* r)
+  TransitHop::HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r)
   {
     TrafficEvent_t pkt{};
-    pkt.first.resize(X.sz);
-    std::copy_n(X.base, X.sz, pkt.first.begin());
+    pkt.first.resize(X.size());
+    std::copy_n(X.data(), X.size(), pkt.first.begin());
     pkt.second = Y;
     r->transitWorker().SubmitUpstream(weak_from_this(), pkt);
     return true;
@@ -185,11 +184,11 @@ namespace llarp::path
 
   // handle data in downstream direction
   bool
-  TransitHop::HandleDownstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter* r)
+  TransitHop::HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r)
   {
     TrafficEvent_t pkt{};
-    pkt.first.resize(X.sz);
-    std::copy_n(X.base, X.sz, pkt.first.begin());
+    pkt.first.resize(X.size());
+    std::copy_n(X.data(), X.size(), pkt.first.begin());
     pkt.second = Y;
     pkt.second = Y;
     r->transitWorker().SubmitDownstream(weak_from_this(), pkt);
@@ -253,7 +252,7 @@ namespace llarp::path
     {
       for (const auto& msg : msgs)
       {
-        const llarp_buffer_t buf(msg.X);
+        const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
         if (!r->ParseRoutingMessageBuffer(buf, this, info.rxID))
         {
           LogWarn("invalid upstream data on endpoint ", info);
@@ -439,9 +438,8 @@ namespace llarp::path
         if (pkt.size() <= 8)
           continue;
         auto counter = oxenc::load_big_to_host<uint64_t>(pkt.data());
-        llarp_buffer_t buf{pkt.data() + 8, pkt.size() - 8};
-        sent =
-            endpoint->QueueOutboundTraffic(info.rxID, buf.copy(), counter, msg.protocol) and sent;
+        std::vector<byte_t> buf{pkt.data() + 8, pkt.data() + pkt.size()};
+        sent = endpoint->QueueOutboundTraffic(info.rxID, buf, counter, msg.protocol) and sent;
       }
       return sent;
     }

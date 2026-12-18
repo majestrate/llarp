@@ -24,16 +24,12 @@ namespace llarp::iwp
   void
   EncryptWorker::EncryptPacket(Session* session, Packet_t pkt)
   {
-    llarp_buffer_t pktbuf{pkt};
     byte_t* ptr = pkt.data() + HMACSIZE;
     TunnelNonce nonce_ptr{};
     std::copy_n(ptr, nonce_ptr.size(), nonce_ptr.begin());
-    pktbuf.base += PacketOverhead;
-    pktbuf.cur = pktbuf.base;
-    pktbuf.sz -= PacketOverhead;
+    auto pktbuf = std::span<byte_t>{pkt}.subspan(PacketOverhead);
     CryptoManager::instance()->xchacha20(pktbuf, session->m_SessionKey, nonce_ptr);
-    pktbuf.base = pkt.data() + HMACSIZE;
-    pktbuf.sz = pkt.size() - HMACSIZE;
+    pktbuf = std::span<byte_t>{pkt.data() + HMACSIZE, pkt.size() - HMACSIZE};
     CryptoManager::instance()->hmac(pkt.data(), pktbuf, session->m_SessionKey);
     session->Send_LL(pkt.data(), pkt.size());
   }

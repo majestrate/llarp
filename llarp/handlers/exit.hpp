@@ -64,7 +64,7 @@ namespace llarp
 
       bool
       SendToOrQueue(
-          service::ConvoTag tag, const llarp_buffer_t& payload, service::ProtocolType t) override;
+          service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType t) override;
 
       void
       Tick(llarp_time_t now);
@@ -178,7 +178,7 @@ namespace llarp
       ObtainServiceNodeIP(const RouterID& router);
 
       bool
-      QueueSNodePacket(const llarp_buffer_t& buf, net::ipv6addr_t from);
+      QueueSNodePacket(std::span<const byte_t> buf, net::ipv6addr_t from);
 
       void
       MarkIPActive(net::ipv6addr_t ip);
@@ -232,6 +232,7 @@ namespace llarp
       PacketQueue_t m_InetToNetwork;
       bool m_UseV6;
       DnsConfig m_DNSConf;
+      std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
     };
   }  // namespace handlers
 }  // namespace llarp

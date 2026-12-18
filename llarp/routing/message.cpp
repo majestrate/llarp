@@ -7,9 +7,9 @@ namespace llarp::routing
   {
     size_t sz{};
     std::array<uint8_t, constants::routing_message_max_size> buffer;
-    llarp_buffer_t buf{buffer};
-    if (BEncode(&buf))
-      sz = std::distance(buf.base, buf.cur);
+    std::span<byte_t> buf{buffer};
+    if (BEncode(buf))
+      sz = std::distance(buf.data(), buf.data());
     return sz;
   }
 

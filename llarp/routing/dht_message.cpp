@@ -9,19 +9,19 @@ namespace llarp
   namespace routing
   {
     bool
-    DHTMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+    DHTMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
     {
-      if (key.startswith("M"))
+      if (llarp::span_starts_with(key, "M"))
       {
         llarp::dht::Key_t fromKey;
         fromKey.Zero();
         return llarp::dht::DecodeMesssageList(fromKey, val, M, true);
       }
-      if (key.startswith("S"))
+      if (llarp::span_starts_with(key, "S"))
       {
         return bencode_read_integer(val, &S);
       }
-      if (key.startswith("V"))
+      if (llarp::span_starts_with(key, "V"))
       {
         return bencode_read_integer(val, &V);
       }
@@ -29,7 +29,7 @@ namespace llarp
     }
 
     bool
-    DHTMessage::BEncode(llarp_buffer_t* buf) const
+    DHTMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;

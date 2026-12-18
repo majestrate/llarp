@@ -47,9 +47,9 @@ TEST_CASE("Test PeerStats BEncode", "[PeerStats]")
 
   constexpr size_t bufSize = 4096;
   std::array<byte_t, bufSize> raw{};
-  llarp_buffer_t buf(raw);
+  std::span<byte_t> buf(raw);
 
-  CHECK_NOTHROW(stats.BEncode(&buf));
+  CHECK_NOTHROW(stats.BEncode(buf));
 
   std::string asString = (const char*)raw.data();
   constexpr std::string_view expected =

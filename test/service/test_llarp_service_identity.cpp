@@ -107,7 +107,8 @@ TEST_CASE("test root key signing" , "[crypto]")
   // signing using either path produces an identical signature.
 
   const std::string nibbs = "Nibbler";
-  llarp_buffer_t nibbs_buf{nibbs.data(), nibbs.size()};
+  const auto nibbs_buf = std::span<const byte_t>{
+      reinterpret_cast<const byte_t*>(nibbs.data()), nibbs.size()};
 
   Signature sig_sodium;
   CHECK(crypto->sign(sig_sodium, root_key, nibbs_buf));
@@ -195,7 +196,8 @@ TEST_CASE("Test signing with derived key", "[crypto]")
   crypto->derive_subkey(Aprime, A, 1);
 
   const std::string s = "Jeff loves one-letter variable names.";
-  llarp_buffer_t buf(s.data(), s.size());
+  const auto buf = std::span<const byte_t>{
+      reinterpret_cast<const byte_t*>(s.data()), s.size()};
 
   Signature sig;
   

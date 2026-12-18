@@ -472,13 +472,5 @@ else()
 endif()
 
 
-if(WITH_EMBEDDED_LOKINET)
-  include(GNUInstallDirs)
-  add_library(lokinet-shared SHARED lokinet_shared.cpp)
-  target_link_libraries(lokinet-shared PUBLIC lokinet-amalgum)
-  set_target_properties(lokinet-shared PROPERTIES OUTPUT_NAME lokinet)
-  install(TARGETS lokinet-shared LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT liblokinet)
-endif()
-
 file(GLOB_RECURSE docs_SRC */*.hpp *.hpp)
 set(DOCS_SRC ${docs_SRC} PARENT_SCOPE)

@@ -23,7 +23,10 @@ namespace llarp
       m_ShouldInitTun = true;
     }
 
-    ExitEndpoint::~ExitEndpoint() = default;
+    ExitEndpoint::~ExitEndpoint()
+    {
+      m_Alive.reset();
+    }
 
     void
     ExitEndpoint::LookupNameAsync(
@@ -96,7 +99,7 @@ namespace llarp
 
     bool
     ExitEndpoint::SendToOrQueue(
-        service::ConvoTag tag, const llarp_buffer_t& payload, service::ProtocolType type)
+        service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType type)
     {
       if (auto maybeAddr = GetEndpointWithConvoTag(tag))
       {
@@ -108,7 +111,7 @@ namespace llarp
           {
             if (not itr->second->LooksDead(Now()))
             {
-              if (itr->second->QueueInboundTraffic(payload.copy(), type))
+              if (itr->second->QueueInboundTraffic(llarp::span_copy(payload), type))
                 return true;
             }
           }
@@ -116,7 +119,7 @@ namespace llarp
           if (not m_Router->PathToRouterAllowed(*rid))
             return false;
 
-          ObtainSNodeSession(*rid, [pkt = payload.copy(), type](auto session) mutable {
+          ObtainSNodeSession(*rid, [pkt = llarp::span_copy(payload), type](auto session) mutable {
             if (session and session->IsReady())
             {
               session->SendPacketToRemote(std::move(pkt), type);
@@ -179,7 +182,7 @@ namespace llarp
       if (msg.questions[0].qtype == dns::qTypePTR)
       {
         if (auto ip = dns::DecodePTR(msg.questions[0].qname))
-          return m_OurRange.Contains(ToNet(*ip));
+          return m_OurRange.Contains(net::ToNet(*ip));
         return false;
       }
       if (msg.questions[0].qtype == dns::qTypeA || msg.questions[0].qtype == dns::qTypeCNAME
@@ -217,7 +220,7 @@ namespace llarp
         auto maybe = dns::DecodePTR(msg.questions[0].qname);
         if (not maybe)
           return false;
-        auto ip = ToNet(*maybe);
+        auto ip = net::ToNet(*maybe);
         if (ip == m_IfAddr)
         {
           const RouterID us{GetRouter()->PublicKey()};
@@ -264,7 +267,7 @@ namespace llarp
           {
             msg.AddCNAMEReply(random.ToString(), 1);
             auto ip = ObtainServiceNodeIP(random);
-            msg.AddINReply(ToHost(ip), false);
+            msg.AddINReply(net::ToHost(ip), false);
           }
           else
             msg.AddNXReply();
@@ -273,7 +276,7 @@ namespace llarp
         }
         if (msg.questions[0].IsName("localhost.loki"))
         {
-          msg.AddINReply(ToHost(GetIfAddr()), isV6);
+          msg.AddINReply(net::ToHost(GetIfAddr()), isV6);
           reply(msg);
           return true;
         }
@@ -292,11 +295,17 @@ namespace llarp
             // we do not have it mapped, async obtain it
             ObtainSNodeSession(
                 r,
-                [&, msg = std::make_shared<dns::Message>(msg), reply](
-                    std::shared_ptr<exit::BaseSession> session) {
+                [this,
+                 alive = std::weak_ptr<bool>{m_Alive},
+                 isV6 = isV6,
+                 pubKey = pubKey,
+                 msg = std::make_shared<dns::Message>(msg),
+                 reply](std::shared_ptr<exit::BaseSession> session) {
+                  if (not alive.lock())
+                    return;
                   if (session && session->IsReady())
                   {
-                    msg->AddINReply(ToHost(m_KeyToIP[pubKey]), isV6);
+                    msg->AddINReply(net::ToHost(m_KeyToIP[pubKey]), isV6);
                   }
                   else
                   {
@@ -313,7 +322,7 @@ namespace llarp
             if (itr != m_KeyToIP.end())
             {
               ip = itr->second;
-              msg.AddINReply(ToHost(ip), isV6);
+              msg.AddINReply(net::ToHost(ip), isV6);
             }
             else  // fallback case that should never happen (probably)
               msg.AddNXReply();
@@ -334,8 +343,25 @@ namespace llarp
         obtainCb(nullptr);
         return;
       }
-      ObtainServiceNodeIP(router);
-      m_SNodeSessions[router]->AddReadyHook(obtainCb);
+      auto ip = ObtainServiceNodeIP(router);
+      auto itr = m_SNodeSessions.find(router);
+      if (itr == m_SNodeSessions.end() || not itr->second)
+      {
+        auto session = std::make_shared<exit::SNodeSession>(
+            router,
+            [this, alive = std::weak_ptr<bool>{m_Alive}, ip](const auto& buf) {
+              if (not alive.lock())
+                return false;
+              return QueueSNodePacket(buf, ip);
+            },
+            GetRouter(),
+            2,
+            1,
+            true,
+            this);
+        itr = m_SNodeSessions.insert_or_assign(router, std::move(session)).first;
+      }
+      itr->second->AddReadyHook(obtainCb);
     }
 
     llarp_time_t
@@ -465,12 +491,18 @@ namespace llarp
         return false;
       }
       if (not GetRouter()->loop()->add_network_interface(
-              m_NetIf, [this](net::IPPacket pkt) { OnInetPacket(std::move(pkt)); }))
+              m_NetIf, [this, alive = std::weak_ptr<bool>{m_Alive}](net::IPPacket pkt) {
+                if (alive.lock())
+                  OnInetPacket(std::move(pkt));
+              }))
       {
         llarp::LogWarn("Could not create tunnel for exit endpoint");
         return false;
       }
-      GetRouter()->loop()->add_ticker([this] { Flush(); });
+      GetRouter()->loop()->add_ticker([this, alive = std::weak_ptr<bool>{m_Alive}] {
+        if (alive.lock())
+          Flush();
+      });
       return true;
     }
 
@@ -544,8 +576,8 @@ namespace llarp
     net::ipv6addr_t
     ExitEndpoint::AllocateNewAddress()
     {
-      if (m_NextAddr < ToHost(m_HigestAddr))
-        return ToNet(++m_NextAddr);
+      if (m_NextAddr < net::ToHost(m_HigestAddr))
+        return net::ToNet(++m_NextAddr);
 
       // find oldest activity ip address
       net::ipv6addr_t found = {0};
@@ -648,9 +680,9 @@ namespace llarp
     }
 
     bool
-    ExitEndpoint::QueueSNodePacket(const llarp_buffer_t& buf, net::ipv6addr_t from)
+    ExitEndpoint::QueueSNodePacket(std::span<const byte_t> buf, net::ipv6addr_t from)
     {
-      net::IPPacket pkt{buf.view_all()};
+      net::IPPacket pkt{buf};
       if (pkt.empty())
         return false;
       // rewrite ip
@@ -729,7 +761,7 @@ namespace llarp
       const auto host_str = m_OurRange.BaseAddressString();
       // string, or just a plain char array?
       m_IfAddr = m_OurRange.addr;
-      m_NextAddr = ToHost(m_IfAddr);
+      m_NextAddr = net::ToHost(m_IfAddr);
       m_HigestAddr = m_OurRange.HighestAddr();
       m_UseV6 = not m_OurRange.IsV4();
 
@@ -761,7 +793,11 @@ namespace llarp
       {
         auto session = std::make_shared<exit::SNodeSession>(
             other,
-            [this, ip](const auto& buf) { return QueueSNodePacket(buf, ip); },
+            [this, alive = std::weak_ptr<bool>{m_Alive}, ip](const auto& buf) {
+              if (not alive.lock())
+                return false;
+              return QueueSNodePacket(buf, ip);
+            },
             GetRouter(),
             2,
             1,

@@ -43,10 +43,10 @@ namespace llarp::routing
     Verify() const;
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     bool
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
@@ -61,7 +61,7 @@ namespace llarp::routing
     Signature Z;
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
     Sign(const SecretKey& sk);
@@ -70,7 +70,7 @@ namespace llarp::routing
     Verify(const PubKey& pk) const;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     bool
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
@@ -110,10 +110,10 @@ namespace llarp::routing
     Verify(const llarp::PubKey& pk) const;
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     bool
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
@@ -137,10 +137,10 @@ namespace llarp::routing
     }
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     bool
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
@@ -161,10 +161,10 @@ namespace llarp::routing
     Verify(const PubKey& pk) const;
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     bool
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
@@ -187,10 +187,10 @@ namespace llarp::routing
     Signature Z;
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     bool
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;

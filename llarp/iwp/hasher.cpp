@@ -73,7 +73,7 @@ namespace llarp::iwp
   void
   Hasher::HashOutboundMessage(const uint8_t* ptr, size_t sz, ShortHash& result)
   {
-    CryptoManager::instance()->shorthash(result, llarp_buffer_t{ptr, sz});
+    CryptoManager::instance()->shorthash(result, std::span<const byte_t>{ptr, sz});
   }
 
   ShortHash&

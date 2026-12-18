@@ -9,6 +9,8 @@ namespace llarp
   bool
   EncryptedFrame::DoEncrypt(const SharedSecret& shared, bool noDH)
   {
+    if (size() <= EncryptedFrameOverheadSize)
+      return false;
     byte_t* hash = data();
     byte_t* noncePtr = hash + SHORTHASHSIZE;
     byte_t* pubkey = noncePtr + TUNNONCESIZE;
@@ -28,10 +30,7 @@ namespace llarp
     TunnelNonce nonce{};
     std::copy_n(noncePtr, nonce.size(), nonce.begin());
 
-    llarp_buffer_t buf;
-    buf.base = body;
-    buf.cur = buf.base;
-    buf.sz = size() - EncryptedFrameOverheadSize;
+    auto buf = std::span<byte_t>{body, size() - EncryptedFrameOverheadSize};
 
     // encrypt body
     if (!crypto->xchacha20(buf, shared, nonce))
@@ -41,9 +40,7 @@ namespace llarp
     }
 
     // generate message auth
-    buf.base = noncePtr;
-    buf.cur = buf.base;
-    buf.sz = size() - SHORTHASHSIZE;
+    buf = std::span<byte_t>{noncePtr, size() - SHORTHASHSIZE};
 
     if (!crypto->hmac(hash, buf, shared))
     {
@@ -57,6 +54,9 @@ namespace llarp
   bool
   EncryptedFrame::EncryptInPlace(const SecretKey& ourSecretKey, const PubKey& otherPubkey)
   {
+    if (size() <= EncryptedFrameOverheadSize)
+      return false;
+
     // format of frame is
     // <32 bytes keyed hash of following data>
     // <32 bytes nonce>
@@ -92,6 +92,9 @@ namespace llarp
   bool
   EncryptedFrame::DoDecrypt(const SharedSecret& shared)
   {
+    if (size() <= EncryptedFrameOverheadSize)
+      return false;
+
     ShortHash hash{};
     std::copy_n(data(), hash.size(), hash.begin());
 
@@ -103,10 +106,8 @@ namespace llarp
 
     auto crypto = CryptoManager::instance();
 
-    llarp_buffer_t buf;
-    buf.base = noncePtr;
-    buf.cur = buf.base;
-    buf.sz = size() - SHORTHASHSIZE;
+    std::span<byte_t> buf;
+    buf = std::span<byte_t>{noncePtr, size() - SHORTHASHSIZE};
 
     ShortHash digest;
     if (!crypto->hmac(digest.data(), buf, shared))
@@ -121,9 +122,7 @@ namespace llarp
       return false;
     }
 
-    buf.base = body;
-    buf.cur = body;
-    buf.sz = size() - EncryptedFrameOverheadSize;
+    buf = std::span<byte_t>{body, size() - EncryptedFrameOverheadSize};
 
     if (!crypto->xchacha20(buf, shared, nonce))
     {
@@ -137,6 +136,9 @@ namespace llarp
   bool
   EncryptedFrame::DecryptInPlace(const SecretKey& ourSecretKey)
   {
+    if (size() <= EncryptedFrameOverheadSize)
+      return false;
+
     // format of frame is
     // <32 bytes keyed hash of following data>
     // <32 bytes nonce>

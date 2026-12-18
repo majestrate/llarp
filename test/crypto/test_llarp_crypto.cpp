@@ -24,7 +24,7 @@ TEST_CASE("Identity key")
     Signature sig;
     const PubKey pk = secret.toPublic();
 
-    const llarp_buffer_t buf(random.data(), random.size());
+    const std::span<byte_t> buf(random.data(), random.size());
     REQUIRE(crypto.sign(sig, secret, buf));
     REQUIRE(crypto.verify(pk, buf, sig));
     Randomize(random);

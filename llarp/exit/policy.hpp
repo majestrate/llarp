@@ -14,16 +14,16 @@ namespace llarp
       uint64_t version = llarp::constants::proto_version;
 
       bool
-      BDecode(llarp_buffer_t* buf)
+      BDecode(std::span<const byte_t>& buf)
       {
         return bencode_decode_dict(*this, buf);
       }
 
       bool
-      DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* val);
+      DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& val);
 
       bool
-      BEncode(llarp_buffer_t* buf) const;
+      BEncode(std::span<byte_t>& buf) const;
     };
   }  // namespace exit
 }  // namespace llarp

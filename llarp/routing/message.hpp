@@ -23,10 +23,10 @@ namespace llarp
       virtual ~IMessage() = default;
 
       virtual bool
-      BEncode(llarp_buffer_t* buf) const = 0;
+      BEncode(std::span<byte_t>& buf) const = 0;
 
       virtual bool
-      DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf) = 0;
+      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) = 0;
 
       virtual bool
       HandleMessage(IMessageHandler* h, AbstractRouter* r) const = 0;

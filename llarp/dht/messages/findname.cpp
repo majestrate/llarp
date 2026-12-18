@@ -14,24 +14,24 @@ namespace llarp::dht
   {}
 
   bool
-  FindNameMessage::BEncode(llarp_buffer_t* buf) const
+  FindNameMessage::BEncode(std::span<byte_t>& buf) const
   {
     const auto data = oxenc::bt_serialize(
         oxenc::bt_dict{
             {"A", "N"sv},
             {"H", std::string_view{(char*)NameHash.data(), NameHash.size()}},
             {"T", TxID}});
-    return buf->write(data.begin(), data.end());
+    return llarp::span_write(buf, data.begin(), data.end());
   }
 
   bool
-  FindNameMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+  FindNameMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
   {
-    if (key.startswith("H"))
+    if (llarp::span_starts_with(key, "H"))
     {
       return NameHash.BDecode(val);
     }
-    if (key.startswith("T"))
+    if (llarp::span_starts_with(key, "T"))
     {
       return bencode_read_integer(val, &TxID);
     }

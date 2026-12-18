@@ -56,10 +56,10 @@ namespace llarp::dns
     }
 
     bool
-    BEncode(llarp_buffer_t*) const;
+    BEncode(std::span<byte_t>&) const;
 
     bool
-    BDecode(llarp_buffer_t*);
+    BDecode(std::span<const byte_t>&);
 
     static SRVData
     fromTuple(SRVTuple tuple);

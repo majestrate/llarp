@@ -32,13 +32,13 @@ namespace llarp::dtls
     bool yMarker = true;
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     bool
-    BDecode(llarp_buffer_t* buf);
+    BDecode(std::span<const byte_t>& buf);
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf);
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
 
    private:
     bool m_DecodedAction = false;
@@ -51,16 +51,16 @@ namespace llarp::dtls
     bool m_DecodedYMarker = false;
 
     bool
-    DecodeAction(llarp_buffer_t* buf);
+    DecodeAction(std::span<const byte_t>& buf);
 
     bool
-    DecodeChallenge(llarp_buffer_t* buf);
+    DecodeChallenge(std::span<const byte_t>& buf);
 
     bool
-    DecodeMarker(llarp_buffer_t* buf, bool& marker, bool& decoded);
+    DecodeMarker(std::span<const byte_t>& buf, bool& marker, bool& decoded);
 
     bool
-    DecodeError(llarp_buffer_t* buf);
+    DecodeError(std::span<const byte_t>& buf);
 
     bool
     Validate() const;

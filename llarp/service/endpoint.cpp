@@ -696,7 +696,10 @@ namespace llarp::service
 
   // Keep this here (rather than the header) so that we don't need to include endpoint_state.hpp
   // in endpoint.hpp for the unique_ptr member destructor.
-  Endpoint::~Endpoint() = default;
+  Endpoint::~Endpoint()
+  {
+    m_Alive.reset();
+  }
 
   bool
   Endpoint::PublishIntroSet(const EncryptedIntroSet& introset, AbstractRouter* r)
@@ -978,7 +981,8 @@ namespace llarp::service
         : IServiceLookup(parent, id, lnsName), handler(resultHandler)
     {
       CryptoManager::instance()->shorthash(
-          namehash, llarp_buffer_t(lnsName.c_str(), lnsName.size()));
+          namehash,
+          std::span<const byte_t>{reinterpret_cast<const byte_t*>(lnsName.data()), lnsName.size()});
     }
 
     std::shared_ptr<routing::IMessage>
@@ -1632,7 +1636,7 @@ namespace llarp::service
 
       auto session = std::make_shared<exit::SNodeSession>(
           snode,
-          [this, snode, src, dst](const llarp_buffer_t& buf) -> bool {
+          [this, snode, src, dst](std::span<const byte_t> buf) -> bool {
             try
             {
               net::IPPacket pkt;
@@ -1689,14 +1693,14 @@ namespace llarp::service
   }
 
   bool
-  Endpoint::SendToOrQueue(ConvoTag tag, const llarp_buffer_t& pkt, ProtocolType t)
+  Endpoint::SendToOrQueue(ConvoTag tag, std::span<const byte_t> pkt, ProtocolType t)
   {
     if (tag.IsZero())
     {
       LogWarn("SendToOrQueue failed: convo tag is zero");
       return false;
     }
-    LogDebug(Name(), " send ", pkt.sz, " bytes on T=", tag);
+    LogDebug(Name(), " send ", pkt.size(), " bytes on T=", tag);
     if (auto maybe = GetEndpointWithConvoTag(tag))
     {
       if (auto* ptr = std::get_if<Address>(&*maybe))
@@ -1720,7 +1724,7 @@ namespace llarp::service
   }
 
   bool
-  Endpoint::SendToOrQueue(const RouterID& addr, const llarp_buffer_t& buf, ProtocolType t)
+  Endpoint::SendToOrQueue(const RouterID& addr, std::span<const byte_t> buf, ProtocolType t)
   {
     LogTrace("SendToOrQueue: sending to snode ", addr);
     auto pkt = std::make_shared<net::IPPacket>();
@@ -2063,12 +2067,12 @@ namespace llarp::service
   }
 
   bool
-  Endpoint::SendToOrQueue(const Address& remote, const llarp_buffer_t& data, ProtocolType t)
+  Endpoint::SendToOrQueue(const Address& remote, std::span<const byte_t> data, ProtocolType t)
   {
     LogTrace("SendToOrQueue: sending to address ", remote);
-    if (data.sz == 0)
+    if (data.empty())
     {
-      LogTrace("SendToOrQueue: dropping because data.sz == 0");
+      LogTrace("SendToOrQueue: dropping because data is empty");
       return false;
     }
     if (HasInboundConvo(remote))
@@ -2129,7 +2133,7 @@ namespace llarp::service
 
   bool
   Endpoint::SendToOrQueue(
-      const std::variant<Address, RouterID>& addr, const llarp_buffer_t& data, ProtocolType t)
+      const std::variant<Address, RouterID>& addr, std::span<const byte_t> data, ProtocolType t)
   {
     return var::visit([&](auto& addr) { return SendToOrQueue(addr, data, t); }, addr);
   }

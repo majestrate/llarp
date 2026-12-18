@@ -37,7 +37,7 @@ namespace llarp
 
       BaseSession(
           const llarp::RouterID& exitRouter,
-          std::function<bool(const llarp_buffer_t&)> writepkt,
+          std::function<bool(std::span<const byte_t>)> writepkt,
           AbstractRouter* r,
           size_t numpaths,
           size_t hoplen,
@@ -137,7 +137,7 @@ namespace llarp
      protected:
       llarp::RouterID m_ExitRouter;
       llarp::SecretKey m_ExitIdentity;
-      std::function<bool(const llarp_buffer_t&)> m_WritePacket;
+      std::function<bool(std::span<const byte_t>)> m_WritePacket;
 
       virtual void
       PopulateRequest(llarp::routing::ObtainExitMessage& msg) const = 0;
@@ -151,7 +151,7 @@ namespace llarp
       bool
       HandleTraffic(
           llarp::path::Path_ptr p,
-          const llarp_buffer_t& buf,
+          std::span<const byte_t> buf,
           uint64_t seqno,
           service::ProtocolType t);
 
@@ -194,7 +194,7 @@ namespace llarp
     {
       ExitSession(
           const llarp::RouterID& snodeRouter,
-          std::function<bool(const llarp_buffer_t&)> writepkt,
+          std::function<bool(std::span<const byte_t>)> writepkt,
           AbstractRouter* r,
           size_t numpaths,
           size_t hoplen,
@@ -208,7 +208,7 @@ namespace llarp
       Name() const override;
 
       virtual void
-      SendPacketToRemote(const llarp_buffer_t& pkt, service::ProtocolType t) override;
+      SendPacketToRemote(std::span<const byte_t> pkt, service::ProtocolType t) override;
 
      protected:
       void
@@ -224,7 +224,7 @@ namespace llarp
     {
       SNodeSession(
           const llarp::RouterID& snodeRouter,
-          std::function<bool(const llarp_buffer_t&)> writepkt,
+          std::function<bool(std::span<const byte_t>)> writepkt,
           AbstractRouter* r,
           size_t numpaths,
           size_t hoplen,
@@ -237,7 +237,7 @@ namespace llarp
       Name() const override;
 
       virtual void
-      SendPacketToRemote(const llarp_buffer_t& pkt, service::ProtocolType t) override;
+      SendPacketToRemote(std::span<const byte_t> pkt, service::ProtocolType t) override;
 
      protected:
       void

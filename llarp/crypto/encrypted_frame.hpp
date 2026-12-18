@@ -28,7 +28,6 @@ namespace llarp
       if (sz <= EncryptedFrameSize)
       {
         _sz = sz;
-        UpdateBuffer();
       }
     }
 
@@ -49,19 +48,18 @@ namespace llarp
   struct AsyncFrameDecrypter
   {
     using User_ptr = std::shared_ptr<User>;
-    using DecryptHandler = std::function<void(llarp_buffer_t*, User_ptr)>;
+    using DecryptHandler = std::function<void(std::optional<std::span<byte_t>>, User_ptr)>;
 
     void
     Decrypt(User_ptr user)
     {
       if (target.DecryptInPlace(seckey))
       {
-        auto buf = target.Buffer();
-        buf->cur = buf->base + EncryptedFrameOverheadSize;
+        auto buf = target.Buffer().subspan(EncryptedFrameOverheadSize);
         result(buf, user);
       }
       else
-        result(nullptr, user);
+        result(std::nullopt, user);
     }
 
     AsyncFrameDecrypter(const SecretKey& secretkey, DecryptHandler h)

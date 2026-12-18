@@ -28,17 +28,17 @@ namespace llarp
     }
 
     bool
-    Question::Encode(llarp_buffer_t* buf) const
+    Question::Encode(std::span<byte_t>& buf) const
     {
       if (!EncodeNameTo(buf, qname))
         return false;
-      if (!buf->put_uint16(qtype))
+      if (!llarp::span_put_uint16(buf, qtype))
         return false;
-      return buf->put_uint16(qclass);
+      return llarp::span_put_uint16(buf, qclass);
     }
 
     bool
-    Question::Decode(llarp_buffer_t* buf)
+    Question::Decode(std::span<byte_t>& buf)
     {
       if (auto name = DecodeName(buf))
         qname = *std::move(name);
@@ -47,12 +47,12 @@ namespace llarp
         log::error(logcat, "failed to decode name");
         return false;
       }
-      if (!buf->read_uint16(qtype))
+      if (!llarp::span_read_uint16(buf, qtype))
       {
         log::error(logcat, "failed to decode type");
         return false;
       }
-      if (!buf->read_uint16(qclass))
+      if (!llarp::span_read_uint16(buf, qclass))
       {
         log::error(logcat, "failed to decode class");
         return false;

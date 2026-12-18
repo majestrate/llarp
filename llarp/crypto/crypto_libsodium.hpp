@@ -19,15 +19,12 @@ namespace llarp
 
       /// xchacha symmetric cipher
       bool
-      xchacha20(const llarp_buffer_t&, const SharedSecret&, const TunnelNonce&) override;
+      xchacha20(std::span<byte_t>, const SharedSecret&, const TunnelNonce&) override;
 
       /// xchacha symmetric cipher (multibuffer)
       bool
       xchacha20_alt(
-          const llarp_buffer_t&,
-          const llarp_buffer_t&,
-          const SharedSecret&,
-          const byte_t*) override;
+          std::span<byte_t>, std::span<const byte_t>, const SharedSecret&, const byte_t*) override;
 
       /// path dh creator's side
       bool
@@ -45,19 +42,19 @@ namespace llarp
           SharedSecret&, const PubKey&, const SecretKey&, const TunnelNonce&) override;
       /// blake2b 256 bit
       bool
-      shorthash(ShortHash&, const llarp_buffer_t&) override;
+      shorthash(ShortHash&, std::span<const byte_t>) override;
       /// blake2s 256 bit hmac
       bool
-      hmac(byte_t*, const llarp_buffer_t&, const SharedSecret&) override;
+      hmac(byte_t*, std::span<const byte_t>, const SharedSecret&) override;
       /// ed25519 sign
       bool
-      sign(Signature&, const SecretKey&, const llarp_buffer_t&) override;
+      sign(Signature&, const SecretKey&, std::span<const byte_t>) override;
       /// ed25519 sign (custom with derived keys)
       bool
-      sign(Signature&, const PrivateKey&, const llarp_buffer_t&) override;
+      sign(Signature&, const PrivateKey&, std::span<const byte_t>) override;
       /// ed25519 verify
       bool
-      verify(const PubKey&, const llarp_buffer_t&, const Signature&) override;
+      verify(const PubKey&, std::span<const byte_t>, const Signature&) override;
 
       /// derive sub keys for public keys.  hash is really only intended for
       /// testing and overrides key_n if given.
@@ -81,8 +78,7 @@ namespace llarp
       bool
       seed_to_secretkey(llarp::SecretKey&, const llarp::IdentitySecret&) override;
       /// randomize buffer
-      void
-      randomize(const llarp_buffer_t&) override;
+      void randomize(std::span<byte_t>) override;
       /// randomizer memory
       void
       randbytes(byte_t*, size_t) override;

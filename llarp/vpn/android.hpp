@@ -36,11 +36,11 @@ namespace llarp::vpn
     ReadNextPacket() override
     {
       std::vector<byte_t> pkt;
-      pkt.reserve(net::IPPacket::MaxSize);
-      const auto n = ::read(m_FD.fd(), pkt.data(), pkt.capacity());
-      if (n < 0)
+      pkt.resize(net::IPPacket::MaxSize);
+      const auto n = ::read(m_FD.fd(), pkt.data(), pkt.size());
+      if (n <= 0)
         return net::IPPacket{};
-      pkt.resize(std::min(std::max(ssize_t{}, n), static_cast<ssize_t>(pkt.capacity())));
+      pkt.resize(std::min(static_cast<size_t>(n), pkt.size()));
       return net::IPPacket{std::move(pkt)};
     }
 

@@ -68,7 +68,7 @@ namespace llarp
       {
         ShortHash h{};
         MemWipe{&h};
-        crypto->shorthash(h, llarp_buffer_t(tmp));
+        crypto->shorthash(h, std::span<byte_t>(tmp));
         static_assert(decltype(self->sharedKey)::SIZE == h.size());
         self->sharedKey = h.data();
       }

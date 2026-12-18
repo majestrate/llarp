@@ -97,7 +97,7 @@ namespace llarp
       for (auto& data : datas)
       {
         auto& msg = msgs.emplace_back();
-        llarp_buffer_t buf{data};
+        std::span<byte_t> buf{data};
         msg.PutBuffer(buf);
         msg.sender = m_Endpoint->GetIdentity().pub;
         msg.proto = t;
@@ -114,6 +114,7 @@ namespace llarp
                                        shared,
                                        path,
                                        ident = m_Endpoint->GetIdentity(),
+                                       self_ref = SelfRef(),
                                        this]() mutable {
         while (not msgs.empty())
         {
@@ -139,7 +140,8 @@ namespace llarp
       if (const auto maybe = m_Endpoint->MaybeGetAuthInfoForEndpoint(remoteIdent.Addr()))
       {
         // send auth message
-        const llarp_buffer_t authdata{maybe->token};
+        const std::span<const byte_t> authdata{
+            reinterpret_cast<const byte_t*>(maybe->token.data()), maybe->token.size()};
         AsyncGenIntro(authdata, ProtocolType::Auth);
         authResultListener = resultHandler;
       }
@@ -169,12 +171,15 @@ namespace llarp
       if (maybe.has_value())
       {
         // send auth message
-        const llarp_buffer_t authdata(maybe->token);
+        const std::span<const byte_t> authdata{
+            reinterpret_cast<const byte_t*>(maybe->token.data()), maybe->token.size()};
         AsyncGenIntro(authdata, ProtocolType::Auth);
       }
       else
       {
-        llarp_buffer_t buf{msgs[0]};
+        if (msgs.empty())
+          return;
+        std::span<byte_t> buf{msgs[0]};
         AsyncGenIntro(buf, protocol);
       }
     }

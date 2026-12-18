@@ -13,7 +13,7 @@ namespace llarp
     FindIntroMessage::~FindIntroMessage() = default;
 
     bool
-    FindIntroMessage::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* val)
+    FindIntroMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& val)
     {
       bool read = false;
 
@@ -36,7 +36,7 @@ namespace llarp
     }
 
     bool
-    FindIntroMessage::BEncode(llarp_buffer_t* buf) const
+    FindIntroMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;

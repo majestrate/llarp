@@ -52,11 +52,12 @@ TEST_CASE("BEncode", "[RouterVersion]")
   llarp::RouterVersion v1235({1, 2, 3}, 5);
 
   std::array<byte_t, 128> tmp{};
-  llarp_buffer_t buf(tmp);
+  std::span<byte_t> buf(tmp);
 
-  CHECK(v1235.BEncode(&buf));
+  CHECK(v1235.BEncode(buf));
 
-  CHECK_THAT((const char*)buf.begin(), Equals("li5ei1ei2ei3ee"));
+  // BEncode advances the span; the encoded bytes stay at the front of tmp.
+  CHECK_THAT(reinterpret_cast<const char*>(tmp.data()), Equals("li5ei1ei2ei3ee"));
 }
 
 TEST_CASE("BDecode", "[RouterVersion]")
@@ -65,8 +66,8 @@ TEST_CASE("BDecode", "[RouterVersion]")
   version.Clear();
 
   const std::string bString("li9ei3ei2ei1ee");
-  llarp_buffer_t buf(bString.data(), bString.size());
-  CHECK(version.BDecode(&buf));
+  auto buf = llarp::span_const_cast(bString);
+  CHECK(version.BDecode(buf));
 
   llarp::RouterVersion expected({3, 2, 1}, 9);
 
@@ -79,6 +80,6 @@ TEST_CASE("Decode long version array", "[RouterVersion]")
   version.Clear();
 
   const std::string bString("li9ei3ei2ei1ei2ei3ei4ei5ei6ei7ei8ei9ee");
-  llarp_buffer_t buf(bString.data(), bString.size());
-  CHECK_FALSE(version.BDecode(&buf));
+  auto buf = llarp::span_const_cast(bString);
+  CHECK_FALSE(version.BDecode(buf));
 }

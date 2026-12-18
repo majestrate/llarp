@@ -16,20 +16,22 @@ namespace llarp
   static auto logcat = log::Cat("bootstrap-list");
 
   bool
-  BootstrapList::BDecode(llarp_buffer_t* buf)
+  BootstrapList::BDecode(std::span<const byte_t>& buf)
   {
+    if (buf.empty())
+      return false;
     std::unique_ptr<RouterContact> rc;
-    switch (static_cast<char>(*buf->cur))
+    switch (static_cast<char>(buf.front()))
     {
       case 'l':
         return bencode_read_list(
-            [&](llarp_buffer_t* b, bool more) -> bool {
+            [&](std::span<const byte_t>& b, bool more) -> bool {
               if (more)
               {
                 rc = std::make_unique<RouterContact>();
                 if (not rc->BDecode(b))
                 {
-                  log::error(logcat, "invalid rc in bootstrap list: {}", llarp::buffer_printer{*b});
+                  log::error(logcat, "invalid rc in bootstrap list: {}", llarp::buffer_printer{b});
                   return false;
                 }
                 emplace(std::move(*rc));
@@ -42,20 +44,20 @@ namespace llarp
         rc = std::make_unique<RouterContact>();
         if (not rc->BDecode(buf))
         {
-          log::error(logcat, "invalid rc: {}", llarp::buffer_printer{*buf});
+          log::error(logcat, "invalid rc: {}", llarp::buffer_printer{buf});
           return false;
         }
         emplace(std::move(*rc));
         rc.reset();
         return true;
       default:
-        log::error(logcat, "invalid data: {}", llarp::buffer_printer{*buf});
+        log::error(logcat, "invalid data: {}", llarp::buffer_printer{buf});
         return false;
     }
   }
 
   bool
-  BootstrapList::BEncode(llarp_buffer_t* buf) const
+  BootstrapList::BEncode(std::span<byte_t>& buf) const
   {
     return BEncodeWriteList(begin(), end(), buf);
   }

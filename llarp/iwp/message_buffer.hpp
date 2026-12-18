@@ -48,9 +48,11 @@ namespace llarp
       std::bitset<MAX_LINK_MSG_SIZE / FragmentSize> m_Acks;
       ILinkSession::CompletionHandler m_Completed;
       llarp_time_t m_LastFlush = 0s;
+      llarp_time_t m_LastNACK = 0s;
       ShortHash m_Digest;
       llarp_time_t m_StartedAt = 0s;
       uint16_t m_ResendPriority;
+      bool m_ReceivedACK = false;
 
       inline size_t
       size() const
@@ -80,10 +82,16 @@ namespace llarp
       Ack(byte_t bitmask);
 
       void
-      FlushUnAcked(std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now);
+      FlushUnAcked(
+          std::function<void(ILinkSession::Packet_t)> sendpkt,
+          llarp_time_t now,
+          bool resend_xmit = false);
 
       bool
       ShouldFlush(llarp_time_t now) const;
+
+      bool
+      ShouldRespondToNACK(llarp_time_t now) const;
 
       void
       Completed();
@@ -118,7 +126,7 @@ namespace llarp
       }
 
       void
-      HandleData(uint16_t idx, const llarp_buffer_t& buf, llarp_time_t now);
+      HandleData(uint16_t idx, std::span<const byte_t> buf, llarp_time_t now);
 
       bool
       IsCompleted() const;

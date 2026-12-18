@@ -118,7 +118,7 @@ namespace llarp::dtls
       const auto n = BIO_read(m_WriteBIO.get(), buf.data(), buf.size());
       if (n <= 0)
         break;
-      llarp_buffer_t pkt{buf.data(), static_cast<size_t>(n)};
+      std::span<byte_t> pkt{buf.data(), static_cast<size_t>(n)};
       m_Parent->SendTo_LL(m_RemoteAddr, pkt);
       m_LastTX = m_Parent->Now();
       m_Stats.totalPacketsRX++;
@@ -167,7 +167,7 @@ namespace llarp::dtls
       const auto n = SSL_read(m_SSL.get(), plain.data(), plain.size());
       if (n > 0)
       {
-        const llarp_buffer_t buf{plain.data(), static_cast<size_t>(n)};
+        const std::span<byte_t> buf{plain.data(), static_cast<size_t>(n)};
         m_Parent->HandleMessage(this, buf);
         m_LastRX = m_Parent->Now();
         m_Stats.totalPacketsRX++;
@@ -209,6 +209,12 @@ namespace llarp::dtls
     const auto err = SSL_get_error(m_SSL.get(), rc);
     if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
     {
+      if (m_SendQueue.size() >= MaxSendQueueSize)
+      {
+        if (handler)
+          handler(DeliveryStatus::eDeliveryDropped);
+        return false;
+      }
       m_SendQueue.emplace_back(PendingSend{msg, std::move(handler), 0});
       return true;
     }
@@ -227,6 +233,12 @@ namespace llarp::dtls
 
     if (not m_Established)
     {
+      if (m_SendQueue.size() >= MaxSendQueueSize)
+      {
+        if (handler)
+          handler(DeliveryStatus::eDeliveryDropped);
+        return false;
+      }
       m_SendQueue.emplace_back(PendingSend{std::move(msg), std::move(handler), priority});
       return true;
     }

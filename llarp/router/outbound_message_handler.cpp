@@ -37,16 +37,16 @@ namespace llarp
     ent.priority = msg.Priority();
 
     std::array<byte_t, MAX_LINK_MSG_SIZE> linkmsg_buffer;
-    llarp_buffer_t buf{linkmsg_buffer};
+    auto buf_storage = std::span<byte_t>{linkmsg_buffer};
+    auto buf = buf_storage;
 
     if (!EncodeBuffer(msg, buf))
     {
       return false;
     }
 
-    ent.message.resize(buf.sz);
-
-    std::copy_n(buf.base, buf.sz, ent.message.data());
+    auto written = llarp::span_consumed(buf_storage, buf);
+    ent.message.assign(written.begin(), written.end());
 
     // if we have a session to the destination, queue the message and return
     if (_router->linkManager().HasSessionTo(remote))
@@ -161,24 +161,20 @@ namespace llarp
   }
 
   bool
-  OutboundMessageHandler::EncodeBuffer(const ILinkMessage& msg, llarp_buffer_t& buf)
+  OutboundMessageHandler::EncodeBuffer(const ILinkMessage& msg, std::span<byte_t>& buf)
   {
-    if (!msg.BEncode(&buf))
+    if (!msg.BEncode(buf))
     {
-      LogWarn("failed to encode outbound message, buffer size left: ", buf.size_left());
+      LogWarn("failed to encode outbound message, buffer size left: ", buf.size());
       return false;
     }
-    // set size of message
-    buf.sz = buf.cur - buf.base;
-    buf.cur = buf.base;
-
     return true;
   }
 
   bool
   OutboundMessageHandler::Send(const MessageQueueEntry& ent)
   {
-    const llarp_buffer_t buf{ent.message};
+    const std::span<const byte_t> buf{ent.message};
     m_queueStats.sent++;
     SendStatusHandler callback = ent.inform;
     return _router->linkManager().SendTo(

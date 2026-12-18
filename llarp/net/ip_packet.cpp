@@ -99,13 +99,7 @@ namespace llarp::net
 
   IPPacket::IPPacket(byte_view_t view)
   {
-    if (view.size() < MinSize)
-    {
-      _buf.resize(0);
-      return;
-    }
-    _buf.resize(view.size());
-    std::copy_n(view.data(), size(), data());
+    Load({view.data(), view.size()});
   }
 
   IPPacket::IPPacket(size_t sz)
@@ -129,16 +123,20 @@ namespace llarp::net
   SockAddr
   IPPacket::dst() const
   {
-    auto port = *DstPort();
+    const auto port = DstPort().value_or(net::port_t{});
     if (IsV4())
       return SockAddr{dstv4(), port};
     else
       return SockAddr{dstv6(), port};
   }
 
-  IPPacket::IPPacket(std::vector<byte_t>&& stolen) : _buf{stolen}
+  IPPacket::IPPacket(std::vector<byte_t>&& stolen) : _buf{std::move(stolen)}
   {
-    if (size() < MinSize)
+    if (size() < MinSize
+        || (Version() == 4
+            && (size_t{Header()->ihl} * 4 < sizeof(ip_header)
+                || size_t{Header()->ihl} * 4 > size()))
+        || (Version() == 6 && size() < sizeof(ipv6_header)))
       _buf.resize(0);
   }
 
@@ -148,15 +146,41 @@ namespace llarp::net
     return byte_view_t{data(), size()};
   }
 
+  namespace
+  {
+    std::optional<size_t>
+    packet_header_size(const IPPacket& pkt)
+    {
+      if (pkt.IsV4())
+      {
+        const size_t ihl = size_t{pkt.Header()->ihl} * 4;
+        if (ihl < sizeof(ip_header) || ihl > pkt.size())
+          return std::nullopt;
+        return ihl;
+      }
+      if (pkt.IsV6())
+        return sizeof(ipv6_header);
+      return std::nullopt;
+    }
+  }  // namespace
+
   std::optional<nuint16_t>
   IPPacket::DstPort() const
   {
-    switch (IPProtocol{Header()->protocol})
+    const auto hdr_sz = packet_header_size(*this);
+    if (!hdr_sz)
+      return std::nullopt;
+    switch (IPProtocol{protocol()})
     {
       case IPProtocol::TCP:
       case IPProtocol::UDP:
-        bounds_check((Header()->ihl * 4) + 2);
-        return nuint16_t{*reinterpret_cast<const uint16_t*>(data() + (Header()->ihl * 4) + 2)};
+      {
+        if (*hdr_sz + 4 > size())
+          return std::nullopt;
+        uint16_t port{};
+        std::memcpy(&port, data() + *hdr_sz + 2, sizeof(port));
+        return nuint16_t{port};
+      }
       default:
         return std::nullopt;
     }
@@ -165,12 +189,20 @@ namespace llarp::net
   std::optional<nuint16_t>
   IPPacket::SrcPort() const
   {
-    switch (IPProtocol{Header()->protocol})
+    const auto hdr_sz = packet_header_size(*this);
+    if (!hdr_sz)
+      return std::nullopt;
+    switch (IPProtocol{protocol()})
     {
       case IPProtocol::TCP:
       case IPProtocol::UDP:
-        bounds_check(Header()->ihl * 4);
-        return nuint16_t{*reinterpret_cast<const uint16_t*>(data() + (Header()->ihl * 4))};
+      {
+        if (*hdr_sz + 2 > size())
+          return std::nullopt;
+        uint16_t port{};
+        std::memcpy(&port, data() + *hdr_sz, sizeof(port));
+        return nuint16_t{port};
+      }
       default:
         return std::nullopt;
     }
@@ -409,6 +441,8 @@ namespace llarp::net
   void
   IPPacket::UpdateIPv4Address(nuint32_t nSrcIP, nuint32_t nDstIP)
   {
+    if (!IsV4())
+      return;
     llarp::LogDebug("set src=", nSrcIP, " dst=", nDstIP);
 
     auto hdr = Header();
@@ -418,9 +452,9 @@ namespace llarp::net
     auto* buf = data();
     auto sz = size();
     // L4 checksum
-    auto ihs = size_t(hdr->ihl * 4);
-    if (ihs <= sz)
+    if (const auto maybe_ihs = packet_header_size(*this); maybe_ihs && *maybe_ihs <= sz)
     {
+      const auto ihs = *maybe_ihs;
       auto pld = buf + ihs;
       auto psz = sz - ihs;
 
@@ -454,6 +488,8 @@ namespace llarp::net
   IPPacket::UpdateIPv6Address(
       net::ipv6addr_t src, net::ipv6addr_t dst, std::optional<net::flowlabel_t> flowlabel)
   {
+    if (!IsV6())
+      return;
     const size_t ihs = 4 + 4 + 16 + 16;
     const auto sz = _buf.size();
     // XXX should've been checked at upper level?
@@ -493,6 +529,8 @@ namespace llarp::net
         case 43:  // Routing Header
         case 60:  // Destination Options
         {
+          if (psz < 2)
+            return;
           nextproto = pld[0];
           auto addlen = (size_t(pld[1]) + 1) * 8;
           if (psz < addlen)
@@ -510,10 +548,10 @@ namespace llarp::net
  |                         Identification                        |
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
            */
-          nextproto = pld[0];
-          fragoff = (uint16_t(pld[2]) << 8) | (uint16_t(pld[3]) & 0xFC);
           if (psz < 8)
             return;
+          nextproto = pld[0];
+          fragoff = (uint16_t(pld[2]) << 8) | (uint16_t(pld[3]) & 0xFC);
           pld += 8;
           psz -= 8;
 
@@ -574,17 +612,23 @@ namespace llarp::net
   {
     if (IsV4())
     {
-      constexpr auto icmp_Header_size = 8;
-      auto ip_Header_size = Header()->ihl * 4;
-      auto pkt_size = (icmp_Header_size + ip_Header_size) * 2;
-      net::IPPacket pkt{static_cast<size_t>(pkt_size)};
+      constexpr size_t outer_ip_header_size = sizeof(ip_header);
+      constexpr size_t icmp_Header_size = 8;
+      const size_t inner_ip_header_size = size_t{Header()->ihl} * 4;
+      if (inner_ip_header_size < sizeof(ip_header)
+          || size() < inner_ip_header_size + icmp_Header_size)
+        return std::nullopt;
+
+      const size_t inner_copy_size = inner_ip_header_size + icmp_Header_size;
+      const size_t pkt_size = outer_ip_header_size + icmp_Header_size + inner_copy_size;
+      net::IPPacket pkt{pkt_size};
 
       auto* pkt_Header = pkt.Header();
       pkt_Header->version = 4;
       pkt_Header->ihl = 0x05;
       pkt_Header->tos = 0;
       pkt_Header->check = 0;
-      pkt_Header->tot_len = ntohs(pkt_size);
+      pkt_Header->tot_len = htons(static_cast<uint16_t>(pkt_size));
       pkt_Header->saddr = Header()->daddr;
       pkt_Header->daddr = Header()->saddr;
       pkt_Header->protocol = 1;  // ICMP
@@ -592,23 +636,24 @@ namespace llarp::net
       pkt_Header->frag_off = htons(0b0100000000000000);
 
       uint16_t* checksum;
-      uint8_t* itr = pkt.data() + ip_Header_size;
+      uint8_t* itr = pkt.data() + outer_ip_header_size;
       uint8_t* icmp_begin = itr;  // type 'destination unreachable'
       *itr++ = 3;
       // code 'Destination host unknown error'
       *itr++ = 7;
       // checksum + unused
       oxenc::write_host_as_big<uint32_t>(0, itr);
-      checksum = (uint16_t*)itr;
+      checksum = reinterpret_cast<uint16_t*>(itr);
       itr += 4;
       // next hop mtu is ignored but let's put something here anyways just in case tm
       oxenc::write_host_as_big<uint16_t>(1500, itr);
       itr += 2;
-      // copy ip header and first 8 bytes of datagram for icmp rject
-      std::copy_n(data(), ip_Header_size + icmp_Header_size, itr);
-      itr += ip_Header_size + icmp_Header_size;
+
+      // copy ip header and first 8 bytes of datagram for icmp reject
+      std::copy_n(data(), inner_copy_size, itr);
+      itr += inner_copy_size;
       // calculate checksum of ip header
-      pkt_Header->check = ipchksum(pkt.data(), ip_Header_size);
+      pkt_Header->check = ipchksum(pkt.data(), outer_ip_header_size);
       const auto icmp_size = std::distance(icmp_begin, itr);
       // calculate icmp checksum
       *checksum = ipchksum(icmp_begin, icmp_size);
@@ -620,6 +665,8 @@ namespace llarp::net
   std::optional<std::pair<const char*, size_t>>
   IPPacket::L4Data() const
   {
+    if (!IsV4())
+      return std::nullopt;
     const auto* hdr = Header();
     size_t l4_HeaderSize = 0;
     if (hdr->protocol == 0x11)
@@ -629,11 +676,12 @@ namespace llarp::net
     else
       return std::nullopt;
 
+    const size_t ip_hdr_len = size_t{hdr->ihl} * 4;
     // check for invalid size
-    if (size() < (hdr->ihl * 4) + l4_HeaderSize)
+    if (ip_hdr_len < sizeof(ip_header) || size() < ip_hdr_len + l4_HeaderSize)
       return std::nullopt;
 
-    const uint8_t* ptr = data() + ((hdr->ihl * 4) + l4_HeaderSize);
+    const uint8_t* ptr = data() + (ip_hdr_len + l4_HeaderSize);
     return std::make_pair(reinterpret_cast<const char*>(ptr), std::distance(ptr, data() + size()));
   }
 
@@ -751,7 +799,7 @@ namespace llarp::net
       ptr += sizeof(in6_addr);
       const auto len =
           ToNet(huint32_t{static_cast<uint32_t>(reply_pkt.size() - reply_pkt.payload_offset())});
-      std::copy_n(&len.n, sizeof(len.n), ptr);
+      std::copy_n(reinterpret_cast<const byte_t*>(&len.n), sizeof(len.n), ptr);
       psuedo_hdr[39] = hdr->protocol;
       const auto psuedo_check = ipchksum(psuedo_hdr.data(), psuedo_hdr.size());
 

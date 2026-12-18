@@ -13,11 +13,11 @@ namespace llarp
   }
 
   bool
-  DHTImmediateMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  DHTImmediateMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
-    if (key.startswith("m"))
+    if (llarp::span_starts_with(key, "m"))
       return llarp::dht::DecodeMesssageList(dht::Key_t(session->GetPubKey()), buf, msgs);
-    if (key.startswith("v"))
+    if (llarp::span_starts_with(key, "v"))
     {
       if (!bencode_read_integer(buf, &version))
         return false;
@@ -28,7 +28,7 @@ namespace llarp
   }
 
   bool
-  DHTImmediateMessage::BEncode(llarp_buffer_t* buf) const
+  DHTImmediateMessage::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;

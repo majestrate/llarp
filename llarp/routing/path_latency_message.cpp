@@ -11,7 +11,7 @@ namespace llarp
     PathLatencyMessage::PathLatencyMessage() = default;
 
     bool
-    PathLatencyMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+    PathLatencyMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("L", L, read, key, val))
@@ -24,7 +24,7 @@ namespace llarp
     }
 
     bool
-    PathLatencyMessage::BEncode(llarp_buffer_t* buf) const
+    PathLatencyMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;

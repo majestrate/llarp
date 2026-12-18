@@ -36,10 +36,10 @@ namespace llarp
       ~FindIntroMessage() override;
 
       bool
-      BEncode(llarp_buffer_t* buf) const override;
+      BEncode(std::span<byte_t>& buf) const override;
 
       bool
-      DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val) override;
+      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
       bool
       HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;

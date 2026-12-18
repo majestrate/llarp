@@ -1,5 +1,6 @@
 #pragma once
 #ifdef WITH_IO_URING
+#include <memory>
 #include "ev.hpp"
 #include <llarp/util/thread/queue.hpp>
 #include <liburing.h>
@@ -10,17 +11,19 @@ namespace llarp::io_uring
 
   class Loop : public llarp::EventLoop, public std::enable_shared_from_this<Loop>
   {
-    ::io_uring m_Ring;
+    ::io_uring m_Ring{};
+    bool m_RingInitialized{false};
     std::optional<std::thread::id> m_EventLoopThreadID;
     using AtomicQueue_t = llarp::thread::Queue<std::function<void(void)>>;
-    AtomicQueue_t m_LogicCalls;
-    AtomicQueue_t m_DiskCalls;
-    AtomicQueue_t m_WorkCalls;
+    using AtomicQueue_ptr = std::shared_ptr<AtomicQueue_t>;
+    AtomicQueue_ptr m_LogicCalls;
+    AtomicQueue_ptr m_DiskCalls;
+    AtomicQueue_ptr m_WorkCalls;
     using Thread_ptr = std::shared_ptr<std::thread>;
     Thread_ptr m_DiskThread;
     std::vector<Thread_ptr> m_WorkerThreads;
     std::vector<std::shared_ptr<Resource>> m_Handles;
-    std::vector<std::shared_ptr<Resource>> m_Timers;
+    std::vector<std::weak_ptr<Resource>> m_Timers;
     llarp_time_t m_Now;
     std::shared_ptr<EventLoopWakeup> m_LogicWaker;
     std::shared_ptr<EventLoopWakeup> m_TickerWaker;
@@ -38,13 +41,13 @@ namespace llarp::io_uring
       return &m_Ring;
     };
     Loop(size_t queue_size, size_t worker_threads);
-    ~Loop() override = default;
+    ~Loop() override;
 
     template <typename Visit>
     void
     remove_handles_where(Visit v)
     {
-      std::remove_if(m_Handles.begin(), m_Handles.end(), v);
+      m_Handles.erase(std::remove_if(m_Handles.begin(), m_Handles.end(), v), m_Handles.end());
     }
 
     void

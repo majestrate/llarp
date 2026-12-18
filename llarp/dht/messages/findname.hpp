@@ -9,10 +9,10 @@ namespace llarp::dht
     explicit FindNameMessage(const Key_t& from, Key_t namehash, uint64_t txid);
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
     bool
     HandleMessage(struct llarp_dht_context* dht, std::vector<Ptr_t>& replies) const override;

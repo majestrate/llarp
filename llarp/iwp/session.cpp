@@ -51,7 +51,7 @@ namespace llarp::iwp
     {
       ShortHash h{};
       MemWipe{&h};
-      CryptoManager::instance()->shorthash(h, llarp_buffer_t(rc.pubkey));
+      CryptoManager::instance()->shorthash(h, std::span<const byte_t>{rc.pubkey});
       m_SessionKey = h.data();
     }
   }
@@ -71,7 +71,7 @@ namespace llarp::iwp
     {
       ShortHash h{};
       MemWipe{&h};
-      CryptoManager::instance()->shorthash(h, llarp_buffer_t(pk));
+      CryptoManager::instance()->shorthash(h, std::span<const byte_t>{pk});
       m_SessionKey = h.data();
     }
   }
@@ -80,10 +80,10 @@ namespace llarp::iwp
   Session::Send_LL(const byte_t* buf, size_t sz)
   {
     log::debug(logcat, "send {} bytes to {}", sz, m_RemoteAddr);
-    const llarp_buffer_t pkt(buf, sz);
+    const std::span<const byte_t> pkt(buf, sz);
     m_Parent->SendTo_LL(m_RemoteAddr, pkt);
-    m_LastTX = time_now_ms();
-    m_TXRate += sz;
+    m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
+    m_TXRate.fetch_add(sz, std::memory_order_relaxed);
   }
 
   bool
@@ -153,13 +153,14 @@ namespace llarp::iwp
       return;
     }
     ILinkSession::Message_t data(LinkIntroMessage::MaxSize + PacketOverhead);
-    llarp_buffer_t buf(data);
-    if (not msg.BEncode(&buf))
+    auto storage = std::span<byte_t>(data);
+    auto buf = storage;
+    if (not msg.BEncode(buf))
     {
       LogError("failed to encode LIM for ", m_RemoteAddr);
       return;
     }
-    data.resize(buf.cur - buf.base);
+    data.resize(llarp::span_consumed(storage, buf).size());
     if (not SendMessageBuffer(std::move(data), h))
     {
       LogError("failed to send LIM to ", m_RemoteAddr);
@@ -203,8 +204,10 @@ namespace llarp::iwp
   Session::SendMessageBuffer(
       ILinkSession::Message_t buf, ILinkSession::CompletionHandler completed, uint16_t priority)
   {
-    if (m_TXMsgs.size() >= MaxSendQueueSize)
+    if (buf.empty() || buf.size() > MAX_LINK_MSG_SIZE || m_TXMsgs.size() >= MaxSendQueueSize)
     {
+      if (buf.empty())
+        LogWarn("dropping zero-size message to ", m_RemoteAddr);
       if (completed)
         completed(ILinkSession::DeliveryStatus::eDeliveryDropped);
       return false;
@@ -257,11 +260,15 @@ namespace llarp::iwp
     auto& msg = m_TXMsgs[msgid];
     msg.m_Digest = m.m_Digest;
     auto bufsz = msg.size();
+    auto now = m_Parent->Now();
     EncryptAndSend(msg.XMIT());
     if (bufsz > FragmentSize)
     {
-      auto now = m_Parent->Now();
       msg.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+    }
+    else
+    {
+      msg.m_LastFlush = now;
     }
     m_Stats.totalInFlightTX++;
     log::debug(
@@ -347,7 +354,7 @@ namespace llarp::iwp
     if (not to_resend.empty())
     {
       for (auto& msg = to_resend.top(); not to_resend.empty(); to_resend.pop())
-        msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+        msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
     }
 
     if (not m_EncryptNext.empty())
@@ -392,7 +399,7 @@ namespace llarp::iwp
     if (m_State == State::Ready)
     {
       const auto now = m_Parent->Now();
-      return now - m_LastTX > PingInterval;
+      return now - llarp_time_t{m_LastTX.load(std::memory_order_relaxed)} > PingInterval;
     }
     return false;
   }
@@ -426,10 +433,9 @@ namespace llarp::iwp
   void
   Session::ResetRates()
   {
-    m_Stats.currentRateTX = m_TXRate;
+    m_Stats.currentRateTX = m_TXRate.exchange(0, std::memory_order_relaxed);
     m_Stats.currentRateRX = m_RXRate;
     m_RXRate = 0;
-    m_TXRate = 0;
   }
 
   void
@@ -440,6 +446,7 @@ namespace llarp::iwp
       ResetRates();
       m_ResetRatesAt = now + 1s;
     }
+    bool need_pump = false;
     // remove pending outbound messsages that timed out
     // inform waiters
     {
@@ -455,7 +462,11 @@ namespace llarp::iwp
           itr = m_TXMsgs.erase(itr);
         }
         else
+        {
+          if (itr->second.ShouldFlush(now))
+            need_pump = true;
           ++itr;
+        }
       }
     }
     {
@@ -469,9 +480,15 @@ namespace llarp::iwp
           itr = m_RXMsgs.erase(itr);
         }
         else
+        {
+          if (itr->second.ShouldSendACKS(now))
+            need_pump = true;
           ++itr;
+        }
       }
     }
+    if (need_pump)
+      TriggerPump();
     {
       // decay replay window
       auto itr = m_ReplayFilter.begin();
@@ -506,7 +523,7 @@ namespace llarp::iwp
       itr += e_pk.size();
       std::copy_n(N.data(), N.size(), itr);
       Signature Z;
-      llarp_buffer_t signbuf(req.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
+      std::span<byte_t> signbuf(req.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
       m_Parent->Sign(Z, signbuf);
       std::copy_n(Z.data(), Z.size(), req.data() + PacketOverhead + (INTROSIZE - Signature::SIZE));
       CryptoManager::instance()->randbytes(req.data() + HMACSIZE, TUNNONCESIZE);
@@ -571,7 +588,8 @@ namespace llarp::iwp
     ptr += TUNNONCESIZE;
     Signature Z;
     std::copy_n(ptr, Z.size(), Z.data());
-    const llarp_buffer_t verifybuf(pkt.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
+    const std::span<const byte_t> verifybuf(
+        pkt.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
     if (!CryptoManager::instance()->verify(m_ExpectedIdent, verifybuf, Z))
     {
       LogError(m_Parent->PrintableName(), " intro verify failed from ", m_RemoteAddr);
@@ -635,18 +653,16 @@ namespace llarp::iwp
       LogError("packet too small from ", m_RemoteAddr);
       return false;
     }
-    const llarp_buffer_t buf(pkt);
+    const std::span<byte_t> buf(pkt);
     ShortHash H;
-    llarp_buffer_t curbuf(buf.base, buf.sz);
-    curbuf.base += SHORTHASHSIZE;
-    curbuf.sz -= SHORTHASHSIZE;
+    auto curbuf = buf.subspan(SHORTHASHSIZE);
     if (not CryptoManager::instance()->hmac(H.data(), curbuf, m_SessionKey))
     {
       LogError("failed to caclulate keyed hash for ", m_RemoteAddr);
       return false;
     }
     ShortHash expected{};
-    std::copy_n(buf.base, expected.size(), expected.begin());
+    std::copy_n(buf.data(), expected.size(), expected.begin());
     if (H != expected)
     {
       LogDebug(
@@ -660,14 +676,13 @@ namespace llarp::iwp
           " state=",
           int(m_State),
           " size=",
-          buf.sz);
+          buf.size());
       return false;
     }
     TunnelNonce N{};
-    std::copy_n(curbuf.base, N.size(), N.begin());
-    curbuf.base += 32;
-    curbuf.sz -= 32;
-    LogTrace("decrypt: ", curbuf.sz, " bytes from ", m_RemoteAddr);
+    std::copy_n(curbuf.data(), N.size(), N.begin());
+    curbuf = curbuf.subspan(32);
+    LogTrace("decrypt: ", curbuf.size(), " bytes from ", m_RemoteAddr);
     return CryptoManager::instance()->xchacha20(curbuf, m_SessionKey, N);
   }
 
@@ -787,10 +802,16 @@ namespace llarp::iwp
     }
     auto txid = oxenc::load_big_to_host<uint64_t>(data.data() + CommandOverhead + PacketOverhead);
     LogTrace("got nack on ", txid, " from ", m_RemoteAddr);
+    const auto now = m_Parent->Now();
     auto itr = m_TXMsgs.find(txid);
-    if (itr != m_TXMsgs.end())
+    if (itr != m_TXMsgs.end() && itr->second.ShouldRespondToNACK(now))
     {
+      itr->second.m_LastNACK = now;
       EncryptAndSend(itr->second.XMIT());
+      if (itr->second.size() > FragmentSize)
+        itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+      else
+        itr->second.m_LastFlush = now;
     }
   }
 
@@ -811,6 +832,11 @@ namespace llarp::iwp
     pos += sizeof(rxid);
     auto p2 = pos + SHORTHASHSIZE;
     assert(p2 == data.data() + XMITOverhead);
+    if (sz == 0 || sz > MAX_LINK_MSG_SIZE)
+    {
+      LogWarn("dropping XMIT with invalid size ", sz, " from ", m_RemoteAddr);
+      return;
+    }
     LogTrace("rxid=", rxid, " sz=", sz, " h=", oxenc::to_hex(pos, p2), " from ", m_RemoteAddr);
     {
       // check for replay
@@ -827,6 +853,11 @@ namespace llarp::iwp
       auto itr = m_RXMsgs.find(rxid);
       if (itr == m_RXMsgs.end())
       {
+        if (m_RXMsgs.size() >= MaxSendQueueSize)
+        {
+          LogWarn("dropping XMIT rxid=", rxid, " from ", m_RemoteAddr, ": RX queue full");
+          return;
+        }
         ShortHash h{};
         std::copy_n(pos, h.size(), h.begin());
         itr = m_RXMsgs.emplace(rxid, InboundMessage{rxid, sz, std::move(h), m_Parent->Now()}).first;
@@ -835,7 +866,7 @@ namespace llarp::iwp
         sz = std::min(sz, uint16_t{FragmentSize});
         if ((data.size() - XMITOverhead) == sz)
         {
-          const llarp_buffer_t buf(data.data() + (data.size() - sz), sz);
+          const std::span<const byte_t> buf(data.data() + (data.size() - sz), sz);
           itr->second.HandleData(0, buf, now);
           maybe_queue_verify(itr);
         }
@@ -875,7 +906,7 @@ namespace llarp::iwp
     }
 
     {
-      const llarp_buffer_t buf(
+      const std::span<const byte_t> buf(
           data.data() + PacketOverhead + 12, data.size() - (PacketOverhead + 12));
       itr->second.HandleData(sz, buf, m_Parent->Now());
     }
@@ -920,7 +951,7 @@ namespace llarp::iwp
     }
     else
     {
-      itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+      itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
     }
   }
 

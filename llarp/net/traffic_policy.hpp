@@ -16,10 +16,10 @@ namespace llarp::net
     std::optional<port_t> port;
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     bool
-    BDecode(llarp_buffer_t* buf);
+    BDecode(std::span<const byte_t>& buf);
 
     /// returns true if an ip packet looks like it matches this protocol info
     /// returns false otherwise
@@ -49,10 +49,10 @@ namespace llarp::net
     std::set<ProtocolInfo> protocols;
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     bool
-    BDecode(llarp_buffer_t* buf);
+    BDecode(std::span<const byte_t>& buf);
 
     /// returns true if we allow the traffic in this ip packet
     /// returns false otherwise

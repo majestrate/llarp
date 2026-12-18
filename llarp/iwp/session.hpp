@@ -18,15 +18,15 @@ namespace llarp::iwp
   ILinkSession::Packet_t
   CreatePacket(Command cmd, size_t plainsize, size_t min_pad = 16, size_t pad_variance = 16);
   /// Time how long we try delivery for
-  static constexpr std::chrono::milliseconds DeliveryTimeout = 500ms;
-  /// Time how long we wait to recieve a message
-  static constexpr auto ReceivalTimeout = (DeliveryTimeout * 8) / 5;
+  static constexpr std::chrono::milliseconds DeliveryTimeout = 1500ms;
+  /// Time how long we wait to receive a message
+  static constexpr auto ReceivalTimeout = DeliveryTimeout + 500ms;
   /// How long to keep a replay window for
-  static constexpr auto ReplayWindow = (ReceivalTimeout * 3) / 2;
-  /// How often to acks RX messages
-  static constexpr auto ACKResendInterval = DeliveryTimeout / 2;
+  static constexpr auto ReplayWindow = ReceivalTimeout * 2;
+  /// How often to ack RX messages
+  static constexpr std::chrono::milliseconds ACKResendInterval = 100ms;
   /// How often to retransmit TX fragments
-  static constexpr auto TXFlushInterval = (DeliveryTimeout / 5) * 4;
+  static constexpr std::chrono::milliseconds TXFlushInterval = 150ms;
   /// How often we send a keepalive
   static constexpr std::chrono::milliseconds PingInterval = 5s;
   /// How long we wait for a session to die with no tx from them
@@ -186,11 +186,11 @@ namespace llarp::iwp
     PubKey m_ExpectedIdent;
     PubKey m_RemoteOnionKey;
 
-    llarp_time_t m_LastTX = 0s;
+    std::atomic<llarp_time_t::rep> m_LastTX{0};
     llarp_time_t m_LastRX = 0s;
 
     // accumulate for periodic rate calculation
-    uint64_t m_TXRate = 0;
+    std::atomic<uint64_t> m_TXRate{0};
     uint64_t m_RXRate = 0;
 
     llarp_time_t m_ResetRatesAt = 0s;

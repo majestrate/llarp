@@ -11,14 +11,14 @@ TEST_CASE("TransferTrafficMessage", "[TransferTrafficMessage]")
   SECTION("Put buffer overflow")
   {
     std::array<byte_t, llarp::routing::MaxExitMTU* 2> tmp = {{0}};
-    llarp_buffer_t buf(tmp);
+    std::span<byte_t> buf(tmp);
     REQUIRE_FALSE(msg.PutBuffer(buf, 1));
   }
 
   SECTION("Put buffer")
   {
     std::array<byte_t, llarp::routing::MaxExitMTU> tmp = {{0}};
-    llarp_buffer_t buf(tmp);
+    std::span<byte_t> buf(tmp);
     REQUIRE(msg.PutBuffer(buf, 1));
   }
 }

@@ -225,7 +225,7 @@ namespace llarp
     }
 
     void
-    OutboundContext::AsyncGenIntro(const llarp_buffer_t& payload, ProtocolType t)
+    OutboundContext::AsyncGenIntro(std::span<const byte_t> payload, ProtocolType t)
     {
       if (generatedIntro)
       {
@@ -316,7 +316,7 @@ namespace llarp
     OutboundContext::KeepAlive()
     {
       std::array<byte_t, 64> tmp;
-      llarp_buffer_t buf{tmp};
+      std::span<byte_t> buf{tmp};
       CryptoManager::instance()->randomize(buf);
       SendPacketToRemote(buf, ProtocolType::Control);
       m_LastKeepAliveAt = Now();
@@ -436,11 +436,14 @@ namespace llarp
       }
       if (m_ReadyHooks.empty())
       {
-        m_router->loop()->call_later(timeout, [this]() {
-          LogWarn(Name(), " did not obtain session in time");
-          for (const auto& hook : m_ReadyHooks)
+        m_router->loop()->call_later(timeout, [weak = weak_from_this()]() {
+          auto self = weak.lock();
+          if (not self)
+            return;
+          LogWarn(self->Name(), " did not obtain session in time");
+          for (const auto& hook : self->m_ReadyHooks)
             hook(nullptr);
-          m_ReadyHooks.clear();
+          self->m_ReadyHooks.clear();
         });
       }
       m_ReadyHooks.push_back(hook);
@@ -698,9 +701,9 @@ namespace llarp
     }
 
     void
-    OutboundContext::SendPacketToRemote(const llarp_buffer_t& buf, service::ProtocolType t)
+    OutboundContext::SendPacketToRemote(std::span<const byte_t> buf, service::ProtocolType t)
     {
-      m_WriteQueues[t].emplace_back(buf.copy());
+      m_WriteQueues[t].emplace_back(buf.begin(), buf.end());
       m_Wakeup->Trigger();
     }
 

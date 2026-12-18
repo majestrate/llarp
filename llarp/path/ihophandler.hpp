@@ -9,8 +9,6 @@
 
 #include <memory>
 
-struct llarp_buffer_t;
-
 namespace llarp
 {
   struct AbstractRouter;
@@ -46,10 +44,10 @@ namespace llarp::path
 
     // handle data in upstream direction
     virtual bool
-    HandleUpstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter* r) = 0;
+    HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r) = 0;
     // handle data in downstream direction
     virtual bool
-    HandleDownstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter* r) = 0;
+    HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r) = 0;
 
     /// return timestamp last remote activity happened at
     virtual llarp_time_t

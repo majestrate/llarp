@@ -238,11 +238,11 @@ namespace llarp
     Lo() const;
 
     bool
-    FromBytestring(llarp_buffer_t* buf)
+    FromBytestring(std::span<const byte_t> buf)
     {
-      if (buf->sz != size())
+      if (buf.size() != size())
         return false;
-      std::copy_n(buf->base, size(), data());
+      std::copy_n(buf.data(), size(), data());
       return true;
     }
   };
@@ -292,7 +292,7 @@ namespace llarp
       std::function<bool(SharedSecret&, const PubKey&, const SecretKey&, const TunnelNonce&)>;
 
   /// SH(result, body)
-  using shorthash_func = std::function<bool(ShortHash&, const llarp_buffer_t&)>;
+  using shorthash_func = std::function<bool(ShortHash&, std::span<const byte_t>)>;
 }  // namespace llarp
 
 namespace std

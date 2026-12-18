@@ -10,37 +10,37 @@
 namespace llarp
 {
   bool
-  LinkIntroMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  LinkIntroMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
-    if (key.startswith("a"))
+    if (llarp::span_starts_with(key, "a"))
     {
-      llarp_buffer_t strbuf;
-      if (!bencode_read_string(buf, &strbuf))
+      std::span<const byte_t> strbuf;
+      if (!bencode_read_string(buf, strbuf))
         return false;
-      if (strbuf.sz != 1)
+      if (strbuf.size() != 1)
         return false;
-      return *strbuf.cur == 'i';
+      return strbuf.front() == 'i';
     }
-    if (key.startswith("n"))
+    if (llarp::span_starts_with(key, "n"))
     {
       if (N.BDecode(buf))
         return true;
       llarp::LogWarn("failed to decode nonce in LIM");
       return false;
     }
-    if (key.startswith("p"))
+    if (llarp::span_starts_with(key, "p"))
     {
       return bencode_read_integer(buf, &P);
     }
-    if (key.startswith("r"))
+    if (llarp::span_starts_with(key, "r"))
     {
       if (rc.BDecode(buf))
         return true;
       llarp::LogWarn("failed to decode RC in LIM");
-      llarp::DumpBuffer(*buf);
+      llarp::DumpBuffer(buf);
       return false;
     }
-    if (key.startswith("v"))
+    if (llarp::span_starts_with(key, "v"))
     {
       if (!bencode_read_integer(buf, &version))
         return false;
@@ -53,17 +53,17 @@ namespace llarp
       llarp::LogDebug("LIM version ", version);
       return true;
     }
-    if (key.startswith("z"))
+    if (llarp::span_starts_with(key, "z"))
     {
       return Z.BDecode(buf);
     }
 
-    llarp::LogWarn("invalid LIM key: ", *key.cur);
+    llarp::LogWarn("invalid LIM key: ", *key.data());
     return false;
   }
 
   bool
-  LinkIntroMessage::BEncode(llarp_buffer_t* buf) const
+  LinkIntroMessage::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;
@@ -118,15 +118,15 @@ namespace llarp
   }
 
   bool
-  LinkIntroMessage::Sign(std::function<bool(Signature&, const llarp_buffer_t&)> signer)
+  LinkIntroMessage::Sign(std::function<bool(Signature&, std::span<const byte_t>)> signer)
   {
     Z.Zero();
     std::array<byte_t, MaxSize> tmp;
-    llarp_buffer_t buf(tmp);
-    if (!BEncode(&buf))
+    auto buf_storage = std::span<byte_t>(tmp);
+    auto buf = buf_storage;
+    if (!BEncode(buf))
       return false;
-    buf.sz = buf.cur - buf.base;
-    buf.cur = buf.base;
+    buf = llarp::span_consumed(buf_storage, buf);
     return signer(Z, buf);
   }
 
@@ -137,11 +137,11 @@ namespace llarp
     copy = *this;
     copy.Z.Zero();
     std::array<byte_t, MaxSize> tmp;
-    llarp_buffer_t buf(tmp);
-    if (!copy.BEncode(&buf))
+    auto buf_storage = std::span<byte_t>(tmp);
+    auto buf = buf_storage;
+    if (!copy.BEncode(buf))
       return false;
-    buf.sz = buf.cur - buf.base;
-    buf.cur = buf.base;
+    buf = llarp::span_consumed(buf_storage, buf);
     // outer signature
     if (!CryptoManager::instance()->verify(rc.pubkey, buf, Z))
     {

@@ -3,6 +3,7 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/formattable.hpp>
 
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <cstddef>
@@ -47,9 +48,8 @@ namespace llarp
         : buffer_printer(std::basic_string_view<T>{data, size})
     {}
 
-    // llarp_buffer_t printer:
-    explicit buffer_printer(const llarp_buffer_t& buf)
-        : buffer_printer(std::basic_string_view<byte_t>{buf.base, buf.sz})
+    explicit buffer_printer(std::span<const byte_t> buf)
+        : buffer_printer(std::basic_string_view<byte_t>{buf.data(), buf.size()})
     {}
 
     std::string

@@ -10,6 +10,14 @@
 
 using TestBuffer = std::vector<byte_t>;
 
+// Writers advance the span. The encoded bytes are the prefix consumed from `storage`.
+std::string
+written_string(std::span<byte_t> storage, std::span<byte_t> remaining)
+{
+  const auto written = llarp::span_consumed(storage, remaining);
+  return {reinterpret_cast<const char*>(written.data()), written.size()};
+}
+
 template <typename Result>
 struct TestReadData
 {
@@ -67,10 +75,10 @@ TEST_CASE("Read int", "[bencode]")
 {
   auto d = GENERATE(from_range(testReadInt));
 
-  llarp_buffer_t buffer(d.buffer);
+  auto buffer = llarp::span_const_cast(d.buffer);
 
   uint64_t result = 0;
-  bool rc = bencode_read_integer(&buffer, &result);
+  bool rc = bencode_read_integer(buffer, &result);
 
   CHECK(rc == d.rc);
   CHECK(result == d.result);
@@ -97,14 +105,14 @@ TEST_CASE("Read str", "[bencode]")
 {
   auto d = GENERATE(from_range(testReadStr));
 
-  llarp_buffer_t buffer(d.buffer);
+  auto buffer = llarp::span_const_cast(d.buffer);
 
-  llarp_buffer_t result;
-  bool rc = bencode_read_string(&buffer, &result);
+  std::span<const byte_t> result;
+  bool rc = bencode_read_string(buffer, result);
 
   CHECK(rc == d.rc);
-  CHECK(result.sz == d.result.size());
-  CHECK(std::string(result.base, result.base + result.sz) == d.result);
+  CHECK(result.size() == d.result.size());
+  CHECK(std::string(result.data(), result.data() + result.size()) == d.result);
 }
 
 template <typename Input>
@@ -140,12 +148,13 @@ TEST_CASE("Write byte str", "[bencode]")
   auto d = GENERATE(from_range(testWriteByteString));
 
   std::vector<byte_t> backingBuffer(d.bufferSize, 0);
-  llarp_buffer_t buffer(backingBuffer);
+  auto storage = std::span<byte_t>(backingBuffer);
+  auto buffer = storage;
 
-  bool rc = bencode_write_bytestring(&buffer, d.input.data(), d.input.size());
+  bool rc = bencode_write_bytestring(buffer, d.input.data(), d.input.size());
 
   REQUIRE(rc == d.rc);
-  REQUIRE(std::string(buffer.base, buffer.cur) == d.output);
+  REQUIRE(written_string(storage, buffer) == d.output);
 }
 
 std::vector<TestWriteInt> testWriteInt{
@@ -162,12 +171,13 @@ TEST_CASE("Write int", "[bencode]")
   auto d = GENERATE(from_range(testWriteInt));
 
   std::vector<byte_t> backingBuffer(d.bufferSize, 0);
-  llarp_buffer_t buffer(backingBuffer);
+  auto storage = std::span<byte_t>(backingBuffer);
+  auto buffer = storage;
 
-  bool rc = bencode_write_uint64(&buffer, d.input);
+  bool rc = bencode_write_uint64(buffer, d.input);
 
   REQUIRE(rc == d.rc);
-  REQUIRE(std::string(buffer.base, buffer.cur) == d.output);
+  REQUIRE(written_string(storage, buffer) == d.output);
 }
 
 TEST_CASE("Write int values", "[bencode]")
@@ -182,16 +192,16 @@ TEST_CASE("Write int values", "[bencode]")
   std::vector<byte_t> backingBuffer(100, 0);
 
   {
-    llarp_buffer_t buffer(backingBuffer);
+    std::span<byte_t> buffer(backingBuffer);
 
-    bool rc = bencode_write_uint64(&buffer, val);
+    bool rc = bencode_write_uint64(buffer, val);
     REQUIRE(rc);
   }
 
   {
     uint64_t result = 0;
-    llarp_buffer_t buffer(backingBuffer);
-    bool rc = bencode_read_integer(&buffer, &result);
+    auto buffer = llarp::span_const_cast(backingBuffer);
+    bool rc = bencode_read_integer(buffer, &result);
     REQUIRE(rc);
     REQUIRE(result == val);
   }
@@ -200,19 +210,20 @@ TEST_CASE("Write int values", "[bencode]")
 TEST_CASE("Bencode: good uint64 entry", "[bencode]")
 {
   std::vector<byte_t> backingBuffer(100, 0);
-  llarp_buffer_t buffer(backingBuffer);
+  auto storage = std::span<byte_t>(backingBuffer);
+  auto buffer = storage;
 
-  REQUIRE(bencode_write_uint64_entry(&buffer, "v", 1, 0));
+  REQUIRE(bencode_write_uint64_entry(buffer, "v", 1, 0));
 
-  REQUIRE(std::string(buffer.base, buffer.cur) == "1:vi0e");
+  REQUIRE(written_string(storage, buffer) == "1:vi0e");
 }
 
 TEST_CASE("Bencode: bad uint64 entry", "[bencode]")
 {
   std::vector<byte_t> otherBuffer(1, 0);
-  llarp_buffer_t buffer(otherBuffer);
+  std::span<byte_t> buffer(otherBuffer);
 
-  REQUIRE_FALSE(bencode_write_uint64_entry(&buffer, "v", 1, 0));
+  REQUIRE_FALSE(bencode_write_uint64_entry(buffer, "v", 1, 0));
 }
 
 struct ValueData
@@ -244,25 +255,26 @@ TEST_CASE("List test", "[bencode]")
   auto d = GENERATE(from_range(listTestData));
 
   std::vector<byte_t> backingBuffer(d.bufferSize, 0);
-  llarp_buffer_t buffer(backingBuffer);
+  auto storage = std::span<byte_t>(backingBuffer);
+  auto buffer = storage;
 
-  REQUIRE(bencode_start_list(&buffer));
+  REQUIRE(bencode_start_list(buffer));
 
   for (const auto& x : d.list)
   {
     if (x.isString)
     {
-      REQUIRE(bencode_write_bytestring(&buffer, x.theString.data(), x.theString.size()));
+      REQUIRE(bencode_write_bytestring(buffer, x.theString.data(), x.theString.size()));
     }
     else
     {
-      REQUIRE(bencode_write_uint64(&buffer, x.theInt));
+      REQUIRE(bencode_write_uint64(buffer, x.theInt));
     }
   }
 
-  REQUIRE(bencode_end(&buffer));
+  REQUIRE(bencode_end(buffer));
 
-  REQUIRE(std::string(buffer.base, buffer.cur) == d.result);
+  REQUIRE(written_string(storage, buffer) == d.result);
 }
 
 struct DictTestData
@@ -288,27 +300,28 @@ TEST_CASE("Dict test", "[bencode]")
   auto d = GENERATE(from_range(dictTestData));
 
   std::vector<byte_t> backingBuffer(d.bufferSize, 0);
-  llarp_buffer_t buffer(backingBuffer);
+  auto storage = std::span<byte_t>(backingBuffer);
+  auto buffer = storage;
 
-  REQUIRE(bencode_start_dict(&buffer));
+  REQUIRE(bencode_start_dict(buffer));
 
   for (const auto& x : d.list)
   {
-    REQUIRE(bencode_write_bytestring(&buffer, &x.first, 1));
+    REQUIRE(bencode_write_bytestring(buffer, &x.first, 1));
     if (x.second.isString)
     {
       REQUIRE(
-          bencode_write_bytestring(&buffer, x.second.theString.data(), x.second.theString.size()));
+          bencode_write_bytestring(buffer, x.second.theString.data(), x.second.theString.size()));
     }
     else
     {
-      REQUIRE(bencode_write_uint64(&buffer, x.second.theInt));
+      REQUIRE(bencode_write_uint64(buffer, x.second.theInt));
     }
   }
 
-  REQUIRE(bencode_end(&buffer));
+  REQUIRE(bencode_end(buffer));
 
-  REQUIRE(std::string(buffer.base, buffer.cur) == d.result);
+  REQUIRE(written_string(storage, buffer) == d.result);
 }
 
 struct ReadData
@@ -324,21 +337,18 @@ TEST_CASE("Read dict", "[bencode]")
 {
   auto d = GENERATE(from_range(dictReadData));
 
-  byte_t* input = const_cast<byte_t*>(reinterpret_cast<const byte_t*>(d.input.data()));
-
-  llarp_buffer_t buffer(input, input, d.input.size());
+  auto buffer = llarp::span_const_cast(d.input);
 
   std::vector<std::string> result;
 
   REQUIRE(llarp::bencode_read_dict(
-      [&](llarp_buffer_t*, llarp_buffer_t* key) {
+      [&](std::span<const byte_t>&, const std::span<const byte_t>* key) {
         if (key)
         {
-          result.emplace_back(key->base, key->base + key->sz);
+          result.emplace_back(reinterpret_cast<const char*>(key->data()), key->size());
         }
         return true;
-      },
-      &buffer));
+      },buffer));
   REQUIRE(result == d.output);
 }
 
@@ -349,29 +359,26 @@ TEST_CASE("Read list", "[bencode]")
 {
   auto d = GENERATE(from_range(listReadData));
 
-  byte_t* input = const_cast<byte_t*>(reinterpret_cast<const byte_t*>(d.input.data()));
-
-  llarp_buffer_t buffer(input, input, d.input.size());
+  auto buffer = llarp::span_const_cast(d.input);
 
   std::vector<std::string> result;
 
   REQUIRE(llarp::bencode_read_list(
-      [&](llarp_buffer_t* b, bool cont) {
+      [&](std::span<const byte_t>& b, bool cont) {
         if (cont)
         {
-          llarp_buffer_t tmp;
-          bencode_read_string(b, &tmp);
-          result.emplace_back(tmp.base, tmp.base + tmp.sz);
+          std::span<const byte_t> tmp;
+          bencode_read_string(b, tmp);
+          result.emplace_back(reinterpret_cast<const char*>(tmp.data()), tmp.size());
         }
         return true;
-      },
-      &buffer));
+      },buffer));
   REQUIRE(result == d.output);
 }
 
 TEST_CASE("Read dict to empty buffer", "[bencode]")
 {
-  llarp_buffer_t buf((byte_t*)nullptr, 0);
-  REQUIRE_FALSE(
-      llarp::bencode_read_dict([](llarp_buffer_t*, llarp_buffer_t*) { return true; }, &buf));
+  std::span<const byte_t> buf{};
+  REQUIRE_FALSE(llarp::bencode_read_dict(
+      [](std::span<const byte_t>&, const std::span<const byte_t>*) { return true; }, buf));
 }

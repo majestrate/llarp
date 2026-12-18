@@ -69,42 +69,42 @@ namespace llarp
   }
 
   bool
-  NetID::BDecode(llarp_buffer_t* buf)
+  NetID::BDecode(std::span<const byte_t>& buf)
   {
     Zero(data(), size());
-    llarp_buffer_t strbuf;
-    if (!bencode_read_string(buf, &strbuf))
+    std::span<const byte_t> strbuf;
+    if (!bencode_read_string(buf, strbuf))
       return false;
 
-    if (strbuf.sz > size())
+    if (strbuf.size() > size())
       return false;
 
-    std::copy(strbuf.base, strbuf.base + strbuf.sz, begin());
+    std::copy(strbuf.data(), strbuf.data() + strbuf.size(), begin());
     return true;
   }
 
   bool
-  NetID::BEncode(llarp_buffer_t* buf) const
+  NetID::BEncode(std::span<byte_t>& buf) const
   {
     auto term = std::find(begin(), end(), '\0');
     return bencode_write_bytestring(buf, data(), std::distance(begin(), term));
   }
 
   bool
-  RouterContact::BEncode(llarp_buffer_t* buf) const
+  RouterContact::BEncode(std::span<byte_t>& buf) const
   {
     if (version == 0)
       return BEncodeSignedSection(buf);
     else if (version == 1)
     {
       // TODO: heapless serialization for this in lokimq's bt serialization.
-      if (not buf->writef("li1e%zu:", signature.size()))
+      if (not llarp::span_writef(buf, "li1e%zu:", signature.size()))
         return false;
-      if (not buf->write(signature.begin(), signature.end()))
+      if (not llarp::span_write(buf, signature.begin(), signature.end()))
         return false;
-      if (not buf->write(signed_bt_dict.begin(), signed_bt_dict.end()))
+      if (not llarp::span_write(buf, signed_bt_dict.begin(), signed_bt_dict.end()))
         return false;
-      if (not buf->writef("e"))
+      if (not llarp::span_writef(buf, "e"))
         return false;
 
       return true;
@@ -133,7 +133,7 @@ namespace llarp
   }
 
   bool
-  RouterContact::BEncodeSignedSection(llarp_buffer_t* buf) const
+  RouterContact::BEncodeSignedSection(std::span<byte_t>& buf) const
   {
     /* write dict begin */
     if (!bencode_start_dict(buf))
@@ -237,22 +237,25 @@ namespace llarp
   }
 
   bool
-  RouterContact::BDecode(llarp_buffer_t* buf)
+  RouterContact::BDecode(std::span<const byte_t>& buf)
   {
     Clear();
 
-    if (*buf->cur == 'd')  // old format
+    if (buf.empty())
+      return false;
+
+    if (buf.front() == 'd')  // old format
     {
       return DecodeVersion_0(buf);
     }
-    else if (*buf->cur != 'l')  // if not dict, should be new format and start with list
+    else if (buf.front() != 'l')  // if not dict, should be new format and start with list
     {
       return false;
     }
 
     try
     {
-      std::string_view buf_view(reinterpret_cast<char*>(buf->cur), buf->size_left());
+      std::string_view buf_view(reinterpret_cast<const char*>(buf.data()), buf.size());
       oxenc::bt_list_consumer btlist(buf_view);
 
       uint64_t outer_version = btlist.consume_integer<uint64_t>();
@@ -261,7 +264,7 @@ namespace llarp
       {
         auto decode_result = DecodeVersion_1(btlist);
 
-        // advance the llarp_buffer_t since lokimq serialization is unaware of it.
+        // advance buf; oxenc does not move the caller's span
         return decode_result and bencode_discard(buf);
       }
       else
@@ -279,7 +282,7 @@ namespace llarp
   }
 
   bool
-  RouterContact::DecodeVersion_0(llarp_buffer_t* buf)
+  RouterContact::DecodeVersion_0(std::span<const byte_t>& buf)
   {
     return bencode_decode_dict(*this, buf);
   }
@@ -296,19 +299,20 @@ namespace llarp
       return false;
     }
 
-    llarp_buffer_t sigbuf(signature_string.data(), signature_string.size());
-    if (not signature.FromBytestring(&sigbuf))
+    auto sigbuf = std::span<const byte_t>{
+        reinterpret_cast<const byte_t*>(signature_string.data()), signature_string.size()};
+    if (not signature.FromBytestring(sigbuf))
     {
       log::debug(logcat, "RouterContact serialized signature had invalid length.");
       return false;
     }
 
-    llarp_buffer_t data_dict_buf(signed_bt_dict.data(), signed_bt_dict.size());
-    return bencode_decode_dict(*this, &data_dict_buf);
+    auto data_dict_buf = span_const_cast(signed_bt_dict);
+    return bencode_decode_dict(*this, data_dict_buf);
   }
 
   bool
-  RouterContact::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  RouterContact::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
     bool read = false;
     if (!BEncodeMaybeReadDictList("a", addrs, read, key, buf))
@@ -320,7 +324,7 @@ namespace llarp
     if (!BEncodeMaybeReadDictEntry("k", pubkey, read, key, buf))
       return false;
 
-    if (key.startswith("r"))
+    if (llarp::span_starts_with(key, "r"))
     {
       RouterVersion r;
       if (not r.BDecode(buf))
@@ -329,19 +333,19 @@ namespace llarp
       return true;
     }
 
-    if (key.startswith("n"))
+    if (llarp::span_starts_with(key, "n"))
     {
-      llarp_buffer_t strbuf;
-      if (!bencode_read_string(buf, &strbuf))
+      std::span<const byte_t> strbuf;
+      if (!bencode_read_string(buf, strbuf))
       {
         return false;
       }
-      if (strbuf.sz > nickname.size())
+      if (strbuf.size() > nickname.size())
       {
         return false;
       }
       Zero(nickname.data(), nickname.size());
-      std::copy(strbuf.base, strbuf.base + strbuf.sz, nickname.begin());
+      std::copy(strbuf.data(), strbuf.data() + strbuf.size(), nickname.begin());
       return true;
     }
 
@@ -357,7 +361,7 @@ namespace llarp
     if (!BEncodeMaybeReadDictInt("v", version, read, key, buf))
       return false;
 
-    if (key.startswith("x") and serializeExit)
+    if (llarp::span_starts_with(key, "x") and serializeExit)
     {
       return bencode_discard(buf);
     }
@@ -427,18 +431,18 @@ namespace llarp
   {
     pubkey = llarp::seckey_topublic(secretkey);
     std::array<byte_t, MAX_RC_SIZE> tmp{};
-    llarp_buffer_t buf(tmp);
+    auto buf_storage = std::span<byte_t>(tmp);
+    auto buf = buf_storage;
     signature.Zero();
     last_updated = time_now_ms();
 
-    if (!BEncodeSignedSection(&buf))
+    if (!BEncodeSignedSection(buf))
     {
       return false;
     }
-    buf.sz = buf.cur - buf.base;
-    buf.cur = buf.base;
+    buf = llarp::span_consumed(buf_storage, buf);
 
-    signed_bt_dict = std::string(reinterpret_cast<char*>(buf.base), buf.sz);
+    signed_bt_dict = std::string(reinterpret_cast<char*>(buf.data()), buf.size());
 
     if (version == 0 or version == 1)
     {
@@ -488,20 +492,21 @@ namespace llarp
       copy = *this;
       copy.signature.Zero();
       std::array<byte_t, MAX_RC_SIZE> tmp;
-      llarp_buffer_t buf(tmp);
-      if (!copy.BEncode(&buf))
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
+      if (!copy.BEncode(buf))
       {
         log::error(logcat, "bencode failed");
         return false;
       }
-      buf.sz = buf.cur - buf.base;
-      buf.cur = buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->verify(pubkey, buf, signature);
     }
     /* else */
     if (version == 1)
     {
-      llarp_buffer_t buf{signed_bt_dict};
+      auto buf = std::span<const byte_t>{
+          reinterpret_cast<const byte_t*>(signed_bt_dict.data()), signed_bt_dict.size()};
       return CryptoManager::instance()->verify(pubkey, buf, signature);
     }
 
@@ -528,14 +533,15 @@ namespace llarp
   RouterContact::Write(const fs::path& fname) const
   {
     std::array<byte_t, MAX_RC_SIZE> tmp;
-    llarp_buffer_t buf(tmp);
-    if (!BEncode(&buf))
+    auto storage = std::span<byte_t>(tmp);
+    auto buf = storage;
+    if (!BEncode(buf))
     {
       return false;
     }
     try
     {
-      util::dump_file(fname, tmp.data(), buf.cur - buf.base);
+      util::dump_file(fname, tmp.data(), llarp::span_consumed(storage, buf).size());
     }
     catch (const std::exception& e)
     {
@@ -548,18 +554,19 @@ namespace llarp
   bool
   RouterContact::Read(const fs::path& fname)
   {
-    std::array<byte_t, MAX_RC_SIZE> tmp;
-    llarp_buffer_t buf(tmp);
+    std::array<byte_t, MAX_RC_SIZE> tmp{};
+    size_t read_sz = 0;
     try
     {
-      util::slurp_file(fname, tmp.data(), tmp.size());
+      read_sz = util::slurp_file(fname, tmp.data(), tmp.size());
     }
     catch (const std::exception& e)
     {
       log::error(logcat, "Failed to read RC from {}: {}", fname, e.what());
       return false;
     }
-    return BDecode(&buf);
+    std::span<const byte_t> buf{tmp.data(), read_sz};
+    return BDecode(buf);
   }
 
   std::string

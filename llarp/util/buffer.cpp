@@ -5,119 +5,106 @@
 #include <cstdarg>
 #include <cstdio>
 
-bool
-llarp_buffer_t::writef(const char* fmt, ...)
-{
-  int written;
-  size_t toWrite = size_left();
-  va_list args;
-  va_start(args, fmt);
-  written = vsnprintf(reinterpret_cast<char*>(cur), toWrite, fmt, args);
-  va_end(args);
-  if (written <= 0)
-    return false;
-  if (toWrite < static_cast<size_t>(written))
-    return false;
-  cur += written;
-  return true;
-}
-
-namespace
-{
-  template <typename UInt>
-  bool
-  put(llarp_buffer_t& buf, UInt i)
-  {
-    if (buf.size_left() < sizeof(UInt))
-      return false;
-    oxenc::write_host_as_big(i, buf.cur);
-    buf.cur += sizeof(UInt);
-    return true;
-  }
-
-  template <typename UInt>
-  bool
-  read(llarp_buffer_t& buf, UInt& i)
-  {
-    if (buf.size_left() < sizeof(UInt))
-      return false;
-    i = oxenc::load_big_to_host<UInt>(buf.cur);
-    buf.cur += sizeof(UInt);
-    return true;
-  }
-
-}  // namespace
-
-bool
-llarp_buffer_t::put_uint16(uint16_t i)
-{
-  return put(*this, i);
-}
-
-bool
-llarp_buffer_t::put_uint64(uint64_t i)
-{
-  return put(*this, i);
-}
-
-bool
-llarp_buffer_t::put_uint32(uint32_t i)
-{
-  return put(*this, i);
-}
-
-bool
-llarp_buffer_t::read_uint16(uint16_t& i)
-{
-  return read(*this, i);
-}
-
-bool
-llarp_buffer_t::read_uint32(uint32_t& i)
-{
-  return read(*this, i);
-}
-
-bool
-llarp_buffer_t::read_uint64(uint64_t& i)
-{
-  return read(*this, i);
-}
-
-size_t
-llarp_buffer_t::read_until(char c_delim, byte_t* result, size_t resultsize)
-{
-  const auto delim = static_cast<byte_t>(c_delim);
-  size_t read = 0;
-
-  // do the bound check first, to avoid over running
-  while ((cur != base + sz) && *cur != delim && resultsize)
-  {
-    *result = *cur;
-    cur++;
-    result++;
-    resultsize--;
-    read++;
-  }
-
-  if (size_left())
-    return read;
-
-  return 0;
-}
-
-std::vector<byte_t>
-llarp_buffer_t::copy() const
-{
-  std::vector<byte_t> copy;
-  copy.resize(sz);
-  std::copy_n(base, sz, copy.data());
-
-  return copy;
-}
-
 namespace llarp
 {
+  bool
+  span_writef(std::span<byte_t>& buf, const char* fmt, ...)
+  {
+    va_list args;
+    va_start(args, fmt);
+    int written = vsnprintf(reinterpret_cast<char*>(buf.data()), buf.size(), fmt, args);
+    va_end(args);
+    if (written <= 0)
+      return false;
+    if (buf.size() < static_cast<size_t>(written))
+      return false;
+    buf = buf.subspan(static_cast<size_t>(written));
+    return true;
+  }
+
+  namespace
+  {
+    template <typename UInt>
+    bool
+    put(std::span<byte_t>& buf, UInt i)
+    {
+      if (buf.size() < sizeof(UInt))
+        return false;
+      oxenc::write_host_as_big(i, buf.data());
+      buf = buf.subspan(sizeof(UInt));
+      return true;
+    }
+
+    template <typename UInt>
+    bool
+    read(std::span<byte_t>& buf, UInt& i)
+    {
+      if (buf.size() < sizeof(UInt))
+        return false;
+      i = oxenc::load_big_to_host<UInt>(buf.data());
+      buf = buf.subspan(sizeof(UInt));
+      return true;
+    }
+
+  }  // namespace
+
+  bool
+  span_put_uint16(std::span<byte_t>& buf, uint16_t i)
+  {
+    return put(buf, i);
+  }
+
+  bool
+  span_put_uint64(std::span<byte_t>& buf, uint64_t i)
+  {
+    return put(buf, i);
+  }
+
+  bool
+  span_put_uint32(std::span<byte_t>& buf, uint32_t i)
+  {
+    return put(buf, i);
+  }
+
+  bool
+  span_read_uint16(std::span<byte_t>& buf, uint16_t& i)
+  {
+    return read(buf, i);
+  }
+
+  bool
+  span_read_uint32(std::span<byte_t>& buf, uint32_t& i)
+  {
+    return read(buf, i);
+  }
+
+  bool
+  span_read_uint64(std::span<byte_t>& buf, uint64_t& i)
+  {
+    return read(buf, i);
+  }
+
+  size_t
+  span_read_until(std::span<const byte_t>& buf, char c_delim, byte_t* result, size_t resultsize)
+  {
+    const auto delim = static_cast<byte_t>(c_delim);
+    size_t nread = 0;
+
+    while (!buf.empty() && buf.front() != delim && resultsize)
+    {
+      *result = buf.front();
+      buf = buf.subspan(1);
+      result++;
+      resultsize--;
+      nread++;
+    }
+
+    if (!buf.empty())
+      return nread;
+
+    return 0;
+  }
+
   std::vector<byte_t>
   OwnedBuffer::copy() const
   {
@@ -129,16 +116,9 @@ namespace llarp
   }
 
   OwnedBuffer
-  OwnedBuffer::copy_from(const llarp_buffer_t& b)
+  OwnedBuffer::copy_from(std::span<const byte_t> b)
   {
-    return OwnedBuffer{b.base, b.sz};
-  }
-
-  OwnedBuffer
-  OwnedBuffer::copy_used(const llarp_buffer_t& b)
-  {
-    const size_t sz = b.cur - b.base;
-    return OwnedBuffer{b.base, sz};
+    return OwnedBuffer{b};
   }
 
 }  // namespace llarp

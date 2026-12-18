@@ -25,12 +25,12 @@ namespace llarp::dtls
   }
 
   bool
-  DialbackFrame::DecodeAction(llarp_buffer_t* buf)
+  DialbackFrame::DecodeAction(std::span<const byte_t>& buf)
   {
-    llarp_buffer_t strbuf;
-    if (!bencode_read_string(buf, &strbuf) || strbuf.sz != 1)
+    std::span<const byte_t> strbuf;
+    if (!bencode_read_string(buf, strbuf) || strbuf.size() != 1)
       return false;
-    const auto maybeAction = DialbackActionFromByte(*strbuf.base);
+    const auto maybeAction = DialbackActionFromByte(*strbuf.data());
     if (!maybeAction)
       return false;
     action = *maybeAction;
@@ -39,23 +39,23 @@ namespace llarp::dtls
   }
 
   bool
-  DialbackFrame::DecodeChallenge(llarp_buffer_t* buf)
+  DialbackFrame::DecodeChallenge(std::span<const byte_t>& buf)
   {
-    llarp_buffer_t strbuf;
-    if (!bencode_read_string(buf, &strbuf) || strbuf.sz != challenge.size())
+    std::span<const byte_t> strbuf;
+    if (!bencode_read_string(buf, strbuf) || strbuf.size() != challenge.size())
       return false;
-    std::copy_n(strbuf.base, challenge.size(), challenge.data());
+    std::copy_n(strbuf.data(), challenge.size(), challenge.data());
     m_DecodedChallenge = true;
     return true;
   }
 
   bool
-  DialbackFrame::DecodeMarker(llarp_buffer_t* buf, bool& marker, bool& decoded)
+  DialbackFrame::DecodeMarker(std::span<const byte_t>& buf, bool& marker, bool& decoded)
   {
-    llarp_buffer_t strbuf;
-    if (!bencode_read_string(buf, &strbuf))
+    std::span<const byte_t> strbuf;
+    if (!bencode_read_string(buf, strbuf))
       return false;
-    if (strbuf.sz != 0)
+    if (strbuf.size() != 0)
       return false;
     marker = true;
     decoded = true;
@@ -63,42 +63,42 @@ namespace llarp::dtls
   }
 
   bool
-  DialbackFrame::DecodeError(llarp_buffer_t* buf)
+  DialbackFrame::DecodeError(std::span<const byte_t>& buf)
   {
-    llarp_buffer_t strbuf;
-    if (!bencode_read_string(buf, &strbuf))
+    std::span<const byte_t> strbuf;
+    if (!bencode_read_string(buf, strbuf))
       return false;
-    error.assign(reinterpret_cast<char*>(strbuf.base), strbuf.sz);
+    error.assign(reinterpret_cast<const char*>(strbuf.data()), strbuf.size());
     m_DecodedError = true;
     return true;
   }
 
   bool
-  DialbackFrame::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  DialbackFrame::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
-    if (key.startswith("a"))
+    if (llarp::span_starts_with(key, "a"))
       return DecodeAction(buf);
-    if (key.startswith("c"))
+    if (llarp::span_starts_with(key, "c"))
       return DecodeChallenge(buf);
-    if (key.startswith("e"))
+    if (llarp::span_starts_with(key, "e"))
       return DecodeError(buf);
-    if (key.startswith("r"))
+    if (llarp::span_starts_with(key, "r"))
       return DecodeMarker(buf, relayMarker, m_DecodedRelayMarker);
-    if (key.startswith("t"))
+    if (llarp::span_starts_with(key, "t"))
     {
       m_DecodedTimestamp = bencode_read_integer(buf, &timestamp);
       return m_DecodedTimestamp;
     }
-    if (key.startswith("x"))
+    if (llarp::span_starts_with(key, "x"))
       return DecodeMarker(buf, xMarker, m_DecodedXMarker);
-    if (key.startswith("y"))
+    if (llarp::span_starts_with(key, "y"))
       return DecodeMarker(buf, yMarker, m_DecodedYMarker);
-    if (key.startswith("z"))
+    if (llarp::span_starts_with(key, "z"))
     {
       m_DecodedSignature = signature.BDecode(buf);
       return m_DecodedSignature;
     }
-    log::warning(logcat, "invalid dialback key: {}", static_cast<char>(*key.base));
+    log::warning(logcat, "invalid dialback key: {}", static_cast<char>(*key.data()));
     return false;
   }
 
@@ -125,7 +125,7 @@ namespace llarp::dtls
   }
 
   bool
-  DialbackFrame::BEncode(llarp_buffer_t* buf) const
+  DialbackFrame::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;
@@ -167,7 +167,7 @@ namespace llarp::dtls
   }
 
   bool
-  DialbackFrame::BDecode(llarp_buffer_t* buf)
+  DialbackFrame::BDecode(std::span<const byte_t>& buf)
   {
     m_DecodedAction = false;
     m_DecodedChallenge = false;

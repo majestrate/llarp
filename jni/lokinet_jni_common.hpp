@@ -10,22 +10,51 @@ template <typename T, typename V>
 static T
 VisitStringAsStringView(JNIEnv* env, jobject str, V visit)
 {
+  if (str == nullptr)
+    return visit(std::string_view{});
+
   const jclass stringClass = env->GetObjectClass(str);
+  if (stringClass == nullptr)
+    return visit(std::string_view{});
   const jmethodID getBytes = env->GetMethodID(stringClass, "getBytes", "(Ljava/lang/String;)[B");
+  env->DeleteLocalRef(stringClass);
+  if (getBytes == nullptr)
+    return visit(std::string_view{});
 
   const jstring charsetName = env->NewStringUTF("UTF-8");
+  if (charsetName == nullptr)
+    return visit(std::string_view{});
   const jbyteArray stringJbytes = (jbyteArray)env->CallObjectMethod(str, getBytes, charsetName);
   env->DeleteLocalRef(charsetName);
+  if (stringJbytes == nullptr || env->ExceptionCheck())
+  {
+    if (stringJbytes != nullptr)
+      env->DeleteLocalRef(stringJbytes);
+    return visit(std::string_view{});
+  }
 
-  const size_t length = env->GetArrayLength(stringJbytes);
+  const jsize length = env->GetArrayLength(stringJbytes);
   jbyte* pBytes = env->GetByteArrayElements(stringJbytes, NULL);
+  if (pBytes == nullptr)
+  {
+    env->DeleteLocalRef(stringJbytes);
+    return visit(std::string_view{});
+  }
 
-  T result = visit(std::string_view((const char*)pBytes, length));
+  struct ReleaseGuard
+  {
+    JNIEnv* env;
+    jbyteArray arr;
+    jbyte* bytes;
+    ~ReleaseGuard()
+    {
+      env->ReleaseByteArrayElements(arr, bytes, JNI_ABORT);
+      env->DeleteLocalRef(arr);
+    }
+  } guard{env, stringJbytes, pBytes};
 
-  env->ReleaseByteArrayElements(stringJbytes, pBytes, JNI_ABORT);
-  env->DeleteLocalRef(stringJbytes);
-
-  return result;
+  return visit(
+      std::string_view(reinterpret_cast<const char*>(pBytes), static_cast<size_t>(length)));
 }
 
 /// cast jni buffer to T *

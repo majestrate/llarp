@@ -26,9 +26,9 @@ namespace llarp
       {}
 
       bool
-      operator()(llarp_buffer_t* buffer, llarp_buffer_t* key)
+      operator()(std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
       {
-        llarp_buffer_t strbuf;
+        std::span<const byte_t> strbuf;
         // check for empty dict
         if (!key)
           return !firstKey;
@@ -36,15 +36,15 @@ namespace llarp
         // first key
         if (firstKey)
         {
-          if (!(key->startswith("A")))
+          if (!(llarp::span_starts_with(*key, "A")))
             return false;
-          if (!bencode_read_string(buffer, &strbuf))
+          if (!bencode_read_string(buffer, strbuf))
             return false;
           // bad msg size?
-          if (strbuf.sz != 1)
+          if (strbuf.size() != 1)
             return false;
-          llarp::LogDebug("Handle DHT message ", *strbuf.base, " relayed=", relayed);
-          switch (*strbuf.base)
+          llarp::LogDebug("Handle DHT message ", *strbuf.data(), " relayed=", relayed);
+          switch (*strbuf.data())
           {
             case 'N':
               msg = std::make_unique<FindNameMessage>(From, Key_t{}, 0);
@@ -79,7 +79,7 @@ namespace llarp
                 break;
               }
             default:
-              llarp::LogWarn("unknown dht message type: ", (char)*strbuf.base);
+              llarp::LogWarn("unknown dht message type: ", (char)*strbuf.data());
               // bad msg type
               return false;
           }
@@ -92,7 +92,7 @@ namespace llarp
     };
 
     IMessage::Ptr_t
-    DecodeMesssage(const Key_t& from, llarp_buffer_t* buf, bool relayed)
+    DecodeMesssage(const Key_t& from, std::span<const byte_t>& buf, bool relayed)
     {
       MessageDecoder dec(from, relayed);
       if (!bencode_read_dict(dec, buf))
@@ -112,7 +112,7 @@ namespace llarp
       std::vector<IMessage::Ptr_t>& l;
 
       bool
-      operator()(llarp_buffer_t* buffer, bool has)
+      operator()(std::span<const byte_t>& buffer, bool has)
       {
         if (!has)
           return true;
@@ -129,7 +129,7 @@ namespace llarp
 
     bool
     DecodeMesssageList(
-        Key_t from, llarp_buffer_t* buf, std::vector<IMessage::Ptr_t>& list, bool relayed)
+        Key_t from, std::span<const byte_t>& buf, std::vector<IMessage::Ptr_t>& list, bool relayed)
     {
       ListDecoder dec(relayed, from, list);
       return bencode_read_list(dec, buf);

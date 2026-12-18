@@ -57,28 +57,28 @@ namespace llarp
   };
 
   bool
-  LR_StatusMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  LR_StatusMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
     bool read = false;
-    if (key.startswith("c"))
+    if (llarp::span_starts_with(key, "c"))
     {
       return BEncodeReadArray(frames, buf);
     }
-    if (key.startswith("p"))
+    if (llarp::span_starts_with(key, "p"))
     {
       if (!BEncodeMaybeReadDictEntry("p", pathid, read, key, buf))
       {
         return false;
       }
     }
-    else if (key.startswith("s"))
+    else if (llarp::span_starts_with(key, "s"))
     {
       if (!BEncodeMaybeReadDictInt("s", status, read, key, buf))
       {
         return false;
       }
     }
-    else if (key.startswith("v"))
+    else if (llarp::span_starts_with(key, "v"))
     {
       if (!BEncodeMaybeVerifyVersion("v", version, llarp::constants::proto_version, read, key, buf))
       {
@@ -98,7 +98,7 @@ namespace llarp
   }
 
   bool
-  LR_StatusMessage::BEncode(llarp_buffer_t* buf) const
+  LR_StatusMessage::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;
@@ -192,10 +192,9 @@ namespace llarp
     record.status = newStatus;
     record.version = llarp::constants::proto_version;
 
-    llarp_buffer_t buf(frame.data(), frame.size());
-    buf.cur = buf.base + EncryptedFrameOverheadSize;
+    auto buf = std::span<byte_t>(frame.data(), frame.size()).subspan(EncryptedFrameOverheadSize);
     // encode record
-    if (!record.BEncode(&buf))
+    if (!record.BEncode(buf))
     {
       // failed to encode?
       LogError(Name(), " Failed to generate Status Record");
@@ -235,10 +234,30 @@ namespace llarp
     llarp::LogDebug("Attempting to send LR_Status message to (", nextHop, ")");
 
     auto resultCallback = [hop, router, msg, nextHop](auto status) {
-      if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS
-          or status != SendStatus::Success)
+      if (status != SendStatus::Success)
       {
-        llarp::LogError("Failed to propagate LR_Status message to ", nextHop);
+        llarp::LogError(
+            "Failed to send LR_Status to ",
+            nextHop,
+            " (send=",
+            SendStatusToString(status),
+            ", build=",
+            LRStatusCodeToString(msg->status),
+            ", pathid=",
+            msg->pathid,
+            "); destroying hop");
+        hop->QueueDestroySelf(router);
+      }
+      else if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS)
+      {
+        llarp::LogDebug(
+            "Sent path-build failure LR_Status to ",
+            nextHop,
+            " (build=",
+            LRStatusCodeToString(msg->status),
+            ", pathid=",
+            msg->pathid,
+            "); destroying hop");
         hop->QueueDestroySelf(router);
       }
     };
@@ -253,7 +272,7 @@ namespace llarp
   }
 
   bool
-  LR_StatusRecord::BEncode(llarp_buffer_t* buf) const
+  LR_StatusRecord::BEncode(std::span<byte_t>& buf) const
   {
     return bencode_start_dict(buf) && BEncodeWriteDictInt("s", status, buf)
         && bencode_write_uint64_entry(buf, "v", 1, llarp::constants::proto_version)
@@ -261,7 +280,7 @@ namespace llarp
   }
 
   bool
-  LR_StatusRecord::OnKey(llarp_buffer_t* buffer, llarp_buffer_t* key)
+  LR_StatusRecord::OnKey(std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
   {
     if (!key)
       return true;
@@ -278,7 +297,7 @@ namespace llarp
   }
 
   bool
-  LR_StatusRecord::BDecode(llarp_buffer_t* buf)
+  LR_StatusRecord::BDecode(std::span<const byte_t>& buf)
   {
     return bencode_read_dict(util::memFn(&LR_StatusRecord::OnKey, this), buf);
   }

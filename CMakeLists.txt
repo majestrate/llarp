@@ -22,11 +22,11 @@ endif()
 
 
 project(llarp
-    VERSION 0.11.1
+    VERSION 0.12.0
     DESCRIPTION "llarp - IP packet onion router"
     LANGUAGES ${LANGS})
 
-set(RELEASE_MOTTO "Total Quango Death" CACHE STRING "Release motto")
+set(RELEASE_MOTTO "Stored in the balls" CACHE STRING "Release motto")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
 
@@ -45,6 +45,7 @@ option(WITH_TESTS "build unit tests" OFF)
 option(BUILD_PACKAGE "builds extra components for making an installer (with 'make package')" OFF)
 option(WITH_IOURING "build with io_uring event loop (Experimental)" ${DEFAULT_IOURING})
 option(STRIP_SYMBOLS "strip off all debug symbols into an external archive for all executables built" OFF)
+option(WITH_X86_64_V3 "optimize for x86-64-v3" OFF)
 
 
 set(WITH_LIBUV NOT ${WITH_IOURING})
@@ -222,7 +223,9 @@ if(NATIVE_BUILD)
 elseif(NOT NON_PC_TARGET)
   if (USE_AVX2)
     add_compile_options(-march=haswell -mtune=haswell -mfpmath=sse)
-  else()
+  elseif(USE_X86_64_V3)
+    add_compile_options(-march=x86-64-v3 -mfpmath=sse)
+  else ()
     # Public binary releases
     add_compile_options(-march=nocona -mtune=haswell -mfpmath=sse)
   endif()

@@ -42,8 +42,7 @@ namespace llarp
   static auto logcat = log::Cat("router");
 
   Router::Router(EventLoop_ptr loop, std::shared_ptr<vpn::Platform> vpnPlatform)
-      : ready{false}
-      , m_CurrentEvLoopWork{std::make_unique<EventLoopWork>()}
+      : m_CurrentEvLoopWork{std::make_unique<EventLoopWork>()}
       , _loop{std::move(loop)}
       , _vpnPlatform{std::move(vpnPlatform)}
       , paths{this}
@@ -90,7 +89,7 @@ namespace llarp
   }
 
   bool
-  Router::HandleRecvLinkMessageBuffer(ILinkSession* session, const llarp_buffer_t& buf)
+  Router::HandleRecvLinkMessageBuffer(ILinkSession* session, std::span<const byte_t> buf)
   {
     if (_stopping)
       return true;
@@ -289,7 +288,7 @@ namespace llarp
     }
     if (m_isServiceNode)
       _nodedb->Put(_rc);
-    QueueDiskIO([&]() { HandleSaveRC(); });
+    QueueDiskIO([rc = _rc, fname = our_rc_file.string()]() { rc.Write(fname.c_str()); });
     return true;
   }
 
@@ -343,7 +342,7 @@ namespace llarp
 
   bool
   Router::ParseRoutingMessageBuffer(
-      const llarp_buffer_t& buf, routing::IMessageHandler* h, const PathID_t& rxid)
+      std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid)
   {
     return inbound_routing_msg_parser.ParseMessageBuffer(buf, h, rxid, this);
   }
@@ -886,7 +885,7 @@ namespace llarp
     // save profiles
     if (routerProfiling().ShouldSave(now) and m_Config->network.m_saveProfiles)
     {
-      QueueDiskIO([&]() { routerProfiling().Save(_profilesFile); });
+      QueueDiskIO([this, path = _profilesFile]() { routerProfiling().Save(path); });
     }
 
     _nodedb->Tick(now);
@@ -908,7 +907,7 @@ namespace llarp
   }
 
   bool
-  Router::Sign(Signature& sig, const llarp_buffer_t& buf) const
+  Router::Sign(Signature& sig, std::span<const byte_t> buf) const
   {
     return CryptoManager::instance()->sign(sig, identity(), buf);
   }

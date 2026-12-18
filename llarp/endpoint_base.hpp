@@ -110,7 +110,7 @@ namespace llarp
 
     virtual bool
     SendToOrQueue(
-        service::ConvoTag tag, const llarp_buffer_t& payload, service::ProtocolType t) = 0;
+        service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType t) = 0;
 
     /// lookup srv records async
     virtual void

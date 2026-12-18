@@ -36,13 +36,10 @@ TEST_CASE_METHOD(FrameTest, "Frame crypto")
   record.rxid.Fill(3);
   record.txid.Fill(4);
 
-  auto buf = f.Buffer();
-  buf->cur = buf->base + EncryptedFrameOverheadSize;
+  auto payload = f.Buffer().subspan(EncryptedFrameOverheadSize);
+  auto buf = payload;
 
   REQUIRE(record.BEncode(buf));
-
-  // rewind buffer
-  buf->cur = buf->base + EncryptedFrameOverheadSize;
   // encrypt to alice
   REQUIRE(f.EncryptInPlace(alice, bob.toPublic()));
 
@@ -50,6 +47,8 @@ TEST_CASE_METHOD(FrameTest, "Frame crypto")
   REQUIRE(f.DecryptInPlace(bob));
 
   LRCR otherRecord;
-  REQUIRE(otherRecord.BDecode(buf));
+  // Decode from the start of the payload. BEncode advanced `buf` past the record.
+  auto read = span_const_cast(payload);
+  REQUIRE(otherRecord.BDecode(read));
   REQUIRE(otherRecord == record);
 }

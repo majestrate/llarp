@@ -1,7 +1,10 @@
 #include <llarp/net/net_int.hpp>
 #include <llarp/net/ip.hpp>
+#include <llarp/net/ip_packet.hpp>
 #include <llarp/net/ip_range.hpp>
 #include <llarp/net/net.hpp>
+#include <llarp/ev/ev.hpp>
+#include <llarp/ev/udp_handle.hpp>
 #include <oxenc/hex.h>
 
 #include <catch2/catch.hpp>
@@ -145,4 +148,91 @@ TEST_CASE("uint128_t")
         auto be = ntoh128(i);
         REQUIRE(be == llarp::uint128_t{0xffeeddc3bbaa9988ULL, 0x776655443f221100ULL});
     }
+}
+
+TEST_CASE("IPPacket bounds and memory safety", "[net][ip_packet]")
+{
+  SECTION("Undersized IPv6 packet is rejected")
+  {
+    std::array<byte_t, 24> raw{};
+    raw[0] = 0x60;  // IPv6 version nibble, but only 24 bytes (< 40)
+    llarp::net::IPPacket pkt{std::span<const byte_t>{raw}};
+    CHECK(pkt.empty());
+    CHECK_FALSE(pkt.IsV6());
+    CHECK_FALSE(pkt.SrcPort().has_value());
+    CHECK_FALSE(pkt.DstPort().has_value());
+  }
+
+  SECTION("IPv6 SrcPort and DstPort use 40-byte header offset even when first byte has ihl==15")
+  {
+    std::array<byte_t, 44> raw{};
+    raw[0] = 0x6f;  // version 6, lower nibble 0xf (would be ihl=15 -> 60B if treated as IPv4!)
+    raw[6] = static_cast<byte_t>(llarp::net::IPProtocol::UDP);  // IPv6 next header = UDP
+    // SrcPort = 0x1234, DstPort = 0x5678 at offset 40..43
+    raw[40] = 0x12;
+    raw[41] = 0x34;
+    raw[42] = 0x56;
+    raw[43] = 0x78;
+    llarp::net::IPPacket pkt{std::span<const byte_t>{raw}};
+    REQUIRE(pkt.IsV6());
+    auto sp = pkt.SrcPort();
+    auto dp = pkt.DstPort();
+    REQUIRE(sp.has_value());
+    REQUIRE(dp.has_value());
+    CHECK(llarp::net::ToHost(*sp).h == 0x1234);
+    CHECK(llarp::net::ToHost(*dp).h == 0x5678);
+  }
+
+  SECTION("UpdateIPv6Address handles truncated extension headers without OOB read")
+  {
+    // Hop-by-hop (0) with only 1 byte of payload after 40-byte IPv6 header
+    std::array<byte_t, 41> hbh{};
+    hbh[0] = 0x60;
+    hbh[6] = 0;  // Hop-by-Hop Options
+    llarp::net::IPPacket pkt1{std::span<const byte_t>{hbh}};
+    REQUIRE(pkt1.IsV6());
+    REQUIRE_NOTHROW(pkt1.UpdateIPv6Address({}, {}));
+
+    // Fragment header (44) with only 2 bytes of payload after 40-byte IPv6 header
+    std::array<byte_t, 42> frag{};
+    frag[0] = 0x60;
+    frag[6] = 44;  // Fragment Header
+    llarp::net::IPPacket pkt2{std::span<const byte_t>{frag}};
+    REQUIRE(pkt2.IsV6());
+    REQUIRE_NOTHROW(pkt2.UpdateIPv6Address({}, {}));
+  }
+
+  SECTION("IPPacket::dst() on ICMP packet does not dereference nullopt")
+  {
+    std::array<byte_t, 28> raw{};
+    raw[0] = 0x45;  // IPv4, ihl=5
+    raw[9] = static_cast<byte_t>(llarp::net::IPProtocol::ICMP);
+    llarp::net::IPPacket pkt{std::span<const byte_t>{raw}};
+    REQUIRE(pkt.IsV4());
+    CHECK_FALSE(pkt.DstPort().has_value());
+    REQUIRE_NOTHROW(pkt.dst());
+    CHECK(llarp::net::ToHost(pkt.dst().port()).h == 0);
+  }
+
+  SECTION("MakeICMPUnreachable rejects short packet safely")
+  {
+    std::array<byte_t, 24> raw{};
+    raw[0] = 0x45;  // IPv4, ihl=5 (20B), needs 28B for IP header + 8B payload
+    raw[9] = static_cast<byte_t>(llarp::net::IPProtocol::UDP);
+    llarp::net::IPPacket pkt{std::span<const byte_t>{raw}};
+    REQUIRE(pkt.IsV4());
+    CHECK_FALSE(pkt.MakeICMPUnreachable().has_value());
+  }
+}
+
+TEST_CASE("EventLoop UDPHandle lifecycle does not throw or deadlock", "[ev]")
+{
+  auto loop = llarp::EventLoop::create(1, 64);
+  REQUIRE(loop != nullptr);
+  std::shared_ptr<llarp::UDPHandle> udp;
+  REQUIRE_NOTHROW(
+      udp = loop->make_udp([](llarp::UDPHandle&, llarp::SockAddr, llarp::OwnedBuffer) {}));
+  REQUIRE(udp != nullptr);
+  // Destroying UDPHandle without explicit close() must not deadlock.
+  udp.reset();
 }

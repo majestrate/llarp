@@ -57,7 +57,7 @@ namespace llarp
     FindRouterMessage::~FindRouterMessage() = default;
 
     bool
-    FindRouterMessage::BEncode(llarp_buffer_t* buf) const
+    FindRouterMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -102,11 +102,11 @@ namespace llarp
     }
 
     bool
-    FindRouterMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+    FindRouterMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
     {
-      llarp_buffer_t strbuf;
+      std::span<const byte_t> strbuf;
 
-      if (key.startswith("E"))
+      if (llarp::span_starts_with(key, "E"))
       {
         uint64_t result;
         if (!bencode_read_integer(val, &result))
@@ -116,7 +116,7 @@ namespace llarp
         return true;
       }
 
-      if (key.startswith("I"))
+      if (llarp::span_starts_with(key, "I"))
       {
         uint64_t result;
         if (!bencode_read_integer(val, &result))
@@ -125,21 +125,21 @@ namespace llarp
         iterative = result != 0;
         return true;
       }
-      if (key.startswith("K"))
+      if (llarp::span_starts_with(key, "K"))
       {
-        if (!bencode_read_string(val, &strbuf))
+        if (!bencode_read_string(val, strbuf))
           return false;
-        if (strbuf.sz != targetKey.size())
+        if (strbuf.size() != targetKey.size())
           return false;
 
-        std::copy(strbuf.base, strbuf.base + targetKey.SIZE, targetKey.begin());
+        std::copy(strbuf.data(), strbuf.data() + targetKey.SIZE, targetKey.begin());
         return true;
       }
-      if (key.startswith("T"))
+      if (llarp::span_starts_with(key, "T"))
       {
         return bencode_read_integer(val, &txid);
       }
-      if (key.startswith("V"))
+      if (llarp::span_starts_with(key, "V"))
       {
         return bencode_read_integer(val, &version);
       }

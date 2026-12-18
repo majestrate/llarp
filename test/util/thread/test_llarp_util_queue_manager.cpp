@@ -212,8 +212,8 @@ adjustGeneration(QueueManager& manager, uint32_t gen)
     data->m_states[i] = gen << GENERATION_COUNT_SHIFT;
   }
 
-  *reinterpret_cast<QueueManager::AtomicIndex*>(&data->m_pushIndex) = (gen * capacity);
-  *reinterpret_cast<QueueManager::AtomicIndex*>(&data->m_popIndex) = (gen * capacity);
+  data->m_pushIndex = gen * capacity;
+  data->m_popIndex = gen * capacity;
 }
 
 void

@@ -17,11 +17,11 @@ namespace llarp
     ~LinkMessageParser();
 
     bool
-    operator()(llarp_buffer_t* buffer, llarp_buffer_t* key);
+    operator()(std::span<const byte_t>& buffer, const std::span<const byte_t>* key);
 
     /// start processig message from a link session
     bool
-    ProcessFrom(ILinkSession* from, const llarp_buffer_t& buf);
+    ProcessFrom(ILinkSession* from, std::span<const byte_t> buf);
 
     /// called when the message is fully read
     /// return true when the message was accepted otherwise returns false

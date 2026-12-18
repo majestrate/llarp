@@ -20,13 +20,13 @@ namespace llarp
   /// handle a link layer message. this allows for the message to be handled by "upper layers"
   ///
   /// currently called from iwp::Session when messages are sent or received.
-  using LinkMessageHandler = std::function<bool(ILinkSession*, const llarp_buffer_t&)>;
+  using LinkMessageHandler = std::function<bool(ILinkSession*, std::span<const byte_t>)>;
 
-  /// sign a buffer with identity key. this function should take the given `llarp_buffer_t` and
+  /// sign a buffer with identity key. this function should take the given `std::span<byte_t>` and
   /// sign it, prividing the signature in the out variable `Signature&`.
   ///
   /// currently called from iwp::Session for signing LIMs (link introduction messages)
-  using SignBufferFunc = std::function<bool(Signature&, const llarp_buffer_t&)>;
+  using SignBufferFunc = std::function<bool(Signature&, std::span<const byte_t>)>;
 
   /// handle connection timeout
   ///
@@ -108,7 +108,7 @@ namespace llarp
     UnmapAddr(const SockAddr& addr);
 
     void
-    SendTo_LL(const SockAddr& to, const llarp_buffer_t& pkt);
+    SendTo_LL(const SockAddr& to, std::span<const byte_t> pkt);
 
     void
     Bind(AbstractRouter* router, SockAddr addr);
@@ -150,7 +150,7 @@ namespace llarp
     virtual bool
     SendTo(
         const RouterID& remote,
-        const llarp_buffer_t& buf,
+        std::span<const byte_t> buf,
         ILinkSession::CompletionHandler completed,
         uint16_t priority);
 

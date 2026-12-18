@@ -24,8 +24,8 @@ namespace llarp
   bool
   operator<(const AddressInfo& lhs, const AddressInfo& rhs)
   {
-    const auto l_ip = ToHost(lhs.ip);
-    const auto r_ip = ToHost(rhs.ip);
+    const auto l_ip = net::ToHost(lhs.ip);
+    const auto r_ip = net::ToHost(rhs.ip);
     return std::tie(lhs.rank, l_ip, lhs.port) < std::tie(rhs.rank, r_ip, rhs.port);
   }
 
@@ -36,15 +36,15 @@ namespace llarp
   }
 
   bool
-  AddressInfo::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  AddressInfo::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
     uint64_t i;
     std::array<char, 128> tmp{};
 
-    llarp_buffer_t strbuf;
+    std::span<const byte_t> strbuf;
 
     // rank
-    if (key.startswith("c"))
+    if (llarp::span_starts_with(key, "c"))
     {
       if (!bencode_read_integer(buf, &i))
         return false;
@@ -57,38 +57,38 @@ namespace llarp
     }
 
     // dialect
-    if (key.startswith("d"))
+    if (llarp::span_starts_with(key, "d"))
     {
-      if (!bencode_read_string(buf, &strbuf))
+      if (!bencode_read_string(buf, strbuf))
         return false;
-      if (strbuf.sz >= tmp.size())
+      if (strbuf.size() >= tmp.size())
         return false;
-      std::copy_n(strbuf.base, strbuf.sz, tmp.data());
-      tmp[strbuf.sz] = 0;
+      std::copy_n(strbuf.data(), strbuf.size(), tmp.data());
+      tmp[strbuf.size()] = 0;
       dialect = std::string(tmp.data());
       return true;
     }
 
     // encryption public key
-    if (key.startswith("e"))
+    if (llarp::span_starts_with(key, "e"))
     {
       return pubkey.BDecode(buf);
     }
 
     // ip address
-    if (key.startswith("i"))
+    if (llarp::span_starts_with(key, "i"))
     {
-      if (!bencode_read_string(buf, &strbuf))
+      if (!bencode_read_string(buf, strbuf))
         return false;
-      if (strbuf.sz >= tmp.size())
+      if (strbuf.size() >= tmp.size())
         return false;
-      std::copy_n(strbuf.base, strbuf.sz, tmp.data());
-      tmp[strbuf.sz] = 0;
+      std::copy_n(strbuf.data(), strbuf.size(), tmp.data());
+      tmp[strbuf.size()] = 0;
       return inet_pton(AF_INET6, tmp.data(), reinterpret_cast<uint8_t*>(&ip.n)) == 1;
     }
 
     // port
-    if (key.startswith("p"))
+    if (llarp::span_starts_with(key, "p"))
     {
       if (!bencode_read_integer(buf, &i))
         return false;
@@ -101,7 +101,7 @@ namespace llarp
     }
 
     // version
-    if (key.startswith("v"))
+    if (llarp::span_starts_with(key, "v"))
     {
       if (!bencode_read_integer(buf, &i))
         return false;
@@ -113,7 +113,7 @@ namespace llarp
   }
 
   bool
-  AddressInfo::BEncode(llarp_buffer_t* buff) const
+  AddressInfo::BEncode(std::span<byte_t>& buff) const
   {
     std::array<char, 128> ipbuff{};
     const char* ipstr;

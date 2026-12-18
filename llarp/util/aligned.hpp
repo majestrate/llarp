@@ -24,9 +24,9 @@ extern "C"
 }
 
 bool
-bencode_write_bytestring(llarp_buffer_t*, const void*, size_t);
+bencode_write_bytestring(std::span<byte_t>&, const void*, size_t);
 bool
-bencode_read_string(llarp_buffer_t*, llarp_buffer_t*);
+bencode_read_string(std::span<const byte_t>&, std::span<const byte_t>&);
 
 namespace llarp::service
 {
@@ -279,18 +279,18 @@ namespace std
   {                                                       \
     return oxenc::to_hex(begin(), end());                 \
   }                                                       \
-  inline bool BEncode(llarp_buffer_t* buf) const          \
+  inline bool BEncode(std::span<byte_t>& buf) const       \
   {                                                       \
     return bencode_write_bytestring(buf, data(), size()); \
   }                                                       \
-  inline bool BDecode(llarp_buffer_t* buf)                \
+  inline bool BDecode(std::span<const byte_t>& buf)       \
   {                                                       \
-    llarp_buffer_t str{};                                 \
-    if (not bencode_read_string(buf, &str))               \
+    std::span<const byte_t> str{};                        \
+    if (not bencode_read_string(buf, str))                \
       return false;                                       \
-    if (str.sz != size())                                 \
+    if (str.size() != size())                             \
       return false;                                       \
-    std::copy_n(str.base, size(), begin());               \
+    std::copy_n(str.data(), size(), begin());             \
     return true;                                          \
   }                                                       \
   inline void Zero()                                      \

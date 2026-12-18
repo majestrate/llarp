@@ -34,7 +34,8 @@ namespace llarp::log
   Level
   level_from_string(std::string_view str)
   {
-    if (llarp::IsFalseValue(str) or llarp::string_iequal(str, "off"))
+    if (llarp::IsFalseValue(str) or llarp::string_iequal(str, "off")
+        or llarp::string_iequal(str, "none"))
       return Level::off;
     if (llarp::string_iequal(str, "trace"))
       return Level::lvl_trace;
@@ -44,7 +45,7 @@ namespace llarp::log
       return Level::lvl_info;
     if (llarp::string_iequal(str, "warn") or llarp::string_iequal(str, "warning"))
       return Level::lvl_warning;
-    if (llarp::string_iequal(str, "error"))
+    if (llarp::string_iequal(str, "error") or llarp::string_iequal(str, "err"))
       return Level::lvl_error;
     throw std::invalid_argument{fmt::format("invalid log level: {}", str)};
   }

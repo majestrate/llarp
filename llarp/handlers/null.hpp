@@ -30,11 +30,11 @@ namespace llarp::handlers
     virtual bool
     HandleInboundPacket(
         const service::ConvoTag tag,
-        const llarp_buffer_t& buf,
+        std::span<const byte_t> buf,
         service::ProtocolType t,
         uint64_t) override
     {
-      LogTrace("Inbound ", t, " packet (", buf.sz, "B) on convo ", tag);
+      LogTrace("Inbound ", t, " packet (", buf.size(), "B) on convo ", tag);
       if (t == service::ProtocolType::Control)
       {
         return true;
@@ -87,8 +87,7 @@ namespace llarp::handlers
       return false;
     }
 
-    void
-    SendPacketToRemote(const llarp_buffer_t&, service::ProtocolType) override {};
+    void SendPacketToRemote(std::span<const byte_t>, service::ProtocolType) override{};
 
     net::ipv6addr_t
     ObtainIPForAddr(std::variant<service::Address, RouterID>) override

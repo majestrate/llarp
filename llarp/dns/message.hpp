@@ -28,10 +28,10 @@ namespace llarp
       Count_t ar_count;
 
       bool
-      Encode(llarp_buffer_t* buf) const override;
+      Encode(std::span<byte_t>& buf) const override;
 
       bool
-      Decode(llarp_buffer_t* buf) override;
+      Decode(std::span<byte_t>& buf) override;
 
       bool
       operator==(const MessageHeader& other) const
@@ -78,10 +78,10 @@ namespace llarp
       AddTXTReply(std::string value, RR_TTL_t ttl = 1);
 
       bool
-      Encode(llarp_buffer_t* buf) const override;
+      Encode(std::span<byte_t>& buf) const override;
 
       bool
-      Decode(llarp_buffer_t* buf) override;
+      Decode(std::span<byte_t>& buf) override;
 
       // Wrapper around Encode that encodes into a new buffer and returns it
       [[nodiscard]] OwnedBuffer
@@ -92,6 +92,8 @@ namespace llarp
 
       MsgID_t hdr_id;
       Fields_t hdr_fields;
+      Count_t expected_qd_count{0};
+      Count_t expected_an_count{0};
       std::vector<Question> questions;
       std::vector<ResourceRecord> answers;
       std::vector<ResourceRecord> authorities;
@@ -99,7 +101,7 @@ namespace llarp
     };
 
     std::optional<Message>
-    MaybeParseDNSMessage(llarp_buffer_t buf);
+    MaybeParseDNSMessage(std::span<byte_t> buf);
   }  // namespace dns
 
   template <>

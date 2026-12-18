@@ -2,8 +2,6 @@
 
 #include <string>
 
-struct llarp_buffer_t;
-
 namespace llarp
 {
   namespace dns
@@ -12,11 +10,11 @@ namespace llarp
 
     /// decode name from buffer
     bool
-    decode_name(llarp_buffer_t* buf, name_t& name);
+    decode_name(std::span<byte_t>& buf, name_t& name);
 
     /// encode name to buffer
     bool
-    encode_name(llarp_buffer_t* buf, const name_t& name);
+    encode_name(std::span<byte_t>& buf, const name_t& name);
 
   }  // namespace dns
 }  // namespace llarp

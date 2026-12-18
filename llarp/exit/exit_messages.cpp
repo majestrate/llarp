@@ -12,14 +12,15 @@ namespace llarp
     ObtainExitMessage::Sign(const llarp::SecretKey& sk)
     {
       std::array<byte_t, 1024> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       I = seckey_topublic(sk);
       Z.Zero();
-      if (!BEncode(&buf))
+      if (!BEncode(buf))
       {
         return false;
       }
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->sign(Z, sk, buf);
     }
 
@@ -27,21 +28,22 @@ namespace llarp
     ObtainExitMessage::Verify() const
     {
       std::array<byte_t, 1024> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       ObtainExitMessage copy;
       copy = *this;
       copy.Z.Zero();
-      if (!copy.BEncode(&buf))
+      if (!copy.BEncode(buf))
       {
         return false;
       }
       // rewind buffer
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->verify(I, buf, Z);
     }
 
     bool
-    ObtainExitMessage::BEncode(llarp_buffer_t* buf) const
+    ObtainExitMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -69,7 +71,7 @@ namespace llarp
     }
 
     bool
-    ObtainExitMessage::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+    ObtainExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictList("B", B, read, k, buf))
@@ -100,7 +102,7 @@ namespace llarp
     }
 
     bool
-    GrantExitMessage::BEncode(llarp_buffer_t* buf) const
+    GrantExitMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -120,7 +122,7 @@ namespace llarp
     }
 
     bool
-    GrantExitMessage::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+    GrantExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
@@ -140,13 +142,14 @@ namespace llarp
     GrantExitMessage::Verify(const llarp::PubKey& pk) const
     {
       std::array<byte_t, 512> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       GrantExitMessage copy;
       copy = *this;
       copy.Z.Zero();
-      if (!copy.BEncode(&buf))
+      if (!copy.BEncode(buf))
         return false;
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->verify(pk, buf, Z);
     }
 
@@ -154,12 +157,13 @@ namespace llarp
     GrantExitMessage::Sign(const llarp::SecretKey& sk)
     {
       std::array<byte_t, 512> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       Z.Zero();
       Randomize(Y);
-      if (!BEncode(&buf))
+      if (!BEncode(buf))
         return false;
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->sign(Z, sk, buf);
     }
 
@@ -170,7 +174,7 @@ namespace llarp
     }
 
     bool
-    RejectExitMessage::BEncode(llarp_buffer_t* buf) const
+    RejectExitMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -194,7 +198,7 @@ namespace llarp
     }
 
     bool
-    RejectExitMessage::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+    RejectExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("B", B, read, k, buf))
@@ -218,12 +222,13 @@ namespace llarp
     RejectExitMessage::Sign(const llarp::SecretKey& sk)
     {
       std::array<byte_t, 512> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       Z.Zero();
       Randomize(Y);
-      if (!BEncode(&buf))
+      if (!BEncode(buf))
         return false;
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->sign(Z, sk, buf);
     }
 
@@ -231,13 +236,14 @@ namespace llarp
     RejectExitMessage::Verify(const llarp::PubKey& pk) const
     {
       std::array<byte_t, 512> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       RejectExitMessage copy;
       copy = *this;
       copy.Z.Zero();
-      if (!copy.BEncode(&buf))
+      if (!copy.BEncode(buf))
         return false;
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->verify(pk, buf, Z);
     }
 
@@ -248,7 +254,7 @@ namespace llarp
     }
 
     bool
-    UpdateExitMessage::BEncode(llarp_buffer_t* buf) const
+    UpdateExitMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -268,7 +274,7 @@ namespace llarp
     }
 
     bool
-    UpdateExitMessage::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+    UpdateExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
@@ -289,13 +295,14 @@ namespace llarp
 
     {
       std::array<byte_t, 512> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       UpdateExitMessage copy;
       copy = *this;
       copy.Z.Zero();
-      if (!copy.BEncode(&buf))
+      if (!copy.BEncode(buf))
         return false;
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->verify(pk, buf, Z);
     }
 
@@ -303,11 +310,12 @@ namespace llarp
     UpdateExitMessage::Sign(const llarp::SecretKey& sk)
     {
       std::array<byte_t, 512> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       Randomize(Y);
-      if (!BEncode(&buf))
+      if (!BEncode(buf))
         return false;
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->sign(Z, sk, buf);
     }
 
@@ -318,7 +326,7 @@ namespace llarp
     }
 
     bool
-    UpdateExitVerifyMessage::BEncode(llarp_buffer_t* buf) const
+    UpdateExitVerifyMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -334,7 +342,7 @@ namespace llarp
     }
 
     bool
-    UpdateExitVerifyMessage::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+    UpdateExitVerifyMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
@@ -353,7 +361,7 @@ namespace llarp
     }
 
     bool
-    CloseExitMessage::BEncode(llarp_buffer_t* buf) const
+    CloseExitMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -371,7 +379,7 @@ namespace llarp
     }
 
     bool
-    CloseExitMessage::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+    CloseExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
@@ -389,13 +397,14 @@ namespace llarp
     CloseExitMessage::Verify(const llarp::PubKey& pk) const
     {
       std::array<byte_t, 512> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       CloseExitMessage copy;
       copy = *this;
       copy.Z.Zero();
-      if (!copy.BEncode(&buf))
+      if (!copy.BEncode(buf))
         return false;
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->verify(pk, buf, Z);
     }
 
@@ -403,12 +412,13 @@ namespace llarp
     CloseExitMessage::Sign(const llarp::SecretKey& sk)
     {
       std::array<byte_t, 512> tmp;
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       Z.Zero();
       Randomize(Y);
-      if (!BEncode(&buf))
+      if (!BEncode(buf))
         return false;
-      buf.sz = buf.cur - buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       return CryptoManager::instance()->sign(Z, sk, buf);
     }
 

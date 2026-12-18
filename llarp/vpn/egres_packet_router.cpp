@@ -82,7 +82,7 @@ namespace llarp::vpn
     {
       m_IPProtoHandler.emplace(udp_proto, std::make_unique<EgresUDPPacketHandler>(m_BaseHandler));
     }
-    m_IPProtoHandler[udp_proto]->AddSubHandler(ToNet(localport), std::move(func));
+    m_IPProtoHandler[udp_proto]->AddSubHandler(net::ToNet(localport), std::move(func));
   }
 
   void
@@ -96,7 +96,7 @@ namespace llarp::vpn
   {
     if (auto itr = m_IPProtoHandler.find(udp_proto); itr != m_IPProtoHandler.end())
     {
-      itr->second->RemoveSubHandler(ToNet(localport));
+      itr->second->RemoveSubHandler(net::ToNet(localport));
     }
   }
 

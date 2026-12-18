@@ -10,35 +10,37 @@ namespace llarp
   namespace dns
   {
     std::optional<std::string>
-    DecodeName(llarp_buffer_t* buf, bool trimTrailingDot)
+    DecodeName(std::span<byte_t>& buf, bool trimTrailingDot)
     {
-      if (buf->size_left() < 1)
+      if (buf.empty())
         return std::nullopt;
       auto result = std::make_optional<std::string>();
       auto& name = *result;
       size_t l;
       do
       {
-        l = *buf->cur;
-        buf->cur++;
+        if (buf.empty())
+          return std::nullopt;
+        l = buf.front();
+        buf = buf.subspan(1);
         if (l)
         {
-          if (buf->size_left() < l)
+          if (buf.size() < l)
             return std::nullopt;
 
-          name.append((const char*)buf->cur, l);
+          name.append(reinterpret_cast<const char*>(buf.data()), l);
           name += '.';
         }
-        buf->cur = buf->cur + l;
+        buf = buf.subspan(l);
       } while (l);
       /// trim off last dot
-      if (trimTrailingDot)
+      if (trimTrailingDot && not name.empty())
         name.pop_back();
       return result;
     }
 
     bool
-    EncodeNameTo(llarp_buffer_t* buf, std::string_view name)
+    EncodeNameTo(std::span<byte_t>& buf, std::string_view name)
     {
       if (name.size() && name.back() == '.')
         name.remove_suffix(1);
@@ -46,22 +48,22 @@ namespace llarp
       for (auto part : llarp::split(name, "."))
       {
         size_t l = part.length();
-        if (l > 63)
+        if (l > 63 || buf.size() < 1 + l)
           return false;
-        *(buf->cur) = l;
-        buf->cur++;
-        if (buf->size_left() < l)
-          return false;
+        buf[0] = static_cast<byte_t>(l);
+        buf = buf.subspan(1);
         if (l)
         {
-          std::memcpy(buf->cur, part.data(), l);
-          buf->cur += l;
+          std::memcpy(buf.data(), part.data(), l);
+          buf = buf.subspan(l);
         }
         else
           break;
       }
-      *buf->cur = 0;
-      buf->cur++;
+      if (buf.empty())
+        return false;
+      buf[0] = 0;
+      buf = buf.subspan(1);
       return true;
     }
 
@@ -89,7 +91,7 @@ namespace llarp
             return std::nullopt;
           name.remove_prefix(pos + 1);
         }
-        return ToHost(net::ExpandV4(net::ipaddr_ipv4_bits(q[0], q[1], q[2], q[3])));
+        return net::ToHost(net::ExpandV4(net::ipaddr_ipv4_bits(q[0], q[1], q[2], q[3])));
       }
       if (numdots == 32 && name.size() == 64 && isV6)
       {

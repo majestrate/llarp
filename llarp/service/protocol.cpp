@@ -26,10 +26,10 @@ namespace llarp
     ProtocolMessage::~ProtocolMessage() = default;
 
     void
-    ProtocolMessage::PutBuffer(const llarp_buffer_t& buf)
+    ProtocolMessage::PutBuffer(std::span<const byte_t> buf)
     {
-      payload.resize(buf.sz);
-      memcpy(payload.data(), buf.base, buf.sz);
+      payload.resize(buf.size());
+      memcpy(payload.data(), buf.data(), buf.size());
     }
 
     void
@@ -50,21 +50,21 @@ namespace llarp
     }
 
     bool
-    ProtocolMessage::BDecode(llarp_buffer_t* buf)
+    ProtocolMessage::BDecode(std::span<const byte_t>& buf)
     {
       return bencode_decode_dict(*this, buf);
     }
 
     bool
-    ProtocolMessage::DecodeKey(const llarp_buffer_t& k, llarp_buffer_t* buf)
+    ProtocolMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictInt("a", proto, read, k, buf))
         return false;
-      if (k.startswith("d"))
+      if (llarp::span_starts_with(k, "d"))
       {
-        llarp_buffer_t strbuf;
-        if (!bencode_read_string(buf, &strbuf))
+        std::span<const byte_t> strbuf;
+        if (!bencode_read_string(buf, strbuf))
           return false;
         PutBuffer(strbuf);
         return true;
@@ -83,7 +83,7 @@ namespace llarp
     }
 
     bool
-    ProtocolMessage::BEncode(llarp_buffer_t* buf) const
+    ProtocolMessage::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -116,32 +116,33 @@ namespace llarp
     ProtocolMessage::EncodeAuthInfo() const
     {
       std::array<byte_t, 1024> info;
-      llarp_buffer_t buf{info};
-      if (not bencode_start_dict(&buf))
+      auto storage = std::span<byte_t>{info};
+      auto buf = storage;
+      if (not bencode_start_dict(buf))
         throw std::runtime_error("impossibly small buffer");
-      if (not BEncodeWriteDictInt("a", proto, &buf))
+      if (not BEncodeWriteDictInt("a", proto, buf))
         throw std::runtime_error("impossibly small buffer");
-      if (not BEncodeWriteDictEntry("i", introReply, &buf))
+      if (not BEncodeWriteDictEntry("i", introReply, buf))
         throw std::runtime_error("impossibly small buffer");
-      if (not BEncodeWriteDictEntry("s", sender, &buf))
+      if (not BEncodeWriteDictEntry("s", sender, buf))
         throw std::runtime_error("impossibly small buffer");
-      if (not BEncodeWriteDictEntry("t", tag, &buf))
+      if (not BEncodeWriteDictEntry("t", tag, buf))
         throw std::runtime_error("impossibly small buffer");
-      if (not BEncodeWriteDictInt("v", version, &buf))
+      if (not BEncodeWriteDictInt("v", version, buf))
         throw std::runtime_error("impossibly small buffer");
-      if (not bencode_end(&buf))
+      if (not bencode_end(buf))
         throw std::runtime_error("impossibly small buffer");
-      const std::size_t encodedSize = buf.cur - buf.base;
+      const auto written = llarp::span_consumed(storage, buf);
       std::vector<char> data;
-      data.resize(encodedSize);
-      std::copy_n(buf.base, encodedSize, data.data());
+      data.resize(written.size());
+      std::copy_n(written.data(), written.size(), data.data());
       return data;
     }
 
     ProtocolFrame::~ProtocolFrame() = default;
 
     bool
-    ProtocolFrame::BEncode(llarp_buffer_t* buf) const
+    ProtocolFrame::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;
@@ -183,17 +184,17 @@ namespace llarp
     }
 
     bool
-    ProtocolFrame::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+    ProtocolFrame::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
     {
       bool read = false;
-      if (key.startswith("A"))
+      if (llarp::span_starts_with(key, "A"))
       {
-        llarp_buffer_t strbuf;
-        if (!bencode_read_string(val, &strbuf))
+        std::span<const byte_t> strbuf;
+        if (!bencode_read_string(val, strbuf))
           return false;
-        if (strbuf.sz != 1)
+        if (strbuf.size() != 1)
           return false;
-        return *strbuf.cur == 'H';
+        return strbuf.front() == 'H';
       }
       if (!BEncodeMaybeReadDictEntry("D", D, read, key, val))
         return false;
@@ -226,14 +227,15 @@ namespace llarp
       MemWipe{&n};
       static_assert(decltype(N)::SIZE == n.size());
       std::copy_n(N.begin(), n.size(), n.begin());
-      CryptoManager::instance()->xchacha20(*buf, sharedkey, n);
-      if (buf->base[0] == 'd')
+      CryptoManager::instance()->xchacha20(buf, sharedkey, n);
+      auto read = span_const_cast(buf);
+      if (buf[0] == 'd')
       {
         auto& msg = msgs.emplace_back();
-        return bencode_decode_dict(msg, buf);
+        return bencode_decode_dict(msg, read);
       }
-      if (buf->base[0] == 'l')
-        return BEncodeReadList(msgs, buf);
+      if (buf[0] == 'l')
+        return BEncodeReadList(msgs, read);
       return false;
     }
 
@@ -242,16 +244,16 @@ namespace llarp
     {
       Z.Zero();
       std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       // encode
-      if (!BEncode(&buf))
+      if (!BEncode(buf))
       {
         LogError("message too big to encode");
         return false;
       }
       // rewind
-      buf.sz = buf.cur - buf.base;
-      buf.cur = buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       // sign
       return localIdent.Sign(Z, buf);
     }
@@ -261,16 +263,16 @@ namespace llarp
         const ProtocolMessage& msg, const SharedSecret& sessionKey, const Identity& localIdent)
     {
       std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
-      llarp_buffer_t buf(tmp);
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
       // encode message
-      if (!msg.BEncode(&buf))
+      if (!msg.BEncode(buf))
       {
         LogError("message too big to encode");
         return false;
       }
       // rewind
-      buf.sz = buf.cur - buf.base;
-      buf.cur = buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       // encrypt
       {
         TunnelNonce n{};
@@ -283,17 +285,17 @@ namespace llarp
       D = buf;
       // zero out signature
       Z.Zero();
-      llarp_buffer_t buf2(tmp);
+      auto buf2_storage = std::span<byte_t>(tmp);
+      auto buf2 = buf2_storage;
       // encode frame
-      if (!BEncode(&buf2))
+      if (!BEncode(buf2))
       {
         LogError("frame too big to encode");
         DumpBuffer(buf2);
         return false;
       }
       // rewind
-      buf2.sz = buf2.cur - buf2.base;
-      buf2.cur = buf2.base;
+      buf2 = llarp::span_consumed(buf2_storage, buf2);
       // sign
       if (!localIdent.Sign(Z, buf2))
       {
@@ -311,27 +313,27 @@ namespace llarp
     {
       {
         std::array<byte_t, constants::service_proto_message_max_size> tmp{};
-        llarp_buffer_t buf(tmp);
-        if (not bencode_start_list(&buf))
+        auto buf_storage = std::span<byte_t>(tmp);
+        auto buf = buf_storage;
+        if (not bencode_start_list(buf))
           return false;
         while (not msgs.empty())
         {
           auto& msg = msgs.front();
           // encode message
-          auto* cur = buf.cur;
-          if (not msg.BEncode(&buf))
+          auto saved = buf;
+          if (not msg.BEncode(buf))
           {
             // too big, stop here.
-            buf.cur = cur;
+            buf = saved;
             break;
           }
           msgs.pop_front();
         }
-        if (not bencode_end(&buf))
+        if (not bencode_end(buf))
           return false;
         // rewind
-        buf.sz = buf.cur - buf.base;
-        buf.cur = buf.base;
+        buf = llarp::span_consumed(buf_storage, buf);
         // encrypt
         {
           TunnelNonce n{};
@@ -347,17 +349,17 @@ namespace llarp
       }
       {
         std::array<uint8_t, constants::service_proto_frame_max_size> tmp{};
-        llarp_buffer_t buf(tmp);
+        auto buf_storage = std::span<byte_t>(tmp);
+        auto buf = buf_storage;
         // encode frame
-        if (!BEncode(&buf))
+        if (!BEncode(buf))
         {
           LogError("frame too big to encode");
           DumpBuffer(buf);
           return false;
         }
         // rewind
-        buf.sz = buf.cur - buf.base;
-        buf.cur = buf.base;
+        buf = llarp::span_consumed(buf_storage, buf);
         // sign
         if (!localIdent.Sign(Z, buf))
         {
@@ -373,8 +375,9 @@ namespace llarp
       path::Path_ptr path;
       EventLoop_ptr loop;
       std::vector<ProtocolMessage> msgs;
-      const Identity& m_LocalIdentity;
+      const Identity m_LocalIdentity;
       Endpoint* handler;
+      std::weak_ptr<bool> handlerAlive;
       const ProtocolFrame frame;
       const Introduction fromIntro;
 
@@ -387,6 +390,7 @@ namespace llarp
           : loop(std::move(l))
           , m_LocalIdentity(localIdent)
           , handler(h)
+          , handlerAlive(h->AliveToken())
           , frame(f)
           , fromIntro(recvIntro)
       {}
@@ -406,25 +410,31 @@ namespace llarp
         }
         // decrypt
         auto buf = frame.D.Buffer();
+        if (buf.empty())
+          return;
         {
           TunnelNonce n{};
           MemWipe{&n};
           static_assert(decltype(self->frame.N)::SIZE == n.size());
           std::copy_n(self->frame.N.begin(), n.size(), n.begin());
-          crypto->xchacha20(*buf, K, n);
+          crypto->xchacha20(buf, K, n);
         }
-        if (buf->cur[0] == 'd')
+        auto read = span_const_cast(buf);
+        if (buf[0] == 'd')
         {
           auto& msg = self->msgs.emplace_back();
-          if (not bencode_decode_dict(msg, buf))
+          if (not bencode_decode_dict(msg, read))
             return;
         }
-        else if (buf->cur[0] == 'l')
+        else if (buf[0] == 'l')
         {
-          if (not BEncodeReadList(self->msgs, buf))
+          if (not BEncodeReadList(self->msgs, read))
             return;
         }
         else
+          return;
+
+        if (self->msgs.empty())
           return;
 
         const auto& sender = self->msgs[0].sender;
@@ -438,15 +448,8 @@ namespace llarp
               sender.Addr().ToString());
           return;
         }
-        // KEX
+        // KEX (pure crypto on worker thread)
         {
-          const auto& msg = self->msgs[0];
-          if (self->handler->HasConvoTag(msg.tag))
-          {
-            LogError("dropping duplicate convo tag T=", msg.tag);
-            return;
-          }
-
           // PKE (A, B, N)
           SharedSecret sharedSecret;
           path_dh_func dh_server = util::memFn(&Crypto::dh_server, CryptoManager::instance());
@@ -466,46 +469,64 @@ namespace llarp
             ShortHash h{};
             MemWipe{&h};
             static_assert(h.size() == sharedKey.size());
-            crypto->shorthash(h, llarp_buffer_t(tmp));
+            crypto->shorthash(h, std::span<byte_t>(tmp));
             sharedKey = h.data();
           }
         }
 
-        const PathID_t from = self->frame.F;
-        for (auto& msg : self->msgs)
-        {
-          auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
-          msg_ptr->handler = self->handler;
-          self->handler->AsyncProcessAuthMessage(
-              msg_ptr,
-              [path = self->path,
-               msg = msg_ptr,
-               from,
-               handler = self->handler,
-               fromIntro = self->fromIntro,
-               sharedKey](AuthResult result) {
-                if (result.code == AuthResultCode::eAuthAccepted)
-                {
-                  if (handler->WantsOutboundSession(msg->sender.Addr()))
+        // Dispatch Endpoint session lookup and auth handling onto the event loop thread.
+        self->loop->call_soon([self, sharedKey]() {
+          auto alive = self->handlerAlive.lock();
+          if (not alive)
+            return;
+          if (self->msgs.empty())
+            return;
+          if (self->handler->HasConvoTag(self->msgs[0].tag))
+          {
+            LogError("dropping duplicate convo tag T=", self->msgs[0].tag);
+            return;
+          }
+
+          const PathID_t from = self->frame.F;
+          for (auto& msg : self->msgs)
+          {
+            auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
+            msg_ptr->handler = self->handler;
+            self->handler->AsyncProcessAuthMessage(
+                msg_ptr,
+                [path = self->path,
+                 msg = msg_ptr,
+                 from,
+                 handler = self->handler,
+                 handlerAlive = self->handlerAlive,
+                 fromIntro = self->fromIntro,
+                 sharedKey](AuthResult result) {
+                  auto still_alive = handlerAlive.lock();
+                  if (not still_alive)
+                    return;
+                  if (result.code == AuthResultCode::eAuthAccepted)
                   {
-                    handler->PutSenderFor(msg->tag, msg->sender, false);
+                    if (handler->WantsOutboundSession(msg->sender.Addr()))
+                    {
+                      handler->PutSenderFor(msg->tag, msg->sender, false);
+                    }
+                    else
+                    {
+                      handler->PutSenderFor(msg->tag, msg->sender, true);
+                    }
+                    handler->PutReplyIntroFor(msg->tag, msg->introReply);
+                    handler->PutCachedSessionKeyFor(msg->tag, sharedKey);
+                    handler->SendAuthResult(path, from, msg->tag, result);
+                    LogInfo("auth okay for T=", msg->tag, " from ", msg->sender.Addr());
+                    ProtocolMessage::ProcessAsync(path, from, msg);
                   }
                   else
                   {
-                    handler->PutSenderFor(msg->tag, msg->sender, true);
+                    LogWarn("auth not okay for T=", msg->tag, ": ", result.reason);
                   }
-                  handler->PutReplyIntroFor(msg->tag, msg->introReply);
-                  handler->PutCachedSessionKeyFor(msg->tag, sharedKey);
-                  handler->SendAuthResult(path, from, msg->tag, result);
-                  LogInfo("auth okay for T=", msg->tag, " from ", msg->sender.Addr());
-                  ProtocolMessage::ProcessAsync(path, from, msg);
-                }
-                else
-                {
-                  LogWarn("auth not okay for T=", msg->tag, ": ", result.reason);
-                }
-              });
-        }
+                });
+          }
+        });
       }
     };
 
@@ -574,42 +595,55 @@ namespace llarp
       }
 
       v->frame = *this;
-      auto callback = [loop, hook](std::shared_ptr<ProtocolMessage> msg) {
-        if (hook)
-        {
-          loop->call([msg, hook]() { hook(msg); });
-        }
-      };
-      handler->Router()->QueueWork([v, recvPath = std::move(recvPath), callback, handler]() {
-        auto resetTag = [handler, tag = v->frame.T, from = v->frame.F, path = recvPath]() {
-          handler->ResetConvoTag(tag, path, from);
-        };
+      auto handlerAlive = handler->AliveToken();
+      handler->Router()->QueueWork([v,
+                                    loop = std::move(loop),
+                                    recvPath = std::move(recvPath),
+                                    hook = std::move(hook),
+                                    handler,
+                                    handlerAlive = std::move(handlerAlive)]() mutable {
+        auto resetTag =
+            [handler, handlerAlive, tag = v->frame.T, from = v->frame.F, path = recvPath]() {
+              if (auto alive = handlerAlive.lock())
+                handler->ResetConvoTag(tag, path, from);
+            };
 
         if (not v->frame.Verify(v->si))
         {
           LogError("Signature failure from ", v->si.Addr());
-          handler->Loop()->call_soon(resetTag);
+          loop->call_soon(std::move(resetTag));
           return;
         }
-        std::vector<ProtocolMessage> msgs;
-        if (not v->frame.DecryptPayloadInto(v->shared, msgs))
+        auto msgs = std::make_shared<std::vector<ProtocolMessage>>();
+        if (not v->frame.DecryptPayloadInto(v->shared, *msgs))
         {
           LogError("failed to decrypt message from ", v->si.Addr());
-          handler->Loop()->call_soon(resetTag);
+          loop->call_soon(std::move(resetTag));
           return;
         }
-        for (auto& msg : msgs)
-        {
-          auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
-          msg_ptr->handler = handler;
-          msg_ptr->tag = v->frame.T;
-          callback(msg_ptr);
-          RecvDataEvent ev;
-          ev.fromPath = recvPath;
-          ev.pathid = v->frame.F;
-          ev.msg = std::move(msg_ptr);
-          handler->QueueRecvData(std::move(ev));
-        }
+        loop->call_soon([v,
+                         msgs = std::move(msgs),
+                         recvPath = std::move(recvPath),
+                         hook = std::move(hook),
+                         handler,
+                         handlerAlive = std::move(handlerAlive)]() {
+          auto alive = handlerAlive.lock();
+          if (not alive)
+            return;
+          for (auto& msg : *msgs)
+          {
+            auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
+            msg_ptr->handler = handler;
+            msg_ptr->tag = v->frame.T;
+            if (hook)
+              hook(msg_ptr);
+            RecvDataEvent ev;
+            ev.fromPath = recvPath;
+            ev.pathid = v->frame.F;
+            ev.msg = std::move(msg_ptr);
+            handler->QueueRecvData(std::move(ev));
+          }
+        });
       });
       return true;
     }
@@ -637,16 +671,16 @@ namespace llarp
       copy.Z.Zero();
       // serialize
       std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
-      llarp_buffer_t buf(tmp);
-      if (!copy.BEncode(&buf))
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
+      if (!copy.BEncode(buf))
       {
         LogError("bencode fail");
         return false;
       }
 
       // rewind buffer
-      buf.sz = buf.cur - buf.base;
-      buf.cur = buf.base;
+      buf = llarp::span_consumed(buf_storage, buf);
       // verify
       return svc.Verify(buf, Z);
     }

@@ -108,7 +108,7 @@ namespace llarp
       using ExitUpdatedFunc = std::function<bool(Path_ptr)>;
       using ExitClosedFunc = std::function<bool(Path_ptr)>;
       using ExitTrafficHandlerFunc =
-          std::function<bool(Path_ptr, const llarp_buffer_t&, uint64_t, service::ProtocolType)>;
+          std::function<bool(Path_ptr, std::span<const byte_t>, uint64_t, service::ProtocolType)>;
       /// (path, backoff) backoff is 0 on success
       using ObtainedExitHandler = std::function<bool(Path_ptr, llarp_time_t)>;
 
@@ -227,11 +227,11 @@ namespace llarp
 
       // handle data in upstream direction
       bool
-      HandleUpstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter*) override;
+      HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter*) override;
       // handle data in downstream direction
 
       bool
-      HandleDownstream(const llarp_buffer_t& X, const TunnelNonce& Y, AbstractRouter*) override;
+      HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter*) override;
 
       const std::string&
       ShortName() const;
@@ -364,7 +364,7 @@ namespace llarp
       HandleDHTMessage(const dht::IMessage& msg, AbstractRouter* r) override;
 
       bool
-      HandleRoutingMessage(const llarp_buffer_t& buf, AbstractRouter* r);
+      HandleRoutingMessage(std::span<const byte_t> buf, AbstractRouter* r);
 
       bool
       IsReady() const;

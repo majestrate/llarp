@@ -61,7 +61,7 @@ namespace llarp
         }
       }
       // generate nonceXOR valueself->hop->pathKey
-      crypto->shorthash(hop.nonceXOR, llarp_buffer_t(hop.shared));
+      crypto->shorthash(hop.nonceXOR, std::span<byte_t>(hop.shared));
       ++idx;
 
       bool isFarthestHop = idx == path->hops.size();
@@ -85,10 +85,9 @@ namespace llarp
       record.nextHop = hop.upstream;
       record.commkey = seckey_topublic(hop.commkey);
 
-      llarp_buffer_t buf(frame.data(), frame.size());
-      buf.cur = buf.base + EncryptedFrameOverheadSize;
+      auto buf = std::span<byte_t>(frame.data(), frame.size()).subspan(EncryptedFrameOverheadSize);
       // encode record
-      if (!record.BEncode(&buf))
+      if (!record.BEncode(buf))
       {
         // failed to encode?
         LogError(pathset->Name(), " Failed to generate Commit Record");

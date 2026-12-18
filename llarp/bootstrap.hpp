@@ -9,10 +9,10 @@ namespace llarp
   struct BootstrapList final : public std::set<RouterContact>
   {
     bool
-    BDecode(llarp_buffer_t* buf);
+    BDecode(std::span<const byte_t>& buf);
 
     bool
-    BEncode(llarp_buffer_t* buf) const;
+    BEncode(std::span<byte_t>& buf) const;
 
     template <typename fspath_t>
     void

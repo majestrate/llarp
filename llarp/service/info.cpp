@@ -15,7 +15,7 @@ namespace llarp
   namespace service
   {
     bool
-    ServiceInfo::Verify(const llarp_buffer_t& payload, const Signature& sig) const
+    ServiceInfo::Verify(std::span<const byte_t> payload, const Signature& sig) const
     {
       return CryptoManager::instance()->verify(signkey, payload, sig);
     }
@@ -34,7 +34,7 @@ namespace llarp
     }
 
     bool
-    ServiceInfo::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val)
+    ServiceInfo::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
     {
       bool read = false;
       if (!BEncodeMaybeReadDictEntry("e", enckey, read, key, val))
@@ -49,7 +49,7 @@ namespace llarp
     }
 
     bool
-    ServiceInfo::BEncode(llarp_buffer_t* buf) const
+    ServiceInfo::BEncode(std::span<byte_t>& buf) const
     {
       if (!bencode_start_dict(buf))
         return false;

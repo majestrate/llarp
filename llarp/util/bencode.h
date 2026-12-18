@@ -5,6 +5,7 @@
 #include "common.hpp"
 
 #include <functional>
+#include <span>
 
 #include <cstdint>
 
@@ -13,34 +14,40 @@
  *
  * helper functions for handling bencoding
  * https://en.wikipedia.org/wiki/Bencode for more information on the format
- * we utilize llarp_buffer which provides memory management
+ *
+ * Read and write helpers advance the span to the unconsumed suffix.
+ * Read helpers do not modify the underlying bytes. `bencode_read_string`
+ * records the decoded string as a view into the caller's buffer.
  */
 
 bool
-bencode_read_integer(llarp_buffer_t* buffer, uint64_t* result);
+bencode_read_integer(std::span<const byte_t>& buffer, uint64_t* result);
 
 bool
-bencode_read_string(llarp_buffer_t*, llarp_buffer_t*);
+bencode_read_string(std::span<const byte_t>& buffer, std::span<const byte_t>& result);
 
 bool
-bencode_write_bytestring(llarp_buffer_t*, const void*, size_t);
+bencode_read_string(std::span<const byte_t>& buffer);
 
 bool
-bencode_write_uint64(llarp_buffer_t* buff, uint64_t i);
+bencode_write_bytestring(std::span<byte_t>& buff, const void* data, size_t sz);
+
+bool
+bencode_write_uint64(std::span<byte_t>& buff, uint64_t i);
 
 /// Write a dictionary entry with a uint64_t value
 bool
-bencode_write_uint64_entry(llarp_buffer_t* buff, const void* name, size_t sz, uint64_t i);
+bencode_write_uint64_entry(std::span<byte_t>& buff, const void* name, size_t sz, uint64_t i);
 
 bool
-bencode_start_list(llarp_buffer_t* buff);
+bencode_start_list(std::span<byte_t>& buff);
 
 bool
-bencode_start_dict(llarp_buffer_t* buff);
+bencode_start_dict(std::span<byte_t>& buff);
 
 bool
-bencode_end(llarp_buffer_t* buff);
+bencode_end(std::span<byte_t>& buff);
 
 /// read next member, discard it and advance buffer
 bool
-bencode_discard(llarp_buffer_t* buf);
+bencode_discard(std::span<const byte_t>& buf);

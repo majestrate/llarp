@@ -80,13 +80,13 @@ namespace llarp
       return true;
     }
 
-    llarp_buffer_t buf(tmp);
-    llarp_buffer_t str{};
-    if (not bencode_read_string(&buf, &str))
+    auto buf = span_const_cast(tmp);
+    std::span<const byte_t> str{};
+    if (not bencode_read_string(buf, str))
       return false;
-    if (str.sz != size())
+    if (str.size() != size())
       return false;
-    std::copy_n(str.begin(), str.sz, begin());
+    std::copy_n(str.begin(), str.size(), begin());
     return true;
   }
 
@@ -132,12 +132,14 @@ namespace llarp
   bool
   SecretKey::SaveToFile(const fs::path& fname) const
   {
-    std::string tmp(128, 0);
-    llarp_buffer_t buf(tmp);
-    if (!BEncode(&buf))
+    std::vector<byte_t> raw(128);
+    auto storage = std::span<byte_t>{raw};
+    auto buf = storage;
+    if (!BEncode(buf))
       return false;
 
-    tmp.resize(buf.cur - buf.base);
+    auto written = llarp::span_consumed(storage, buf);
+    std::string tmp{reinterpret_cast<const char*>(written.data()), written.size()};
     try
     {
       util::dump_file(fname, tmp);

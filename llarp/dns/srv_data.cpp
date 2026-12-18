@@ -107,21 +107,22 @@ namespace llarp::dns
   }
 
   bool
-  SRVData::BEncode(llarp_buffer_t* buf) const
+  SRVData::BEncode(std::span<byte_t>& buf) const
   {
     const std::string data = oxenc::bt_serialize(toTuple());
-    return buf->write(data.begin(), data.end());
+    return llarp::span_write(buf, data.begin(), data.end());
   }
 
   bool
-  SRVData::BDecode(llarp_buffer_t* buf)
+  SRVData::BDecode(std::span<const byte_t>& buf)
   {
-    byte_t* begin = buf->cur;
+    const auto* begin = buf.data();
+    const auto before = buf.size();
     if (not bencode_discard(buf))
       return false;
-    byte_t* end = buf->cur;
+    const auto* end = begin + (before - buf.size());
     std::string_view srvString{
-        reinterpret_cast<char*>(begin), static_cast<std::size_t>(end - begin)};
+        reinterpret_cast<const char*>(begin), static_cast<std::size_t>(end - begin)};
     try
     {
       SRVTuple tuple{};

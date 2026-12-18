@@ -20,6 +20,13 @@ namespace llarp
     struct SendContext
     {
       SendContext(ServiceInfo ident, const Introduction& intro, path::PathSet* send, Endpoint* ep);
+      virtual ~SendContext() = default;
+
+      virtual std::shared_ptr<void>
+      SelfRef()
+      {
+        return {};
+      }
 
       void
       AsyncEncryptAndSendTo(std::vector<std::vector<byte_t>> payloads, ProtocolType t);
@@ -84,7 +91,7 @@ namespace llarp
       EncryptAndSendTo(std::vector<std::vector<byte_t>>, ProtocolType t);
 
       virtual void
-      AsyncGenIntro(const llarp_buffer_t&, ProtocolType t) = 0;
+      AsyncGenIntro(std::span<const byte_t>, ProtocolType t) = 0;
     };
   }  // namespace service
 }  // namespace llarp

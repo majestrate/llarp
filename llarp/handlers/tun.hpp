@@ -74,8 +74,7 @@ namespace llarp
       bool
       Configure(const NetworkConfig& conf, const DnsConfig& dnsConf) override;
 
-      void
-      SendPacketToRemote(const llarp_buffer_t&, service::ProtocolType) override {};
+      void SendPacketToRemote(std::span<const byte_t>, service::ProtocolType) override{};
 
       std::string
       GetIfName() const override;
@@ -132,14 +131,14 @@ namespace llarp
       bool
       HandleInboundPacket(
           const service::ConvoTag tag,
-          const llarp_buffer_t& pkt,
+          std::span<const byte_t> pkt,
           service::ProtocolType t,
           uint64_t seqno) override;
 
       /// handle inbound traffic
       bool
       HandleWriteIPPacket(
-          const llarp_buffer_t& buf, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno);
+          std::span<const byte_t> buf, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno);
 
       /// we got a packet from the user
       void
@@ -271,7 +270,7 @@ namespace llarp
         {
           auto ip = ObtainIPForAddr(addr);
           query->answers.clear();
-          query->AddINReply(ToHost(ip), sendIPv6);
+          query->AddINReply(net::ToHost(ip), sendIPv6);
         }
         else
           query->AddNXReply();

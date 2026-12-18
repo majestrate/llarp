@@ -150,10 +150,10 @@ namespace llarp
     m_ourAddr = bind_addr;
     m_Router = router;
     m_udp = m_Router->loop()->make_udp(
-        [this]([[maybe_unused]] UDPHandle& udp, const SockAddr& from, llarp_buffer_t buf) {
+        [this]([[maybe_unused]] UDPHandle& udp, const SockAddr& from, std::span<byte_t> buf) {
           ILinkSession::Packet_t pkt;
-          pkt.resize(buf.sz);
-          std::copy_n(buf.base, buf.sz, pkt.data());
+          pkt.resize(buf.size());
+          std::copy_n(buf.data(), buf.size(), pkt.data());
           RecvFrom(from, std::move(pkt));
         });
 
@@ -411,7 +411,7 @@ namespace llarp
   }
 
   void
-  ILinkLayer::SendTo_LL(const SockAddr& to, const llarp_buffer_t& pkt)
+  ILinkLayer::SendTo_LL(const SockAddr& to, std::span<const byte_t> pkt)
   {
     if (not m_udp->send(to, pkt))
       LogError("could not send udp packet to ", to);
@@ -420,7 +420,7 @@ namespace llarp
   bool
   ILinkLayer::SendTo(
       const RouterID& remote,
-      const llarp_buffer_t& buf,
+      std::span<const byte_t> buf,
       ILinkSession::CompletionHandler completed,
       uint16_t priority)
   {
@@ -439,8 +439,8 @@ namespace llarp
         }
       }
     }
-    ILinkSession::Message_t pkt(buf.sz);
-    std::copy_n(buf.base, buf.sz, pkt.begin());
+    ILinkSession::Message_t pkt(buf.size());
+    std::copy_n(buf.data(), buf.size(), pkt.begin());
     return s && s->SendMessageBuffer(std::move(pkt), completed, priority);
   }
 

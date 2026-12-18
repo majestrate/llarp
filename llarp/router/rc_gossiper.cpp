@@ -131,10 +131,11 @@ namespace llarp
       // encode message
       ILinkSession::Message_t msg{};
       msg.resize(MAX_LINK_MSG_SIZE / 2);
-      llarp_buffer_t buf(msg);
-      if (not gossip.BEncode(&buf))
+      auto storage = std::span<byte_t>(msg);
+      auto buf = storage;
+      if (not gossip.BEncode(buf))
         return;
-      msg.resize(buf.cur - buf.base);
+      msg.resize(llarp::span_consumed(storage, buf).size());
 
       // send message
       peerSession->SendMessageBuffer(std::move(msg), nullptr, gossip.Priority());

@@ -10,10 +10,10 @@ namespace llarp::dht
     explicit GotNameMessage(const Key_t& from, uint64_t txid, service::EncryptedName data);
 
     bool
-    BEncode(llarp_buffer_t* buf) const override;
+    BEncode(std::span<byte_t>& buf) const override;
 
     bool
-    DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* val) override;
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
     bool
     HandleMessage(struct llarp_dht_context* dht, std::vector<Ptr_t>& replies) const override;

@@ -64,6 +64,11 @@ namespace llarp
     // Starts the repeater to call `task` every `every` period.
     virtual void
     start(llarp_time_t every, std::function<void()> task) = 0;
+
+    // Stops and closes the repeater.
+    virtual void
+    stop()
+    {}
   };
 
   /// thread pool work item
@@ -174,9 +179,12 @@ namespace llarp
             if (auto ptr = owner.lock())
               f();
             else
+            {
+              repeater->stop();
               repeater.reset();  // Trigger timer removal on tied object destruction (we should be
                                  // the only thing holding the repeater; ideally it would be a
                                  // unique_ptr, but std::function says nuh-uh).
+            }
           });
     }
 

@@ -373,8 +373,8 @@ namespace llarp
                 m_SNodes[snode->as_array()] = true;
                 LogInfo(Name(), " remapped ", ip, " to ", *snode);
               }
-              if (m_NextIP < ToHost(ip))
-                m_NextIP = ToHost(ip);
+              if (m_NextIP < net::ToHost(ip))
+                m_NextIP = net::ToHost(ip);
               // make sure we dont unmap this guy
               MarkIPActive(ip);
             }
@@ -513,8 +513,9 @@ namespace llarp
         const auto& answer = msg.answers[0];
         if (answer.HasCNameForTLD(".snode"))
         {
-          llarp_buffer_t buf(answer.rData);
-          auto qname = dns::DecodeName(&buf, true);
+          std::vector<byte_t> raw{answer.rData.begin(), answer.rData.end()};
+          std::span<byte_t> buf{raw};
+          auto qname = dns::DecodeName(buf, true);
           if (not qname)
             return false;
           RouterID addr;
@@ -525,8 +526,9 @@ namespace llarp
         }
         else if (answer.HasCNameForTLD(".loki"))
         {
-          llarp_buffer_t buf(answer.rData);
-          auto qname = dns::DecodeName(&buf, true);
+          std::vector<byte_t> raw{answer.rData.begin(), answer.rData.end()};
+          std::span<byte_t> buf{raw};
+          auto qname = dns::DecodeName(buf, true);
           if (not qname)
             return false;
 
@@ -709,7 +711,7 @@ namespace llarp
               {
                 m_ExitMap.ForEachEntry(
                     [&msg](const auto&, const auto& exit) { msg.AddCNAMEReply(exit.ToString()); });
-                msg.AddINReply(ToHost(ip), isV6);
+                msg.AddINReply(net::ToHost(ip), isV6);
               }
               else
               {
@@ -719,7 +721,7 @@ namespace llarp
             else
             {
               msg.AddCNAMEReply(m_Identity.pub.Name(), 1);
-              msg.AddINReply(ToHost(ip), isV6);
+              msg.AddINReply(net::ToHost(ip), isV6);
             }
           }
           else
@@ -781,7 +783,7 @@ namespace llarp
         // reverse dns
         if (auto ip = dns::DecodePTR(msg.questions[0].qname))
         {
-          if (auto maybe = ObtainAddrForIP(ToNet(*ip)))
+          if (auto maybe = ObtainAddrForIP(net::ToNet(*ip)))
           {
             var::visit([&msg](auto&& result) { msg.AddAReply(result.ToString()); }, *maybe);
             reply(msg);
@@ -857,7 +859,7 @@ namespace llarp
         {
           if (auto maybe = dns::DecodePTR(msg.questions[0].qname))
           {
-            auto ip = ToNet(*maybe);
+            auto ip = net::ToNet(*maybe);
             return m_OurRange.Contains(ip) or ip == m_OurIPv6;
           }
           return false;
@@ -916,7 +918,7 @@ namespace llarp
     bool
     TunEndpoint::SetupTun()
     {
-      m_NextIP = ToHost(m_OurIP);
+      m_NextIP = net::ToHost(m_OurIP);
       m_MaxIP = m_OurRange.HighestAddr();
       llarp::LogInfo(Name(), " set ", m_IfName, " to have address ", m_OurIP);
       llarp::LogInfo(Name(), " allocated up to ", m_MaxIP, " on range ", m_OurRange);
@@ -969,7 +971,7 @@ namespace llarp
 
       m_OurIPv6 = net::ipv6addr_t::from_host(
           llarp::uint128_t{
-              0xfd2e'6c6f'6b69'0000, ToHost(llarp::net::TruncateV6(m_OurRange.addr)).h});
+              0xfd2e'6c6f'6b69'0000, net::ToHost(llarp::net::TruncateV6(m_OurRange.addr)).h});
 
       if (auto maybe = m_router->Net().GetInterfaceIPv6Address(m_IfName))
       {
@@ -1179,7 +1181,9 @@ namespace llarp
       // will fail if it's an inbound convo
       EnsurePathTo(
           to,
-          [pkt, type, dst, to, this](auto maybe) {
+          [pkt, type, dst, to, alive = AliveToken(), this](auto maybe) {
+            if (not alive.lock())
+              return;
             if (not maybe)
             {
               var::visit(
@@ -1187,6 +1191,7 @@ namespace llarp
                     LogWarn(Name(), " failed to ensure path to ", addr, " no convo tag found");
                   },
                   to);
+              return;
             }
             if (SendToOrQueue(*maybe, pkt.ConstBuffer(), type))
             {
@@ -1219,11 +1224,11 @@ namespace llarp
     bool
     TunEndpoint::HandleInboundPacket(
         const service::ConvoTag tag,
-        const llarp_buffer_t& buf,
+        std::span<const byte_t> buf,
         service::ProtocolType t,
         uint64_t seqno)
     {
-      LogTrace("Inbound ", t, " packet (", buf.sz, "B) on convo ", tag);
+      LogTrace("Inbound ", t, " packet (", buf.size(), "B) on convo ", tag);
       if (t == service::ProtocolType::QUIC)
       {
         return false;
@@ -1312,14 +1317,12 @@ namespace llarp
 
     bool
     TunEndpoint::HandleWriteIPPacket(
-        const llarp_buffer_t& b, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
+        std::span<const byte_t> b, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
     {
-      ManagedBuffer buf(b);
       WritePacket write;
       write.seqno = seqno;
       auto& pkt = write.pkt;
-      // load
-      if (!pkt.Load(buf))
+      if (!pkt.Load(b))
       {
         return false;
       }
@@ -1370,13 +1373,13 @@ namespace llarp
         }
       }
       // allocate new address
-      if (m_NextIP < ToHost(m_MaxIP))
+      if (m_NextIP < net::ToHost(m_MaxIP))
       {
         do
         {
-          nextIP = ToNet(++m_NextIP);
-        } while (m_IPToAddr.find(nextIP) != m_IPToAddr.end() && m_NextIP < ToHost(m_MaxIP));
-        if (ToHost(nextIP) < ToHost(m_MaxIP))
+          nextIP = net::ToNet(++m_NextIP);
+        } while (m_IPToAddr.find(nextIP) != m_IPToAddr.end() && m_NextIP < net::ToHost(m_MaxIP));
+        if (net::ToHost(nextIP) < net::ToHost(m_MaxIP))
         {
           m_AddrToIP[ident] = nextIP;
           m_IPToAddr[nextIP] = ident;
@@ -1392,27 +1395,34 @@ namespace llarp
       // we are full
       // expire least active ip
       // TODO: prevent DoS
-      std::pair<net::ipv6addr_t, llarp_time_t> oldest = {net::ipv6addr_t{}, 0s};
+      bool found = false;
+      net::ipv6addr_t oldest_ip{};
+      llarp_time_t oldest_age = 0s;
 
       // find oldest entry
-      auto itr = m_IPActivity.begin();
-      while (itr != m_IPActivity.end())
+      for (const auto& [ip, last_active] : m_IPActivity)
       {
-        if (itr->second <= now)
+        if (last_active <= now)
         {
-          if ((now - itr->second) > oldest.second)
+          const auto age = now - last_active;
+          if (not found || age > oldest_age)
           {
-            oldest.first = itr->first;
-            oldest.second = itr->second;
+            found = true;
+            oldest_ip = ip;
+            oldest_age = age;
           }
         }
-        ++itr;
+      }
+      if (not found)
+      {
+        llarp::LogWarn(Name(), " IP pool exhausted with no evictable entries");
+        return net::ipv6addr_t{};
       }
       // remap address
-      m_IPToAddr[oldest.first] = ident;
-      m_AddrToIP[ident] = oldest.first;
+      m_IPToAddr[oldest_ip] = ident;
+      m_AddrToIP[ident] = oldest_ip;
       m_SNodes[ident] = snode;
-      nextIP = oldest.first;
+      nextIP = oldest_ip;
 
       // mark ip active
       m_IPActivity[nextIP] = std::max(m_IPActivity[nextIP], now);

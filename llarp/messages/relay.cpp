@@ -17,7 +17,7 @@ namespace llarp
   }
 
   bool
-  RelayUpstreamMessage::BEncode(llarp_buffer_t* buf) const
+  RelayUpstreamMessage::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;
@@ -36,7 +36,7 @@ namespace llarp
   }
 
   bool
-  RelayUpstreamMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  RelayUpstreamMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
     bool read = false;
     if (!BEncodeMaybeReadDictEntry("p", pathid, read, key, buf))
@@ -56,7 +56,7 @@ namespace llarp
     auto path = r->pathContext().GetByDownstream(session->GetPubKey(), pathid);
     if (path)
     {
-      path->HandleUpstream(llarp_buffer_t(X), Y, r);
+      path->HandleUpstream(std::span<const byte_t>{X.data(), X.size()}, Y, r);
     }
     return true;
   }
@@ -71,7 +71,7 @@ namespace llarp
   }
 
   bool
-  RelayDownstreamMessage::BEncode(llarp_buffer_t* buf) const
+  RelayDownstreamMessage::BEncode(std::span<byte_t>& buf) const
   {
     if (!bencode_start_dict(buf))
       return false;
@@ -90,7 +90,7 @@ namespace llarp
   }
 
   bool
-  RelayDownstreamMessage::DecodeKey(const llarp_buffer_t& key, llarp_buffer_t* buf)
+  RelayDownstreamMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
     bool read = false;
     if (!BEncodeMaybeReadDictEntry("p", pathid, read, key, buf))
@@ -110,7 +110,7 @@ namespace llarp
     auto path = r->pathContext().GetByUpstream(session->GetPubKey(), pathid);
     if (path)
     {
-      path->HandleDownstream(llarp_buffer_t(X), Y, r);
+      path->HandleDownstream(std::span<const byte_t>{X.data(), X.size()}, Y, r);
     }
     return true;
   }

@@ -305,9 +305,9 @@ namespace llarp::dns
         }
 
         // Read the DNS message ID from the response
-        llarp_buffer_t hdr_buf{buf};
+        std::span<byte_t> hdr_buf{buf};
         MessageHeader hdr;
-        if (not hdr.Decode(&hdr_buf))
+        if (not hdr.Decode(hdr_buf))
         {
           log::warning(logcat, "got malformed dns response from upstream {}", from);
           return;
@@ -357,12 +357,12 @@ namespace llarp::dns
         uint16_t orig_id = pending.query->Underlying().hdr_id;
         if (hdr.id != orig_id)
         {
-          llarp_buffer_t rewrite_buf{buf};
+          auto rewrite_buf = std::span<byte_t>{buf};
           MessageHeader rewrite_hdr;
-          rewrite_hdr.Decode(&rewrite_buf);
+          rewrite_hdr.Decode(rewrite_buf);
           rewrite_hdr.id = orig_id;
-          rewrite_buf.cur = rewrite_buf.base;
-          rewrite_hdr.Encode(&rewrite_buf);
+          rewrite_buf = std::span<byte_t>{buf};
+          rewrite_hdr.Encode(rewrite_buf);
         }
 
         pending.query->SendReply(std::move(buf));
@@ -547,9 +547,10 @@ namespace llarp::dns
             return true;
           }
 
-          llarp_buffer_t rewrite_buf{raw};
+          auto rewrite_storage = std::span<byte_t>{raw};
+          auto rewrite_buf = rewrite_storage;
           MessageHeader rewrite_hdr;
-          if (not rewrite_hdr.Decode(&rewrite_buf))
+          if (not rewrite_hdr.Decode(rewrite_buf))
           {
             log::warning(logcat, "failed to decode dns query header for id rewrite");
             tmp->Cancel();
@@ -557,8 +558,8 @@ namespace llarp::dns
           }
 
           rewrite_hdr.id = msg_id;
-          rewrite_buf.cur = rewrite_buf.base;
-          if (not rewrite_hdr.Encode(&rewrite_buf))
+          rewrite_buf = rewrite_storage;
+          if (not rewrite_hdr.Encode(rewrite_buf))
           {
             log::warning(logcat, "failed to encode dns query header for id rewrite");
             tmp->Cancel();
@@ -569,7 +570,7 @@ namespace llarp::dns
         log::trace(logcat, "dns from {} to {} forwarding to upstream {}", from, to, upstream);
 
         // Send the raw query to the upstream DNS server
-        llarp_buffer_t send_buf{raw};
+        std::span<byte_t> send_buf{raw};
         if (not m_upstream_udp->send(upstream, send_buf))
         {
           log::warning(logcat, "failed to send dns query to upstream {}", upstream);

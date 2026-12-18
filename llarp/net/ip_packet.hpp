@@ -140,6 +140,8 @@ namespace llarp::net
     explicit IPPacket(size_t sz);
     /// create an ip packet from a view
     explicit IPPacket(byte_view_t);
+    explicit IPPacket(std::span<const byte_t> pkt) : IPPacket{byte_view_t{pkt.data(), pkt.size()}}
+    {}
     /// create an ip packet from a vector we then own
     IPPacket(std::vector<byte_t>&&);
 
@@ -147,16 +149,6 @@ namespace llarp::net
 
     static constexpr size_t MaxSize = _max_size;
     static constexpr size_t MinSize = 20;
-
-    [[deprecated("deprecated because of llarp_buffer_t")]] static IPPacket
-    UDP(nuint32_t srcaddr,
-        nuint16_t srcport,
-        nuint32_t dstaddr,
-        nuint16_t dstport,
-        const llarp_buffer_t& data)
-    {
-      return make_udp(srcaddr, srcport, dstaddr, dstport, data.copy());
-    }
 
     static IPPacket
     make_udp(
@@ -180,20 +172,36 @@ namespace llarp::net
     static IPPacket
     make_icmp_reply(const net::IPPacket& pkt);
 
-    [[deprecated("deprecated because of llarp_buffer_t")]] inline bool
-    Load(const llarp_buffer_t& buf)
+    inline bool
+    Load(std::span<const byte_t> buf)
     {
-      _buf = buf.copy();
-      if (size() >= MinSize)
-        return true;
-      _buf.resize(0);
-      return false;
+      _buf.assign(buf.begin(), buf.end());
+      if (size() < MinSize)
+      {
+        _buf.resize(0);
+        return false;
+      }
+      if (Version() == 4)
+      {
+        const size_t ihl = size_t{Header()->ihl} * 4;
+        if (ihl < sizeof(ip_header) || ihl > size())
+        {
+          _buf.resize(0);
+          return false;
+        }
+      }
+      else if (Version() == 6 && size() < sizeof(ipv6_header))
+      {
+        _buf.resize(0);
+        return false;
+      }
+      return true;
     }
 
-    [[deprecated("deprecated because of llarp_buffer_t")]] inline llarp_buffer_t
+    inline std::span<const byte_t>
     ConstBuffer() const
     {
-      return llarp_buffer_t{_buf};
+      return {_buf.data(), _buf.size()};
     }
 
     /// steal the underlying vector
@@ -252,11 +260,18 @@ namespace llarp::net
       size_t offset{};
       if (IsV4())
       {
-        offset = size_t{Header()->ihl} * 4;
+        const size_t ihl = size_t{Header()->ihl} * 4;
+        if (ihl < sizeof(ip_header))
+          throw std::range_error{"IPPacket::payload_offset(): invalid IPv4 ihl"};
+        offset = ihl;
       }
       else if (IsV6())
       {
-        offset = 40;
+        offset = sizeof(ipv6_header);
+      }
+      else
+      {
+        throw std::range_error{"IPPacket::payload_offset(): invalid IP version"};
       }
       bounds_check(offset);
       return offset;
@@ -271,8 +286,9 @@ namespace llarp::net
     inline const byte_t&
     icmp_code() const
     {
-      bounds_check(payload_offset() + 1);
-      return view()[payload_offset() + 1];
+      const auto off = payload_offset();
+      bounds_check(off + 1);
+      return view()[off + 1];
     }
 
     inline byte_t&
@@ -284,25 +300,26 @@ namespace llarp::net
     inline byte_t&
     icmp_code()
     {
-      bounds_check(payload_offset() + 1);
-      return _buf[payload_offset() + 1];
+      const auto off = payload_offset();
+      bounds_check(off + 1);
+      return _buf[off + 1];
     }
 
     inline const uint16_t&
     icmp_checksum() const
     {
-      const byte_t* ptr = view().data();
-      ptr += payload_offset() + 2;
-      bounds_check(payload_offset() + 2, sizeof(uint16_t));
+      const auto off = payload_offset();
+      bounds_check(off + 2, sizeof(uint16_t));
+      const byte_t* ptr = view().data() + off + 2;
       return *reinterpret_cast<const uint16_t*>(ptr);
     }
 
     inline uint16_t*
     icmp_checksum()
     {
-      byte_t* ptr = data();
-      ptr += payload_offset() + 2;
-      bounds_check(payload_offset() + 2, sizeof(uint16_t));
+      const auto off = payload_offset();
+      bounds_check(off + 2, sizeof(uint16_t));
+      byte_t* ptr = data() + off + 2;
       return reinterpret_cast<uint16_t*>(ptr);
     }
 
@@ -351,6 +368,8 @@ namespace llarp::net
     inline int
     Version() const
     {
+      if (_buf.empty())
+        return 0;
       return Header()->version;
     }
 
@@ -359,20 +378,21 @@ namespace llarp::net
     {
       if (IsV4())
         return Header()->protocol;
-      else
+      if (IsV6())
         return HeaderV6()->protocol;
+      return 0;
     }
 
     inline bool
     IsV4() const
     {
-      return Version() == 4;
+      return _buf.size() >= sizeof(ip_header) && Version() == 4;
     }
 
     inline bool
     IsV6() const
     {
-      return Version() == 6;
+      return _buf.size() >= sizeof(ipv6_header) && Version() == 6;
     }
 
     inline service::ProtocolType
