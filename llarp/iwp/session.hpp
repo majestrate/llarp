@@ -43,6 +43,7 @@ namespace llarp::iwp
   {
     friend EncryptWorker;
     friend DecryptWorker;
+    friend struct SessionTestPeer;
     using Time_t = std::chrono::milliseconds;
 
     /// maximum number of messages we can ack in a multiack
