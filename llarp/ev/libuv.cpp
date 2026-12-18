@@ -1038,7 +1038,7 @@ namespace llarp::uv
   }
 
   llarp::uv::UDPHandle::UDPHandle(Loop& loop, ReceiveFunc rf)
-      : llarp::UDPHandle{std::move(rf)}, m_Loop{loop}, m_Gather{128}
+      : llarp::UDPHandle{std::move(rf)}, m_Loop{loop}, m_Gather{2048}
   {}
 
   void

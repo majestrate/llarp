@@ -258,11 +258,15 @@ namespace llarp::iwp
     auto& msg = m_TXMsgs[msgid];
     msg.m_Digest = m.m_Digest;
     auto bufsz = msg.size();
+    auto now = m_Parent->Now();
     EncryptAndSend(msg.XMIT());
     if (bufsz > FragmentSize)
     {
-      auto now = m_Parent->Now();
       msg.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+    }
+    else
+    {
+      msg.m_LastFlush = now;
     }
     m_Stats.totalInFlightTX++;
     log::debug(
@@ -348,7 +352,7 @@ namespace llarp::iwp
     if (not to_resend.empty())
     {
       for (auto& msg = to_resend.top(); not to_resend.empty(); to_resend.pop())
-        msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+        msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
     }
 
     if (not m_EncryptNext.empty())
@@ -440,6 +444,7 @@ namespace llarp::iwp
       ResetRates();
       m_ResetRatesAt = now + 1s;
     }
+    bool need_pump = false;
     // remove pending outbound messsages that timed out
     // inform waiters
     {
@@ -455,7 +460,11 @@ namespace llarp::iwp
           itr = m_TXMsgs.erase(itr);
         }
         else
+        {
+          if (itr->second.ShouldFlush(now))
+            need_pump = true;
           ++itr;
+        }
       }
     }
     {
@@ -469,9 +478,15 @@ namespace llarp::iwp
           itr = m_RXMsgs.erase(itr);
         }
         else
+        {
+          if (itr->second.ShouldSendACKS(now))
+            need_pump = true;
           ++itr;
+        }
       }
     }
+    if (need_pump)
+      TriggerPump();
     {
       // decay replay window
       auto itr = m_ReplayFilter.begin();
@@ -785,10 +800,16 @@ namespace llarp::iwp
     }
     auto txid = oxenc::load_big_to_host<uint64_t>(data.data() + CommandOverhead + PacketOverhead);
     LogTrace("got nack on ", txid, " from ", m_RemoteAddr);
+    const auto now = m_Parent->Now();
     auto itr = m_TXMsgs.find(txid);
-    if (itr != m_TXMsgs.end())
+    if (itr != m_TXMsgs.end() && itr->second.ShouldRespondToNACK(now))
     {
+      itr->second.m_LastNACK = now;
       EncryptAndSend(itr->second.XMIT());
+      if (itr->second.size() > FragmentSize)
+        itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+      else
+        itr->second.m_LastFlush = now;
     }
   }
 
@@ -928,7 +949,7 @@ namespace llarp::iwp
     }
     else
     {
-      itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+      itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
     }
   }
 

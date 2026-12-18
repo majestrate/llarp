@@ -56,16 +56,27 @@ namespace llarp
       return now - m_LastFlush >= TXFlushInterval;
     }
 
+    bool
+    OutboundMessage::ShouldRespondToNACK(llarp_time_t now) const
+    {
+      if (IsZero(m_Digest))
+        return false;
+      return m_LastNACK == 0s || now - m_LastNACK >= TXFlushInterval;
+    }
+
     void
     OutboundMessage::Ack(byte_t bitmask)
     {
       m_Acks = std::bitset<8>(bitmask);
+      m_ReceivedACK = true;
     }
 
     void
     OutboundMessage::FlushUnAcked(
-        std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now)
+        std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now, bool resend_xmit)
     {
+      if (resend_xmit && (not m_ReceivedACK || not m_Acks.test(0)))
+        sendpkt(XMIT());
       /// overhead for a data packet in plaintext
       static constexpr size_t Overhead = 10;
       const auto datasz = m_Data.size();
@@ -121,7 +132,11 @@ namespace llarp
     }
 
     InboundMessage::InboundMessage(uint64_t msgid, uint16_t sz, ShortHash h, llarp_time_t now)
-        : m_Data(size_t{sz}), m_Digset{std::move(h)}, m_MsgID(msgid), m_LastActiveAt{now}
+        : m_Data(size_t{sz})
+        , m_Digset{std::move(h)}
+        , m_MsgID(msgid)
+        , m_LastACKSent{now}
+        , m_LastActiveAt{now}
     {}
 
     void
@@ -177,7 +192,7 @@ namespace llarp
     bool
     InboundMessage::IsTimedOut(const llarp_time_t now) const
     {
-      return now > m_LastActiveAt && now - m_LastActiveAt > DeliveryTimeout;
+      return now > m_LastActiveAt && now - m_LastActiveAt > ReceivalTimeout;
     }
 
     void

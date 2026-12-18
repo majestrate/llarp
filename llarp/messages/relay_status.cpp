@@ -234,8 +234,7 @@ namespace llarp
     llarp::LogDebug("Attempting to send LR_Status message to (", nextHop, ")");
 
     auto resultCallback = [hop, router, msg, nextHop](auto status) {
-      if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS
-          or status != SendStatus::Success)
+      if (status != SendStatus::Success)
       {
         llarp::LogError(
             "Failed to propagate LR_Status message to ",
@@ -244,6 +243,15 @@ namespace llarp
             LRStatusCodeToString(msg->status),
             " send-status=",
             SendStatusToString(status));
+        hop->QueueDestroySelf(router);
+      }
+      else if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS)
+      {
+        llarp::LogDebug(
+            "Propagated failed LR_Status message to ",
+            nextHop,
+            " reason=",
+            LRStatusCodeToString(msg->status));
         hop->QueueDestroySelf(router);
       }
     };
