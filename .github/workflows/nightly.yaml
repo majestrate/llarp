@@ -1,0 +1,123 @@
+name: Nightly builds
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag, or commit to build'
+        required: false
+        default: 'dev'
+        type: string
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+concurrency:
+  group: "nightly"
+  cancel-in-progress: false
+
+jobs:
+  build-docker-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'dev' }}
+          submodules: recursive
+      - name: Resolve checked-out commit
+        id: git
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Log in to the Container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=nightly
+          labels: |
+            org.opencontainers.image.revision=${{ steps.git.outputs.sha }}
+      - name: Assemble docker image
+        id: assemble
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          pull: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - name: Generate artifact attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.assemble.outputs.digest }}
+          push-to-registry: true
+
+  build-static-binary:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'dev' }}
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf \
+            automake \
+            build-essential \
+            cmake \
+            git \
+            libtool \
+            pkg-config \
+            xz-utils
+      - name: Configure static build
+        run: |
+          cmake -B build -S . \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBUILD_STATIC_DEPS=ON \
+            -DSTATIC_LINK=ON \
+            -DNATIVE_BUILD=OFF \
+            -DWITH_LTO=OFF \
+            -DWITH_SETCAP=OFF \
+            -DWITH_SYSTEMD=OFF \
+            -DWITH_TESTS=OFF \
+            -DSTRIP_SYMBOLS=ON
+      - name: Build static binary
+        run: cmake --build build --parallel "$(nproc)"
+      - name: Verify and package static binary
+        run: |
+          file build/daemon/llarpd
+          if readelf -d build/daemon/llarpd | grep -q 'NEEDED'; then
+            echo "Error: llarpd has dynamic library dependencies" >&2
+            readelf -d build/daemon/llarpd >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp build/daemon/llarpd dist/llarpd
+          cp build/daemon/debug-symbols.tar.xz dist/debug-symbols.tar.xz
+          (cd dist && sha256sum llarpd debug-symbols.tar.xz > SHA256SUMS)
+      - name: Upload static binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: llarpd-linux-x86_64-static
+          path: dist/
+          retention-days: 14

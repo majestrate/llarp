@@ -477,6 +477,41 @@ namespace llarp::io_uring
       m_FD = ::socket(m_LocalAddr.Family(), SOCK_DGRAM, 0);
       if (m_FD == -1)
         return false;
+      if (m_RecvBufferSize > 0)
+      {
+        const int rcvbuf = m_RecvBufferSize;
+        if (::setsockopt(m_FD, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf)) == -1)
+        {
+          llarp::log::warning(
+              cat,
+              "failed to set SO_RCVBUF={} on udp socket {}: {}",
+              m_RecvBufferSize,
+              m_LocalAddr,
+              strerror(errno));
+        }
+        else
+        {
+          int actual = 0;
+          socklen_t len = sizeof(actual);
+          if (::getsockopt(m_FD, SOL_SOCKET, SO_RCVBUF, &actual, &len) == 0)
+          {
+            if (actual < m_RecvBufferSize)
+              llarp::log::warning(
+                  cat,
+                  "udp socket {} SO_RCVBUF clamped by OS: requested={} actual={}",
+                  m_LocalAddr,
+                  m_RecvBufferSize,
+                  actual);
+            else
+              llarp::log::debug(
+                  cat,
+                  "udp socket {} SO_RCVBUF: requested={} actual={}",
+                  m_LocalAddr,
+                  m_RecvBufferSize,
+                  actual);
+          }
+        }
+      }
       if (auto err =
               ::bind(m_FD, m_LocalAddr.operator const sockaddr*(), m_LocalAddr.sockaddr_len());
           err < 0)

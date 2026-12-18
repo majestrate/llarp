@@ -10,6 +10,7 @@
 #include <llarp/crypto/crypto.hpp>
 
 #include <queue>
+#include <utility>
 
 namespace llarp::iwp
 {
@@ -43,6 +44,7 @@ namespace llarp::iwp
       , m_RemoteAddr{ai}
       , m_ChosenAI(ai)
       , m_RemoteRC(rc)
+      , m_LastTX{m_CreatedAt.count()}
       , m_PlaintextRecv{PlaintextQueueSize}
   {
     Zero(token);
@@ -62,6 +64,7 @@ namespace llarp::iwp
       , m_Parent(p)
       , m_CreatedAt{p->Now()}
       , m_RemoteAddr{from}
+      , m_LastTX{m_CreatedAt.count()}
       , m_PlaintextRecv{PlaintextQueueSize}
   {
     Randomize(token);
@@ -104,7 +107,8 @@ namespace llarp::iwp
     m_State = State::Ready;
     GotLIM = util::memFn(&Session::GotRenegLIM, this);
     m_RemoteRC = msg->rc;
-    m_Parent->MapAddr(m_RemoteRC.pubkey, this);
+    if (not m_Parent->MapAddr(m_RemoteRC.pubkey, this))
+      return false;
     return m_Parent->SessionEstablished(this, true);
   }
 
@@ -129,8 +133,10 @@ namespace llarp::iwp
       if (st == ILinkSession::DeliveryStatus::eDeliverySuccess)
       {
         self->m_State = State::Ready;
-        self->m_Parent->MapAddr(self->m_RemoteRC.pubkey, self.get());
-        self->m_Parent->SessionEstablished(self.get(), false);
+        if (self->m_Parent->MapAddr(self->m_RemoteRC.pubkey, self.get()))
+          self->m_Parent->SessionEstablished(self.get(), false);
+        else
+          self->Close();
       }
       else
       {
@@ -190,9 +196,20 @@ namespace llarp::iwp
   {
     if (m_State == State::Closed)
       return;
+    auto keepalive = weak_from_this().lock();
     auto close_msg = CreatePacket(Command::eCLOS, 0, 16, 16);
     m_Parent->UnmapAddr(m_RemoteAddr);
     m_State = State::Closed;
+    m_ToHash.clear();
+    // Notify any in-flight outbound messages so callers (e.g., LRCM/LRSM) do not hang until timeout
+    auto pending = std::exchange(m_TXMsgs, {});
+    for (auto& [id, msg] : pending)
+    {
+      m_Stats.totalDroppedTX++;
+      if (not IsZero(msg.m_Digest) && m_Stats.totalInFlightTX > 0)
+        m_Stats.totalInFlightTX--;
+      msg.InformTimeout();
+    }
     if (m_SentClosed.test_and_set())
       return;
     EncryptAndSend(std::move(close_msg));
@@ -204,7 +221,8 @@ namespace llarp::iwp
   Session::SendMessageBuffer(
       ILinkSession::Message_t buf, ILinkSession::CompletionHandler completed, uint16_t priority)
   {
-    if (buf.empty() || buf.size() > MAX_LINK_MSG_SIZE || m_TXMsgs.size() >= MaxSendQueueSize)
+    if (m_State == State::Closed || buf.empty() || buf.size() > MAX_LINK_MSG_SIZE
+        || m_TXMsgs.size() >= MaxSendQueueSize)
     {
       if (buf.empty())
         LogWarn("dropping zero-size message to ", m_RemoteAddr);
@@ -232,32 +250,35 @@ namespace llarp::iwp
   {
     std::vector<OutboundMessage> msgs;
     for (auto msgid : m_ToHash)
-      msgs.emplace_back(m_TXMsgs[msgid]);
+    {
+      if (auto itr = m_TXMsgs.find(msgid); itr != m_TXMsgs.end())
+        msgs.emplace_back(itr->second);
+    }
 
     log::trace(logcat, "hash {} outbound messages", msgs.size());
 
+    m_ToHash.clear();
     if (msgs.empty())
       return;
 
     m_Parent->hasher()->async_hash_many(weak_from_this(), std::move(msgs));
-
-    m_ToHash.clear();
   }
 
   void
-  Session::RecvHashed(std::vector<OutboundMessage> msgs)
+  Session::RecvHashed(const OutboundMessage& msg)
   {
-    log::trace(logcat, "got {} messages ready to send to {}", msgs.size(), m_RemoteAddr);
-    for (auto& msg : msgs)
-      HandleGeneratedHash(msg);
-    Pump();
+    log::trace(logcat, "got message {} ready to send to {}", msg.m_MsgID, m_RemoteAddr);
+    HandleGeneratedHash(msg);
   }
 
   void
   Session::HandleGeneratedHash(const OutboundMessage& m)
   {
     uint64_t msgid = m.m_MsgID;
-    auto& msg = m_TXMsgs[msgid];
+    auto itr = m_TXMsgs.find(msgid);
+    if (itr == m_TXMsgs.end())
+      return;
+    auto& msg = itr->second;
     msg.m_Digest = m.m_Digest;
     auto bufsz = msg.size();
     auto now = m_Parent->Now();
@@ -344,17 +365,18 @@ namespace llarp::iwp
     std::priority_queue<
         OutboundMessage*,
         std::vector<OutboundMessage*>,
-        ComparePtr<OutboundMessage*>>
+        ComparePtr<OutboundMessage*, std::greater<>>>
         to_resend;
     for (auto& [id, msg] : m_TXMsgs)
     {
       if (msg.ShouldFlush(now))
         to_resend.push(&msg);
     }
-    if (not to_resend.empty())
+    while (not to_resend.empty())
     {
-      for (auto& msg = to_resend.top(); not to_resend.empty(); to_resend.pop())
-        msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
+      auto* msg = to_resend.top();
+      to_resend.pop();
+      msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
     }
 
     if (not m_EncryptNext.empty())
@@ -414,6 +436,8 @@ namespace llarp::iwp
   bool
   Session::TimedOut(llarp_time_t now) const
   {
+    if (m_State == State::Closed)
+      return true;
     if (m_State == State::Ready)
     {
       return now > m_LastRX
@@ -441,14 +465,17 @@ namespace llarp::iwp
   void
   Session::Tick(llarp_time_t now)
   {
+    auto keepalive = weak_from_this().lock();
     if (ShouldResetRates(now))
     {
       ResetRates();
       m_ResetRatesAt = now + 1s;
     }
-    bool need_pump = false;
-    // remove pending outbound messsages that timed out
-    // inform waiters
+    bool need_pump = ShouldPing();
+    bool close_dead_session = false;
+    std::vector<OutboundMessage> timed_out;
+    // Detach timed-out outbound messages before notifying callbacks so reentrant handlers
+    // (e.g., Close()) cannot invalidate m_TXMsgs iterators or destroy a message mid-callback
     {
       auto itr = m_TXMsgs.begin();
       while (itr != m_TXMsgs.end())
@@ -456,10 +483,18 @@ namespace llarp::iwp
         if (itr->second.IsTimedOut(now))
         {
           m_Stats.totalDroppedTX++;
-          m_Stats.totalInFlightTX--;
+          if (not IsZero(itr->second.m_Digest) && m_Stats.totalInFlightTX > 0)
+            m_Stats.totalInFlightTX--;
+          m_ToHash.erase(itr->first);
           LogTrace("Dropped unacked packet to ", m_RemoteAddr);
-          itr->second.InformTimeout();
+          timed_out.emplace_back(std::move(itr->second));
           itr = m_TXMsgs.erase(itr);
+          ++m_ConsecutiveTXTimeouts;
+          if (m_State == State::Ready && m_ConsecutiveTXTimeouts >= MaxConsecutiveTXTimeouts
+              && now > m_LastRX && (now - m_LastRX) >= DeliveryTimeout * 2)
+          {
+            close_dead_session = true;
+          }
         }
         else
         {
@@ -468,6 +503,27 @@ namespace llarp::iwp
           ++itr;
         }
       }
+    }
+    for (auto& msg : timed_out)
+    {
+      msg.InformTimeout();
+    }
+    if (m_State == State::Closed)
+    {
+      return;
+    }
+    if (close_dead_session)
+    {
+      LogWarn(
+          m_Parent->PrintableName(),
+          " closing unresponsive session to ",
+          m_RemoteAddr,
+          " after ",
+          m_ConsecutiveTXTimeouts,
+          " consecutive TX timeouts with no RX");
+      Close();
+      TriggerPump();
+      return;
     }
     {
       // remove pending inbound messages that timed out
@@ -704,6 +760,7 @@ namespace llarp::iwp
   void
   Session::HandlePlaintext()
   {
+    auto keepalive = weak_from_this().lock();
     if (m_PlaintextEmpty.test_and_set())
       return;
     util::descending_priority_queue<PlaintextEvent_t> queue{};
@@ -713,6 +770,8 @@ namespace llarp::iwp
     }
     while (not queue.empty())
     {
+      if (m_State == State::Closed)
+        break;
       const auto& [seq, result] = queue.top();
 
       log::debug(logcat, "Command {} from {}", int(result[PacketOverhead + 1]), m_RemoteAddr);
@@ -721,43 +780,52 @@ namespace llarp::iwp
         case Command::eXMIT:
           HandleXMIT(result);
           m_LastRX = m_Parent->Now();
+          m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eDATA:
           HandleDATA(result);
           m_LastRX = m_Parent->Now();
+          m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eACKS:
           HandleACKS(result);
           m_LastRX = m_Parent->Now();
+          m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::ePING:
           HandlePING(result);
           m_LastRX = m_Parent->Now();
+          m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eNACK:
           HandleNACK(result);
           m_LastRX = m_Parent->Now();
+          m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eCLOS:
           HandleCLOS(result);
           m_LastRX = m_Parent->Now();
+          m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eMACK:
           HandleMACK(result);
           m_LastRX = m_Parent->Now();
+          m_ConsecutiveTXTimeouts = 0;
           break;
         default:
           LogError("invalid command ", int(result[PacketOverhead + 1]), " from ", m_RemoteAddr);
       }
       queue.pop();
     }
-    SendMACK();
+    if (m_State != State::Closed)
+      SendMACK();
     m_Parent->WakeupPlaintext();
   }
 
   void
   Session::HandleMACK(const Packet_t& data)
   {
+    auto keepalive = weak_from_this().lock();
     if (data.size() < (3 + PacketOverhead))
     {
       LogError("impossibly short mack from ", m_RemoteAddr);
@@ -770,6 +838,7 @@ namespace llarp::iwp
       return;
     }
     LogTrace("got ", int(numAcks), " mack from ", m_RemoteAddr);
+    std::vector<OutboundMessage> completed;
     const auto* ptr = data.data() + CommandOverhead + PacketOverhead + 1;
     while (numAcks > 0)
     {
@@ -779,8 +848,10 @@ namespace llarp::iwp
       if (itr != m_TXMsgs.end())
       {
         m_Stats.totalAckedTX++;
-        m_Stats.totalInFlightTX--;
-        itr->second.Completed();
+        if (not IsZero(itr->second.m_Digest) && m_Stats.totalInFlightTX > 0)
+          m_Stats.totalInFlightTX--;
+        m_ToHash.erase(itr->first);
+        completed.emplace_back(std::move(itr->second));
         m_TXMsgs.erase(itr);
       }
       else
@@ -789,6 +860,10 @@ namespace llarp::iwp
       }
       ptr += sizeof(uint64_t);
       numAcks--;
+    }
+    for (auto& msg : completed)
+    {
+      msg.Completed();
     }
   }
 
@@ -928,6 +1003,7 @@ namespace llarp::iwp
   void
   Session::HandleACKS(const Packet_t& data)
   {
+    auto keepalive = weak_from_this().lock();
     if (data.size() < (11 + PacketOverhead))
     {
       LogError("short ACKS from ", m_RemoteAddr);
@@ -941,15 +1017,21 @@ namespace llarp::iwp
       LogTrace("no txid=", txid, " for ", m_RemoteAddr);
       return;
     }
+    const bool first_ack = not itr->second.m_ReceivedACK;
     itr->second.Ack(data[10 + PacketOverhead]);
 
     if (itr->second.IsTransmitted())
     {
       LogDebug("sent message ", itr->first, " to ", m_RemoteAddr);
-      itr->second.Completed();
-      itr = m_TXMsgs.erase(itr);
+      m_Stats.totalAckedTX++;
+      if (not IsZero(itr->second.m_Digest) && m_Stats.totalInFlightTX > 0)
+        m_Stats.totalInFlightTX--;
+      m_ToHash.erase(itr->first);
+      auto msg = std::move(itr->second);
+      m_TXMsgs.erase(itr);
+      msg.Completed();
     }
-    else
+    else if (first_ack || itr->second.ShouldFlush(now))
     {
       itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
     }
@@ -1060,9 +1142,11 @@ namespace llarp::iwp
   {
     if (itr->second.IsCompleted())
     {
-      log::debug(logcat, "message {} is completed", itr->first);
-      m_PendingHash.emplace(itr->first);
-      m_Parent->hasher()->async_verify_hash(itr->second, weak_from_this());
+      if (m_PendingHash.emplace(itr->first).second)
+      {
+        log::debug(logcat, "message {} is completed", itr->first);
+        m_Parent->hasher()->async_verify_hash(itr->second, weak_from_this());
+      }
     }
     else
       log::debug(logcat, "message {} is not completed", itr->first);

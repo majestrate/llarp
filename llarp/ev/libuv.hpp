@@ -42,7 +42,7 @@ namespace llarp::uv
     llarp_time_t
     time_now() const override
     {
-      return m_Impl->now();
+      return llarp::time_now_ms();
     }
 
     void

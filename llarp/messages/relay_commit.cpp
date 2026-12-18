@@ -305,7 +305,10 @@ namespace llarp
             status);
         self->hop = nullptr;
       };
-      self->context->ForwardLRCM(self->hop->info.upstream, self->frames, func);
+      if (not self->context->ForwardLRCM(self->hop->info.upstream, self->frames, func))
+      {
+        func(SendStatus::Congestion);
+      }
       // trigger idempotent pump to ensure that the build messages propagate
       self->context->Router()->TriggerPump();
     }

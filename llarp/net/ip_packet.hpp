@@ -335,9 +335,9 @@ namespace llarp::net
     struct CompareOrder
     {
       bool
-      operator()(const IPPacket& left, const IPPacket& right)
+      operator()(const IPPacket& left, const IPPacket& right) const
       {
-        return left.timestamp < right.timestamp;
+        return left.timestamp > right.timestamp;
       }
     };
 

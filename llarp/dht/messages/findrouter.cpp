@@ -42,14 +42,15 @@ namespace llarp
         return true;
       }
       // check netdb
+      const auto now = dht.Now();
       const auto rc = dht.GetRouter()->nodedb()->FindClosestTo(k);
-      if (rc.pubkey == targetKey)
+      if (rc.pubkey == targetKey and not rc.IsExpired(now) and not rc.ExpiresSoon(now))
       {
         replies.emplace_back(new GotRouterMessage(k, txid, {rc}, false));
         return true;
       }
       peer = Key_t(rc.pubkey);
-      // lookup if we don't have it in our nodedb
+      // lookup if we don't have it in our nodedb or it is expiring/expired
       dht.LookupRouterForPath(targetKey, txid, pathID, peer);
       return true;
     }

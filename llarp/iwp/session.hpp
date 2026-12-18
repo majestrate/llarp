@@ -5,6 +5,7 @@
 #include "message_buffer.hpp"
 
 #include <map>
+#include <set>
 #include <unordered_set>
 
 #include <llarp/util/priority_queue.hpp>
@@ -18,19 +19,21 @@ namespace llarp::iwp
   ILinkSession::Packet_t
   CreatePacket(Command cmd, size_t plainsize, size_t min_pad = 16, size_t pad_variance = 16);
   /// Time how long we try delivery for
-  static constexpr std::chrono::milliseconds DeliveryTimeout = 1500ms;
+  static constexpr std::chrono::milliseconds DeliveryTimeout = 2500ms;
   /// Time how long we wait to receive a message
   static constexpr auto ReceivalTimeout = DeliveryTimeout + 500ms;
   /// How long to keep a replay window for
   static constexpr auto ReplayWindow = ReceivalTimeout * 2;
   /// How often to ack RX messages
-  static constexpr std::chrono::milliseconds ACKResendInterval = 100ms;
+  static constexpr std::chrono::milliseconds ACKResendInterval = 200ms;
   /// How often to retransmit TX fragments
-  static constexpr std::chrono::milliseconds TXFlushInterval = 150ms;
+  static constexpr std::chrono::milliseconds TXFlushInterval = 300ms;
   /// How often we send a keepalive
   static constexpr std::chrono::milliseconds PingInterval = 5s;
   /// How long we wait for a session to die with no tx from them
   static constexpr auto SessionAliveTimeout = PingInterval * 5;
+  /// Close a ready session early if this many consecutive TX messages time out with no RX
+  static constexpr uint32_t MaxConsecutiveTXTimeouts = 3;
 
   class EncryptWorker;
   class DecryptWorker;
@@ -40,6 +43,7 @@ namespace llarp::iwp
   {
     friend EncryptWorker;
     friend DecryptWorker;
+    friend struct SessionTestPeer;
     using Time_t = std::chrono::milliseconds;
 
     /// maximum number of messages we can ack in a multiack
@@ -146,7 +150,7 @@ namespace llarp::iwp
     SendMACK();
 
     void
-    RecvHashed(std::vector<OutboundMessage> msgs);
+    RecvHashed(const OutboundMessage& msg);
     using PlaintextEvent_t = std::pair<uint64_t, Packet_t>;
 
    private:
@@ -188,6 +192,7 @@ namespace llarp::iwp
 
     std::atomic<llarp_time_t::rep> m_LastTX{0};
     llarp_time_t m_LastRX = 0s;
+    uint32_t m_ConsecutiveTXTimeouts = 0;
 
     // accumulate for periodic rate calculation
     std::atomic<uint64_t> m_TXRate{0};
@@ -219,7 +224,7 @@ namespace llarp::iwp
     std::atomic_flag m_PlaintextEmpty;
 
     llarp::thread::Queue<PlaintextEvent_t> m_PlaintextRecv;
-    std::unordered_set<uint64_t> m_ToHash;
+    std::set<uint64_t> m_ToHash;
     std::unordered_set<uint64_t> m_PendingHash;
     std::atomic_flag m_SentClosed;
 

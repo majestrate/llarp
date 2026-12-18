@@ -757,7 +757,7 @@ namespace llarp
     const bool gotWhitelist = _rcLookupHandler.HaveReceivedWhitelist();
     const bool isSvcNode = IsServiceNode();
     const bool decom = LooksDecommissioned();
-    bool shouldGossip = isSvcNode and whitelistRouters and gotWhitelist
+    bool shouldGossip = isSvcNode and (not whitelistRouters or gotWhitelist)
         and _rcLookupHandler.SessionIsAllowed(PublicKey());
 
     if (isSvcNode

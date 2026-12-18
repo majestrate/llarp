@@ -3,6 +3,7 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/config/config.hpp>
 #include <llarp/config/key_manager.hpp>
 #include <memory>
 #include <llarp/util/fs.hpp>
@@ -63,7 +64,12 @@ namespace llarp
   ILinkLayer::HasSessionTo(const RouterID& id)
   {
     Lock_t l(m_AuthedLinksMutex);
-    return m_AuthedLinks.find(id) != m_AuthedLinks.end();
+    for (auto [itr, end] = m_AuthedLinks.equal_range(id); itr != end; ++itr)
+    {
+      if (itr->second && itr->second->IsEstablished())
+        return true;
+    }
+    return false;
   }
 
   std::shared_ptr<ILinkSession>
@@ -157,6 +163,9 @@ namespace llarp
           RecvFrom(from, std::move(pkt));
         });
 
+    if (const auto& conf = m_Router->GetConfig(); conf and conf->network.m_RecvBufferSize > 0)
+      m_udp->set_recv_buffer_size(conf->network.m_RecvBufferSize);
+
     if (m_udp->listen(m_ourAddr))
       return;
 
@@ -168,6 +177,7 @@ namespace llarp
   ILinkLayer::Pump()
   {
     std::unordered_set<RouterID> closedSessions;
+    std::vector<std::shared_ptr<ILinkSession>> closedAuthed;
     std::vector<std::shared_ptr<ILinkSession>> closedPending;
     auto _now = Now();
     {
@@ -183,13 +193,15 @@ namespace llarp
         else
         {
           llarp::LogInfo("session to ", RouterID(itr->second->GetPubKey()), " timed out");
-          itr->second->Close();
           closedSessions.emplace(itr->first);
           UnmapAddr(itr->second->GetRemoteEndpoint());
+          closedAuthed.emplace_back(std::move(itr->second));
           itr = m_AuthedLinks.erase(itr);
         }
       }
     }
+    for (auto& s : closedAuthed)
+      s->Close();
     {
       Lock_t l(m_PendingMutex);
 
@@ -242,25 +254,43 @@ namespace llarp
   bool
   ILinkLayer::MapAddr(const RouterID& pk, ILinkSession* s)
   {
-    Lock_t l_authed(m_AuthedLinksMutex);
-    Lock_t l_pending(m_PendingMutex);
+    std::vector<std::shared_ptr<ILinkSession>> replaced;
     const auto addr = s->GetRemoteEndpoint();
-    auto itr = m_Pending.find(addr);
-    if (itr != m_Pending.end())
     {
+      Lock_t l_authed(m_AuthedLinksMutex);
+      Lock_t l_pending(m_PendingMutex);
+      auto itr = m_Pending.find(addr);
+      if (itr == m_Pending.end())
+        return false;
       if (m_AuthedLinks.count(pk))
       {
-        LogWarn("too many session for ", pk);
-        s->Close();
-        return false;
+        LogWarn("replacing existing session for ", pk, " with new session from ", addr);
+        for (auto [old_itr, old_end] = m_AuthedLinks.equal_range(pk); old_itr != old_end;)
+        {
+          if (old_itr->second.get() != s)
+          {
+            UnmapAddr(old_itr->second->GetRemoteEndpoint());
+            replaced.emplace_back(std::move(old_itr->second));
+          }
+          old_itr = m_AuthedLinks.erase(old_itr);
+        }
       }
       m_AuthedAddrs.emplace(addr, pk);
       m_AuthedLinks.emplace(pk, itr->second);
-      itr = m_Pending.erase(itr);
-      m_Router->TriggerPump();
-      return true;
+      m_Pending.erase(itr);
     }
-    return false;
+    for (auto& old : replaced)
+    {
+      const bool same_addr = old->GetRemoteEndpoint() == addr;
+      old->Close();
+      if (same_addr)
+      {
+        Lock_t l_authed(m_AuthedLinksMutex);
+        m_AuthedAddrs.emplace(addr, pk);
+      }
+    }
+    m_Router->TriggerPump();
+    return true;
   }
 
   bool
@@ -283,10 +313,13 @@ namespace llarp
   {
     {
       Lock_t l(m_AuthedLinksMutex);
-      if (m_AuthedLinks.count(rc.pubkey))
+      for (auto [itr, end] = m_AuthedLinks.equal_range(rc.pubkey); itr != end; ++itr)
       {
-        LogWarn("Too many links to ", RouterID{rc.pubkey}, ", not establishing another one");
-        return false;
+        if (itr->second && itr->second->IsEstablished())
+        {
+          LogWarn("Too many links to ", RouterID{rc.pubkey}, ", not establishing another one");
+          return false;
+        }
       }
     }
     llarp::AddressInfo to;
@@ -432,6 +465,8 @@ namespace llarp
 
       for (auto [itr, end] = m_AuthedLinks.equal_range(remote); itr != end; ++itr)
       {
+        if (not itr->second || not itr->second->IsEstablished())
+          continue;
         if (const auto backlog = itr->second->SendQueueBacklog(); backlog < min)
         {
           s = itr->second;
@@ -439,9 +474,15 @@ namespace llarp
         }
       }
     }
+    if (not s)
+    {
+      if (completed)
+        completed(ILinkSession::DeliveryStatus::eDeliveryDropped);
+      return false;
+    }
     ILinkSession::Message_t pkt(buf.size());
     std::copy_n(buf.data(), buf.size(), pkt.begin());
-    return s && s->SendMessageBuffer(std::move(pkt), completed, priority);
+    return s->SendMessageBuffer(std::move(pkt), completed, priority);
   }
 
   bool

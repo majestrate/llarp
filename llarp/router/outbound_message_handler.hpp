@@ -9,6 +9,7 @@
 #include <llarp/util/priority_queue.hpp>
 #include <llarp/router_id.hpp>
 
+#include <atomic>
 #include <list>
 #include <unordered_map>
 #include <utility>
@@ -75,6 +76,7 @@ namespace llarp
     struct MessageQueueEntry
     {
       uint16_t priority;
+      uint64_t seqno = 0;
       std::vector<byte_t> message;
       SendStatusHandler inform;
       PathID_t pathid;
@@ -83,7 +85,9 @@ namespace llarp
       inline bool
       operator>(const MessageQueueEntry& other) const
       {
-        return priority > other.priority;
+        if (priority != other.priority)
+          return priority < other.priority;
+        return seqno > other.seqno;
       }
     };
 
@@ -197,6 +201,7 @@ namespace llarp
     static const PathID_t zeroID;
 
     MessageQueueStats m_queueStats;
+    std::atomic<uint64_t> m_NextSeqNo{0};
   };
 
 }  // namespace llarp

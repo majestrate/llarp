@@ -3,6 +3,8 @@
 #include "session.hpp"
 #include <llarp/crypto/crypto.hpp>
 
+#include <utility>
+
 namespace llarp
 {
   namespace iwp
@@ -41,11 +43,10 @@ namespace llarp
     void
     OutboundMessage::Completed()
     {
-      if (m_Completed)
+      if (auto completed = std::exchange(m_Completed, nullptr))
       {
-        m_Completed(ILinkSession::DeliveryStatus::eDeliverySuccess);
+        completed(ILinkSession::DeliveryStatus::eDeliverySuccess);
       }
-      m_Completed = nullptr;
     }
 
     bool
@@ -67,8 +68,15 @@ namespace llarp
     void
     OutboundMessage::Ack(byte_t bitmask)
     {
-      m_Acks = std::bitset<8>(bitmask);
-      m_ReceivedACK = true;
+      if (not m_ReceivedACK)
+      {
+        m_Acks = std::bitset<8>(bitmask);
+        m_ReceivedACK = true;
+      }
+      else
+      {
+        m_Acks |= std::bitset<8>(bitmask);
+      }
     }
 
     void
@@ -124,11 +132,10 @@ namespace llarp
     void
     OutboundMessage::InformTimeout()
     {
-      if (m_Completed)
+      if (auto completed = std::exchange(m_Completed, nullptr))
       {
-        m_Completed(ILinkSession::DeliveryStatus::eDeliveryDropped);
+        completed(ILinkSession::DeliveryStatus::eDeliveryTimeout);
       }
-      m_Completed = nullptr;
     }
 
     InboundMessage::InboundMessage(uint64_t msgid, uint16_t sz, ShortHash h, llarp_time_t now)

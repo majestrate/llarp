@@ -35,6 +35,7 @@ namespace llarp
     ent.inform = std::move(callback);
     ent.pathid = msg.pathid;
     ent.priority = msg.Priority();
+    ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
 
     std::array<byte_t, MAX_LINK_MSG_SIZE> linkmsg_buffer;
     auto buf_storage = std::span<byte_t>{linkmsg_buffer};
@@ -183,10 +184,10 @@ namespace llarp
         [this, callback](ILinkSession::DeliveryStatus status) {
           if (status == ILinkSession::DeliveryStatus::eDeliverySuccess)
             DoCallback(callback, SendStatus::Success);
+          else if (status == ILinkSession::DeliveryStatus::eDeliveryTimeout)
+            DoCallback(callback, SendStatus::Timeout);
           else
-          {
             DoCallback(callback, SendStatus::Congestion);
-          }
         },
         ent.priority);
   }
@@ -313,7 +314,7 @@ namespace llarp
         message_queue.pop();
 
         consecutive_empty = 0;
-        consecutive_empty++;
+        sent_count++;
       }
       else
       {

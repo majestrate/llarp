@@ -206,14 +206,14 @@ namespace llarp
         net::IPPacket pkt;
 
         bool
-        operator<(const WritePacket& other) const
+        operator>(const WritePacket& other) const
         {
-          return seqno < other.seqno;
+          return seqno > other.seqno;
         }
       };
 
       /// queue for sending packets to user from network
-      std::priority_queue<WritePacket> m_NetworkToUserPktQueue;
+      util::descending_priority_queue<WritePacket> m_NetworkToUserPktQueue;
 
       void
       Pump(llarp_time_t now) override;

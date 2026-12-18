@@ -27,6 +27,7 @@ add_executable(testAll
   nodedb/test_nodedb.cpp
   path/test_path.cpp
   link/test_dtls_messages.cpp
+  link/test_iwp_messages.cpp
   link/test_link_factory.cpp
   router/test_llarp_router_version.cpp
   routing/test_llarp_routing_transfer_traffic.cpp
