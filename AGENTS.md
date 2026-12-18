@@ -2,6 +2,7 @@
 
 Rules:
 
+* C++20 is the standard currently used by this project
 * this is a cmake project, run unit tests with make check after setting up the build directory
 * run ./contrib/format.sh to format the code before committing
 * unit tests MUST pass before committing
