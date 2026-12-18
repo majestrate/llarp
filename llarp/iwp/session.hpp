@@ -24,9 +24,9 @@ namespace llarp::iwp
   /// How long to keep a replay window for
   static constexpr auto ReplayWindow = ReceivalTimeout * 2;
   /// How often to ack RX messages
-  static constexpr std::chrono::milliseconds ACKResendInterval = 200ms;
+  static constexpr std::chrono::milliseconds ACKResendInterval = 100ms;
   /// How often to retransmit TX fragments
-  static constexpr std::chrono::milliseconds TXFlushInterval = 250ms;
+  static constexpr std::chrono::milliseconds TXFlushInterval = 150ms;
   /// How often we send a keepalive
   static constexpr std::chrono::milliseconds PingInterval = 5s;
   /// How long we wait for a session to die with no tx from them
