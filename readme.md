@@ -18,3 +18,7 @@ Copyright © 2018-2026 Jeff Becker
 Copyright © 2018-2023 The Oxen Project
 Copyright © 2018-2020 Rick V. (Historical Windows NT port and portions)
 ```
+
+## Nightly builds
+
+You can get nightly builds [here](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml).
