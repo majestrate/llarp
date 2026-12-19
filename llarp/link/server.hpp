@@ -360,6 +360,7 @@ namespace llarp
     std::shared_ptr<EventLoopRepeater> m_TickRepeater;
     std::shared_ptr<EventLoopWakeup> m_Pumper;
     std::atomic<bool> m_PumpScheduled{false};
+    std::atomic<bool> m_PumpDirty{false};
     mutable runtime::Actor m_Actor;
   };
 

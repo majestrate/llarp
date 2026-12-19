@@ -57,6 +57,7 @@ namespace llarp
         m_Pumper->Trigger();
       return;
     }
+    m_PumpDirty.store(true, std::memory_order_release);
     if (m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
       return;
     m_Actor.dispatch([this] { return RunScheduledPump(); });
@@ -70,8 +71,18 @@ namespace llarp
       m_PumpScheduled.store(false, std::memory_order_release);
       co_return;
     }
+    while (m_PumpDirty.exchange(false, std::memory_order_acq_rel))
+    {
+      co_await Pump();
+      if (not co_await m_Actor.schedule())
+        break;
+    }
     m_PumpScheduled.store(false, std::memory_order_release);
-    co_await Pump();
+    if (m_PumpDirty.load(std::memory_order_acquire) and m_Actor.running()
+        and not m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
+    {
+      m_Actor.dispatch([this] { return RunScheduledPump(); });
+    }
   }
 
   llarp_time_t

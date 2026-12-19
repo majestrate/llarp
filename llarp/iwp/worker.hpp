@@ -19,7 +19,7 @@ namespace llarp
 
 namespace llarp::iwp
 {
-  static constexpr size_t worker_queue_size = 128;
+  static constexpr size_t worker_queue_size = 4096;
 
   struct Session;
 
@@ -51,13 +51,13 @@ namespace llarp::iwp
       bool
       await_ready() const noexcept
       {
-        return false;
+        return not worker.m_SubmitQueue.enabled();
       }
 
       bool
       await_suspend(std::coroutine_handle<> h)
       {
-        scheduled = worker.m_SubmitQueue.pushBack(h) == thread::QueueReturn::Success;
+        scheduled = worker.m_SubmitQueue.tryPushBack(h) == thread::QueueReturn::Success;
         return scheduled;
       }
 
@@ -125,13 +125,13 @@ namespace llarp::iwp
       bool
       await_ready() const noexcept
       {
-        return false;
+        return not worker.m_SubmitQueue.enabled();
       }
 
       bool
       await_suspend(std::coroutine_handle<> h)
       {
-        scheduled = worker.m_SubmitQueue.pushBack(h) == thread::QueueReturn::Success;
+        scheduled = worker.m_SubmitQueue.tryPushBack(h) == thread::QueueReturn::Success;
         return scheduled;
       }
 

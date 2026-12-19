@@ -9,22 +9,34 @@ namespace llarp::iwp
 {
   static auto logcat = log::Cat("iwp");
 
+  namespace
+  {
+    void
+    drain_work_queue(thread::Queue<std::coroutine_handle<>>& work_q)
+    {
+      while (auto maybe = work_q.tryPopFront())
+      {
+        if (*maybe)
+          maybe->resume();
+      }
+    }
+  }  // namespace
+
   static void
-  run_worker_thread(thread::Queue<std::coroutine_handle<>>* work_q)
+  run_worker_thread(thread::Queue<std::coroutine_handle<>>& work_q)
   {
     util::SetThreadName("llarp-hasher");
     log::debug(logcat, "iwp work started");
-    while (work_q->enabled())
+    while (work_q.enabled())
     {
-      auto maybe = work_q->popFrontWithTimeout(100ms);
+      auto maybe = work_q.popFrontWithTimeout(100ms);
       if (maybe && *maybe)
+      {
         maybe->resume();
+        drain_work_queue(work_q);
+      }
     }
-    while (auto maybe = work_q->tryPopFront())
-    {
-      if (*maybe)
-        maybe->resume();
-    }
+    drain_work_queue(work_q);
     log::debug(logcat, "iwp work ended");
   }
 
@@ -45,7 +57,7 @@ namespace llarp::iwp
     m_WorkQueue.enable();
     while (N_workers > 0)
     {
-      m_Threads.emplace_back([this]() { run_worker_thread(&m_WorkQueue); });
+      m_Threads.emplace_back([this]() { run_worker_thread(m_WorkQueue); });
       N_workers--;
       log::debug(logcat, "started thread {}", N_workers);
     }
@@ -61,6 +73,7 @@ namespace llarp::iwp
         thread.join();
     }
     m_Threads.clear();
+    drain_work_queue(m_WorkQueue);
   }
 
   bool
@@ -85,7 +98,7 @@ namespace llarp::iwp
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self.m_WorkQueue.pushBack(h) == thread::QueueReturn::Success;
+        return self.m_WorkQueue.tryPushBack(h) == thread::QueueReturn::Success;
       }
 
       void

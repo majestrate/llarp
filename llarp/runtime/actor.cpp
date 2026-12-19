@@ -36,14 +36,26 @@ namespace llarp::runtime
       return;
 
     m_Queue.disable();
+    bool joined = false;
     if (m_Thread.joinable())
     {
       if (m_Thread.get_id() == std::this_thread::get_id())
         m_Thread.detach();
       else
+      {
         m_Thread.join();
+        joined = true;
+      }
     }
     m_ThreadId.store({}, std::memory_order_release);
+    if (joined)
+    {
+      while (auto maybe = m_Queue.tryPopFront())
+      {
+        if (*maybe)
+          maybe->resume();
+      }
+    }
   }
 
   bool
@@ -53,7 +65,7 @@ namespace llarp::runtime
       return false;
     if (not running())
       return false;
-    return m_Queue.pushBack(handle) == thread::QueueReturn::Success;
+    return m_Queue.tryPushBack(handle) == thread::QueueReturn::Success;
   }
 
   void
@@ -92,16 +104,21 @@ namespace llarp::runtime
       }
     };
 
+    auto drain = [&]() {
+      while (auto maybe = m_Queue.tryPopFront())
+        resume_coro(*maybe);
+    };
+
     while (m_Queue.enabled())
     {
       auto maybe = m_Queue.popFrontWithTimeout(wait_interval());
       if (not maybe)
         continue;
       resume_coro(*maybe);
+      drain();
     }
 
-    while (auto maybe = m_Queue.tryPopFront())
-      resume_coro(*maybe);
+    drain();
 
     log::info(logcat, "stopped actor {}", m_Name);
   }

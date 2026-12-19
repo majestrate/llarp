@@ -33,7 +33,7 @@ namespace llarp::iwp
     runtime::Task<void>
     schedule();
 
-    thread::Queue<std::coroutine_handle<>> m_WorkQueue{256};
+    thread::Queue<std::coroutine_handle<>> m_WorkQueue{1024};
     std::vector<std::thread> m_Threads;
 
    public:

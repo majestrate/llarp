@@ -6,6 +6,19 @@
 
 namespace llarp::iwp
 {
+  namespace
+  {
+    void
+    drain_coro_queue(thread::Queue<std::coroutine_handle<>>& queue)
+    {
+      while (auto maybe = queue.tryPopFront())
+      {
+        if (*maybe)
+          maybe->resume();
+      }
+    }
+  }  // namespace
+
   void
   EncryptWorker::Work()
   {
@@ -17,12 +30,9 @@ namespace llarp::iwp
         continue;
       if (*maybe)
         maybe->resume();
+      drain_coro_queue(m_SubmitQueue);
     }
-    while (auto maybe = m_SubmitQueue.tryPopFront())
-    {
-      if (*maybe)
-        maybe->resume();
-    }
+    drain_coro_queue(m_SubmitQueue);
   }
 
   runtime::Task<void>
@@ -69,6 +79,7 @@ namespace llarp::iwp
     m_SubmitQueue.disable();
     for (auto& th : m_Threads)
       th.join();
+    drain_coro_queue(m_SubmitQueue);
   }
 
   void
@@ -82,12 +93,9 @@ namespace llarp::iwp
         continue;
       if (*maybe)
         maybe->resume();
+      drain_coro_queue(m_SubmitQueue);
     }
-    while (auto maybe = m_SubmitQueue.tryPopFront())
-    {
-      if (*maybe)
-        maybe->resume();
-    }
+    drain_coro_queue(m_SubmitQueue);
   }
 
   void
@@ -137,6 +145,7 @@ namespace llarp::iwp
     m_SubmitQueue.disable();
     for (auto& th : m_Threads)
       th.join();
+    drain_coro_queue(m_SubmitQueue);
   }
 
   runtime::Task<void>

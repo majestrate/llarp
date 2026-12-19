@@ -1229,6 +1229,16 @@ namespace llarp::io_uring
     {
       llarp::util::SetThreadName(name);
       llarp::log::info(cat, "running {} thread", name);
+      auto drain = [&queue, &name]() {
+        while (auto maybe = queue->tryPopFront())
+        {
+          if (*maybe)
+          {
+            log::debug(cat, "queue {} got entry", name);
+            maybe->resume();
+          }
+        }
+      };
       while (queue->enabled())
       {
         auto maybe = queue->popFrontWithTimeout(50ms);
@@ -1236,8 +1246,10 @@ namespace llarp::io_uring
         {
           log::debug(cat, "queue {} got entry", name);
           maybe->resume();
+          drain();
         }
       }
+      drain();
       llarp::log::info(cat, "ending {} thread", name);
     }
   }  // namespace
@@ -1265,12 +1277,28 @@ namespace llarp::io_uring
         worker->join();
     }
     m_WorkerThreads.clear();
+    if (m_WorkCalls)
+    {
+      while (auto maybe = m_WorkCalls->tryPopFront())
+      {
+        if (*maybe)
+          maybe->resume();
+      }
+    }
 
     if (m_DiskCalls)
       m_DiskCalls->disable();
     if (m_DiskThread && m_DiskThread->joinable())
       m_DiskThread->join();
     m_DiskThread.reset();
+    if (m_DiskCalls)
+    {
+      while (auto maybe = m_DiskCalls->tryPopFront())
+      {
+        if (*maybe)
+          maybe->resume();
+      }
+    }
 
     for (auto& handle : m_Handles)
     {
@@ -1348,7 +1376,7 @@ namespace llarp::io_uring
       await_suspend(std::coroutine_handle<> h) const
       {
         log::debug(cat, "queue work");
-        return self->m_WorkCalls->pushBack(h) == thread::QueueReturn::Success;
+        return self->m_WorkCalls->tryPushBack(h) == thread::QueueReturn::Success;
       }
 
       void
@@ -1374,7 +1402,7 @@ namespace llarp::io_uring
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self->m_DiskCalls->pushBack(h) == thread::QueueReturn::Success;
+        return self->m_DiskCalls->tryPushBack(h) == thread::QueueReturn::Success;
       }
 
       void
@@ -1411,7 +1439,7 @@ namespace llarp::io_uring
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        if (self->m_LogicCalls->pushBack(h) != thread::QueueReturn::Success)
+        if (self->m_LogicCalls->tryPushBack(h) != thread::QueueReturn::Success)
           return false;
         if (self->m_LogicWaker)
           self->m_LogicWaker->Trigger();
@@ -1464,11 +1492,13 @@ namespace llarp::io_uring
   void
   Loop::flush_logic()
   {
-    while (m_LogicCalls && not m_LogicCalls->empty())
+    while (m_LogicCalls)
     {
-      auto job = m_LogicCalls->popFront();
-      if (job)
-        job.resume();
+      auto job = m_LogicCalls->tryPopFront();
+      if (not job)
+        break;
+      if (*job)
+        job->resume();
     }
   }
 

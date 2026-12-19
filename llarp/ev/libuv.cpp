@@ -1433,11 +1433,10 @@ namespace llarp::uv
   Loop::FlushLogic()
   {
     llarp::LogTrace("Loop::FlushLogic() start");
-    while (not m_LogicCalls.empty())
+    while (auto maybe = m_LogicCalls.tryPopFront())
     {
-      auto h = m_LogicCalls.popFront();
-      if (h)
-        h.resume();
+      if (*maybe)
+        maybe->resume();
     }
     llarp::LogTrace("Loop::FlushLogic() end");
   }
@@ -1531,6 +1530,8 @@ namespace llarp::uv
         t.join();
     }
     m_WorkThreads.clear();
+
+    FlushLogic();
 
     if (m_Impl)
     {
@@ -1644,14 +1645,25 @@ namespace llarp::uv
         t.join();
     }
     m_WorkThreads.clear();
+    while (auto maybe = m_WorkCalls.tryPopFront())
+    {
+      if (*maybe)
+        maybe->resume();
+    }
 
     m_DiskCalls.disable();
     if (m_DiskThread and m_DiskThread->joinable())
       m_DiskThread->join();
     m_DiskThread.reset();
+    while (auto maybe = m_DiskCalls.tryPopFront())
+    {
+      if (*maybe)
+        maybe->resume();
+    }
 
     m_Run.store(false);
 
+    m_LogicCalls.disable();
     FlushLogic();
 
     if (m_Impl)
@@ -1813,7 +1825,7 @@ namespace llarp::uv
         {
           self.FlushLogic();
         }
-        if (self.m_LogicCalls.pushBack(h) != thread::QueueReturn::Success)
+        if (self.m_LogicCalls.tryPushBack(h) != thread::QueueReturn::Success)
           return false;
         self.m_WakeUp->send();
         return true;
@@ -1982,17 +1994,23 @@ namespace llarp::uv
     using Queue_t = llarp::thread::Queue<std::coroutine_handle<>>;
     llarp::util::SetThreadName("llarp-worker");
     auto* queue = reinterpret_cast<Queue_t*>(arg);
+    auto drain = [queue]() {
+      while (auto maybe = queue->tryPopFront())
+      {
+        if (*maybe)
+          maybe->resume();
+      }
+    };
     while (queue->enabled())
     {
       auto maybe = queue->popFrontWithTimeout(1s);
       if (maybe && *maybe)
+      {
         maybe->resume();
+        drain();
+      }
     }
-    while (auto maybe = queue->tryPopFront())
-    {
-      if (*maybe)
-        maybe->resume();
-    }
+    drain();
   }
 
   runtime::Task<void>
@@ -2011,7 +2029,7 @@ namespace llarp::uv
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self.m_WorkCalls.pushBack(h) == thread::QueueReturn::Success;
+        return self.m_WorkCalls.tryPushBack(h) == thread::QueueReturn::Success;
       }
 
       void
@@ -2028,17 +2046,23 @@ namespace llarp::uv
     llarp::util::SetThreadName("llarp-disk");
     LogInfo("Disk worker started");
     auto* queue = reinterpret_cast<Queue_t*>(arg);
+    auto drain = [queue]() {
+      while (auto maybe = queue->tryPopFront())
+      {
+        if (*maybe)
+          maybe->resume();
+      }
+    };
     while (queue->enabled())
     {
       auto maybe = queue->popFrontWithTimeout(1s);
       if (maybe && *maybe)
+      {
         maybe->resume();
+        drain();
+      }
     }
-    while (auto maybe = queue->tryPopFront())
-    {
-      if (*maybe)
-        maybe->resume();
-    }
+    drain();
     LogInfo("Disk worker ended");
   }
 
@@ -2058,7 +2082,7 @@ namespace llarp::uv
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self.m_DiskCalls.pushBack(h) == thread::QueueReturn::Success;
+        return self.m_DiskCalls.tryPushBack(h) == thread::QueueReturn::Success;
       }
 
       void
