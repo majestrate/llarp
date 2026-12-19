@@ -43,7 +43,146 @@ namespace llarp
   template <size_t sz>
   struct WipeArray
   {
-    ALIGNED_BUFFER_MEMBERS(WipeArray, sz)
+   public:
+    static constexpr size_t SIZE = sz;
+    constexpr size_t
+    size() const noexcept
+    {
+      return SIZE;
+    }
+    using Data = std::array<byte_t, SIZE>;
+    constexpr byte_t*
+    data() noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const byte_t*
+    data() const noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const std::array<byte_t, SIZE>&
+    as_array() const noexcept
+    {
+      return m_data;
+    }
+    using iter_t = Data::iterator;
+    using c_iter_t = Data::const_iterator;
+    constexpr iter_t
+    begin() noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr iter_t
+    end() noexcept
+    {
+      return m_data.end();
+    }
+    constexpr c_iter_t
+    begin() const noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr c_iter_t
+    end() const noexcept
+    {
+      return m_data.end();
+    }
+    std::string_view
+    ToView() const noexcept
+    {
+      return std::string_view{
+          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+    }
+    void
+    Fill(byte_t ch) noexcept
+    {
+      m_data.fill(ch);
+    }
+
+   private:
+    Data m_data{};
+
+   public:
+    constexpr bool
+    operator==(const WipeArray& other) const noexcept
+    {
+      return as_array() == other.as_array();
+    }
+    constexpr bool
+    operator!=(const WipeArray& other) const noexcept
+    {
+      return not(*this == other);
+    }
+    constexpr bool
+    operator<(const WipeArray& other) const noexcept
+    {
+      return as_array() < other.as_array();
+    }
+    WipeArray&
+    operator=(const byte_t* ptr) noexcept
+    {
+      return AssignPtr{*this} = ptr;
+    }
+    template <typename Other_t>
+      requires llarp::is_aligned_buffer<Other_t>
+    constexpr WipeArray
+    operator^(const Other_t& other) const noexcept
+    {
+      static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
+      WipeArray ret{};
+      for (size_t i = 0; i < SIZE; ++i)
+        ret.data()[i] = data()[i] ^ other.data()[i];
+      return ret;
+    }
+
+   public:
+    WipeArray() = default;
+    explicit WipeArray(const byte_t* buf)
+    {
+      *this = buf;
+    }
+    template <typename Kind_t>
+      requires llarp::is_aligned_buffer<Kind_t>
+    explicit WipeArray(const Kind_t& data)
+    {
+      static_assert(llarp::aligned_buffer_size_v<Kind_t> == SIZE);
+      std::ranges::copy(data, m_data.begin());
+    }
+
+   public:
+    inline std::string
+    ToHex() const noexcept
+    {
+      return oxenc::to_hex(begin(), end());
+    }
+    inline bool
+    BEncode(std::span<byte_t>& buf) const
+    {
+      return bencode_write_bytestring(buf, data(), size());
+    }
+    inline bool
+    BDecode(std::span<const byte_t>& buf)
+    {
+      std::span<const byte_t> str{};
+      if (not bencode_read_string(buf, str))
+        return false;
+      if (str.size() != size())
+        return false;
+      std::ranges::copy(str, begin());
+      return true;
+    }
+    inline void
+    Zero()
+    {
+      llarp::Zero(data(), size());
+    }
+    inline bool
+    IsZero() const
+    {
+      return ::sodium_is_zero(data(), size());
+    }
+
    public:
     ~WipeArray()
     {
@@ -59,7 +198,145 @@ namespace llarp
 
   struct PubKey final
   {
-    ALIGNED_BUFFER_MEMBERS(PubKey, PUBKEYSIZE)
+   public:
+    static constexpr size_t SIZE = PUBKEYSIZE;
+    constexpr size_t
+    size() const noexcept
+    {
+      return SIZE;
+    }
+    using Data = std::array<byte_t, SIZE>;
+    constexpr byte_t*
+    data() noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const byte_t*
+    data() const noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const std::array<byte_t, SIZE>&
+    as_array() const noexcept
+    {
+      return m_data;
+    }
+    using iter_t = Data::iterator;
+    using c_iter_t = Data::const_iterator;
+    constexpr iter_t
+    begin() noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr iter_t
+    end() noexcept
+    {
+      return m_data.end();
+    }
+    constexpr c_iter_t
+    begin() const noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr c_iter_t
+    end() const noexcept
+    {
+      return m_data.end();
+    }
+    std::string_view
+    ToView() const noexcept
+    {
+      return std::string_view{
+          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+    }
+    void
+    Fill(byte_t ch) noexcept
+    {
+      m_data.fill(ch);
+    }
+
+   private:
+    Data m_data{};
+
+   public:
+    constexpr bool
+    operator==(const PubKey& other) const noexcept
+    {
+      return as_array() == other.as_array();
+    }
+    constexpr bool
+    operator!=(const PubKey& other) const noexcept
+    {
+      return not(*this == other);
+    }
+    constexpr bool
+    operator<(const PubKey& other) const noexcept
+    {
+      return as_array() < other.as_array();
+    }
+    PubKey&
+    operator=(const byte_t* ptr) noexcept
+    {
+      return AssignPtr{*this} = ptr;
+    }
+    template <typename Other_t>
+      requires llarp::is_aligned_buffer<Other_t>
+    constexpr PubKey
+    operator^(const Other_t& other) const noexcept
+    {
+      static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
+      PubKey ret{};
+      for (size_t i = 0; i < SIZE; ++i)
+        ret.data()[i] = data()[i] ^ other.data()[i];
+      return ret;
+    }
+
+   public:
+    PubKey() = default;
+    explicit PubKey(const byte_t* buf)
+    {
+      *this = buf;
+    }
+    template <typename Kind_t>
+      requires llarp::is_aligned_buffer<Kind_t>
+    explicit PubKey(const Kind_t& data)
+    {
+      static_assert(llarp::aligned_buffer_size_v<Kind_t> == SIZE);
+      std::ranges::copy(data, m_data.begin());
+    }
+
+   public:
+    inline std::string
+    ToHex() const noexcept
+    {
+      return oxenc::to_hex(begin(), end());
+    }
+    inline bool
+    BEncode(std::span<byte_t>& buf) const
+    {
+      return bencode_write_bytestring(buf, data(), size());
+    }
+    inline bool
+    BDecode(std::span<const byte_t>& buf)
+    {
+      std::span<const byte_t> str{};
+      if (not bencode_read_string(buf, str))
+        return false;
+      if (str.size() != size())
+        return false;
+      std::ranges::copy(str, begin());
+      return true;
+    }
+    inline void
+    Zero()
+    {
+      llarp::Zero(data(), size());
+    }
+    inline bool
+    IsZero() const
+    {
+      return ::sodium_is_zero(data(), size());
+    }
 
     std::string
     ToString() const;
@@ -104,7 +381,146 @@ namespace llarp
   /// key value itself, but rather the seed from which it can be calculated.
   struct SecretKey final
   {
-    ALIGNED_BUFFER_MEMBERS(SecretKey, SECKEYSIZE)
+   public:
+    static constexpr size_t SIZE = SECKEYSIZE;
+    constexpr size_t
+    size() const noexcept
+    {
+      return SIZE;
+    }
+    using Data = std::array<byte_t, SIZE>;
+    constexpr byte_t*
+    data() noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const byte_t*
+    data() const noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const std::array<byte_t, SIZE>&
+    as_array() const noexcept
+    {
+      return m_data;
+    }
+    using iter_t = Data::iterator;
+    using c_iter_t = Data::const_iterator;
+    constexpr iter_t
+    begin() noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr iter_t
+    end() noexcept
+    {
+      return m_data.end();
+    }
+    constexpr c_iter_t
+    begin() const noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr c_iter_t
+    end() const noexcept
+    {
+      return m_data.end();
+    }
+    std::string_view
+    ToView() const noexcept
+    {
+      return std::string_view{
+          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+    }
+    void
+    Fill(byte_t ch) noexcept
+    {
+      m_data.fill(ch);
+    }
+
+   private:
+    Data m_data{};
+
+   public:
+    constexpr bool
+    operator==(const SecretKey& other) const noexcept
+    {
+      return as_array() == other.as_array();
+    }
+    constexpr bool
+    operator!=(const SecretKey& other) const noexcept
+    {
+      return not(*this == other);
+    }
+    constexpr bool
+    operator<(const SecretKey& other) const noexcept
+    {
+      return as_array() < other.as_array();
+    }
+    SecretKey&
+    operator=(const byte_t* ptr) noexcept
+    {
+      return AssignPtr{*this} = ptr;
+    }
+    template <typename Other_t>
+      requires llarp::is_aligned_buffer<Other_t>
+    constexpr SecretKey
+    operator^(const Other_t& other) const noexcept
+    {
+      static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
+      SecretKey ret{};
+      for (size_t i = 0; i < SIZE; ++i)
+        ret.data()[i] = data()[i] ^ other.data()[i];
+      return ret;
+    }
+
+   public:
+    SecretKey() = default;
+    explicit SecretKey(const byte_t* buf)
+    {
+      *this = buf;
+    }
+    template <typename Kind_t>
+      requires llarp::is_aligned_buffer<Kind_t>
+    explicit SecretKey(const Kind_t& data)
+    {
+      static_assert(llarp::aligned_buffer_size_v<Kind_t> == SIZE);
+      std::ranges::copy(data, m_data.begin());
+    }
+
+   public:
+    inline std::string
+    ToHex() const noexcept
+    {
+      return oxenc::to_hex(begin(), end());
+    }
+    inline bool
+    BEncode(std::span<byte_t>& buf) const
+    {
+      return bencode_write_bytestring(buf, data(), size());
+    }
+    inline bool
+    BDecode(std::span<const byte_t>& buf)
+    {
+      std::span<const byte_t> str{};
+      if (not bencode_read_string(buf, str))
+        return false;
+      if (str.size() != size())
+        return false;
+      std::ranges::copy(str, begin());
+      return true;
+    }
+    inline void
+    Zero()
+    {
+      llarp::Zero(data(), size());
+    }
+    inline bool
+    IsZero() const
+    {
+      return ::sodium_is_zero(data(), size());
+    }
+
    public:
     ~SecretKey();
     // The full data
@@ -150,7 +566,146 @@ namespace llarp
   /// seed.
   struct PrivateKey final
   {
-    ALIGNED_BUFFER_MEMBERS(PrivateKey, 64)
+   public:
+    static constexpr size_t SIZE = 64;
+    constexpr size_t
+    size() const noexcept
+    {
+      return SIZE;
+    }
+    using Data = std::array<byte_t, SIZE>;
+    constexpr byte_t*
+    data() noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const byte_t*
+    data() const noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const std::array<byte_t, SIZE>&
+    as_array() const noexcept
+    {
+      return m_data;
+    }
+    using iter_t = Data::iterator;
+    using c_iter_t = Data::const_iterator;
+    constexpr iter_t
+    begin() noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr iter_t
+    end() noexcept
+    {
+      return m_data.end();
+    }
+    constexpr c_iter_t
+    begin() const noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr c_iter_t
+    end() const noexcept
+    {
+      return m_data.end();
+    }
+    std::string_view
+    ToView() const noexcept
+    {
+      return std::string_view{
+          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+    }
+    void
+    Fill(byte_t ch) noexcept
+    {
+      m_data.fill(ch);
+    }
+
+   private:
+    Data m_data{};
+
+   public:
+    constexpr bool
+    operator==(const PrivateKey& other) const noexcept
+    {
+      return as_array() == other.as_array();
+    }
+    constexpr bool
+    operator!=(const PrivateKey& other) const noexcept
+    {
+      return not(*this == other);
+    }
+    constexpr bool
+    operator<(const PrivateKey& other) const noexcept
+    {
+      return as_array() < other.as_array();
+    }
+    PrivateKey&
+    operator=(const byte_t* ptr) noexcept
+    {
+      return AssignPtr{*this} = ptr;
+    }
+    template <typename Other_t>
+      requires llarp::is_aligned_buffer<Other_t>
+    constexpr PrivateKey
+    operator^(const Other_t& other) const noexcept
+    {
+      static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
+      PrivateKey ret{};
+      for (size_t i = 0; i < SIZE; ++i)
+        ret.data()[i] = data()[i] ^ other.data()[i];
+      return ret;
+    }
+
+   public:
+    PrivateKey() = default;
+    explicit PrivateKey(const byte_t* buf)
+    {
+      *this = buf;
+    }
+    template <typename Kind_t>
+      requires llarp::is_aligned_buffer<Kind_t>
+    explicit PrivateKey(const Kind_t& data)
+    {
+      static_assert(llarp::aligned_buffer_size_v<Kind_t> == SIZE);
+      std::ranges::copy(data, m_data.begin());
+    }
+
+   public:
+    inline std::string
+    ToHex() const noexcept
+    {
+      return oxenc::to_hex(begin(), end());
+    }
+    inline bool
+    BEncode(std::span<byte_t>& buf) const
+    {
+      return bencode_write_bytestring(buf, data(), size());
+    }
+    inline bool
+    BDecode(std::span<const byte_t>& buf)
+    {
+      std::span<const byte_t> str{};
+      if (not bencode_read_string(buf, str))
+        return false;
+      if (str.size() != size())
+        return false;
+      std::ranges::copy(str, begin());
+      return true;
+    }
+    inline void
+    Zero()
+    {
+      llarp::Zero(data(), size());
+    }
+    inline bool
+    IsZero() const
+    {
+      return ::sodium_is_zero(data(), size());
+    }
+
    public:
     ~PrivateKey();
 
@@ -186,7 +741,98 @@ namespace llarp
   /// IdentitySecret is a secret key from a service node secret seed
   struct IdentitySecret final
   {
-    ALIGNED_BUFFER_MEMBERS_NO_CTOR(IdentitySecret, 32)
+   public:
+    static constexpr size_t SIZE = 32;
+    constexpr size_t
+    size() const noexcept
+    {
+      return SIZE;
+    }
+    using Data = std::array<byte_t, SIZE>;
+    constexpr byte_t*
+    data() noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const byte_t*
+    data() const noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const std::array<byte_t, SIZE>&
+    as_array() const noexcept
+    {
+      return m_data;
+    }
+    using iter_t = Data::iterator;
+    using c_iter_t = Data::const_iterator;
+    constexpr iter_t
+    begin() noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr iter_t
+    end() noexcept
+    {
+      return m_data.end();
+    }
+    constexpr c_iter_t
+    begin() const noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr c_iter_t
+    end() const noexcept
+    {
+      return m_data.end();
+    }
+    std::string_view
+    ToView() const noexcept
+    {
+      return std::string_view{
+          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+    }
+    void
+    Fill(byte_t ch) noexcept
+    {
+      m_data.fill(ch);
+    }
+
+   private:
+    Data m_data{};
+
+   public:
+    constexpr bool
+    operator==(const IdentitySecret& other) const noexcept
+    {
+      return as_array() == other.as_array();
+    }
+    constexpr bool
+    operator!=(const IdentitySecret& other) const noexcept
+    {
+      return not(*this == other);
+    }
+    constexpr bool
+    operator<(const IdentitySecret& other) const noexcept
+    {
+      return as_array() < other.as_array();
+    }
+    IdentitySecret&
+    operator=(const byte_t* ptr) noexcept
+    {
+      return AssignPtr{*this} = ptr;
+    }
+    template <typename Other_t>
+      requires llarp::is_aligned_buffer<Other_t>
+    constexpr IdentitySecret
+    operator^(const Other_t& other) const noexcept
+    {
+      static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
+      IdentitySecret ret{};
+      for (size_t i = 0; i < SIZE; ++i)
+        ret.data()[i] = data()[i] ^ other.data()[i];
+      return ret;
+    }
 
    public:
     IdentitySecret() = default;
@@ -223,7 +869,145 @@ namespace llarp
 
   struct Signature final
   {
-    ALIGNED_BUFFER_MEMBERS(Signature, SIGSIZE);
+   public:
+    static constexpr size_t SIZE = SIGSIZE;
+    constexpr size_t
+    size() const noexcept
+    {
+      return SIZE;
+    }
+    using Data = std::array<byte_t, SIZE>;
+    constexpr byte_t*
+    data() noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const byte_t*
+    data() const noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const std::array<byte_t, SIZE>&
+    as_array() const noexcept
+    {
+      return m_data;
+    }
+    using iter_t = Data::iterator;
+    using c_iter_t = Data::const_iterator;
+    constexpr iter_t
+    begin() noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr iter_t
+    end() noexcept
+    {
+      return m_data.end();
+    }
+    constexpr c_iter_t
+    begin() const noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr c_iter_t
+    end() const noexcept
+    {
+      return m_data.end();
+    }
+    std::string_view
+    ToView() const noexcept
+    {
+      return std::string_view{
+          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+    }
+    void
+    Fill(byte_t ch) noexcept
+    {
+      m_data.fill(ch);
+    }
+
+   private:
+    Data m_data{};
+
+   public:
+    constexpr bool
+    operator==(const Signature& other) const noexcept
+    {
+      return as_array() == other.as_array();
+    }
+    constexpr bool
+    operator!=(const Signature& other) const noexcept
+    {
+      return not(*this == other);
+    }
+    constexpr bool
+    operator<(const Signature& other) const noexcept
+    {
+      return as_array() < other.as_array();
+    }
+    Signature&
+    operator=(const byte_t* ptr) noexcept
+    {
+      return AssignPtr{*this} = ptr;
+    }
+    template <typename Other_t>
+      requires llarp::is_aligned_buffer<Other_t>
+    constexpr Signature
+    operator^(const Other_t& other) const noexcept
+    {
+      static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
+      Signature ret{};
+      for (size_t i = 0; i < SIZE; ++i)
+        ret.data()[i] = data()[i] ^ other.data()[i];
+      return ret;
+    }
+
+   public:
+    Signature() = default;
+    explicit Signature(const byte_t* buf)
+    {
+      *this = buf;
+    }
+    template <typename Kind_t>
+      requires llarp::is_aligned_buffer<Kind_t>
+    explicit Signature(const Kind_t& data)
+    {
+      static_assert(llarp::aligned_buffer_size_v<Kind_t> == SIZE);
+      std::ranges::copy(data, m_data.begin());
+    }
+
+   public:
+    inline std::string
+    ToHex() const noexcept
+    {
+      return oxenc::to_hex(begin(), end());
+    }
+    inline bool
+    BEncode(std::span<byte_t>& buf) const
+    {
+      return bencode_write_bytestring(buf, data(), size());
+    }
+    inline bool
+    BDecode(std::span<const byte_t>& buf)
+    {
+      std::span<const byte_t> str{};
+      if (not bencode_read_string(buf, str))
+        return false;
+      if (str.size() != size())
+        return false;
+      std::ranges::copy(str, begin());
+      return true;
+    }
+    inline void
+    Zero()
+    {
+      llarp::Zero(data(), size());
+    }
+    inline bool
+    IsZero() const
+    {
+      return ::sodium_is_zero(data(), size());
+    }
 
    public:
     byte_t*
@@ -257,7 +1041,146 @@ namespace llarp
 
   struct PQKeyPair final
   {
-    ALIGNED_BUFFER_MEMBERS(PQKeyPair, PQ_KEYPAIRSIZE)
+   public:
+    static constexpr size_t SIZE = PQ_KEYPAIRSIZE;
+    constexpr size_t
+    size() const noexcept
+    {
+      return SIZE;
+    }
+    using Data = std::array<byte_t, SIZE>;
+    constexpr byte_t*
+    data() noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const byte_t*
+    data() const noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const std::array<byte_t, SIZE>&
+    as_array() const noexcept
+    {
+      return m_data;
+    }
+    using iter_t = Data::iterator;
+    using c_iter_t = Data::const_iterator;
+    constexpr iter_t
+    begin() noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr iter_t
+    end() noexcept
+    {
+      return m_data.end();
+    }
+    constexpr c_iter_t
+    begin() const noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr c_iter_t
+    end() const noexcept
+    {
+      return m_data.end();
+    }
+    std::string_view
+    ToView() const noexcept
+    {
+      return std::string_view{
+          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+    }
+    void
+    Fill(byte_t ch) noexcept
+    {
+      m_data.fill(ch);
+    }
+
+   private:
+    Data m_data{};
+
+   public:
+    constexpr bool
+    operator==(const PQKeyPair& other) const noexcept
+    {
+      return as_array() == other.as_array();
+    }
+    constexpr bool
+    operator!=(const PQKeyPair& other) const noexcept
+    {
+      return not(*this == other);
+    }
+    constexpr bool
+    operator<(const PQKeyPair& other) const noexcept
+    {
+      return as_array() < other.as_array();
+    }
+    PQKeyPair&
+    operator=(const byte_t* ptr) noexcept
+    {
+      return AssignPtr{*this} = ptr;
+    }
+    template <typename Other_t>
+      requires llarp::is_aligned_buffer<Other_t>
+    constexpr PQKeyPair
+    operator^(const Other_t& other) const noexcept
+    {
+      static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
+      PQKeyPair ret{};
+      for (size_t i = 0; i < SIZE; ++i)
+        ret.data()[i] = data()[i] ^ other.data()[i];
+      return ret;
+    }
+
+   public:
+    PQKeyPair() = default;
+    explicit PQKeyPair(const byte_t* buf)
+    {
+      *this = buf;
+    }
+    template <typename Kind_t>
+      requires llarp::is_aligned_buffer<Kind_t>
+    explicit PQKeyPair(const Kind_t& data)
+    {
+      static_assert(llarp::aligned_buffer_size_v<Kind_t> == SIZE);
+      std::ranges::copy(data, m_data.begin());
+    }
+
+   public:
+    inline std::string
+    ToHex() const noexcept
+    {
+      return oxenc::to_hex(begin(), end());
+    }
+    inline bool
+    BEncode(std::span<byte_t>& buf) const
+    {
+      return bencode_write_bytestring(buf, data(), size());
+    }
+    inline bool
+    BDecode(std::span<const byte_t>& buf)
+    {
+      std::span<const byte_t> str{};
+      if (not bencode_read_string(buf, str))
+        return false;
+      if (str.size() != size())
+        return false;
+      std::ranges::copy(str, begin());
+      return true;
+    }
+    inline void
+    Zero()
+    {
+      llarp::Zero(data(), size());
+    }
+    inline bool
+    IsZero() const
+    {
+      return ::sodium_is_zero(data(), size());
+    }
+
    public:
     ~PQKeyPair();
   };

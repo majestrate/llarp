@@ -26,7 +26,66 @@ namespace llarp
   /// NetID
   struct NetID final
   {
-    ALIGNED_BUFFER_MEMBERS_NO_OPERS(NetID, 8)
+   public:
+    static constexpr size_t SIZE = 8;
+    constexpr size_t
+    size() const noexcept
+    {
+      return SIZE;
+    }
+    using Data = std::array<byte_t, SIZE>;
+    constexpr byte_t*
+    data() noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const byte_t*
+    data() const noexcept
+    {
+      return m_data.data();
+    }
+    constexpr const std::array<byte_t, SIZE>&
+    as_array() const noexcept
+    {
+      return m_data;
+    }
+    using iter_t = Data::iterator;
+    using c_iter_t = Data::const_iterator;
+    constexpr iter_t
+    begin() noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr iter_t
+    end() noexcept
+    {
+      return m_data.end();
+    }
+    constexpr c_iter_t
+    begin() const noexcept
+    {
+      return m_data.begin();
+    }
+    constexpr c_iter_t
+    end() const noexcept
+    {
+      return m_data.end();
+    }
+    std::string_view
+    ToView() const noexcept
+    {
+      return std::string_view{
+          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+    }
+    void
+    Fill(byte_t ch) noexcept
+    {
+      m_data.fill(ch);
+    }
+
+   private:
+    Data m_data{};
+
    public:
     static constexpr size_t
     max_size()
