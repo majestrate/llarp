@@ -2,6 +2,7 @@
 #include "router_lookup_job.hpp"
 
 #include <llarp/nodedb.hpp>
+#include <llarp/runtime/actor.hpp>
 #include <llarp/util/logging.hpp>
 #include <utility>
 
@@ -12,8 +13,14 @@ namespace llarp::service
       llarp_time_t start,
       RouterID r,
       std::shared_ptr<NodeDB> db,
+      runtime::Actor* logic,
       RouterLookupWaiter* w)
-      : router(std::move(r)), nodedb(std::move(db)), waiter(w), txid(id), started(start)
+      : router(std::move(r))
+      , nodedb(std::move(db))
+      , logicActor(logic)
+      , waiter(w)
+      , txid(id)
+      , started(start)
   {}
 
   void
@@ -21,8 +28,10 @@ namespace llarp::service
   {
     if (result.empty() and nodedb)
     {
-      LogInfo("could not find ", router, ", remove it from nodedb");
-      nodedb->Remove(router);
+      nodedb->actor().dispatch([db = nodedb, r = router] {
+        LogInfo("could not find ", r, ", remove it from nodedb");
+        return db->Remove(r);
+      });
     }
     if (waiter)
     {

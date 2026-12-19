@@ -3,6 +3,7 @@
 #include "dht.h"
 #include "key.hpp"
 #include <llarp/path/path_types.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/bencode.hpp>
 
 #include <vector>
@@ -21,7 +22,7 @@ namespace llarp::dht
 
     using Ptr_t = std::unique_ptr<IMessage>;
 
-    virtual bool
+    virtual runtime::Task<bool>
     HandleMessage(struct llarp_dht_context* dht, std::vector<Ptr_t>& replies) const = 0;
 
     virtual bool

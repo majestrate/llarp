@@ -106,11 +106,11 @@ namespace llarp::dtls
     return m_Parent;
   }
 
-  bool
+  runtime::Task<bool>
   Session::FlushCiphertext()
   {
     if (not m_SSL)
-      return false;
+      co_return false;
 
     std::array<byte_t, 4096> buf{};
     while (BIO_ctrl_pending(m_WriteBIO.get()) > 0)
@@ -119,54 +119,58 @@ namespace llarp::dtls
       if (n <= 0)
         break;
       std::span<byte_t> pkt{buf.data(), static_cast<size_t>(n)};
-      runtime::detach(m_Parent->SendTo_LL(m_RemoteAddr, pkt));
+      co_await m_Parent->SendTo_LL(m_RemoteAddr, pkt);
+      if (not co_await m_Parent->actor().schedule())
+        co_return false;
       m_LastTX = m_Parent->Now();
       m_Stats.totalPacketsRX++;
     }
-    return true;
+    co_return true;
   }
 
-  bool
+  runtime::Task<bool>
   Session::PumpHandshake()
   {
     if (m_Closed)
-      return false;
+      co_return false;
 
     if (m_Established)
-      return true;
+      co_return true;
 
     const auto rc = SSL_do_handshake(m_SSL.get());
     if (rc == 1)
     {
       m_Established = true;
       if (not m_Inbound and not m_RemoteRC.pubkey.IsZero())
-        m_Parent->MapAddr(m_RemoteRC.pubkey, this);
-      m_Parent->Events().OnSessionEstablished(shared_from_this(), m_Inbound);
-      return FlushCiphertext();
+        co_await m_Parent->MapAddr(m_RemoteRC.pubkey, this);
+      co_await m_Parent->Events().OnSessionEstablished(shared_from_this(), m_Inbound);
+      if (not co_await m_Parent->actor().schedule())
+        co_return false;
+      co_return co_await FlushCiphertext();
     }
 
     const auto err = SSL_get_error(m_SSL.get(), rc);
-    FlushCiphertext();
+    co_await FlushCiphertext();
     if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
-      return true;
+      co_return true;
 
     log::warning(logcat, "dtls handshake failed with error {}", err);
-    Close();
-    return false;
+    co_await Close();
+    co_return false;
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   Session::DeliverMessage(ILinkSession::Message_t data)
   {
     auto self = shared_from_this();
     co_await m_Parent->Events().HandleLinkMessage(self, data);
   }
 
-  bool
+  runtime::Task<bool>
   Session::DrainApplicationData()
   {
     if (not m_Established or m_Closed)
-      return false;
+      co_return false;
 
     std::array<byte_t, 4096> plain{};
     while (true)
@@ -175,46 +179,48 @@ namespace llarp::dtls
       if (n > 0)
       {
         const std::span<byte_t> buf{plain.data(), static_cast<size_t>(n)};
-        DeliverMessage(ILinkSession::Message_t(buf.begin(), buf.end()));
         m_LastRX = m_Parent->Now();
         m_Stats.totalPacketsRX++;
+        co_await DeliverMessage(ILinkSession::Message_t(buf.begin(), buf.end()));
+        if (not co_await m_Parent->actor().schedule())
+          co_return false;
         continue;
       }
 
       const auto err = SSL_get_error(m_SSL.get(), n);
       if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
-        return true;
+        co_return true;
 
       if (err == SSL_ERROR_ZERO_RETURN)
       {
-        Close();
-        return false;
+        co_await Close();
+        co_return false;
       }
 
       log::warning(logcat, "dtls read failed with error {}", err);
-      Close();
-      return false;
+      co_await Close();
+      co_return false;
     }
   }
 
-  bool
+  runtime::Task<bool>
   Session::SendAppData(const Message_t& msg, DeliveryWaiter* waiter, uint16_t)
   {
     if (m_Closed)
     {
       if (waiter)
         waiter->Resolve(DeliveryStatus::eDeliveryDropped);
-      return false;
+      co_return false;
     }
 
     const auto rc = SSL_write(m_SSL.get(), msg.data(), msg.size());
-    FlushCiphertext();
+    co_await FlushCiphertext();
     if (rc > 0)
     {
       m_Stats.totalAckedTX++;
       if (waiter)
         waiter->Resolve(DeliveryStatus::eDeliverySuccess);
-      return true;
+      co_return true;
     }
 
     const auto err = SSL_get_error(m_SSL.get(), rc);
@@ -224,16 +230,16 @@ namespace llarp::dtls
       {
         if (waiter)
           waiter->Resolve(DeliveryStatus::eDeliveryDropped);
-        return false;
+        co_return false;
       }
       m_SendQueue.emplace_back(PendingSend{msg, waiter, 0});
-      return true;
+      co_return true;
     }
 
     if (waiter)
       waiter->Resolve(DeliveryStatus::eDeliveryDropped);
-    Close();
-    return false;
+    co_await Close();
+    co_return false;
   }
 
   runtime::Task<ILinkSession::DeliveryStatus>
@@ -245,7 +251,7 @@ namespace llarp::dtls
     if (m_Established)
     {
       const auto rc = SSL_write(m_SSL.get(), msg.data(), msg.size());
-      FlushCiphertext();
+      co_await FlushCiphertext();
       if (rc > 0)
       {
         m_Stats.totalAckedTX++;
@@ -254,7 +260,7 @@ namespace llarp::dtls
       const auto err = SSL_get_error(m_SSL.get(), rc);
       if (err != SSL_ERROR_WANT_READ and err != SSL_ERROR_WANT_WRITE)
       {
-        Close();
+        co_await Close();
         co_return DeliveryStatus::eDeliveryDropped;
       }
     }
@@ -293,20 +299,20 @@ namespace llarp::dtls
     co_return co_await QueueAwaiter{this, std::move(msg), priority};
   }
 
-  void
+  runtime::Task<void>
   Session::Start()
   {
     if (m_Started)
-      return;
+      co_return;
     m_Started = true;
-    PumpHandshake();
+    co_await PumpHandshake();
   }
 
-  void
+  runtime::Task<void>
   Session::Close()
   {
     if (m_Closed)
-      return;
+      co_return;
     m_Closed = true;
     auto pending = std::exchange(m_SendQueue, {});
     for (auto& item : pending)
@@ -329,58 +335,58 @@ namespace llarp::dtls
 
     m_LastRX = m_Parent->Now();
 
-    if (not PumpHandshake())
+    if (not co_await PumpHandshake())
       co_return false;
 
-    if (not DrainApplicationData())
+    if (not co_await DrainApplicationData())
       co_return false;
 
-    co_return FlushCiphertext();
+    co_return co_await FlushCiphertext();
   }
 
-  void
+  runtime::Task<void>
   Session::Pump()
   {
     if (m_Closed)
-      return;
+      co_return;
 
-    if (not PumpHandshake())
-      return;
+    if (not co_await PumpHandshake())
+      co_return;
 
     if (not m_Established)
-      return;
+      co_return;
 
     while (not m_SendQueue.empty())
     {
       auto pending = std::move(m_SendQueue.front());
       m_SendQueue.pop_front();
-      if (not SendAppData(pending.msg, pending.waiter, pending.priority))
+      if (not co_await SendAppData(pending.msg, pending.waiter, pending.priority))
         break;
     }
 
-    DrainApplicationData();
-    FlushCiphertext();
+    co_await DrainApplicationData();
+    co_await FlushCiphertext();
   }
 
-  void
+  runtime::Task<void>
   Session::Tick(llarp_time_t now)
   {
     if (m_Closed)
-      return;
+      co_return;
 
     if (ShouldPing())
-      SendKeepAlive();
+      co_await SendKeepAlive();
 
     if (TimedOut(now))
-      Close();
+      co_await Close();
   }
 
-  bool
+  runtime::Task<bool>
   Session::SendKeepAlive()
   {
     static const Message_t keepalive{0x00};
-    runtime::detach(SendMessageBuffer(keepalive, 0));
-    return true;
+    co_await SendMessageBuffer(keepalive, 0);
+    co_return true;
   }
 
   bool
@@ -395,10 +401,10 @@ namespace llarp::dtls
     return (now - m_LastRX) > 30s;
   }
 
-  bool
+  runtime::Task<bool>
   Session::RenegotiateSession()
   {
-    return false;
+    co_return false;
   }
 
   bool
@@ -413,7 +419,9 @@ namespace llarp::dtls
     return m_Stats;
   }
 
-  void
+  runtime::Task<void>
   Session::HandlePlaintext()
-  {}
+  {
+    co_return;
+  }
 }  // namespace llarp::dtls

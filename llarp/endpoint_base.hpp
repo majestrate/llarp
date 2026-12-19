@@ -28,12 +28,23 @@ namespace llarp
     class Server;
   }
 
+  namespace runtime
+  {
+    class Actor;
+  }
+
   class EndpointBase
   {
     std::unordered_set<dns::SRVData> m_SRVRecords;
 
    public:
     virtual ~EndpointBase() = default;
+
+    virtual runtime::Actor*
+    owningActor()
+    {
+      return nullptr;
+    }
 
     using AddressVariant_t = std::variant<service::Address, RouterID>;
 

@@ -26,7 +26,7 @@ namespace llarp::dtls
     uint16_t
     Rank() const override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RunRecvLoop() override;
 
    private:

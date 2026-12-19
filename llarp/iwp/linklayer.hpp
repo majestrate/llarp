@@ -37,10 +37,10 @@ namespace llarp::iwp
     uint16_t
     Rank() const override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RunRecvLoop() override;
 
-    runtime::FireAndForget
+    void
     WakeupPlaintext();
 
     std::string
@@ -49,7 +49,7 @@ namespace llarp::iwp
     Hasher*
     hasher();
 
-    runtime::FireAndForget
+    void
     TriggerHashing(std::shared_ptr<Session> s);
 
     struct SessionAddrHash
@@ -65,22 +65,27 @@ namespace llarp::iwp
     };
 
    private:
-    runtime::FireAndForget
+    runtime::Task<void>
     RunWakeupLoop();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RunHashingLoop();
 
-    runtime::FireAndForget
+    runtime::Task<void>
+    RunScheduledWakeup();
+
+    runtime::Task<void>
     HandleWakeupPlaintext();
 
-    runtime::FireAndForget
+    runtime::Task<void>
+    EnqueueHashing(std::shared_ptr<Session> s);
+
+    runtime::Task<void>
     FlushHashing();
 
     const std::shared_ptr<EventLoopWakeup> m_Wakeup, m_HashingWakeup;
     std::atomic<bool> m_PlaintextScheduled{false};
     std::atomic<bool> m_HashingScheduled{false};
-    std::vector<ILinkSession*> m_WakingUp;
     std::unordered_set<std::shared_ptr<Session>, SessionAddrHash> m_CollectHash;
 
     const bool m_Inbound;

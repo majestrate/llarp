@@ -14,7 +14,7 @@ namespace llarp
 
     ~RCGossiper() override = default;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     GossipRC(RouterContact rc) override;
 
     void

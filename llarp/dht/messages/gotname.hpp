@@ -15,7 +15,7 @@ namespace llarp::dht
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(struct llarp_dht_context* dht, std::vector<Ptr_t>& replies) const override;
 
     service::EncryptedName result;

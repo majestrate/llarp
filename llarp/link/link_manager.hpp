@@ -39,10 +39,10 @@ namespace llarp
     runtime::Task<std::optional<bool>>
     SessionIsClient(RouterID remote) const override;
 
-    void
+    runtime::Task<void>
     DeregisterPeer(RouterID remote) override;
 
-    void
+    runtime::Task<void>
     PumpLinks() override;
 
     void
@@ -54,7 +54,7 @@ namespace llarp
     void
     Stop() override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     PersistSessionUntil(RouterID remote, llarp_time_t until) override;
 
     runtime::Task<std::vector<PeerInfo>>
@@ -90,7 +90,7 @@ namespace llarp
     runtime::Task<std::optional<RouterContact>>
     GetRandomConnectedRouter() const override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     CheckPersistingSessions(llarp_time_t now) override;
 
     void

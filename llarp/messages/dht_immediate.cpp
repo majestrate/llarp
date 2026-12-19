@@ -61,7 +61,7 @@ namespace llarp
     return bencode_end(buf);
   }
 
-  bool
+  runtime::Task<bool>
   DHTImmediateMessage::HandleMessage(AbstractRouter* router) const
   {
     DHTImmediateMessage reply;
@@ -69,15 +69,17 @@ namespace llarp
     bool result = true;
     for (auto& msg : msgs)
     {
-      result &= msg->HandleMessage(router->dht(), reply.msgs);
+      result &= co_await msg->HandleMessage(router->dht(), reply.msgs);
+      if (not co_await router->logicActor().schedule())
+        co_return false;
     }
     if (reply.msgs.size())
     {
       if (result)
       {
-        runtime::detach(router->SendToOrQueue(session->GetPubKey(), reply));
+        co_await router->QueueToOrQueue(session->GetPubKey(), reply);
       }
     }
-    return true;
+    co_return true;
   }
 }  // namespace llarp

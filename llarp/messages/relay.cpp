@@ -50,16 +50,16 @@ namespace llarp
     return read;
   }
 
-  bool
+  runtime::Task<bool>
   RelayUpstreamMessage::HandleMessage(AbstractRouter* r) const
   {
     auto path = r->pathContext().GetByDownstream(session->GetPubKey(), pathid);
     if (path)
     {
       std::vector<byte_t> payload(X.data(), X.data() + X.size());
-      runtime::detach(path->HandleUpstream(std::move(payload), Y, r));
+      co_await path->HandleUpstream(std::move(payload), Y, r);
     }
-    return true;
+    co_return true;
   }
 
   void
@@ -105,15 +105,15 @@ namespace llarp
     return read;
   }
 
-  bool
+  runtime::Task<bool>
   RelayDownstreamMessage::HandleMessage(AbstractRouter* r) const
   {
     auto path = r->pathContext().GetByUpstream(session->GetPubKey(), pathid);
     if (path)
     {
       std::vector<byte_t> payload(X.data(), X.data() + X.size());
-      runtime::detach(path->HandleDownstream(std::move(payload), Y, r));
+      co_await path->HandleDownstream(std::move(payload), Y, r);
     }
-    return true;
+    co_return true;
   }
 }  // namespace llarp

@@ -56,7 +56,7 @@ namespace llarp::path
     virtual llarp_time_t
     LastRemoteActivityAt() const = 0;
 
-    virtual bool
+    virtual runtime::Task<bool>
     HandleLRSM(uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r) = 0;
 
     uint64_t
@@ -73,9 +73,9 @@ namespace llarp::path
    protected:
     uint64_t m_SequenceNum = 0;
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) = 0;
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r) = 0;
   };
 

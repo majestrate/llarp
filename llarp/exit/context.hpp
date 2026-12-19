@@ -13,7 +13,7 @@ namespace llarp::exit
     Context(AbstractRouter* r);
     ~Context();
 
-    void
+    runtime::Task<void>
     Tick(llarp_time_t now);
 
     void

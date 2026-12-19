@@ -62,24 +62,31 @@ namespace llarp::path
     return num;
   }
 
-  void
+  runtime::Task<void>
   PathSet::TickPaths(AbstractRouter* r)
   {
     const auto now = llarp::time_now_ms();
-    Lock_t l{m_PathsMutex};
-    for (auto& item : m_Paths)
+    std::vector<Path_ptr> paths;
     {
-      item.second->Tick(now, r);
+      Lock_t l{m_PathsMutex};
+      paths.reserve(m_Paths.size());
+      for (auto& item : m_Paths)
+        paths.emplace_back(item.second);
     }
+    for (auto& p : paths)
+      co_await p->Tick(now, r);
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   PathSet::Tick(llarp_time_t)
   {
     std::unordered_set<RouterID> endpoints;
-    for (auto& item : m_Paths)
     {
-      endpoints.emplace(item.second->Endpoint());
+      Lock_t l(m_PathsMutex);
+      for (auto& item : m_Paths)
+      {
+        endpoints.emplace(item.second->Endpoint());
+      }
     }
 
     m_PathCache.clear();
@@ -90,29 +97,32 @@ namespace llarp::path
         m_PathCache[ep] = path->weak_from_this();
       }
     }
-    return {};
+    co_return;
   }
 
-  void
+  runtime::Task<void>
   PathSet::ExpirePaths(llarp_time_t now, AbstractRouter* router)
   {
-    Lock_t l(m_PathsMutex);
-    if (m_Paths.size() == 0)
-      return;
-    auto itr = m_Paths.begin();
-    while (itr != m_Paths.end())
+    std::vector<PathID_t> expired;
     {
-      if (itr->second->Expired(now))
+      Lock_t l(m_PathsMutex);
+      if (m_Paths.empty())
+        co_return;
+      auto itr = m_Paths.begin();
+      while (itr != m_Paths.end())
       {
-        PathID_t txid = itr->second->TXID();
-        router->outboundMessageHandler().RemovePath(std::move(txid));
-        PathID_t rxid = itr->second->RXID();
-        router->outboundMessageHandler().RemovePath(std::move(rxid));
-        itr = m_Paths.erase(itr);
+        if (itr->second->Expired(now))
+        {
+          expired.push_back(itr->second->TXID());
+          expired.push_back(itr->second->RXID());
+          itr = m_Paths.erase(itr);
+        }
+        else
+          ++itr;
       }
-      else
-        ++itr;
     }
+    for (auto& id : expired)
+      co_await router->outboundMessageHandler().RemovePath(std::move(id));
   }
 
   Path_ptr

@@ -64,10 +64,10 @@ namespace llarp
     bool
     BEncode(std::span<byte_t>& buf) const override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;
 
-    bool
+    runtime::Task<bool>
     AsyncDecrypt(llarp::path::PathContext* context) const;
 
     const char*

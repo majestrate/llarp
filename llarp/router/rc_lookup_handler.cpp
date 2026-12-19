@@ -70,13 +70,13 @@ namespace llarp
     handle = h;
     bool shouldDoLookup = false;
     {
-      util::Lock l(owner->_mutex);
-      auto itr_pair = owner->pendingWaiters.emplace(router, WaitersQueue{});
+      util::Lock l(owner._mutex);
+      auto itr_pair = owner.pendingWaiters.emplace(router, WaitersQueue{});
       itr_pair.first->second.push_back(this);
       shouldDoLookup = itr_pair.second;
     }
     if (shouldDoLookup)
-      owner->DoLookup(router);
+      owner._logicActor.dispatch([&o = owner, r = router] { return o.DoLookup(r); });
   }
 
   runtime::Task<RCRequestOutcome>
@@ -84,17 +84,33 @@ namespace llarp
   {
     if (not forceLookup)
     {
-      if (const auto maybe = _nodedb->Get(router); maybe.has_value())
+      if (const auto maybe = co_await _nodedb->Get(router); maybe.has_value())
       {
+        if (not co_await _logicActor.schedule())
+          co_return RCRequestOutcome{std::nullopt, RCRequestResult::RouterNotFound};
         FinalizeRequest(router, &*maybe, RCRequestResult::Success);
-        co_return RCRequestOutcome{*maybe, RCRequestResult::Success};
+        co_return RCRequestOutcome{maybe, RCRequestResult::Success};
       }
+      if (not co_await _logicActor.schedule())
+        co_return RCRequestOutcome{std::nullopt, RCRequestResult::RouterNotFound};
     }
 
-    co_return co_await LookupWaiter{this, router};
+    co_return co_await LookupWaiter{.owner = *this, .router = router};
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
+  RCLookupHandler::FetchRC(RouterID router)
+  {
+    (void)co_await GetRC(router, true);
+  }
+
+  void
+  RCLookupHandler::LaunchLookup(RouterID router)
+  {
+    _logicActor.dispatch([this, router] { return FetchRC(router); });
+  }
+
+  runtime::Task<void>
   RCLookupHandler::DoLookup(RouterID router)
   {
     // if we are a client try using the hidden service endpoints
@@ -111,21 +127,18 @@ namespace llarp
       {
         if (auto res = co_await ep->LookupRouterAnon(router))
         {
-          if (_logicActor)
-            co_await _logicActor->schedule();
+          co_await _logicActor.schedule();
           HandleDHTLookupResult(router, *res);
           co_return;
         }
       }
-      if (_logicActor)
-        co_await _logicActor->schedule();
+      co_await _logicActor.schedule();
       LogWarn("cannot lookup ", router, " anonymously");
     }
 
     _routerLookupTimes[router] = std::chrono::steady_clock::now();
     auto res = co_await _dht->impl->LookupRouter(router);
-    if (_logicActor)
-      co_await _logicActor->schedule();
+    co_await _logicActor.schedule();
     if (not res)
     {
       _routerLookupTimes.erase(router);
@@ -222,12 +235,7 @@ namespace llarp
     if (rc.IsPublicRouter())
     {
       LogDebug("Adding or updating RC for ", RouterID(rc.pubkey), " to nodedb and dht.");
-      [](EventLoop_ptr loop,
-         RouterContact contact,
-         std::shared_ptr<NodeDB> n) -> runtime::FireAndForget {
-        co_await loop->schedule();
-        n->PutIfNewer(contact);
-      }(_loop, rc, _nodedb);
+      _nodedb->actor().dispatch([db = _nodedb, contact = rc] { return db->PutIfNewer(contact); });
       _dht->impl->PutRCNodeAsync(rc);
     }
 
@@ -265,7 +273,7 @@ namespace llarp
     if (!SessionIsAllowed(newrc.pubkey))
       return false;
 
-    CheckRCAsync(newrc);
+    _worker.dispatch([this, newrc] { CheckRC(newrc); });
 
     // update dht if required
     if (_dht->impl->Nodes()->HasNode(dht::Key_t{newrc.pubkey}))
@@ -277,21 +285,13 @@ namespace llarp
     return true;
   }
 
-  runtime::FireAndForget
-  RCLookupHandler::CheckRCAsync(RouterContact rc)
-  {
-    if (_worker)
-      co_await _worker->schedule();
-    CheckRC(rc);
-  }
-
-  void
+  runtime::Task<void>
   RCLookupHandler::PeriodicUpdate(llarp_time_t now)
   {
     // try looking up stale routers
     std::unordered_set<RouterID> routersToLookUp;
 
-    _nodedb->VisitInsertedBefore(
+    co_await _nodedb->VisitInsertedBefore(
         [&](const RouterContact& rc) {
           if (HavePendingLookup(rc.pubkey))
             return;
@@ -299,22 +299,28 @@ namespace llarp
         },
         now - RouterContact::UpdateInterval);
 
+    if (not co_await _logicActor.schedule())
+      co_return;
+
     for (const auto& router : routersToLookUp)
     {
-      runtime::detach(GetRC(router, true));
+      LaunchLookup(router);
     }
 
-    _nodedb->RemoveStaleRCs(_bootstrapRouterIDList, now - RouterContact::StaleInsertionAge);
+    co_await _nodedb->RemoveStaleRCs(
+        _bootstrapRouterIDList, now - RouterContact::StaleInsertionAge);
+    co_await _logicActor.schedule();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   RCLookupHandler::ExploreNetwork()
   {
-    if (_logicActor)
-      co_await _logicActor->schedule();
+    co_await _logicActor.schedule();
 
     constexpr size_t MinNonBootstrapPeers = 4;
-    const size_t known = _nodedb->NumLoaded();
+    const size_t known = co_await _nodedb->NumLoaded();
+    if (not co_await _logicActor.schedule())
+      co_return;
     const size_t minKnownForBootstrap =
         _bootstrapRCList.size() + (isServiceNode ? 1 : 0) + MinNonBootstrapPeers;
     if (_bootstrapRCList.empty() && known == 0)
@@ -335,9 +341,7 @@ namespace llarp
       static constexpr auto RerequestInterval = 10min;
       static constexpr size_t LookupPerTick = 5;
 
-      std::vector<RouterID> lookupRouters;
-      lookupRouters.reserve(LookupPerTick);
-
+      std::vector<RouterID> candidates;
       const auto now = std::chrono::steady_clock::now();
 
       {
@@ -345,12 +349,21 @@ namespace llarp
         util::Lock l(_mutex);
         for (const auto& r : whitelistRouters)
         {
-          if (now > _routerLookupTimes[r] + RerequestInterval and not _nodedb->Has(r))
-          {
-            lookupRouters.emplace_back(r);
-          }
+          if (now > _routerLookupTimes[r] + RerequestInterval)
+            candidates.emplace_back(r);
         }
       }
+
+      std::vector<RouterID> lookupRouters;
+      lookupRouters.reserve(LookupPerTick);
+      for (const auto& r : candidates)
+      {
+        if (not co_await _nodedb->Has(r))
+          lookupRouters.emplace_back(r);
+      }
+
+      if (not co_await _logicActor.schedule())
+        co_return;
 
       if (lookupRouters.size() > LookupPerTick)
       {
@@ -359,16 +372,15 @@ namespace llarp
       }
 
       for (const auto& r : lookupRouters)
-        runtime::detach(GetRC(r, true));
+        LaunchLookup(r);
       co_return;
     }
 
     // explore via connected public peers (cap relays to a random subset per tick)
     constexpr size_t MaxRelayExplorePeers = 4;
     size_t explored = 0;
-    auto peers = co_await _linkManager->GetPeers(true);
-    if (_logicActor)
-      co_await _logicActor->schedule();
+    auto peers = co_await _linkManager.GetPeers(true);
+    co_await _logicActor.schedule();
 
     for (const auto& peer : peers)
     {
@@ -389,25 +401,17 @@ namespace llarp
   RCLookupHandler::Init(
       llarp_dht_context* dht,
       std::shared_ptr<NodeDB> nodedb,
-      EventLoop_ptr loop,
-      runtime::Actor& worker,
-      ILinkManager* linkManager,
       service::Context* hiddenServiceContext,
       const std::unordered_set<RouterID>& strictConnectPubkeys,
       const std::set<RouterContact>& bootstrapRCList,
       bool useWhitelist_arg,
-      bool isServiceNode_arg,
-      runtime::Actor* logicActor)
+      bool isServiceNode_arg)
   {
     _dht = dht;
     _nodedb = std::move(nodedb);
-    _loop = std::move(loop);
-    _worker = &worker;
     _hiddenServiceContext = hiddenServiceContext;
     _strictConnectPubkeys = strictConnectPubkeys;
     _bootstrapRCList = bootstrapRCList;
-    _linkManager = linkManager;
-    _logicActor = logicActor;
     useWhitelist = useWhitelist_arg;
     isServiceNode = isServiceNode_arg;
 

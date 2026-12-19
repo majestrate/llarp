@@ -56,27 +56,27 @@ namespace llarp
     SignLinkBuffer(Signature& sig, std::span<const byte_t> buf) = 0;
 
     /// called before attempting an outbound connection
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     OnBeforeConnect(RouterContact rc)
     {
       (void)rc;
-      return {};
+      co_return;
     }
 
     /// called when a session handshake completes
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     OnSessionEstablished(std::shared_ptr<ILinkSession> session, bool inbound) = 0;
 
     /// called when a session receives a renegotiation LIM
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     OnSessionRenegotiate(RouterContact newrc, RouterContact oldrc) = 0;
 
     /// called when an unestablished outbound session times out
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     OnConnectionTimedOut(std::shared_ptr<ILinkSession> session) = 0;
 
     /// called when all sessions to a peer have closed
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     OnSessionClosed(RouterID remote) = 0;
 
     /// notifies the upper layer that a link pump finished
@@ -154,7 +154,7 @@ namespace llarp
     std::shared_ptr<ILinkSession>
     FindSessionByAddr(const SockAddr& addr);
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     Pump();
 
     using RecvBatch_t = std::vector<std::tuple<SockAddr, ILinkSession::Packet_t>>;
@@ -164,7 +164,7 @@ namespace llarp
     runtime::Task<RecvBatch_t>
     RecvFrom();
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     RunRecvLoop() = 0;
 
     bool
@@ -182,19 +182,19 @@ namespace llarp
     virtual std::string_view
     Name() const = 0;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     CloseSessionTo(RouterID remote);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     CloseAllAuthedSessions();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     CloseAllSessions();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RenegotiateAllSessions();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     KeepAliveSessionTo(RouterID remote);
 
     virtual runtime::Task<ILinkSession::DeliveryStatus>
@@ -228,10 +228,10 @@ namespace llarp
       return false;
     }
 
-    bool
+    runtime::Task<bool>
     MapAddr(const RouterID& pk, ILinkSession* s);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Tick(llarp_time_t now);
 
     ILinkEventHandler&
@@ -278,7 +278,7 @@ namespace llarp
       return m_ourAddr;
     }
 
-    runtime::FireAndForget
+    void
     TriggerPump();
 
     runtime::Actor&
@@ -287,7 +287,14 @@ namespace llarp
       return m_Actor;
     }
 
+    const EventLoop_ptr&
+    Loop() const
+    {
+      return m_Loop;
+    }
+
    private:
+    EventLoop_ptr m_Loop;
     ILinkEventHandler& m_Events;
     runtime::Actor& m_Worker;
     const SecretKey& m_RouterEncSecret;
@@ -335,13 +342,16 @@ namespace llarp
     void
     EnqueueRecv(RecvBatch_t batch);
 
-    runtime::FireAndForget
+    runtime::Task<void>
+    RunScheduledPump();
+
+    runtime::Task<void>
     RunPumpLoop();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RunUDPRecvLoop();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RunTickLoop();
 
     thread::Queue<RecvBatch_t> m_RecvQueue{256};

@@ -64,6 +64,25 @@ namespace llarp
     m_PokedRoutes.erase(itr);
   }
 
+  runtime::Task<void>
+  RoutePoker::RunLoop(EventLoop_ptr loop, runtime::Actor& logic, std::weak_ptr<RoutePoker> self)
+  {
+    auto repeater = loop->make_repeater();
+    repeater->start(100ms);
+    while (co_await repeater->Wait())
+    {
+      if (not co_await logic.schedule())
+        co_return;
+      if (auto ptr = self.lock())
+        co_await ptr->Update();
+      else
+        co_return;
+      if (not loop->running())
+        co_return;
+      co_await loop->schedule();
+    }
+  }
+
   void
   RoutePoker::Start(AbstractRouter* router)
   {
@@ -71,17 +90,7 @@ namespace llarp
     if (not IsEnabled())
       return;
 
-    [](EventLoop_ptr loop, std::weak_ptr<RoutePoker> self) -> runtime::FireAndForget {
-      auto repeater = loop->make_repeater();
-      repeater->start(100ms);
-      while (co_await repeater->Wait())
-      {
-        if (auto ptr = self.lock())
-          ptr->Update();
-        else
-          co_return;
-      }
-    }(m_Router->loop(), weak_from_this());
+    m_Router->loop()->spawn(RunLoop(m_Router->loop(), m_Router->logicActor(), weak_from_this()));
   }
 
   void
@@ -135,7 +144,7 @@ namespace llarp
     throw std::runtime_error{"Attempting to use RoutePoker with router with no config set"};
   }
 
-  void
+  runtime::Task<void>
   RoutePoker::Update()
   {
     if (not m_Router)
@@ -144,15 +153,15 @@ namespace llarp
     // ensure we have an endpoint
     auto ep = m_Router->hiddenServiceContext().GetDefault();
     if (ep == nullptr)
-      return;
+      co_return;
     // ensure we have a vpn platform
     auto* platform = m_Router->GetVPNPlatform();
     if (platform == nullptr)
-      return;
+      co_return;
     // ensure we have a vpn interface
     auto* vpn = ep->GetVPNInterface();
     if (vpn == nullptr)
-      return;
+      co_return;
 
     auto& route = platform->RouteManager();
 
@@ -191,7 +200,7 @@ namespace llarp
       }
     }
     else if (m_Router->HasClientExit())
-      Up();
+      co_await Up();
   }
 
   void
@@ -204,7 +213,7 @@ namespace llarp
       dns_server->SetDNSMode(exit_mode_on);
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   RoutePoker::Up()
   {
     auto self = shared_from_this();
@@ -250,7 +259,7 @@ namespace llarp
       SetDNSMode(true);
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   RoutePoker::Down()
   {
     auto self = shared_from_this();

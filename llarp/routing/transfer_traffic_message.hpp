@@ -42,7 +42,7 @@ namespace llarp::routing
     bool
     DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& val) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
 }  // namespace llarp::routing

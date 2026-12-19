@@ -8,9 +8,10 @@
 
 namespace llarp::service
 {
-  void
+  runtime::Task<void>
   EndpointUtil::ExpireSNodeSessions(llarp_time_t now, SNodeSessions& sessions)
   {
+    std::vector<exit::BaseSession_ptr> toTick;
     auto itr = sessions.begin();
     while (itr != sessions.end())
     {
@@ -26,11 +27,13 @@ namespace llarp::service
       }
       else
       {
-        itr->second->Tick(now);
+        toTick.push_back(itr->second);
       }
 
       ++itr;
     }
+    for (auto& session : toTick)
+      co_await session->Tick(now);
   }
 
   void
@@ -91,14 +94,16 @@ namespace llarp::service
     }
   }
 
-  void
+  runtime::Task<void>
   EndpointUtil::TickRemoteSessions(
       llarp_time_t now, Sessions& remoteSessions, Sessions& deadSessions, ConvoMap& sessions)
   {
+    std::vector<std::shared_ptr<OutboundContext>> toTick;
+    toTick.reserve(remoteSessions.size() + deadSessions.size());
     auto itr = remoteSessions.begin();
     while (itr != remoteSessions.end())
     {
-      itr->second->Tick(now);
+      toTick.push_back(itr->second);
       if (itr->second->Pump(now))
       {
         LogInfo(
@@ -117,9 +122,9 @@ namespace llarp::service
       }
     }
     for (auto& item : deadSessions)
-    {
-      item.second->Tick(now);
-    }
+      toTick.push_back(item.second);
+    for (auto& session : toTick)
+      co_await session->Tick(now);
   }
 
   void

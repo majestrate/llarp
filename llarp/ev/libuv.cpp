@@ -127,14 +127,14 @@ namespace llarp::uv
 
       if (nread == UV_EOF)
       {
-        runtime::detach(self->Close());
+        self->BeginClose();
         return;
       }
       if (nread < 0)
       {
         self->PushRecv(
             {std::nullopt, std::error_code{static_cast<int>(nread), std::generic_category()}});
-        runtime::detach(self->Close());
+        self->BeginClose();
         return;
       }
       if (nread == 0)
@@ -182,24 +182,30 @@ namespace llarp::uv
       return m_RemoteAddr;
     }
 
-    runtime::Task<void>
-    Close() override
+    void
+    BeginClose()
     {
-      auto self = shared_from_this();
       if (m_Closed || !m_Handle)
       {
         m_Closing = true;
         m_Closed = true;
-        co_return;
+        return;
       }
       if (not m_Closing)
       {
         m_Closing = true;
-        m_Self = std::static_pointer_cast<TCPConnectionImpl>(self);
+        m_Self = std::static_pointer_cast<TCPConnectionImpl>(shared_from_this());
         if (auto h = std::exchange(m_RecvWaiter, std::coroutine_handle<>{}))
           h.resume();
         ::uv_close(reinterpret_cast<uv_handle_t*>(m_Handle), &OnClose);
       }
+    }
+
+    runtime::Task<void>
+    Close() override
+    {
+      auto self = shared_from_this();
+      BeginClose();
       if (not m_Closed)
       {
         struct CloseAwaiter
@@ -412,7 +418,7 @@ namespace llarp::uv
       if (auto err = ::uv_accept(handle, reinterpret_cast<uv_stream_t*>(conn->m_Handle)); err != 0)
       {
         log::error(logcat, "TCPAcceptor: uv_accept(): {}", uv_strerror(err));
-        runtime::detach(conn->Close());
+        conn->BeginClose();
         self->PushAccept({nullptr, std::error_code{err, std::generic_category()}});
         return;
       }
@@ -632,7 +638,7 @@ namespace llarp::uv
         if (auto err = conn->Bind(*local); err < 0)
         {
           log::error(logcat, "TCPConnection::Bind() failed: {}", uv_strerror(err));
-          runtime::detach(conn->Close());
+          conn->BeginClose();
           errno = err;
           return nullptr;
         }
@@ -658,7 +664,7 @@ namespace llarp::uv
       }
       for (const auto& conn : conns)
       {
-        runtime::detach(conn->Close());
+        std::static_pointer_cast<TCPConnectionImpl>(conn)->BeginClose();
       }
     }
   };
@@ -1187,16 +1193,7 @@ namespace llarp::uv
       co_return true;
     }
 
-    runtime::FireAndForget
-    ScheduleDeferredSendRetry()
-    {
-      auto weak = weak_from_this();
-      co_await m_Loop.sleep_on_loop(1ms);
-      if (auto s = weak.lock(); s && s->m_SendWakeup && !s->m_SendQueue.empty())
-        s->m_SendWakeup->Trigger();
-    }
-
-    runtime::FireAndForget
+    runtime::Task<void>
     RunSendLoop()
     {
       auto weak = weak_from_this();
@@ -1290,7 +1287,9 @@ namespace llarp::uv
           for (size_t i = start; i < total; ++i)
             remaining.emplace_back(std::move(self->m_SendQueue[i]));
           self->m_SendQueue.swap(remaining);
-          self->ScheduleDeferredSendRetry();
+          co_await self->m_Loop.sleep_on_loop(1ms);
+          if (self->m_SendWakeup && !self->m_SendQueue.empty())
+            self->m_SendWakeup->Trigger();
         }
         else
         {
@@ -1299,7 +1298,7 @@ namespace llarp::uv
       }
     }
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RunRecvLoop()
     {
       auto weak = weak_from_this();
@@ -1344,14 +1343,14 @@ namespace llarp::uv
       if (m_SendWakeup == nullptr)
       {
         m_SendWakeup = m_Loop.make_waker();
-        RunSendLoop();
+        m_Loop.spawn(RunSendLoop());
       }
 
       // create recv handler.
       if (m_RecvWakeup == nullptr)
       {
         m_RecvWakeup = m_Loop.make_waker();
-        RunRecvLoop();
+        m_Loop.spawn(RunRecvLoop());
       }
 
       // spawn reader threads.
@@ -1528,6 +1527,8 @@ namespace llarp::uv
 
     m_Run.store(false);
 
+    FlushLogic();
+
     close_tracked_handles();
 
     m_DiskCalls.disable();
@@ -1659,6 +1660,8 @@ namespace llarp::uv
 
     m_Run.store(false);
 
+    FlushLogic();
+
     if (m_Impl)
     {
       close_tracked_handles();
@@ -1709,10 +1712,10 @@ namespace llarp::uv
 
     if (not inEventLoop())
     {
-      [](Loop* self) -> runtime::FireAndForget {
+      spawn([](Loop* self) -> runtime::Task<void> {
         co_await self->schedule_soon();
         self->stop();
-      }(this);
+      }(this));
       return;
     }
 
@@ -1766,15 +1769,13 @@ namespace llarp::uv
     auto poller = add_poller(netif->PollFD());
     if (not poller)
       co_return;
-    [](std::weak_ptr<vpn::NetworkInterface> weak_iface,
-       std::weak_ptr<EventLoopPoller> weak_poller) -> runtime::FireAndForget {
-      auto iface = weak_iface.lock();
-      if (not iface)
-        co_return;
-      co_await iface->WaitStop();
-      if (auto p = weak_poller.lock())
-        p->close();
-    }(netif, poller);
+    spawn(
+        [](std::weak_ptr<vpn::I_Packet_IO> weak_iface,
+           std::weak_ptr<EventLoopPoller> weak_poller) -> runtime::Task<void> {
+          co_await vpn::I_Packet_IO::WaitStop(std::move(weak_iface));
+          if (auto p = weak_poller.lock())
+            p->close();
+        }(netif, poller));
     while (co_await poller->Wait())
     {
       for (auto pkt = netif->ReadNextPacket(); not pkt.empty(); pkt = netif->ReadNextPacket())
@@ -1984,6 +1985,11 @@ namespace llarp::uv
       if (maybe && *maybe)
         maybe->resume();
     }
+    while (auto maybe = queue->tryPopFront())
+    {
+      if (*maybe)
+        maybe->resume();
+    }
   }
 
   runtime::Task<void>
@@ -2023,6 +2029,11 @@ namespace llarp::uv
     {
       auto maybe = queue->popFrontWithTimeout(1s);
       if (maybe && *maybe)
+        maybe->resume();
+    }
+    while (auto maybe = queue->tryPopFront())
+    {
+      if (*maybe)
         maybe->resume();
     }
     LogInfo("Disk worker ended");

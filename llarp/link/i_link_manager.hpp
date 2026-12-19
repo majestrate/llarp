@@ -42,7 +42,7 @@ namespace llarp
     virtual runtime::Task<std::optional<bool>>
     SessionIsClient(RouterID remote) const = 0;
 
-    virtual void
+    virtual runtime::Task<void>
     PumpLinks() = 0;
 
     virtual void
@@ -54,7 +54,7 @@ namespace llarp
     virtual void
     Stop() = 0;
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     PersistSessionUntil(RouterID remote, llarp_time_t until) = 0;
 
     virtual runtime::Task<std::vector<PeerInfo>>
@@ -68,7 +68,7 @@ namespace llarp
 
     /// close all connections to this peer
     /// remove all link layer commits
-    virtual void
+    virtual runtime::Task<void>
     DeregisterPeer(RouterID remote) = 0;
 
     virtual runtime::Task<size_t>
@@ -89,7 +89,7 @@ namespace llarp
     virtual runtime::Task<std::optional<RouterContact>>
     GetRandomConnectedRouter() const = 0;
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     CheckPersistingSessions(llarp_time_t now) = 0;
   };
 

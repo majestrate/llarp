@@ -69,11 +69,15 @@ run_config_test(mocks::Network env, std::string_view ini_str)
   context->router->linkManager().ForEachOutboundLink([&ob_links](auto) { ob_links++; });
   REQUIRE(ib_links == 1);
   REQUIRE(ob_links == 1);
-  [](mocks::Network* net, std::shared_ptr<mocks::MockContext> ctx) -> llarp::runtime::FireAndForget {
+  env.spawn([](mocks::Network* net,
+               std::weak_ptr<mocks::MockContext> weak_ctx) -> llarp::runtime::Task<void> {
     co_await net->schedule_soon();
+    auto ctx = weak_ctx.lock();
+    if (not ctx or not ctx->router)
+      co_return;
     REQUIRE(ctx->router->IsRunning());
     ctx->router->TearDown();
-  }(&env, context);
+  }(&env, context));
   bool non_zero = context->Run(opts);
   if (non_zero)
     throw std::runtime_error{"non zero return"};

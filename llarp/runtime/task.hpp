@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <coroutine>
 #include <exception>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -10,41 +12,6 @@ namespace llarp::runtime
 {
   template <typename T = void>
   class Task;
-
-  /// Fire-and-forget coroutine used to hop work onto an actor thread.
-  struct FireAndForget
-  {
-    struct promise_type
-    {
-      FireAndForget
-      get_return_object() noexcept
-      {
-        return {};
-      }
-
-      std::suspend_never
-      initial_suspend() noexcept
-      {
-        return {};
-      }
-
-      std::suspend_never
-      final_suspend() noexcept
-      {
-        return {};
-      }
-
-      void
-      return_void() noexcept
-      {}
-
-      void
-      unhandled_exception()
-      {
-        std::terminate();
-      }
-    };
-  };
 
   namespace detail
   {
@@ -74,6 +41,66 @@ namespace llarp::runtime
         {
           if (auto cont = h.promise().continuation)
             return cont;
+          return std::noop_coroutine();
+        }
+
+        void
+        await_resume() noexcept
+        {}
+      };
+
+      FinalAwaiter
+      final_suspend() noexcept
+      {
+        return {};
+      }
+
+      void
+      unhandled_exception()
+      {
+        exception = std::current_exception();
+      }
+
+      void
+      rethrow_if_needed()
+      {
+        if (exception)
+          std::rethrow_exception(exception);
+      }
+    };
+
+    template <>
+    struct TaskPromiseBase<void>
+    {
+      std::coroutine_handle<> continuation{};
+      std::exception_ptr exception{};
+      std::shared_ptr<std::atomic<size_t>> owner_active{};
+
+      std::suspend_always
+      initial_suspend() noexcept
+      {
+        return {};
+      }
+
+      struct FinalAwaiter
+      {
+        bool
+        await_ready() noexcept
+        {
+          return false;
+        }
+
+        template <typename Promise>
+        std::coroutine_handle<>
+        await_suspend(std::coroutine_handle<Promise> h) noexcept
+        {
+          if (auto cont = h.promise().continuation)
+            return cont;
+          if (auto active = std::move(h.promise().owner_active))
+          {
+            h.destroy();
+            active->fetch_sub(1, std::memory_order_release);
+          }
           return std::noop_coroutine();
         }
 
@@ -171,7 +198,7 @@ namespace llarp::runtime
     await_resume()
     {
       m_Handle.promise().rethrow_if_needed();
-      return std::move(*m_Handle.promise().value);
+      return std::move(m_Handle.promise().value.value());
     }
 
     handle_type
@@ -292,13 +319,16 @@ namespace llarp::runtime
     handle_type m_Handle{};
   };
 
-  /// Start a lazy Task without awaiting its return value.
   template <typename T>
-  FireAndForget
-  detach(Task<T> task)
-  {
-    co_await std::move(task);
-  }
+  struct is_task : std::false_type
+  {};
+
+  template <typename T>
+  struct is_task<Task<T>> : std::true_type
+  {};
+
+  template <typename T>
+  inline constexpr bool is_task_v = is_task<std::remove_cvref_t<T>>::value;
 
   /// Asynchronous coroutine generator supporting both `co_await` and `co_yield`.
   template <typename T>

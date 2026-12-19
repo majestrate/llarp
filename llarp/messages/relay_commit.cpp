@@ -62,20 +62,20 @@ namespace llarp
     return bencode_end(buf);
   }
 
-  bool
+  runtime::Task<bool>
   LR_CommitMessage::HandleMessage(AbstractRouter* router) const
   {
     if (frames.size() != path::max_len)
     {
       llarp::LogError("LRCM invalid number of records, ", frames.size(), "!=", path::max_len);
-      return false;
+      co_return false;
     }
     if (!router->pathContext().AllowingTransit())
     {
       llarp::LogError("got LRCM when not permitting transit");
-      return false;
+      co_return false;
     }
-    return AsyncDecrypt(&router->pathContext());
+    co_return co_await AsyncDecrypt(&router->pathContext());
   }
 
   bool
@@ -190,7 +190,7 @@ namespace llarp
 
     ~LRCMFrameDecrypt() = default;
 
-    static runtime::FireAndForget
+    static runtime::Task<void>
     OnForwardLRCMResult(
         AbstractRouter* router,
         std::shared_ptr<path::TransitHop> path,
@@ -227,17 +227,17 @@ namespace llarp
           break;
       }
       co_await router->ScheduleWork();
-      LR_StatusMessage::CreateAndSend(router, path, pathid, nextHop, pathKey, status);
+      co_await LR_StatusMessage::CreateAndSend(router, path, pathid, nextHop, pathKey, status);
     }
 
     /// this is done from logic thread
-    static runtime::FireAndForget
+    static runtime::Task<void>
     SendLRCM(std::shared_ptr<LRCMFrameDecrypt> self)
     {
       if (self->context->HasTransitHop(self->hop->info))
       {
         llarp::LogError("duplicate transit hop ", self->hop->info);
-        LR_StatusMessage::CreateAndSend(
+        co_await LR_StatusMessage::CreateAndSend(
             self->context->Router(),
             self->hop,
             self->hop->info.rxID,
@@ -256,7 +256,7 @@ namespace llarp
         {
           // we hit a limit so tell it to slow tf down
           llarp::LogError("client path build hit limit ", *self->fromAddr);
-          OnForwardLRCMResult(
+          co_await OnForwardLRCMResult(
               self->context->Router(),
               self->hop,
               self->hop->info.rxID,
@@ -276,7 +276,7 @@ namespace llarp
             "path to ",
             self->hop->info.upstream,
             "not allowed, dropping build request on the floor");
-        OnForwardLRCMResult(
+        co_await OnForwardLRCMResult(
             self->context->Router(),
             self->hop,
             self->hop->info.rxID,
@@ -288,16 +288,16 @@ namespace llarp
       }
       // persist sessions to upstream and downstream routers until the commit
       // ends
-      self->context->Router()->PersistSessionUntil(
+      co_await self->context->Router()->PersistSessionUntil(
           self->hop->info.downstream, self->hop->ExpireTime() + 10s);
-      self->context->Router()->PersistSessionUntil(
+      co_await self->context->Router()->PersistSessionUntil(
           self->hop->info.upstream, self->hop->ExpireTime() + 10s);
       // put hop
       self->context->PutTransitHop(self->hop);
       // forward to next hop
       const auto status =
           co_await self->context->ForwardLRCM(self->hop->info.upstream, self->frames);
-      OnForwardLRCMResult(
+      co_await OnForwardLRCMResult(
           self->context->Router(),
           self->hop,
           self->hop->info.rxID,
@@ -308,7 +308,7 @@ namespace llarp
     }
 
     // this is called from the logic thread
-    static void
+    static runtime::Task<void>
     SendPathConfirm(std::shared_ptr<LRCMFrameDecrypt> self)
     {
       // send path confirmation
@@ -321,13 +321,13 @@ namespace llarp
       else
       {
         // persist session to downstream until path expiration
-        self->context->Router()->PersistSessionUntil(
+        co_await self->context->Router()->PersistSessionUntil(
             self->hop->info.downstream, self->hop->ExpireTime() + 10s);
         // put hop
         self->context->PutTransitHop(self->hop);
       }
 
-      if (!LR_StatusMessage::CreateAndSend(
+      if (not co_await LR_StatusMessage::CreateAndSend(
               self->context->Router(),
               self->hop,
               self->hop->info.rxID,
@@ -343,7 +343,7 @@ namespace llarp
     // TODO: If decryption has succeeded here but we otherwise don't
     //       want to or can't accept the path build request, send
     //       a status message saying as much.
-    static runtime::FireAndForget
+    static runtime::Task<void>
     RunAsync(std::shared_ptr<LRCMFrameDecrypt> self, runtime::Actor& owner)
     {
       auto buf = co_await self->decrypter.AsyncDecrypt(
@@ -422,25 +422,25 @@ namespace llarp
         // we are the farthest hop
         llarp::LogDebug("We are the farthest hop for ", info);
         // send a LRSM down the path
-        SendPathConfirm(self);
+        co_await SendPathConfirm(self);
       }
       else
       {
         // forward upstream
-        SendLRCM(self);
+        co_await SendLRCM(self);
       }
       // trigger idempotent pump to ensure that the build messages propagate
       self->context->Router()->TriggerPump();
     }
   };
 
-  bool
+  runtime::Task<bool>
   LR_CommitMessage::AsyncDecrypt(llarp::path::PathContext* context) const
   {
     // copy frames so we own them
     auto frameDecrypt = std::make_shared<LRCMFrameDecrypt>(context, this);
     // decrypt frames async
-    LRCMFrameDecrypt::RunAsync(std::move(frameDecrypt), context->Router()->logicActor());
-    return true;
+    co_await LRCMFrameDecrypt::RunAsync(std::move(frameDecrypt), context->Router()->logicActor());
+    co_return true;
   }
 }  // namespace llarp

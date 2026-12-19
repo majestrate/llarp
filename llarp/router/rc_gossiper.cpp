@@ -67,7 +67,7 @@ namespace llarp
     return DateClock_t::time_point{m_LastGossipedOurRC};
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   RCGossiper::GossipRC(RouterContact rc)
   {
     if (m_router)
@@ -142,7 +142,17 @@ namespace llarp
     const auto priority = gossip.Priority();
     for (const auto& peer : keys)
     {
-      runtime::detach(m_LinkManager->SendTo(peer, encoded, priority));
+      if (m_router)
+      {
+        m_router->logicActor().dispatch(
+            [lm = m_LinkManager, peer, msg = encoded, priority]() mutable -> runtime::Task<void> {
+              (void)co_await lm->SendTo(peer, std::move(msg), priority);
+            });
+      }
+      else
+      {
+        (void)co_await m_LinkManager->SendTo(peer, encoded, priority);
+      }
     }
   }
 

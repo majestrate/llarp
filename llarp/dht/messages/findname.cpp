@@ -38,16 +38,16 @@ namespace llarp::dht
     return bencode_discard(val);
   }
 
-  bool
+  runtime::Task<bool>
   FindNameMessage::HandleMessage(struct llarp_dht_context* dht, std::vector<Ptr_t>& replies) const
   {
     auto r = dht->impl->GetRouter();
     if (pathID.IsZero() or not r->IsServiceNode())
-      return false;
+      co_return false;
 
     // opennet case.
     replies.emplace_back(new GotNameMessage(dht::Key_t{}, TxID, service::EncryptedName{}));
-    return true;
+    co_return true;
   }
 
 }  // namespace llarp::dht

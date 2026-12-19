@@ -1,6 +1,7 @@
 #pragma once
 
 #include <llarp/router_id.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/bencode.h>
 
 #include <memory>
@@ -20,12 +21,12 @@ namespace llarp
     operator()(std::span<const byte_t>& buffer, const std::span<const byte_t>* key);
 
     /// start processig message from a link session
-    bool
+    runtime::Task<bool>
     ProcessFrom(ILinkSession* from, std::span<const byte_t> buf);
 
     /// called when the message is fully read
     /// return true when the message was accepted otherwise returns false
-    bool
+    runtime::Task<bool>
     MessageDone();
 
     /// resets internal state

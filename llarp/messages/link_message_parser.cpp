@@ -98,35 +98,43 @@ namespace llarp
     }
     // check for last element
     if (!key)
-      return MessageDone();
+      return true;
 
     return msg->DecodeKey(*key, buffer);
   }
 
-  bool
+  runtime::Task<bool>
   LinkMessageParser::MessageDone()
   {
     bool result = false;
     if (msg)
     {
-      result = msg->HandleMessage(router);
+      result = co_await msg->HandleMessage(router);
     }
     Reset();
-    return result;
+    co_return result;
   }
 
-  bool
+  runtime::Task<bool>
   LinkMessageParser::ProcessFrom(ILinkSession* src, std::span<const byte_t> buf)
   {
     if (!src)
     {
       llarp::LogWarn("no link session");
-      return false;
+      co_return false;
     }
 
-    from = src;
-    firstkey = true;
-    return bencode_read_dict(*this, buf);
+    // Parse into a coroutine-local parser instance so concurrent coroutines
+    // suspended inside HandleMessage cannot clobber shared message storage.
+    LinkMessageParser local{router};
+    local.from = src;
+    local.firstkey = true;
+    if (not bencode_read_dict(local, buf))
+    {
+      local.Reset();
+      co_return false;
+    }
+    co_return co_await local.MessageDone();
   }
 
   void

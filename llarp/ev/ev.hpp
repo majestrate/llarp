@@ -230,6 +230,27 @@ namespace llarp
 
     virtual TCPConnectionPool&
     connection_pool() = 0;
+
+    /// Take ownership of and launch a root Task<void> on this event loop.
+    void
+    spawn(runtime::Task<void> task)
+    {
+      auto h = task.release();
+      if (not h)
+        return;
+      m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
+      h.promise().owner_active = m_ActiveTasks;
+      h.resume();
+    }
+
+    size_t
+    active_tasks() const noexcept
+    {
+      return m_ActiveTasks->load(std::memory_order_acquire);
+    }
+
+   private:
+    std::shared_ptr<std::atomic<size_t>> m_ActiveTasks = std::make_shared<std::atomic<size_t>>(0);
   };
 
   using EventLoop_ptr = std::shared_ptr<EventLoop>;

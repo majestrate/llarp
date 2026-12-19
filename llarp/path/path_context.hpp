@@ -61,7 +61,7 @@ namespace llarp
       explicit PathContext(AbstractRouter* router);
 
       /// called from router tick function
-      void
+      runtime::Task<void>
       ExpirePaths(llarp_time_t now);
 
       void

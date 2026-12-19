@@ -95,7 +95,7 @@ namespace llarp
       void
       FlushDownstream();
 
-      runtime::FireAndForget
+      runtime::Task<void>
       LookupAndConnectExit();
 
       path::PathRole
@@ -133,14 +133,14 @@ namespace llarp
 
       struct ReadyWaiter
       {
-        BaseSession* owner = nullptr;
+        BaseSession& owner;
         BaseSession_ptr session{};
         std::coroutine_handle<> handle{};
 
         bool
         await_ready() const noexcept
         {
-          return owner->IsReady();
+          return owner.IsReady();
         }
 
         void
@@ -153,7 +153,7 @@ namespace llarp
       ReadyWaiter
       WaitReady()
       {
-        return ReadyWaiter{this};
+        return ReadyWaiter{.owner = *this};
       }
 
      protected:

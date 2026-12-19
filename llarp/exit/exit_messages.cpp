@@ -93,10 +93,10 @@ namespace llarp::routing
     return read;
   }
 
-  bool
+  runtime::Task<bool>
   ObtainExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h->HandleObtainExitMessage(*this, r);
+    co_return co_await h->HandleObtainExitMessage(*this, r);
   }
 
   bool
@@ -165,10 +165,10 @@ namespace llarp::routing
     return CryptoManager::instance()->sign(Z, sk, buf);
   }
 
-  bool
+  runtime::Task<bool>
   GrantExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h->HandleGrantExitMessage(*this, r);
+    co_return co_await h->HandleGrantExitMessage(*this, r);
   }
 
   bool
@@ -245,10 +245,10 @@ namespace llarp::routing
     return CryptoManager::instance()->verify(pk, buf, Z);
   }
 
-  bool
+  runtime::Task<bool>
   RejectExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h->HandleRejectExitMessage(*this, r);
+    co_return co_await h->HandleRejectExitMessage(*this, r);
   }
 
   bool
@@ -317,10 +317,10 @@ namespace llarp::routing
     return CryptoManager::instance()->sign(Z, sk, buf);
   }
 
-  bool
+  runtime::Task<bool>
   UpdateExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h->HandleUpdateExitMessage(*this, r);
+    co_return co_await h->HandleUpdateExitMessage(*this, r);
   }
 
   bool
@@ -352,10 +352,10 @@ namespace llarp::routing
     return read;
   }
 
-  bool
+  runtime::Task<bool>
   UpdateExitVerifyMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h->HandleUpdateExitVerifyMessage(*this, r);
+    co_return co_await h->HandleUpdateExitVerifyMessage(*this, r);
   }
 
   bool
@@ -420,9 +420,9 @@ namespace llarp::routing
     return CryptoManager::instance()->sign(Z, sk, buf);
   }
 
-  bool
+  runtime::Task<bool>
   CloseExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h->HandleCloseExitMessage(*this, r);
+    co_return co_await h->HandleCloseExitMessage(*this, r);
   }
 }  // namespace llarp::routing

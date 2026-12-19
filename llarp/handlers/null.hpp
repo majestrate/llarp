@@ -23,10 +23,7 @@ namespace llarp::handlers
               },
               from);
         }}}
-    {
-      m_Ticker = r->loop()->make_ticker();
-      RunTickerLoop();
-    }
+    {}
 
     ~NullEndpoint() override
     {
@@ -34,17 +31,25 @@ namespace llarp::handlers
         m_Ticker->stop();
     }
 
-    runtime::FireAndForget
-    RunTickerLoop()
+    bool
+    Start() override
     {
-      auto ticker = m_Ticker;
-      while (ticker && co_await ticker->Wait())
-        Pump(Now());
+      if (not Endpoint::Start())
+        return false;
+      m_Ticker = Router()->loop()->make_ticker();
+      Router()->loop()->spawn(RunTickerLoop());
+      return true;
     }
 
-    std::shared_ptr<EventLoopTicker> m_Ticker;
+    bool
+    Stop() override
+    {
+      if (m_Ticker)
+        m_Ticker->stop();
+      return Endpoint::Stop();
+    }
 
-    virtual bool
+    bool
     HandleInboundPacket(
         const service::ConvoTag tag,
         std::span<const byte_t> buf,
@@ -125,6 +130,25 @@ namespace llarp::handlers
     }
 
    private:
+    runtime::Task<void>
+    RunTickerLoop()
+    {
+      auto weak = weak_from_this();
+      auto ticker = m_Ticker;
+      auto loop = Router()->loop();
+      while (ticker && co_await ticker->Wait())
+      {
+        auto keepalive = weak.lock();
+        if (not keepalive)
+          co_return;
+        co_await Pump(Now());
+        if (not loop->running())
+          co_return;
+        co_await loop->schedule();
+      }
+    }
+
+    std::shared_ptr<EventLoopTicker> m_Ticker;
     std::unique_ptr<vpn::EgresPacketRouter> m_PacketRouter;
   };
 }  // namespace llarp::handlers

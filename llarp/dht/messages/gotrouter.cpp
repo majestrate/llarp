@@ -78,7 +78,7 @@ namespace llarp::dht
     return read;
   }
 
-  bool
+  runtime::Task<bool>
   GotRouterMessage::HandleMessage(
       llarp_dht_context* ctx,
       [[maybe_unused]] std::vector<std::unique_ptr<IMessage>>& replies) const
@@ -88,7 +88,7 @@ namespace llarp::dht
     {
       auto pathset = ctx->impl->GetRouter()->pathContext().GetLocalPathSet(pathID);
       auto copy = std::make_shared<const GotRouterMessage>(*this);
-      return pathset && pathset->HandleGotRouterMessage(copy);
+      co_return pathset && pathset->HandleGotRouterMessage(copy);
     }
     // not relayed
     const TXOwner owner(From, txid);
@@ -102,7 +102,7 @@ namespace llarp::dht
       {
         dht.pendingExploreLookups().Found(owner, From.Router(), nearKeys);
       }
-      return true;
+      co_return true;
     }
     // not explore lookup
     if (dht.pendingRouterLookups().HasPendingLookupFrom(owner))
@@ -111,22 +111,22 @@ namespace llarp::dht
       if (foundRCs.empty())
         dht.pendingRouterLookups().NotFound(owner, closerTarget);
       else if (foundRCs[0].pubkey.IsZero())
-        return false;
+        co_return false;
       else
         dht.pendingRouterLookups().Found(owner, foundRCs[0].pubkey, foundRCs);
-      return true;
+      co_return true;
     }
     // store if valid
     for (const auto& rc : foundRCs)
     {
       if (not dht.GetRouter()->rcLookupHandler().CheckRC(rc))
-        return false;
+        co_return false;
       if (txid == 0)  // txid == 0 on gossip
       {
         auto* router = dht.GetRouter();
         router->GossipRCIfNeeded(rc);
       }
     }
-    return true;
+    co_return true;
   }
 }  // namespace llarp::dht

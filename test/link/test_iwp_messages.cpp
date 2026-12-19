@@ -50,7 +50,7 @@ namespace
 {
   struct DirectWaiterAwaiter
   {
-    ILinkSession::DeliveryWaiter* waiter;
+    ILinkSession::DeliveryWaiter& waiter;
 
     bool
     await_ready() const noexcept
@@ -61,41 +61,51 @@ namespace
     void
     await_suspend(std::coroutine_handle<> h) const noexcept
     {
-      waiter->handle = h;
+      waiter.handle = h;
     }
 
     ILinkSession::DeliveryStatus
     await_resume() const noexcept
     {
-      return waiter->status;
+      return waiter.status;
     }
   };
 
-  runtime::FireAndForget
+  void
   AwaitDelivery(
-      ILinkSession::DeliveryWaiter* waiter,
+      runtime::Actor& actor,
+      ILinkSession::DeliveryWaiter& waiter,
       std::function<void(ILinkSession::DeliveryStatus)> on_done)
   {
-    const auto st = co_await DirectWaiterAwaiter{waiter};
-    on_done(st);
+    actor.dispatch(
+        [&waiter, cb = std::move(on_done)]() mutable -> runtime::Task<void> {
+          const auto st = co_await DirectWaiterAwaiter{waiter};
+          cb(st);
+        });
   }
 
-  runtime::FireAndForget
+  void
   SendAndTrack(
+      runtime::Actor& actor,
       std::shared_ptr<iwp::Session> session,
       ILinkSession::Message_t msg,
       std::function<void(ILinkSession::DeliveryStatus)> on_done)
   {
-    const auto st = co_await session->SendMessageBuffer(std::move(msg), 0);
-    on_done(st);
+    actor.dispatch(
+        [s = std::move(session), m = std::move(msg), cb = std::move(on_done)]() mutable
+        -> runtime::Task<void> {
+          const auto st = co_await s->SendMessageBuffer(std::move(m), 0);
+          cb(st);
+        });
   }
 }  // namespace
 
 TEST_CASE("IWP OutboundMessage InformTimeout delivers eDeliveryTimeout", "[iwp]")
 {
+  runtime::Actor actor;
   ILinkSession::DeliveryStatus got = ILinkSession::DeliveryStatus::eDeliverySuccess;
   ILinkSession::DeliveryWaiter waiter{};
-  AwaitDelivery(&waiter, [&](ILinkSession::DeliveryStatus st) { got = st; });
+  AwaitDelivery(actor, waiter, [&](ILinkSession::DeliveryStatus st) { got = st; });
   ILinkSession::Message_t data(64, byte_t{0x11});
   OutboundMessage msg{2, std::move(data), time_now_ms(), &waiter, 0};
 
@@ -376,28 +386,28 @@ namespace
         co_return true;
       }
 
-      runtime::FireAndForget
+      runtime::Task<void>
       OnSessionEstablished(std::shared_ptr<ILinkSession>, bool) override
       {
-        return {};
+        co_return;
       }
 
-      runtime::FireAndForget
+      runtime::Task<void>
       OnSessionRenegotiate(RouterContact, RouterContact) override
       {
-        return {};
+        co_return;
       }
 
-      runtime::FireAndForget
+      runtime::Task<void>
       OnConnectionTimedOut(std::shared_ptr<ILinkSession>) override
       {
-        return {};
+        co_return;
       }
 
-      runtime::FireAndForget
+      runtime::Task<void>
       OnSessionClosed(RouterID) override
       {
-        return {};
+        co_return;
       }
 
       void
@@ -457,10 +467,11 @@ TEST_CASE(
 
   SECTION("InformTimeout does not double-fire or UAF when callback destroys message")
   {
+    runtime::Actor actor;
     int calls = 0;
     std::unique_ptr<OutboundMessage> msg;
     ILinkSession::DeliveryWaiter waiter{};
-    AwaitDelivery(&waiter, [&](ILinkSession::DeliveryStatus st) {
+    AwaitDelivery(actor, waiter, [&](ILinkSession::DeliveryStatus st) {
       REQUIRE(st == ILinkSession::DeliveryStatus::eDeliveryTimeout);
       ++calls;
       if (msg)
@@ -480,10 +491,11 @@ TEST_CASE(
 
   SECTION("Completed does not double-fire or UAF when callback destroys message")
   {
+    runtime::Actor actor;
     int calls = 0;
     std::unique_ptr<OutboundMessage> msg;
     ILinkSession::DeliveryWaiter waiter{};
-    AwaitDelivery(&waiter, [&](ILinkSession::DeliveryStatus st) {
+    AwaitDelivery(actor, waiter, [&](ILinkSession::DeliveryStatus st) {
       REQUIRE(st == ILinkSession::DeliveryStatus::eDeliverySuccess);
       ++calls;
       if (msg)
@@ -506,10 +518,10 @@ namespace llarp::iwp
 {
   struct SessionTestPeer
   {
-    static void
+    static runtime::Task<void>
     HandleACKS(Session& s, const ILinkSession::Packet_t& pkt)
     {
-      s.HandleACKS(pkt);
+      return s.HandleACKS(pkt);
     }
 
     static void
@@ -538,19 +550,25 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
     ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
     SendAndTrack(
-        f.session, ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
+        f.linkLayer->actor(),
+        f.session,
+        ILinkSession::Message_t(64, byte_t{0x01}),
+        [&](ILinkSession::DeliveryStatus st) {
           ++first_calls;
           first_status = st;
-          f.session->Close();
+          f.linkLayer->actor().dispatch([s = f.session] { return s->Close(); });
         });
     SendAndTrack(
-        f.session, ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
+        f.linkLayer->actor(),
+        f.session,
+        ILinkSession::Message_t(64, byte_t{0x02}),
+        [&](ILinkSession::DeliveryStatus st) {
           ++second_calls;
           second_status = st;
         });
 
     const auto future = f.linkLayer->Now() + DeliveryTimeout + 10ms;
-    f.session->Tick(future);
+    f.linkLayer->actor().dispatch([s = f.session, future] { return s->Tick(future); });
 
     REQUIRE(first_calls == 1);
     REQUIRE(second_calls == 1);
@@ -569,13 +587,19 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
     ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
     SendAndTrack(
-        f.session, ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
+        f.linkLayer->actor(),
+        f.session,
+        ILinkSession::Message_t(64, byte_t{0x01}),
+        [&](ILinkSession::DeliveryStatus st) {
           ++first_calls;
           first_status = st;
-          f.session->Close();
+          f.linkLayer->actor().dispatch([s = f.session] { return s->Close(); });
         });
     SendAndTrack(
-        f.session, ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
+        f.linkLayer->actor(),
+        f.session,
+        ILinkSession::Message_t(64, byte_t{0x02}),
+        [&](ILinkSession::DeliveryStatus st) {
           ++second_calls;
           second_status = st;
         });
@@ -583,7 +607,7 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
     const auto now = f.linkLayer->Now();
     SessionTestPeer::SetStartedAt(*f.session, 1, now + DeliveryTimeout);
     const auto future = now + DeliveryTimeout + 10ms;
-    f.session->Tick(future);
+    f.linkLayer->actor().dispatch([s = f.session, future] { return s->Tick(future); });
 
     REQUIRE(first_calls == 1);
     REQUIRE(second_calls == 1);
@@ -606,13 +630,19 @@ TEST_CASE(
   ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
   SendAndTrack(
-      f.session, ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
+      f.linkLayer->actor(),
+      f.session,
+      ILinkSession::Message_t(64, byte_t{0x01}),
+      [&](ILinkSession::DeliveryStatus st) {
         ++first_calls;
         first_status = st;
-        f.session->Close();
+        f.linkLayer->actor().dispatch([s = f.session] { return s->Close(); });
       });
   SendAndTrack(
-      f.session, ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
+      f.linkLayer->actor(),
+      f.session,
+      ILinkSession::Message_t(64, byte_t{0x02}),
+      [&](ILinkSession::DeliveryStatus st) {
         ++second_calls;
         second_status = st;
       });
@@ -621,7 +651,8 @@ TEST_CASE(
   oxenc::write_host_as_big(uint64_t{0}, ack.data() + CommandOverhead + PacketOverhead);
   ack[PacketOverhead + 10] = byte_t{0b0000'0001};
 
-  SessionTestPeer::HandleACKS(*f.session, ack);
+  f.linkLayer->actor().dispatch(
+      [s = f.session, &ack] { return SessionTestPeer::HandleACKS(*s, ack); });
 
   REQUIRE(first_calls == 1);
   REQUIRE(second_calls == 1);
@@ -645,18 +676,27 @@ TEST_CASE(
       ILinkSession::DeliveryStatus::eDeliveryDropped};
 
   SendAndTrack(
-      f.session, ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
+      f.linkLayer->actor(),
+      f.session,
+      ILinkSession::Message_t(64, byte_t{0x01}),
+      [&](ILinkSession::DeliveryStatus st) {
         ++calls[0];
         status[0] = st;
-        f.session->Close();
+        f.linkLayer->actor().dispatch([s = f.session] { return s->Close(); });
       });
   SendAndTrack(
-      f.session, ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
+      f.linkLayer->actor(),
+      f.session,
+      ILinkSession::Message_t(64, byte_t{0x02}),
+      [&](ILinkSession::DeliveryStatus st) {
         ++calls[1];
         status[1] = st;
       });
   SendAndTrack(
-      f.session, ILinkSession::Message_t(64, byte_t{0x03}), [&](ILinkSession::DeliveryStatus st) {
+      f.linkLayer->actor(),
+      f.session,
+      ILinkSession::Message_t(64, byte_t{0x03}),
+      [&](ILinkSession::DeliveryStatus st) {
         ++calls[2];
         status[2] = st;
       });

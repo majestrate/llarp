@@ -60,44 +60,49 @@ namespace llarp
 
   constexpr auto FlushInterval = 5min;
 
-  NodeDB::NodeDB(fs::path root, runtime::Actor* diskActor)
+  NodeDB::NodeDB(fs::path root, runtime::Actor& diskActor)
       : m_Root{std::move(root)}
-      , m_DiskActor(diskActor)
+      , m_DiskActor{diskActor}
       , m_NextFlushAt{time_now_ms() + FlushInterval}
   {
     EnsureSkiplist(m_Root);
   }
-  NodeDB::NodeDB() : m_Root{}, m_NextFlushAt{0s}
+
+  NodeDB::NodeDB(fs::path root) : NodeDB{std::move(root), m_DefaultActor}
   {}
 
-  runtime::FireAndForget
-  NodeDB::FlushToDiskAsync(std::vector<RouterContact> data) const
-  {
-    if (not m_DiskActor)
-      co_return;
-    co_await m_DiskActor->schedule();
-    for (const auto& rc : data)
-    {
-      rc.Write(GetPathForPubkey(rc.pubkey));
-    }
-  }
+  NodeDB::NodeDB(runtime::Actor& diskActor) : m_Root{}, m_DiskActor{diskActor}, m_NextFlushAt{0s}
+  {}
+
+  NodeDB::NodeDB() : NodeDB{m_DefaultActor}
+  {}
 
   void
+  NodeDB::RemoveManyFromDisk(const std::unordered_set<RouterID>& remove) const
+  {
+    if (m_Root.empty())
+      return;
+    for (const auto& id : remove)
+      fs::remove(GetPathForPubkey(id));
+  }
+
+  runtime::Task<void>
   NodeDB::Tick(llarp_time_t now)
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return;
+    util::NullLock lock{m_Access};
     if (m_NextFlushAt == 0s)
-      return;
+      co_return;
 
     if (now > m_NextFlushAt)
     {
       m_NextFlushAt += FlushInterval;
-      // make copy of all rcs
-      std::vector<RouterContact> copy;
-      for (const auto& item : m_Entries)
-        copy.push_back(item.second.rc);
-      // flush them to disk in one big job
-      // TODO: split this up? idk maybe some day...
-      FlushToDiskAsync(std::move(copy));
+      if (not m_Root.empty())
+      {
+        for (const auto& item : m_Entries)
+          item.second.rc.Write(GetPathForPubkey(item.first));
+      }
     }
   }
 
@@ -115,11 +120,14 @@ namespace llarp
     return m_Root / skiplistDir / fname;
   }
 
-  void
+  runtime::Task<void>
   NodeDB::LoadFromDisk()
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return;
+    util::NullLock lock{m_Access};
     if (m_Root.empty())
-      return;
+      co_return;
     std::set<fs::path> purge;
 
     for (const char& ch : skiplist_subdirs)
@@ -160,6 +168,8 @@ namespace llarp
       });
     }
 
+    m_NumLoaded.store(m_Entries.size(), std::memory_order_relaxed);
+
     if (not purge.empty())
     {
       log::warning(logcat, "removing {} invalid RCs from disk", purge.size());
@@ -169,11 +179,14 @@ namespace llarp
     }
   }
 
-  void
+  runtime::Task<void>
   NodeDB::SaveToDisk() const
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return;
+    util::NullLock lock{m_Access};
     if (m_Root.empty())
-      return;
+      co_return;
 
     for (const auto& item : m_Entries)
     {
@@ -181,34 +194,43 @@ namespace llarp
     }
   }
 
-  bool
+  runtime::Task<bool>
   NodeDB::Has(RouterID pk) const
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return false;
     util::NullLock lock{m_Access};
-    return m_Entries.find(pk) != m_Entries.end();
+    co_return m_Entries.find(pk) != m_Entries.end();
   }
 
-  std::optional<RouterContact>
+  runtime::Task<std::optional<RouterContact>>
   NodeDB::Get(RouterID pk) const
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return std::nullopt;
     util::NullLock lock{m_Access};
     const auto itr = m_Entries.find(pk);
     if (itr == m_Entries.end())
-      return std::nullopt;
-    return itr->second.rc;
+      co_return std::nullopt;
+    co_return itr->second.rc;
   }
 
-  void
+  runtime::Task<void>
   NodeDB::Remove(RouterID pk)
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return;
     util::NullLock lock{m_Access};
     m_Entries.erase(pk);
-    AsyncRemoveManyFromDisk({pk});
+    m_NumLoaded.store(m_Entries.size(), std::memory_order_relaxed);
+    RemoveManyFromDisk({pk});
   }
 
-  void
+  runtime::Task<void>
   NodeDB::RemoveStaleRCs(std::unordered_set<RouterID> keep, llarp_time_t cutoff)
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return;
     util::NullLock lock{m_Access};
     std::unordered_set<RouterID> removed;
     auto itr = m_Entries.begin();
@@ -222,28 +244,36 @@ namespace llarp
       else
         ++itr;
     }
+    m_NumLoaded.store(m_Entries.size(), std::memory_order_relaxed);
     if (not removed.empty())
-      AsyncRemoveManyFromDisk(std::move(removed));
+      RemoveManyFromDisk(removed);
   }
 
-  void
+  runtime::Task<void>
   NodeDB::Put(RouterContact rc)
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return;
     util::NullLock lock{m_Access};
     m_Entries.erase(rc.pubkey);
-    m_Entries.emplace(rc.pubkey, rc);
+    m_Entries.emplace(rc.pubkey, std::move(rc));
+    m_NumLoaded.store(m_Entries.size(), std::memory_order_relaxed);
   }
 
-  size_t
+  runtime::Task<size_t>
   NodeDB::NumLoaded() const
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return 0;
     util::NullLock lock{m_Access};
-    return m_Entries.size();
+    co_return m_Entries.size();
   }
 
-  void
+  runtime::Task<void>
   NodeDB::PutIfNewer(RouterContact rc)
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return;
     util::NullLock lock{m_Access};
     auto itr = m_Entries.find(rc.pubkey);
     if (itr == m_Entries.end() or itr->second.rc.OtherIsNewer(rc))
@@ -252,57 +282,47 @@ namespace llarp
       if (itr != m_Entries.end())
         m_Entries.erase(itr);
       // add new entry
-      m_Entries.emplace(rc.pubkey, rc);
+      m_Entries.emplace(rc.pubkey, std::move(rc));
+      m_NumLoaded.store(m_Entries.size(), std::memory_order_relaxed);
     }
   }
 
-  runtime::FireAndForget
-  NodeDB::AsyncRemoveManyFromDisk(std::unordered_set<RouterID> remove) const
-  {
-    if (m_Root.empty() or not m_DiskActor)
-      co_return;
-    // build file list
-    std::set<fs::path> files;
-    for (auto id : remove)
-    {
-      files.emplace(GetPathForPubkey(std::move(id)));
-    }
-    // remove them from the disk via the diskio actor
-    co_await m_DiskActor->schedule();
-    for (const auto& fpath : files)
-      fs::remove(fpath);
-  }
-
-  llarp::RouterContact
+  runtime::Task<llarp::RouterContact>
   NodeDB::FindClosestTo(llarp::dht::Key_t location) const
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return llarp::RouterContact{};
     util::NullLock lock{m_Access};
     llarp::RouterContact rc;
     const llarp::dht::XorMetric compare(location);
-    VisitAll([&rc, compare](const auto& otherRC) {
+    for (const auto& item : m_Entries)
+    {
+      const auto& otherRC = item.second.rc;
       if (rc.pubkey.IsZero())
       {
         rc = otherRC;
-        return;
+        continue;
       }
       if (compare(
               llarp::dht::Key_t{otherRC.pubkey.as_array()},
               llarp::dht::Key_t{rc.pubkey.as_array()}))
         rc = otherRC;
-    });
-    return rc;
+    }
+    co_return rc;
   }
 
-  std::vector<RouterContact>
+  runtime::Task<std::vector<RouterContact>>
   NodeDB::FindManyClosestTo(llarp::dht::Key_t location, uint32_t numRouters) const
   {
+    if (not co_await m_DiskActor.schedule())
+      co_return {};
     util::NullLock lock{m_Access};
     std::vector<const RouterContact*> all;
 
     const auto& entries = m_Entries;
 
     all.reserve(entries.size());
-    for (auto& entry : entries)
+    for (const auto& entry : entries)
     {
       all.push_back(&entry.second.rc);
     }
@@ -317,6 +337,6 @@ namespace llarp
     for (auto it = all.begin(); it != it_mid; ++it)
       closest.push_back(**it);
 
-    return closest;
+    co_return closest;
   }
 }  // namespace llarp

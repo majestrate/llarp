@@ -106,7 +106,8 @@ namespace llarp
       return true;
     }
 
-    /// Generate all keys asynchronously and return true when all hop keys are ready on the loop.
+    /// Generate all keys asynchronously and return true when all hop keys are ready on the owning
+    /// actor.
     runtime::Task<bool>
     AsyncGenerateKeys(Path_t p, EventLoop_ptr l, runtime::Actor& worker)
     {
@@ -118,15 +119,17 @@ namespace llarp
       {
         LRCM.frames[i].Randomize();
       }
-      co_await worker.schedule();
+      if (not co_await worker.schedule())
+        co_return false;
       while (GenerateNextKey())
         continue;
-      co_await loop->schedule();
+      if (not co_await path->owningActor().schedule())
+        co_return false;
       co_return idx == path->hops.size();
     }
   };
 
-  static runtime::FireAndForget
+  static runtime::Task<void>
   BuildPathAsync(
       std::shared_ptr<AsyncPathKeyExchangeContext> ctx,
       path::Path_ptr path,
@@ -145,10 +148,12 @@ namespace llarp
     const RouterID remote = ctx->path->Upstream();
     // persist session with router until this path is done
     if (ctx->path)
-      ctx->router->PersistSessionUntil(remote, ctx->path->ExpireTime());
+      co_await ctx->router->PersistSessionUntil(remote, ctx->path->ExpireTime());
     const auto status = co_await ctx->router->SendToOrQueue(remote, ctx->LRCM);
     if (status != SendStatus::Success)
     {
+      if (not co_await ctx->path->owningActor().schedule())
+        co_return;
       ctx->path->EnterState(path::ePathFailed, ctx->router->Now());
     }
   }
@@ -173,8 +178,12 @@ namespace llarp
       return m_EdgeLimiter.Contains(router);
     }
 
-    Builder::Builder(AbstractRouter* p_router, size_t pathNum, size_t hops)
-        : path::PathSet{pathNum}, _run{true}, m_router{p_router}, numHops{hops}
+    Builder::Builder(AbstractRouter* p_router, size_t pathNum, size_t hops, runtime::Actor& actor)
+        : path::PathSet{pathNum}
+        , _run{true}
+        , m_BuilderActor{actor}
+        , m_router{p_router}
+        , numHops{hops}
     {
       CryptoManager::instance()->encryption_keygen(enckey);
     }
@@ -186,23 +195,33 @@ namespace llarp
       lastBuild = 0s;
     }
 
-    runtime::Actor*
-    Builder::BuilderActor() const
+    runtime::Actor&
+    Builder::BuilderActor() const noexcept
     {
-      return m_router ? &m_router->logicActor() : nullptr;
+      return m_BuilderActor;
     }
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Builder::Tick(llarp_time_t now)
     {
-      PathSet::Tick(now);
+      co_await PathSet::Tick(now);
+      if (not co_await BuilderActor().schedule())
+        co_return;
       now = llarp::time_now_ms();
       m_router->pathBuildLimiter().Decay(now);
 
-      ExpirePaths(now, m_router);
+      co_await ExpirePaths(now, m_router);
+      if (not co_await BuilderActor().schedule())
+        co_return;
       if (ShouldBuildMore(now))
-        BuildOne();
-      TickPaths(m_router);
+      {
+        co_await BuildOne();
+        if (not co_await BuilderActor().schedule())
+          co_return;
+      }
+      co_await TickPaths(m_router);
+      if (not co_await BuilderActor().schedule())
+        co_return;
       if (m_BuildStats.attempts > 50)
       {
         if (m_BuildStats.SuccessRatio() <= BuildStats::MinGoodRatio && now - m_LastWarn > 5s)
@@ -211,15 +230,14 @@ namespace llarp
           m_LastWarn = now;
         }
       }
-      return {};
     }
 
     runtime::Task<std::optional<RouterContact>>
     Builder::SelectFirstHop(std::set<RouterID> exclude) const
     {
       auto peers = co_await m_router->GetPeers(true);
-      if (auto* actor = BuilderActor())
-        co_await actor->schedule();
+      if (not co_await BuilderActor().schedule())
+        co_return std::nullopt;
 
       for (const auto& peer : peers)
       {
@@ -251,7 +269,7 @@ namespace llarp
       auto filter = [r = m_router](const auto& rc) -> bool {
         return not r->routerProfiling().IsBadForPath(rc.pubkey);
       };
-      if (const auto maybe = m_router->nodedb()->GetRandom(filter))
+      if (const auto maybe = co_await m_router->nodedb()->GetRandom(filter))
       {
         co_return co_await GetHopsAlignedToForBuild(maybe->pubkey);
       }
@@ -264,6 +282,7 @@ namespace llarp
       _run = false;
       // tell all our paths that they are to be ignored
       const auto now = Now();
+      Lock_t l(m_PathsMutex);
       for (auto& item : m_Paths)
       {
         item.second->EnterState(ePathIgnore, now);
@@ -311,16 +330,15 @@ namespace llarp
       return PathSet::ShouldBuildMore(now);
     }
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Builder::BuildOne(PathRole roles)
     {
       auto self = GetSelf();
-      if (const auto maybe = co_await GetHopsForBuild())
-      {
-        if (auto* actor = BuilderActor())
-          co_await actor->schedule();
+      const auto maybe = co_await GetHopsForBuild();
+      if (not co_await BuilderActor().schedule())
+        co_return;
+      if (maybe)
         Build(*maybe, roles);
-      }
       else
         log::warning(log_path, "{} did not build path, no hops available.", Name());
     }
@@ -348,7 +366,7 @@ namespace llarp
       };
 
       RouterContact endpointRC;
-      if (const auto maybe = m_router->nodedb()->Get(endpoint))
+      if (const auto maybe = co_await m_router->nodedb()->Get(endpoint))
       {
         endpointRC = *maybe;
       }
@@ -388,7 +406,7 @@ namespace llarp
             return rc.pubkey != endpointRC.pubkey;
           };
 
-          if (const auto maybe = m_router->nodedb()->GetRandom(filter))
+          if (const auto maybe = co_await m_router->nodedb()->GetRandom(filter))
             hops.emplace_back(*maybe);
           else
             co_return std::nullopt;
@@ -397,14 +415,15 @@ namespace llarp
       co_return hops;
     }
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Builder::BuildOneAlignedTo(RouterID remote)
     {
       auto self = GetSelf();
-      if (const auto maybe = co_await GetHopsAlignedToForBuild(remote); maybe.has_value())
+      const auto maybe = co_await GetHopsAlignedToForBuild(remote);
+      if (not co_await BuilderActor().schedule())
+        co_return;
+      if (maybe.has_value())
       {
-        if (auto* actor = BuilderActor())
-          co_await actor->schedule();
         LogInfo(Name(), " building path to ", remote);
         Build(*maybe);
       }
@@ -436,10 +455,15 @@ namespace llarp
       std::string path_shortName = "[path " + m_router->ShortName() + "-";
       path_shortName = path_shortName + std::to_string(m_router->NextPathBuildNumber()) + "]";
       auto path = std::make_shared<path::Path>(
-          hops, GetWeak(), roles, std::move(path_shortName), *BuilderActor());
+          hops, GetWeak(), roles, std::move(path_shortName), BuilderActor());
       LogInfo(Name(), " build ", path->ShortName(), ": ", path->HopsString());
 
-      BuildPathAsync(std::move(ctx), std::move(path), m_router->loop(), m_router->workerActor());
+      BuilderActor().dispatch([ctx = std::move(ctx),
+                               path = std::move(path),
+                               loop = m_router->loop(),
+                               &worker = m_router->workerActor()]() mutable {
+        return BuildPathAsync(std::move(ctx), std::move(path), std::move(loop), worker);
+      });
     }
 
     void
@@ -468,17 +492,18 @@ namespace llarp
       LogWarn(Name(), " build interval is now ", ToString(buildIntervalLimit));
     }
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Builder::RefreshTimedOutRouter(RouterID router)
     {
       auto self = GetSelf();
       LogInfo("looking up ", router, " because of path build timeout");
       auto outcome = co_await m_router->rcLookupHandler().GetRC(router, true);
-      co_await m_router->logicActor().schedule();
+      if (not co_await m_router->logicActor().schedule())
+        co_return;
       if (outcome.result == RCRequestResult::Success && outcome.rc)
       {
         LogInfo("refreshed rc for ", router);
-        m_router->nodedb()->PutIfNewer(*outcome.rc);
+        co_await m_router->nodedb()->PutIfNewer(*outcome.rc);
       }
     }
 
@@ -492,16 +517,17 @@ namespace llarp
       {
         const RouterID router{hop.rc.pubkey};
         // look up router and see if it's still on the network
-        RefreshTimedOutRouter(router);
+        m_router->logicActor().dispatch(
+            [self = GetSelf(), this, router] { return RefreshTimedOutRouter(router); });
       }
     }
 
-    void
+    runtime::Task<void>
     Builder::ManualRebuild(size_t num, PathRole roles)
     {
       LogDebug(Name(), " manual rebuild ", num);
       while (num--)
-        BuildOne(roles);
+        co_await BuildOne(roles);
     }
 
   }  // namespace path

@@ -56,7 +56,7 @@ namespace llarp::path
     return started + lifetime;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleLRSM(uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r)
   {
     auto msg = std::make_shared<LR_StatusMessage>(frames);
@@ -68,8 +68,9 @@ namespace llarp::path
     const uint64_t ourStatus = LR_StatusRecord::SUCCESS;
 
     msg->AddFrame(pathKey, ourStatus);
-    LR_StatusMessage::QueueSendMessage(r, info.downstream, msg, shared_from_this());
-    return true;
+    co_await LR_StatusMessage::QueueSendMessage(
+        r, info.downstream, std::move(msg), shared_from_this());
+    co_return true;
   }
 
   TransitHopInfo::TransitHopInfo(const RouterID& down, const LR_CommitRecord& record)
@@ -124,7 +125,7 @@ namespace llarp::path
       msg.X = buf;
       if (m_DownstreamGather.tryPushBack(std::make_pair(maybe->first, msg))
           == thread::QueueReturn::Success)
-        m_Wakeup->Trigger();
+        TriggerGather();
     }
   }
 
@@ -147,11 +148,11 @@ namespace llarp::path
       msg.X = buf;
       if (m_UpstreamGather.tryPushBack(std::make_pair(maybe->first, msg))
           == thread::QueueReturn::Success)
-        m_Wakeup->Trigger();
+        TriggerGather();
     }
   }
 
-  void
+  runtime::Task<void>
   TransitWorker::Gather()
   {
     auto* r = m_PathContext.Router();
@@ -166,7 +167,7 @@ namespace llarp::path
     }
 
     for (auto& [ptr, msgs] : upstream)
-      ptr->HandleAllUpstream(std::move(msgs), r);
+      co_await ptr->HandleAllUpstream(std::move(msgs), r);
 
     std::unordered_map<TransitHop_ptr, std::vector<RelayDownstreamMessage>> downstream;
     while (auto maybe = m_DownstreamGather.tryPopFront())
@@ -177,7 +178,7 @@ namespace llarp::path
       }
     }
     for (auto& [ptr, msgs] : downstream)
-      ptr->HandleAllDownstream(std::move(msgs), r);
+      co_await ptr->HandleAllDownstream(std::move(msgs), r);
     r->TriggerPump();
   }
 
@@ -235,57 +236,61 @@ namespace llarp::path
     }
   }
 
-  TransitWorker::TransitWorker(PathContext& ctx, const EventLoop_ptr& loop)
+  TransitWorker::TransitWorker(PathContext& ctx, runtime::Actor& actor)
       : m_UpstreamSubmit{queue_length}
       , m_UpstreamGather{queue_length}
       , m_DownstreamSubmit{queue_length}
       , m_DownstreamGather{queue_length}
       , m_PathContext{ctx}
+      , m_Actor{actor}
+  {}
+
+  void
+  TransitWorker::TriggerGather()
   {
-    m_Wakeup = loop->make_waker();
-    RunWakeupLoop();
+    if (not m_GatherScheduled.exchange(true, std::memory_order_acq_rel))
+      m_Actor.dispatch([this] { return GatherLoop(); });
   }
 
-  runtime::FireAndForget
-  TransitWorker::RunWakeupLoop()
+  runtime::Task<void>
+  TransitWorker::GatherLoop()
   {
-    auto waker = m_Wakeup;
-    while (waker && co_await waker->Wait())
-      GatherOnLogic();
-  }
-
-  runtime::FireAndForget
-  TransitWorker::GatherOnLogic()
-  {
-    if (auto* router = m_PathContext.Router())
-      co_await router->logicActor().schedule();
-    Gather();
+    while (true)
+    {
+      m_GatherScheduled.store(false, std::memory_order_release);
+      co_await Gather();
+      if (m_UpstreamGather.empty() and m_DownstreamGather.empty())
+        co_return;
+      if (m_GatherScheduled.exchange(true, std::memory_order_acq_rel))
+        co_return;
+    }
   }
 
   TransitWorker::~TransitWorker()
   {
-    if (m_Wakeup)
-      m_Wakeup->Stop();
     m_UpstreamSubmit.disable();
     m_DownstreamSubmit.disable();
     for (auto& th : m_Threads)
       th.join();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   TransitHop::HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    co_await owningActor().schedule();
+    if (not co_await owningActor().schedule())
+      co_return;
     if (IsEndpoint(r->PublicKey()))
     {
       for (const auto& msg : msgs)
       {
         const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
-        if (!r->ParseRoutingMessageBuffer(buf, this, info.rxID))
+        if (not co_await r->ParseRoutingMessageBuffer(buf, this, info.rxID))
         {
           LogWarn("invalid upstream data on endpoint ", info);
         }
+        if (not co_await owningActor().schedule())
+          co_return;
         m_LastActivity = r->Now();
       }
       co_return;
@@ -294,15 +299,16 @@ namespace llarp::path
     {
       llarp::LogDebug(
           "relay ", msg.X.size(), " bytes upstream from ", info.downstream, " to ", info.upstream);
-      runtime::detach(r->SendToOrQueue(info.upstream, msg));
+      co_await r->QueueToOrQueue(info.upstream, msg);
     }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   TransitHop::HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    co_await owningActor().schedule();
+    if (not co_await owningActor().schedule())
+      co_return;
     for (const auto& msg : msgs)
     {
       llarp::LogDebug(
@@ -312,48 +318,48 @@ namespace llarp::path
           info.upstream,
           " to ",
           info.downstream);
-      runtime::detach(r->SendToOrQueue(info.downstream, msg));
+      co_await r->QueueToOrQueue(info.downstream, msg);
     }
   }
 
   /// this is where a DHT message is handled at the end of a path, that is,
   /// where a SNode receives a DHT message from a client along a path.
-  bool
+  runtime::Task<bool>
   TransitHop::HandleDHTMessage(const llarp::dht::IMessage& msg, AbstractRouter* r)
   {
-    return r->dht()->impl->RelayRequestForPath(info.rxID, msg);
+    co_return co_await r->dht()->impl->RelayRequestForPath(info.rxID, msg);
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandlePathLatencyMessage(
       const llarp::routing::PathLatencyMessage& msg, AbstractRouter* r)
   {
     llarp::routing::PathLatencyMessage reply;
     reply.L = msg.T;
     reply.S = msg.S;
-    runtime::detach(SendRoutingMessage(reply, r));
-    return true;
+    co_await SendRoutingMessage(reply, r);
+    co_return true;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandlePathConfirmMessage(
       [[maybe_unused]] const llarp::routing::PathConfirmMessage& msg,
       [[maybe_unused]] AbstractRouter* r)
   {
     llarp::LogWarn("unwarranted path confirm message on ", info);
-    return false;
+    co_return false;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleDataDiscardMessage(
       [[maybe_unused]] const llarp::routing::DataDiscardMessage& msg,
       [[maybe_unused]] AbstractRouter* r)
   {
     llarp::LogWarn("unwarranted path data discard message on ", info);
-    return false;
+    co_return false;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleObtainExitMessage(
       const llarp::routing::ObtainExitMessage& msg, AbstractRouter* r)
   {
@@ -365,10 +371,10 @@ namespace llarp::path
       if (!grant.Sign(r->identity()))
       {
         llarp::LogError("Failed to sign grant exit message");
-        return false;
+        co_return false;
       }
-      runtime::detach(SendRoutingMessage(grant, r));
-      return true;
+      co_await SendRoutingMessage(grant, r);
+      co_return true;
     }
     // TODO: exponential backoff
     // TODO: rejected policies
@@ -378,13 +384,13 @@ namespace llarp::path
     if (!reject.Sign(r->identity()))
     {
       llarp::LogError("Failed to sign reject exit message");
-      return false;
+      co_return false;
     }
-    runtime::detach(SendRoutingMessage(reject, r));
-    return true;
+    co_await SendRoutingMessage(reject, r);
+    co_return true;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleCloseExitMessage(const llarp::routing::CloseExitMessage& msg, AbstractRouter* r)
   {
     const llarp::routing::DataDiscardMessage discard(info.rxID, msg.S);
@@ -396,37 +402,31 @@ namespace llarp::path
       reply.S = NextSeqNo();
       if (reply.Sign(r->identity()))
       {
-        [](std::shared_ptr<TransitHop> self,
-           runtime::Task<bool> sendTask,
-           auto endpoint,
-           llarp::routing::DataDiscardMessage discardMsg,
-           AbstractRouter* router) -> runtime::FireAndForget {
-          if (co_await std::move(sendTask))
-          {
-            co_await router->logicActor().schedule();
-            endpoint->Close();
-            co_return;
-          }
-          co_await self->SendRoutingMessage(discardMsg, router);
-        }(shared_from_this(), SendRoutingMessage(reply, r), ep, discard, r);
-        return true;
+        if (co_await SendRoutingMessage(reply, r))
+        {
+          co_await r->logicActor().schedule();
+          ep->Close();
+          co_return true;
+        }
+        co_await SendRoutingMessage(discard, r);
+        co_return true;
       }
     }
-    runtime::detach(SendRoutingMessage(discard, r));
-    return true;
+    co_await SendRoutingMessage(discard, r);
+    co_return true;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleUpdateExitVerifyMessage(
       const llarp::routing::UpdateExitVerifyMessage& msg, AbstractRouter* r)
   {
     (void)msg;
     (void)r;
     llarp::LogError("unwarranted exit verify on ", info);
-    return false;
+    co_return false;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleUpdateExitMessage(
       const llarp::routing::UpdateExitMessage& msg, AbstractRouter* r)
   {
@@ -434,43 +434,43 @@ namespace llarp::path
     if (ep)
     {
       if (!msg.Verify(ep->PubKey()))
-        return false;
+        co_return false;
 
       if (ep->UpdateLocalPath(info.rxID))
       {
         llarp::routing::UpdateExitVerifyMessage reply;
         reply.T = msg.T;
         reply.S = NextSeqNo();
-        runtime::detach(SendRoutingMessage(reply, r));
-        return true;
+        co_await SendRoutingMessage(reply, r);
+        co_return true;
       }
     }
     // on fail tell message was discarded
     llarp::routing::DataDiscardMessage discard(info.rxID, msg.S);
-    runtime::detach(SendRoutingMessage(discard, r));
-    return true;
+    co_await SendRoutingMessage(discard, r);
+    co_return true;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleRejectExitMessage(
       const llarp::routing::RejectExitMessage& msg, AbstractRouter* r)
   {
     (void)msg;
     (void)r;
     llarp::LogError(info, " got unwarranted RXM");
-    return false;
+    co_return false;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleGrantExitMessage(const llarp::routing::GrantExitMessage& msg, AbstractRouter* r)
   {
     (void)msg;
     (void)r;
     llarp::LogError(info, " got unwarranted GXM");
-    return false;
+    co_return false;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandleTransferTrafficMessage(
       const llarp::routing::TransferTrafficMessage& msg, AbstractRouter* r)
   {
@@ -487,17 +487,17 @@ namespace llarp::path
         std::vector<byte_t> buf{pkt.data() + 8, pkt.data() + pkt.size()};
         sent = endpoint->QueueOutboundTraffic(info.rxID, buf, counter, msg.protocol) and sent;
       }
-      return sent;
+      co_return sent;
     }
 
     llarp::LogError("No exit endpoint on ", info);
     // discarded
     llarp::routing::DataDiscardMessage discard(info.rxID, msg.S);
-    runtime::detach(SendRoutingMessage(discard, r));
-    return true;
+    co_await SendRoutingMessage(discard, r);
+    co_return true;
   }
 
-  bool
+  runtime::Task<bool>
   TransitHop::HandlePathTransferMessage(
       const llarp::routing::PathTransferMessage& msg, AbstractRouter* r)
   {
@@ -505,18 +505,12 @@ namespace llarp::path
     llarp::routing::DataDiscardMessage discarded{msg.P, msg.S};
     if (path == nullptr || msg.T.F != info.txID)
     {
-      runtime::detach(SendRoutingMessage(discarded, r));
-      return true;
+      co_await SendRoutingMessage(discarded, r);
+      co_return true;
     }
-    // send routing message
-    [](std::shared_ptr<TransitHop> self,
-       runtime::Task<bool> transferTask,
-       llarp::routing::DataDiscardMessage discardMsg,
-       AbstractRouter* router) -> runtime::FireAndForget {
-      if (not co_await std::move(transferTask))
-        co_await self->SendRoutingMessage(discardMsg, router);
-    }(shared_from_this(), path->SendRoutingMessage(msg.T, r), discarded, r);
-    return true;
+    if (not co_await path->SendRoutingMessage(msg.T, r))
+      co_await SendRoutingMessage(discarded, r);
+    co_return true;
   }
 
   std::string
@@ -539,9 +533,6 @@ namespace llarp::path
   void
   TransitHop::QueueDestroySelf(AbstractRouter* /*r*/)
   {
-    [](std::shared_ptr<TransitHop> self) -> runtime::FireAndForget {
-      co_await self->owningActor().schedule();
-      self->SetSelfDestruct();
-    }(shared_from_this());
+    owningActor().dispatch([self = shared_from_this()] { self->SetSelfDestruct(); });
   }
 }  // namespace llarp::path

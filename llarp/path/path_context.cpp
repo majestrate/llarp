@@ -319,11 +319,15 @@ namespace llarp::path
     MapPut<SyncTransitMap_t::Lock_t>(m_TransitPaths, hop->info.rxID, hop);
   }
 
-  void
+  runtime::Task<void>
   PathContext::ExpirePaths(llarp_time_t now)
   {
     // decay limits
     m_PathLimits.Decay(now);
+
+    std::vector<PathID_t> expiredTransitIDs;
+    std::vector<HopHandler_ptr> hopsToDecay;
+    std::unordered_set<const IHopHandler*> seen;
 
     {
       SyncTransitMap_t::Lock_t lock(m_TransitPaths.first);
@@ -333,15 +337,13 @@ namespace llarp::path
       {
         if (itr->second->Expired(now))
         {
-          m_Router->outboundMessageHandler().RemovePath(itr->first);
+          expiredTransitIDs.push_back(itr->first);
           itr = map.erase(itr);
         }
         else
         {
-          [](HopHandler_ptr hop, llarp_time_t ts) -> runtime::FireAndForget {
-            co_await hop->owningActor().schedule();
-            hop->DecayFilters(ts);
-          }(itr->second, now);
+          if (seen.insert(itr->second.get()).second)
+            hopsToDecay.push_back(itr->second);
           ++itr;
         }
       }
@@ -358,14 +360,24 @@ namespace llarp::path
         }
         else
         {
-          [](HopHandler_ptr hop, llarp_time_t ts) -> runtime::FireAndForget {
-            co_await hop->owningActor().schedule();
-            hop->DecayFilters(ts);
-          }(itr->second, now);
+          if (seen.insert(itr->second.get()).second)
+            hopsToDecay.push_back(itr->second);
           ++itr;
         }
       }
     }
+
+    for (const auto& pathid : expiredTransitIDs)
+      co_await m_Router->outboundMessageHandler().RemovePath(pathid);
+
+    for (auto& hop : hopsToDecay)
+    {
+      if (not co_await hop->owningActor().schedule())
+        continue;
+      hop->DecayFilters(now);
+    }
+
+    co_await m_Router->logicActor().schedule();
   }
 
   routing::MessageHandler_ptr

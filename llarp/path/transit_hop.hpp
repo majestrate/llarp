@@ -10,8 +10,15 @@
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/thread/queue.hpp>
 
+#include <atomic>
+
 namespace llarp
 {
+  namespace runtime
+  {
+    class Actor;
+  }
+
   struct LR_CommitRecord;
 
   namespace dht
@@ -68,8 +75,9 @@ namespace llarp
       thread::Queue<std::pair<Hop_ptr, Traffic_t>> m_DownstreamSubmit;
       thread::Queue<std::pair<Hop_ptr, RelayDownstreamMessage>> m_DownstreamGather;
       std::vector<std::jthread> m_Threads;
-      std::shared_ptr<EventLoopWakeup> m_Wakeup;
       PathContext& m_PathContext;
+      runtime::Actor& m_Actor;
+      std::atomic<bool> m_GatherScheduled{false};
 
       void
       RunUpstream();
@@ -78,16 +86,16 @@ namespace llarp
       RunDownstream();
 
       void
+      TriggerGather();
+
+      runtime::Task<void>
+      GatherLoop();
+
+      runtime::Task<void>
       Gather();
 
-      runtime::FireAndForget
-      RunWakeupLoop();
-
-      runtime::FireAndForget
-      GatherOnLogic();
-
      public:
-      explicit TransitWorker(PathContext& ctx, const EventLoop_ptr&);
+      explicit TransitWorker(PathContext& ctx, runtime::Actor& actor);
       ~TransitWorker();
 
       void
@@ -152,7 +160,7 @@ namespace llarp
         return m_LastActivity;
       }
 
-      bool
+      runtime::Task<bool>
       HandleLRSM(
           uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r) override;
 
@@ -176,54 +184,54 @@ namespace llarp
       bool
       HandleRoutingMessage(const routing::IMessage& msg, AbstractRouter* r);
 
-      bool
+      runtime::Task<bool>
       HandleDataDiscardMessage(const routing::DataDiscardMessage& msg, AbstractRouter* r) override;
 
       bool
       HandlePathConfirmMessage(AbstractRouter* r);
 
-      bool
+      runtime::Task<bool>
       HandlePathConfirmMessage(const routing::PathConfirmMessage& msg, AbstractRouter* r) override;
-      bool
+      runtime::Task<bool>
       HandlePathTransferMessage(
           const routing::PathTransferMessage& msg, AbstractRouter* r) override;
-      bool
+      runtime::Task<bool>
       HandlePathLatencyMessage(const routing::PathLatencyMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleObtainExitMessage(const routing::ObtainExitMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleUpdateExitVerifyMessage(
           const routing::UpdateExitVerifyMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleTransferTrafficMessage(
           const routing::TransferTrafficMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleUpdateExitMessage(const routing::UpdateExitMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleGrantExitMessage(const routing::GrantExitMessage& msg, AbstractRouter* r) override;
-      bool
+      runtime::Task<bool>
       HandleRejectExitMessage(const routing::RejectExitMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleCloseExitMessage(const routing::CloseExitMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleHiddenServiceFrame(const service::ProtocolFrame& /*frame*/) override
       {
         /// TODO: implement me
         LogWarn("Got hidden service data on transit hop");
-        return false;
+        co_return false;
       }
 
       bool
       HandleGotIntroMessage(const dht::GotIntroMessage& msg);
 
-      bool
+      runtime::Task<bool>
       HandleDHTMessage(const dht::IMessage& msg, AbstractRouter* r) override;
 
       void
@@ -235,10 +243,10 @@ namespace llarp
       HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) override;
 
      protected:
-      runtime::FireAndForget
+      runtime::Task<void>
       HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) override;
 
-      runtime::FireAndForget
+      runtime::Task<void>
       HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r) override;
 
      private:

@@ -18,6 +18,7 @@
 #include <utility>
 #include <atomic>
 #include <algorithm>
+#include <vector>
 
 namespace llarp
 {
@@ -35,143 +36,257 @@ namespace llarp
 
     const fs::path m_Root;
 
-    runtime::Actor* m_DiskActor = nullptr;
+    mutable runtime::Actor m_DefaultActor;
+    runtime::Actor& m_DiskActor;
 
     llarp_time_t m_NextFlushAt;
 
     mutable util::NullMutex m_Access;
+    std::atomic<size_t> m_NumLoaded{0};
 
-    /// asynchronously remove the files for a set of rcs on disk given their public ident key
-    runtime::FireAndForget
-    AsyncRemoveManyFromDisk(std::unordered_set<RouterID> idents) const;
-
-    runtime::FireAndForget
-    FlushToDiskAsync(std::vector<RouterContact> data) const;
+    /// remove the files for a set of rcs on disk given their public ident key (runs on m_DiskActor)
+    void
+    RemoveManyFromDisk(const std::unordered_set<RouterID>& idents) const;
 
     /// get filename of an RC file given its public ident key
     fs::path
     GetPathForPubkey(RouterID pk) const;
 
    public:
-    explicit NodeDB(fs::path rootdir, runtime::Actor* diskActor = nullptr);
+    NodeDB(fs::path rootdir, runtime::Actor& diskActor);
+
+    explicit NodeDB(fs::path rootdir);
 
     /// in memory nodedb
+    explicit NodeDB(runtime::Actor& diskActor);
+
+    /// in memory nodedb (uses an inline actor for single-threaded unit tests)
     NodeDB();
 
-    /// load all entries from disk syncrhonously
-    void
+    runtime::Actor&
+    actor() const noexcept
+    {
+      return m_DiskActor;
+    }
+
+    /// lock-free approximate count of loaded RCs (for synchronous telemetry/watchdog reads)
+    size_t
+    NumLoadedApprox() const noexcept
+    {
+      return m_NumLoaded.load(std::memory_order_relaxed);
+    }
+
+    /// load all entries from disk on the disk actor
+    runtime::Task<void>
     LoadFromDisk();
 
-    /// explicit save all RCs to disk synchronously
-    void
+    /// explicit save all RCs to disk on the disk actor
+    runtime::Task<void>
     SaveToDisk() const;
 
     /// the number of RCs that are loaded from disk
-    size_t
+    runtime::Task<size_t>
     NumLoaded() const;
 
     /// do periodic tasks like flush to disk and expiration
-    void
+    runtime::Task<void>
     Tick(llarp_time_t now);
 
-    /// find the absolute closets router to a dht location
-    RouterContact
+    /// find the absolute closest router to a dht location
+    runtime::Task<RouterContact>
     FindClosestTo(dht::Key_t location) const;
 
     /// find many routers closest to dht key
-    std::vector<RouterContact>
+    runtime::Task<std::vector<RouterContact>>
     FindManyClosestTo(dht::Key_t location, uint32_t numRouters) const;
 
     /// return true if we have an rc by its ident pubkey
-    bool
+    runtime::Task<bool>
     Has(RouterID pk) const;
 
     /// maybe get an rc by its ident pubkey
-    std::optional<RouterContact>
+    runtime::Task<std::optional<RouterContact>>
     Get(RouterID pk) const;
 
     template <typename Filter>
-    std::optional<RouterContact>
+    runtime::Task<std::optional<RouterContact>>
     GetRandom(Filter visit) const
     {
-      util::NullLock lock{m_Access};
-
-      std::vector<const decltype(m_Entries)::value_type*> entries;
-      for (const auto& entry : m_Entries)
-        entries.push_back(&entry);
-
-      std::shuffle(entries.begin(), entries.end(), llarp::CSRNG{});
-
-      for (const auto entry : entries)
+      if (not co_await m_DiskActor.schedule())
+        co_return std::nullopt;
+      using R = std::invoke_result_t<Filter, const RouterContact&>;
+      if constexpr (runtime::is_task_v<R>)
       {
-        if (visit(entry->second.rc))
-          return entry->second.rc;
-      }
+        std::vector<RouterContact> entries;
+        {
+          util::NullLock lock{m_Access};
+          entries.reserve(m_Entries.size());
+          for (const auto& entry : m_Entries)
+            entries.push_back(entry.second.rc);
+        }
 
-      return std::nullopt;
+        std::shuffle(entries.begin(), entries.end(), llarp::CSRNG{});
+
+        for (const auto& rc : entries)
+        {
+          if (co_await visit(rc))
+            co_return rc;
+        }
+
+        co_return std::nullopt;
+      }
+      else
+      {
+        util::NullLock lock{m_Access};
+
+        std::vector<const decltype(m_Entries)::value_type*> entries;
+        entries.reserve(m_Entries.size());
+        for (const auto& entry : m_Entries)
+          entries.push_back(&entry);
+
+        std::shuffle(entries.begin(), entries.end(), llarp::CSRNG{});
+
+        for (const auto entry : entries)
+        {
+          if (visit(entry->second.rc))
+            co_return entry->second.rc;
+        }
+
+        co_return std::nullopt;
+      }
     }
 
     /// visit all entries
     template <typename Visit>
-    void
+    runtime::Task<void>
     VisitAll(Visit visit) const
     {
-      util::NullLock lock{m_Access};
-      for (const auto& item : m_Entries)
+      if (not co_await m_DiskActor.schedule())
+        co_return;
+      using R = std::invoke_result_t<Visit, const RouterContact&>;
+      if constexpr (runtime::is_task_v<R>)
       {
-        visit(item.second.rc);
+        std::vector<RouterContact> entries;
+        {
+          util::NullLock lock{m_Access};
+          entries.reserve(m_Entries.size());
+          for (const auto& item : m_Entries)
+            entries.push_back(item.second.rc);
+        }
+        for (const auto& rc : entries)
+          co_await visit(rc);
+      }
+      else
+      {
+        util::NullLock lock{m_Access};
+        for (const auto& item : m_Entries)
+        {
+          visit(item.second.rc);
+        }
       }
     }
 
     /// visit all entries inserted before a timestamp
     template <typename Visit>
-    void
+    runtime::Task<void>
     VisitInsertedBefore(Visit visit, llarp_time_t insertedBefore)
     {
-      util::NullLock lock{m_Access};
-      for (const auto& item : m_Entries)
+      if (not co_await m_DiskActor.schedule())
+        co_return;
+      using R = std::invoke_result_t<Visit, const RouterContact&>;
+      if constexpr (runtime::is_task_v<R>)
       {
-        if (item.second.insertedAt < insertedBefore)
-          visit(item.second.rc);
+        std::vector<RouterContact> entries;
+        {
+          util::NullLock lock{m_Access};
+          for (const auto& item : m_Entries)
+          {
+            if (item.second.insertedAt < insertedBefore)
+              entries.push_back(item.second.rc);
+          }
+        }
+        for (const auto& rc : entries)
+          co_await visit(rc);
+      }
+      else
+      {
+        util::NullLock lock{m_Access};
+        for (const auto& item : m_Entries)
+        {
+          if (item.second.insertedAt < insertedBefore)
+            visit(item.second.rc);
+        }
       }
     }
 
     /// remove an entry via its ident pubkey
-    void
+    runtime::Task<void>
     Remove(RouterID pk);
 
     /// remove an entry given a filter that inspects the rc
     template <typename Filter>
-    void
+    runtime::Task<void>
     RemoveIf(Filter visit)
     {
-      util::NullLock lock{m_Access};
-      std::unordered_set<RouterID> removed;
-      auto itr = m_Entries.begin();
-      while (itr != m_Entries.end())
+      if (not co_await m_DiskActor.schedule())
+        co_return;
+      using R = std::invoke_result_t<Filter, const RouterContact&>;
+      if constexpr (runtime::is_task_v<R>)
       {
-        if (visit(itr->second.rc))
+        std::vector<RouterContact> entries;
         {
-          removed.insert(itr->second.rc.pubkey);
-          itr = m_Entries.erase(itr);
+          util::NullLock lock{m_Access};
+          entries.reserve(m_Entries.size());
+          for (const auto& item : m_Entries)
+            entries.push_back(item.second.rc);
         }
-        else
-          ++itr;
+        std::unordered_set<RouterID> removed;
+        for (const auto& rc : entries)
+        {
+          if (co_await visit(rc))
+            removed.insert(rc.pubkey);
+        }
+        if (removed.empty())
+          co_return;
+        if (not co_await m_DiskActor.schedule())
+          co_return;
+        util::NullLock lock{m_Access};
+        for (const auto& id : removed)
+          m_Entries.erase(id);
+        m_NumLoaded.store(m_Entries.size(), std::memory_order_relaxed);
+        RemoveManyFromDisk(removed);
       }
-      if (not removed.empty())
-        AsyncRemoveManyFromDisk(std::move(removed));
+      else
+      {
+        util::NullLock lock{m_Access};
+        std::unordered_set<RouterID> removed;
+        auto itr = m_Entries.begin();
+        while (itr != m_Entries.end())
+        {
+          if (visit(itr->second.rc))
+          {
+            removed.insert(itr->second.rc.pubkey);
+            itr = m_Entries.erase(itr);
+          }
+          else
+            ++itr;
+        }
+        m_NumLoaded.store(m_Entries.size(), std::memory_order_relaxed);
+        if (not removed.empty())
+          RemoveManyFromDisk(removed);
+      }
     }
 
     /// remove rcs that are not in keep and have been inserted before cutoff
-    void
+    runtime::Task<void>
     RemoveStaleRCs(std::unordered_set<RouterID> keep, llarp_time_t cutoff);
 
     /// put this rc into the cache if it is not there or newer than the one there already
-    void
+    runtime::Task<void>
     PutIfNewer(RouterContact rc);
 
     /// unconditional put of rc into cache
-    void
+    runtime::Task<void>
     Put(RouterContact rc);
   };
 }  // namespace llarp

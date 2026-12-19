@@ -35,7 +35,7 @@ namespace llarp
    public:
     struct LookupWaiter
     {
-      RCLookupHandler* owner = nullptr;
+      RCLookupHandler& owner;
       RouterID router{};
       RCRequestOutcome outcome{};
       std::coroutine_handle<> handle{};
@@ -57,6 +57,10 @@ namespace llarp
     };
 
     using WaitersQueue = std::list<LookupWaiter*>;
+
+    RCLookupHandler(runtime::Actor& logicActor, runtime::Actor& worker, ILinkManager& linkManager)
+        : _worker{worker}, _linkManager{linkManager}, _logicActor{logicActor}
+    {}
 
     ~RCLookupHandler() override = default;
 
@@ -108,10 +112,10 @@ namespace llarp
     bool
     CheckRenegotiateValid(RouterContact newrc, RouterContact oldrc) override;
 
-    void
+    runtime::Task<void>
     PeriodicUpdate(llarp_time_t now) override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     ExploreNetwork() override;
 
     size_t
@@ -121,15 +125,11 @@ namespace llarp
     Init(
         llarp_dht_context* dht,
         std::shared_ptr<NodeDB> nodedb,
-        std::shared_ptr<EventLoop> loop,
-        runtime::Actor& worker,
-        ILinkManager* linkManager,
         service::Context* hiddenServiceContext,
         const std::unordered_set<RouterID>& strictConnectPubkeys,
         const std::set<RouterContact>& bootstrapRCList,
         bool useWhitelist_arg,
-        bool isServiceNode_arg,
-        runtime::Actor* logicActor = nullptr);
+        bool isServiceNode_arg);
 
     std::unordered_set<RouterID>
     Whitelist() const
@@ -139,8 +139,14 @@ namespace llarp
     }
 
    private:
-    runtime::FireAndForget
+    runtime::Task<void>
     DoLookup(RouterID router);
+
+    runtime::Task<void>
+    FetchRC(RouterID router);
+
+    void
+    LaunchLookup(RouterID router);
 
     void
     HandleDHTLookupResult(RouterID remote, const std::vector<RouterContact>& results);
@@ -155,18 +161,14 @@ namespace llarp
     FinalizeRequest(const RouterID& router, const RouterContact* const rc, RCRequestResult result)
         EXCLUDES(_mutex);
 
-    runtime::FireAndForget
-    CheckRCAsync(RouterContact rc);
-
     mutable util::Mutex _mutex;  // protects pendingCallbacks, whitelistRouters
 
     llarp_dht_context* _dht = nullptr;
     std::shared_ptr<NodeDB> _nodedb;
-    std::shared_ptr<EventLoop> _loop;
-    runtime::Actor* _worker = nullptr;
+    runtime::Actor& _worker;
     service::Context* _hiddenServiceContext = nullptr;
-    ILinkManager* _linkManager = nullptr;
-    runtime::Actor* _logicActor = nullptr;
+    ILinkManager& _linkManager;
+    runtime::Actor& _logicActor;
 
     /// explicit whitelist of routers we will connect to directly (not for
     /// service nodes)

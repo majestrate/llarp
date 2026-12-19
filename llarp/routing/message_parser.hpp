@@ -1,5 +1,6 @@
 #pragma once
 
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/bencode.h>
 #include <llarp/util/buffer.hpp>
 
@@ -20,7 +21,7 @@ namespace llarp
       InboundMessageParser();
       ~InboundMessageParser();
 
-      bool
+      runtime::Task<bool>
       ParseMessageBuffer(
           std::span<const byte_t> buf,
           IMessageHandler* handler,

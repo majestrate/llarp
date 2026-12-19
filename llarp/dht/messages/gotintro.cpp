@@ -16,7 +16,7 @@ namespace llarp::dht
       : IMessage({}), found(std::move(results)), txid(tx)
   {}
 
-  bool
+  runtime::Task<bool>
   GotIntroMessage::HandleMessage(
       llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& /*replies*/) const
   {
@@ -30,7 +30,7 @@ namespace llarp::dht
             "Invalid introset while handling direct GotIntro "
             "from ",
             From);
-        return false;
+        co_return false;
       }
     }
     TXOwner owner(From, txid);
@@ -46,13 +46,13 @@ namespace llarp::dht
       {
         dht.pendingIntrosetLookups().NotFound(owner, nullptr);
       }
-      return true;
+      co_return true;
     }
     LogError("no pending TX for GIM from ", From, " txid=", txid);
-    return false;
+    co_return false;
   }
 
-  bool
+  runtime::Task<bool>
   RelayedGotIntroMessage::HandleMessage(
       llarp_dht_context* ctx,
       [[maybe_unused]] std::vector<std::unique_ptr<IMessage>>& replies) const
@@ -62,10 +62,10 @@ namespace llarp::dht
     if (pathset)
     {
       auto copy = std::make_shared<const RelayedGotIntroMessage>(*this);
-      return pathset->HandleGotIntroMessage(copy);
+      co_return pathset->HandleGotIntroMessage(copy);
     }
     LogWarn("No path for got intro message pathid=", pathID.ToHex());
-    return false;
+    co_return false;
   }
 
   bool

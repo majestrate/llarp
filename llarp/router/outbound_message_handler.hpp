@@ -46,6 +46,9 @@ namespace llarp
     runtime::Task<SendStatus>
     QueueMessage(const RouterID& remote, const ILinkMessage& msg) override EXCLUDES(_mutex);
 
+    runtime::Task<bool>
+    QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg) override EXCLUDES(_mutex);
+
     /* Called when pumping output queues, typically scheduled via a call to Router::TriggerPump().
      *
      * Processes messages on the shared message queue into their paths' respective
@@ -57,13 +60,13 @@ namespace llarp
      * Sends all routing messages that have been queued, indicated by pathid 0 when queued.
      * Sends messages from path queues until all are empty or a set cap has been reached.
      */
-    runtime::FireAndForget
+    runtime::Task<void>
     Pump() override;
 
     /* Called from outside this class to inform it that a path has died / expired
      * and its queue should be discarded.
      */
-    runtime::FireAndForget
+    runtime::Task<void>
     RemovePath(PathID_t pathid) override;
 
     void
@@ -132,6 +135,12 @@ namespace llarp
     static runtime::Task<SendStatus>
     ImmediateStatus(SendStatus status);
 
+    static runtime::Task<bool>
+    ImmediateBool(bool value);
+
+    static runtime::Task<void>
+    ResumeOnLoop(EventLoop_ptr loop, std::coroutine_handle<> coro);
+
     /* If a session is not yet created with the destination router for a message,
      * a special queue is created for that router and an attempt is made to
      * establish a session.  When this establish attempt concludes, either
@@ -139,14 +148,14 @@ namespace llarp
      * the messages are dropped and their send waiters are resolved with
      * the appropriate send status.
      */
-    runtime::FireAndForget
+    runtime::Task<void>
     QueueSessionCreation(RouterID remote);
 
     bool
     EncodeBuffer(const ILinkMessage& msg, std::span<byte_t>& buf);
 
     /* sends the message along to the link layer, and hopefully out to the network */
-    runtime::FireAndForget
+    runtime::Task<void>
     Send(MessageQueueEntry ent);
 
     runtime::Task<SendStatus>
@@ -166,6 +175,10 @@ namespace llarp
     /// Finish queueing a message that has already been encoded.
     runtime::Task<SendStatus>
     QueueEncodedMessage(MessageQueueEntry ent);
+
+    /// Finish queueing an already-encoded message without awaiting link delivery.
+    runtime::Task<bool>
+    QueueEncodedMessageNoWait(MessageQueueEntry ent);
 
     /* Processes messages on the shared message queue into their paths' respective
      * individual queues.

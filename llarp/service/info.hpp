@@ -17,7 +17,7 @@ namespace llarp::service
     mutable Address m_CachedAddr{};
 
    public:
-    VanityNonce vanity;
+    VanityNonce vanity{};
     uint64_t version = llarp::constants::proto_version;
 
     void

@@ -44,7 +44,7 @@ namespace llarp::dht
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;
   };
 
@@ -53,7 +53,7 @@ namespace llarp::dht
     RelayedGotIntroMessage() : GotIntroMessage({})
     {}
 
-    bool
+    runtime::Task<bool>
     HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;
   };
 

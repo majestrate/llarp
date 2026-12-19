@@ -25,36 +25,53 @@ namespace llarp
       EventLoop_ptr evloop,
       ILinkEventHandler& events,
       runtime::Actor& worker)
-      : m_Events(events)
+      : m_Loop(std::move(evloop))
+      , m_Events(events)
       , m_Worker(worker)
       , m_RouterEncSecret(keyManager->encryptionKey)
       , m_SecretKey(keyManager->transportKey)
   {
-    m_Pumper = evloop->make_waker();
-    RunPumpLoop();
+    m_Pumper = m_Loop->make_waker();
+    m_Loop->spawn(RunPumpLoop());
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::RunPumpLoop()
   {
     auto waker = m_Pumper;
     while (waker && co_await waker->Wait())
-      Pump();
+    {
+      co_await Pump();
+      if (not m_Loop->running())
+        co_return;
+      co_await m_Loop->schedule();
+    }
   }
 
-  runtime::FireAndForget
+  void
   ILinkLayer::TriggerPump()
   {
     if (not m_Actor.running())
     {
-      m_Pumper->Trigger();
-      co_return;
+      if (not m_Actor.started())
+        m_Pumper->Trigger();
+      return;
     }
     if (m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
+      return;
+    m_Actor.dispatch([this] { return RunScheduledPump(); });
+  }
+
+  runtime::Task<void>
+  ILinkLayer::RunScheduledPump()
+  {
+    if (not co_await m_Actor.defer())
+    {
+      m_PumpScheduled.store(false, std::memory_order_release);
       co_return;
-    co_await m_Actor.defer();
+    }
     m_PumpScheduled.store(false, std::memory_order_release);
-    Pump();
+    co_await Pump();
   }
 
   llarp_time_t
@@ -66,7 +83,8 @@ namespace llarp
   runtime::Task<bool>
   ILinkLayer::HasSessionTo(RouterID id) const
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return false;
     Lock_t l(m_AuthedLinksMutex);
     for (auto [itr, end] = m_AuthedLinks.equal_range(id); itr != end; ++itr)
     {
@@ -79,7 +97,8 @@ namespace llarp
   runtime::Task<std::optional<bool>>
   ILinkLayer::SessionIsClient(RouterID id) const
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return std::nullopt;
     Lock_t l(m_AuthedLinksMutex);
     auto itr = m_AuthedLinks.find(id);
     if (itr == m_AuthedLinks.end() or not itr->second)
@@ -90,7 +109,8 @@ namespace llarp
   runtime::Task<size_t>
   ILinkLayer::NumberOfPendingSessions() const
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return 0;
     Lock_t lock(m_PendingMutex);
     co_return m_Pending.size();
   }
@@ -127,8 +147,9 @@ namespace llarp
   runtime::Task<std::vector<PeerInfo>>
   ILinkLayer::GetSessions(bool randomize, bool isOutbound) const
   {
-    co_await m_Actor.schedule();
     std::vector<PeerInfo> peers;
+    if (not co_await m_Actor.schedule())
+      co_return peers;
     Lock_t l(m_AuthedLinksMutex);
     if (m_AuthedLinks.empty())
       co_return peers;
@@ -184,7 +205,7 @@ namespace llarp
 
     if (m_udp->listen(m_ourAddr))
     {
-      RunUDPRecvLoop();
+      m_Loop->spawn(RunUDPRecvLoop());
       return;
     }
 
@@ -192,7 +213,7 @@ namespace llarp
         fmt::format("failed to listen {} udp socket on {}", Name(), m_ourAddr)};
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::RunUDPRecvLoop()
   {
     auto udp = m_udp;
@@ -214,12 +235,15 @@ namespace llarp
     }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::Pump()
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     std::unordered_set<RouterID> closedSessions;
+    std::vector<std::shared_ptr<ILinkSession>> activeAuthed;
     std::vector<std::shared_ptr<ILinkSession>> closedAuthed;
+    std::vector<std::shared_ptr<ILinkSession>> activePending;
     std::vector<std::shared_ptr<ILinkSession>> closedPending;
     auto _now = Now();
     {
@@ -229,7 +253,7 @@ namespace llarp
       {
         if (not itr->second->TimedOut(_now))
         {
-          itr->second->Pump();
+          activeAuthed.emplace_back(itr->second);
           ++itr;
         }
         else
@@ -242,8 +266,18 @@ namespace llarp
         }
       }
     }
+    for (auto& s : activeAuthed)
+    {
+      co_await s->Pump();
+      if (not co_await m_Actor.schedule())
+        co_return;
+    }
     for (auto& s : closedAuthed)
-      s->Close();
+    {
+      co_await s->Close();
+      if (not co_await m_Actor.schedule())
+        co_return;
+    }
     {
       Lock_t l(m_PendingMutex);
 
@@ -252,7 +286,7 @@ namespace llarp
       {
         if (not itr->second->TimedOut(_now))
         {
-          itr->second->Pump();
+          activePending.emplace_back(itr->second);
           ++itr;
         }
         else
@@ -265,25 +299,44 @@ namespace llarp
         }
       }
     }
+    for (auto& s : activePending)
+    {
+      co_await s->Pump();
+      if (not co_await m_Actor.schedule())
+        co_return;
+    }
+    std::vector<RouterID> notifyClosed;
     {
       Lock_t l(m_AuthedLinksMutex);
       for (const auto& r : closedSessions)
       {
         if (m_AuthedLinks.count(r) == 0)
-        {
-          m_Events.OnSessionClosed(r);
-        }
+          notifyClosed.emplace_back(r);
       }
+    }
+    for (const auto& r : notifyClosed)
+    {
+      co_await m_Events.OnSessionClosed(r);
+      if (not co_await m_Actor.schedule())
+        co_return;
     }
     for (const auto& pending : closedPending)
     {
       if (pending->IsInbound())
       {
-        pending->Close();
-        pending->Pump();
+        co_await pending->Close();
+        if (not co_await m_Actor.schedule())
+          co_return;
+        co_await pending->Pump();
+        if (not co_await m_Actor.schedule())
+          co_return;
       }
       else
-        m_Events.OnConnectionTimedOut(pending);
+      {
+        co_await m_Events.OnConnectionTimedOut(pending);
+        if (not co_await m_Actor.schedule())
+          co_return;
+      }
     }
   }
 
@@ -293,9 +346,11 @@ namespace llarp
     m_AuthedAddrs.erase(addr);
   }
 
-  bool
+  runtime::Task<bool>
   ILinkLayer::MapAddr(const RouterID& pk, ILinkSession* s)
   {
+    if (not co_await m_Actor.schedule())
+      co_return false;
     std::vector<std::shared_ptr<ILinkSession>> replaced;
     const auto addr = s->GetRemoteEndpoint();
     {
@@ -303,7 +358,7 @@ namespace llarp
       Lock_t l_pending(m_PendingMutex);
       auto itr = m_Pending.find(addr);
       if (itr == m_Pending.end())
-        return false;
+        co_return false;
       if (m_AuthedLinks.count(pk))
       {
         LogWarn("replacing existing session for ", pk, " with new session from ", addr);
@@ -324,7 +379,9 @@ namespace llarp
     for (auto& old : replaced)
     {
       const bool same_addr = old->GetRemoteEndpoint() == addr;
-      old->Close();
+      co_await old->Close();
+      if (not co_await m_Actor.schedule())
+        co_return false;
       if (same_addr)
       {
         Lock_t l_authed(m_AuthedLinksMutex);
@@ -332,7 +389,7 @@ namespace llarp
       }
     }
     m_Router->TriggerPump();
-    return true;
+    co_return true;
   }
 
   bool
@@ -353,7 +410,8 @@ namespace llarp
   runtime::Task<bool>
   ILinkLayer::TryEstablishTo(RouterContact rc)
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return false;
     {
       Lock_t l(m_AuthedLinksMutex);
       for (auto [itr, end] = m_AuthedLinks.equal_range(rc.pubkey); itr != end; ++itr)
@@ -386,12 +444,14 @@ namespace llarp
       }
     }
     std::shared_ptr<ILinkSession> s = NewOutboundSession(rc, to);
-    m_Events.OnBeforeConnect(std::move(rc));
+    co_await m_Events.OnBeforeConnect(std::move(rc));
+    if (not co_await m_Actor.schedule())
+      co_return false;
     if (not PutSession(s))
     {
       co_return false;
     }
-    s->Start();
+    co_await s->Start();
     co_return true;
   }
 
@@ -417,13 +477,14 @@ namespace llarp
     if (m_RecvQueue.tryPushBack(std::move(batch)) != thread::QueueReturn::Success)
       return;
     if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel))
-      m_Actor.post(w->handle);
+      m_Actor.try_post(w->handle);
   }
 
   runtime::Task<ILinkLayer::RecvBatch_t>
   ILinkLayer::RecvFrom()
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return RecvBatch_t{};
     while (true)
     {
       if (auto maybe = m_RecvQueue.tryPopFront())
@@ -438,36 +499,51 @@ namespace llarp
   ILinkLayer::Start()
   {
     m_Actor.start(std::string{"llarp-"} + std::string{Name()});
-    RunRecvLoop();
+    m_Actor.dispatch([this] { return RunRecvLoop(); });
     m_TickRepeater = m_Router->loop()->make_repeater();
     m_TickRepeater->start(LINK_LAYER_TICK_INTERVAL);
-    RunTickLoop();
+    m_Loop->spawn(RunTickLoop());
     return true;
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::RunTickLoop()
   {
     auto repeater = m_TickRepeater;
     while (repeater && co_await repeater->Wait())
-      Tick(Now());
+    {
+      co_await Tick(Now());
+      if (not m_Loop->running())
+        co_return;
+      co_await m_Loop->schedule();
+    }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::Tick(llarp_time_t now)
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     log::debug(logcat, "link layer tick at {}", now);
+    std::vector<std::shared_ptr<ILinkSession>> sessions;
     {
       Lock_t l(m_AuthedLinksMutex);
+      sessions.reserve(m_AuthedLinks.size());
       for (const auto& [routerid, link] : m_AuthedLinks)
-        link->Tick(now);
+        sessions.emplace_back(link);
     }
 
     {
       Lock_t l(m_PendingMutex);
       for (const auto& [addr, link] : m_Pending)
-        link->Tick(now);
+        sessions.emplace_back(link);
+    }
+
+    for (auto& link : sessions)
+    {
+      co_await link->Tick(now);
+      if (not co_await m_Actor.schedule())
+        co_return;
     }
 
     {
@@ -483,10 +559,11 @@ namespace llarp
     }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::CloseAllSessions()
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     if (m_TickRepeater)
     {
       m_TickRepeater->stop();
@@ -494,22 +571,30 @@ namespace llarp
     }
     if (m_Pumper)
       m_Pumper->Stop();
+    std::vector<std::shared_ptr<ILinkSession>> sessions;
     {
       Lock_t l(m_AuthedLinksMutex);
       for (const auto& [router, link] : m_AuthedLinks)
-        link->Close();
+        sessions.emplace_back(link);
     }
     {
       Lock_t l(m_PendingMutex);
       for (const auto& [addr, link] : m_Pending)
-        link->Close();
+        sessions.emplace_back(link);
+    }
+    for (auto& link : sessions)
+    {
+      co_await link->Close();
+      if (not co_await m_Actor.schedule())
+        co_return;
     }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::CloseAllAuthedSessions()
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     std::unordered_set<RouterID> remotes;
     {
       Lock_t l(m_AuthedLinksMutex);
@@ -517,13 +602,14 @@ namespace llarp
         remotes.emplace(router);
     }
     for (const auto& remote : remotes)
-      CloseSessionTo(remote);
+      co_await CloseSessionTo(remote);
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::RenegotiateAllSessions()
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     std::vector<std::shared_ptr<ILinkSession>> sessions;
     {
       Lock_t l(m_AuthedLinksMutex);
@@ -532,10 +618,12 @@ namespace llarp
     }
     for (const auto& s : sessions)
     {
-      if (s->RenegotiateSession())
+      if (co_await s->RenegotiateSession())
         LogInfo("renegotiated session");
       else
         LogWarn("failed to renegotiate session");
+      if (not co_await m_Actor.schedule())
+        co_return;
     }
   }
 
@@ -544,46 +632,59 @@ namespace llarp
   {
     m_RecvQueue.disable();
     if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel))
-    {
-      if (m_Actor.running())
-        m_Actor.post(w->handle);
-    }
-    CloseAllSessions();
+      m_Actor.try_post(w->handle);
+    m_Actor.dispatch([this] { return CloseAllSessions(); });
     m_Actor.stop();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::CloseSessionTo(RouterID remote)
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     static constexpr auto CloseGraceWindow = 500ms;
     const auto now = Now();
+    std::vector<std::shared_ptr<ILinkSession>> toClose;
     {
       Lock_t l(m_AuthedLinksMutex);
       RouterID r = remote;
       llarp::LogInfo("Closing all to ", r);
       for (auto [itr, end] = m_AuthedLinks.equal_range(r); itr != end;)
       {
-        itr->second->Close();
+        toClose.emplace_back(itr->second);
         m_RecentlyClosed.emplace(itr->second->GetRemoteEndpoint(), now + CloseGraceWindow);
         itr = m_AuthedLinks.erase(itr);
       }
     }
-    m_Events.OnSessionClosed(remote);
+    for (auto& s : toClose)
+    {
+      co_await s->Close();
+      if (not co_await m_Actor.schedule())
+        co_return;
+    }
+    co_await m_Events.OnSessionClosed(remote);
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ILinkLayer::KeepAliveSessionTo(RouterID remote)
   {
-    co_await m_Actor.schedule();
-    Lock_t l(m_AuthedLinksMutex);
-    for (auto [itr, end] = m_AuthedLinks.equal_range(remote); itr != end; ++itr)
+    if (not co_await m_Actor.schedule())
+      co_return;
+    std::vector<std::shared_ptr<ILinkSession>> toPing;
     {
-      if (itr->second->ShouldPing())
+      Lock_t l(m_AuthedLinksMutex);
+      for (auto [itr, end] = m_AuthedLinks.equal_range(remote); itr != end; ++itr)
       {
-        LogDebug("keepalive to ", remote);
-        itr->second->SendKeepAlive();
+        if (itr->second->ShouldPing())
+          toPing.emplace_back(itr->second);
       }
+    }
+    for (auto& s : toPing)
+    {
+      LogDebug("keepalive to ", remote);
+      co_await s->SendKeepAlive();
+      if (not co_await m_Actor.schedule())
+        co_return;
     }
   }
 
@@ -604,7 +705,8 @@ namespace llarp
   runtime::Task<ILinkSession::DeliveryStatus>
   ILinkLayer::SendTo(RouterID remote, ILinkSession::Message_t pkt, uint16_t priority)
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
     std::shared_ptr<ILinkSession> s;
     {
       Lock_t l(m_AuthedLinksMutex);

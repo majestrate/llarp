@@ -16,46 +16,6 @@
 
 namespace llarp
 {
-  struct LRSM_AsyncHandler : public std::enable_shared_from_this<LRSM_AsyncHandler>
-  {
-    using HopHandler_ptr = std::shared_ptr<llarp::path::IHopHandler>;
-
-    std::array<EncryptedFrame, 8> frames;
-    uint64_t status = 0;
-    HopHandler_ptr hop;
-    AbstractRouter* router;
-    PathID_t pathid;
-
-    LRSM_AsyncHandler(
-        std::array<EncryptedFrame, 8> _frames,
-        uint64_t _status,
-        HopHandler_ptr _hop,
-        AbstractRouter* _router,
-        PathID_t pathid)
-        : frames{std::move(_frames)}
-        , status{_status}
-        , hop{std::move(_hop)}
-        , router{_router}
-        , pathid{std::move(pathid)}
-    {}
-
-    ~LRSM_AsyncHandler() = default;
-
-    void
-    handle()
-    {
-      hop->HandleLRSM(status, frames, router);
-    }
-
-    runtime::FireAndForget
-    queue_handle()
-    {
-      auto self = shared_from_this();
-      co_await router->ScheduleWork();
-      self->handle();
-    }
-  };
-
   bool
   LR_StatusMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
   {
@@ -122,25 +82,27 @@ namespace llarp
     return bencode_end(buf);
   }
 
-  bool
+  runtime::Task<bool>
   LR_StatusMessage::HandleMessage(AbstractRouter* router) const
   {
     llarp::LogDebug("Received LR_Status message from (", session->GetPubKey(), ")");
     if (frames.size() != path::max_len)
     {
       llarp::LogError("LRSM invalid number of records, ", frames.size(), "!=", path::max_len);
-      return false;
+      co_return false;
     }
 
     auto path = router->pathContext().GetByUpstream(session->GetPubKey(), pathid);
     if (not path)
     {
       llarp::LogWarn("unhandled LR_Status message: no associated path found pathid=", pathid);
-      return true;
+      co_return true;
     }
-    auto handler = std::make_shared<LRSM_AsyncHandler>(frames, status, path, router, pathid);
-    handler->queue_handle();
-    return true;
+    auto framesCopy = frames;
+    const auto st = status;
+    co_await router->ScheduleWork();
+    co_await path->HandleLRSM(st, framesCopy, router);
+    co_return true;
   }
 
   void
@@ -151,7 +113,7 @@ namespace llarp
   }
 
   // call this from a worker thread
-  bool
+  runtime::Task<bool>
   LR_StatusMessage::CreateAndSend(
       AbstractRouter* router,
       std::shared_ptr<path::TransitHop> hop,
@@ -169,8 +131,8 @@ namespace llarp
 
     message->AddFrame(pathKey, status);
 
-    QueueSendMessage(router, nextHop, message, hop);
-    return true;  // can't guarantee delivery here, as far as we know it's fine
+    co_await QueueSendMessage(router, nextHop, std::move(message), std::move(hop));
+    co_return true;  // can't guarantee delivery here, as far as we know it's fine
   }
 
   bool
@@ -213,23 +175,18 @@ namespace llarp
     return true;
   }
 
-  void
+  runtime::Task<void>
   LR_StatusMessage::QueueSendMessage(
       AbstractRouter* router,
       const RouterID nextHop,
       std::shared_ptr<LR_StatusMessage> msg,
       std::shared_ptr<path::TransitHop> hop)
   {
-    [](AbstractRouter* r,
-       RouterID next,
-       std::shared_ptr<LR_StatusMessage> m,
-       std::shared_ptr<path::TransitHop> h) -> runtime::FireAndForget {
-      co_await h->owningActor().schedule();
-      SendMessage(r, next, std::move(m), std::move(h));
-    }(router, nextHop, std::move(msg), std::move(hop));
+    co_await hop->owningActor().schedule();
+    co_await SendMessage(router, nextHop, std::move(msg), std::move(hop));
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LR_StatusMessage::SendMessage(
       AbstractRouter* router,
       const RouterID nextHop,

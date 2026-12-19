@@ -84,7 +84,7 @@ system_or_submodule(CLI11 CLI11 CLI11>=2.6.2 CLI11)
 if(WITH_LIBUV)
   set(USE_LIBCPP OFF CACHE INTERNAL "")
   add_library(uvw INTERFACE)
-  target_include_directories(uvw INTERFACE uvw/src)
+  target_include_directories(uvw SYSTEM INTERFACE uvw/src)
   target_link_libraries(uvw INTERFACE libuv)
 endif()
 

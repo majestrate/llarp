@@ -96,7 +96,7 @@ namespace llarp
           std::vector<std::unique_ptr<IMessage>>& reply) = 0;
 
       /// handle rc lookup from requester for target
-      virtual void
+      virtual runtime::Task<void>
       LookupRouterRelayed(
           const Key_t& requester,
           uint64_t txid,
@@ -104,7 +104,7 @@ namespace llarp
           bool recursive,
           std::vector<std::unique_ptr<IMessage>>& replies) = 0;
 
-      virtual bool
+      virtual runtime::Task<bool>
       RelayRequestForPath(const PathID_t& localPath, const IMessage& msg) = 0;
 
       /// send introset to peer from source with S counter and excluding peers
@@ -139,9 +139,6 @@ namespace llarp
 
       virtual llarp::AbstractRouter*
       GetRouter() const = 0;
-
-      virtual bool
-      GetRCFromNodeDB(const Key_t& k, llarp::RouterContact& rc) const = 0;
 
       virtual const Key_t&
       OurKey() const = 0;

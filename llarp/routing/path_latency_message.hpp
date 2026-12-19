@@ -24,7 +24,7 @@ namespace llarp::routing
       version = 0;
     }
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
 }  // namespace llarp::routing

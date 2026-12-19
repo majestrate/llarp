@@ -77,5 +77,8 @@ namespace llarp::service
     WantsOutboundSession(const Address& addr) const = 0;
     virtual void
     QueueRecvData(RecvDataEvent ev) = 0;
+
+    virtual runtime::Actor&
+    actor() = 0;
   };
 }  // namespace llarp::service

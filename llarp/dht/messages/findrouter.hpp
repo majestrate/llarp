@@ -28,7 +28,7 @@ namespace llarp::dht
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(
         llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const override;
 
@@ -48,7 +48,7 @@ namespace llarp::dht
     /// handle a relayed FindRouterMessage, do a lookup on the dht and inform
     /// the path of the result
     /// TODO: smart path expiration logic needs to be implemented
-    bool
+    runtime::Task<bool>
     HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;
   };
 }  // namespace llarp::dht

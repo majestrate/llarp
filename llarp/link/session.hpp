@@ -47,11 +47,11 @@ namespace llarp
     OnLinkEstablished(ILinkLayer*) {};
 
     /// called during pumping
-    virtual void
+    virtual runtime::Task<void>
     Pump() = 0;
 
     /// called every timer tick
-    virtual void Tick(llarp_time_t) = 0;
+    virtual runtime::Task<void> Tick(llarp_time_t) = 0;
 
     /// intrusive delivery waiter for coroutine SendMessageBuffer
     struct DeliveryWaiter
@@ -76,10 +76,10 @@ namespace llarp
     SendMessageBuffer(Message_t msg, uint16_t priority = 0) = 0;
 
     /// start the connection
-    virtual void
+    virtual runtime::Task<void>
     Start() = 0;
 
-    virtual void
+    virtual runtime::Task<void>
     Close() = 0;
 
     /// recv packet on low layer
@@ -91,7 +91,7 @@ namespace llarp
     }
 
     /// send a keepalive to the remote endpoint
-    virtual bool
+    virtual runtime::Task<bool>
     SendKeepAlive() = 0;
 
     /// return true if we are established
@@ -123,11 +123,11 @@ namespace llarp
     IsRelay() const;
 
     /// handle a valid LIM
-    virtual bool
+    virtual runtime::Task<bool>
     HandleLIM(const LinkIntroMessage& msg)
     {
       (void)msg;
-      return false;
+      co_return false;
     }
 
     /// send queue current blacklog
@@ -139,7 +139,7 @@ namespace llarp
     GetLinkLayer() const = 0;
 
     /// renegotiate session when we have a new RC locally
-    virtual bool
+    virtual runtime::Task<bool>
     RenegotiateSession() = 0;
 
     /// return true if we should send an explicit keepalive message
@@ -150,7 +150,7 @@ namespace llarp
     virtual SessionStats
     GetSessionStats() const = 0;
 
-    virtual void
+    virtual runtime::Task<void>
     HandlePlaintext() = 0;
   };
 }  // namespace llarp

@@ -79,19 +79,25 @@ namespace llarp::iwp
     }
   }
 
-  bool
+  runtime::Task<bool>
   Session::HandleLIM(const LinkIntroMessage& msg)
   {
+    auto self = shared_from_this();
+    if (not co_await m_Parent->actor().schedule())
+      co_return false;
     switch (m_LimState)
     {
       case LimState::Inbound:
-        return GotInboundLIM(msg);
+        m_Parent->actor().dispatch([self, msg] { return self->HandleInboundLIM(msg); });
+        break;
       case LimState::Outbound:
-        return GotOutboundLIM(msg);
+        m_Parent->actor().dispatch([self, msg] { return self->HandleOutboundLIM(msg); });
+        break;
       case LimState::Reneg:
-        return GotRenegLIM(msg);
+        m_Parent->actor().dispatch([self, msg] { return self->HandleRenegLIM(msg); });
+        break;
     }
-    return false;
+    co_return true;
   }
 
   runtime::Task<void>
@@ -117,22 +123,17 @@ namespace llarp::iwp
     m_TXRate.fetch_add(total_bytes, std::memory_order_relaxed);
   }
 
-  bool
-  Session::GotInboundLIM(const LinkIntroMessage& msg)
-  {
-    HandleInboundLIM(msg);
-    return true;
-  }
-
-  runtime::FireAndForget
+  runtime::Task<void>
   Session::HandleInboundLIM(LinkIntroMessage msg)
   {
     auto self = shared_from_this();
-    co_await m_Parent->actor().schedule();
-    if (not msg.Verify())
+    const bool valid = co_await msg.Verify(m_Parent->Worker());
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
+    if (not valid)
     {
       LogError("Inbound LIM verify Error from ", m_RemoteAddr);
-      Close();
+      co_await Close();
       co_return;
     }
 
@@ -140,42 +141,37 @@ namespace llarp::iwp
     {
       LogError(
           "ident key mismatch from ", m_RemoteAddr, " ", msg.rc.pubkey, " != ", m_ExpectedIdent);
-      Close();
+      co_await Close();
       co_return;
     }
     m_State = State::Ready;
     m_LimState = LimState::Reneg;
     m_RemoteRC = msg.rc;
-    if (not m_Parent->MapAddr(m_RemoteRC.pubkey, this))
+    if (not co_await m_Parent->MapAddr(m_RemoteRC.pubkey, this))
     {
-      Close();
+      co_await Close();
       co_return;
     }
-    m_Parent->Events().OnSessionEstablished(shared_from_this(), true);
+    co_await m_Parent->Events().OnSessionEstablished(shared_from_this(), true);
   }
 
-  bool
-  Session::GotOutboundLIM(const LinkIntroMessage& msg)
-  {
-    HandleOutboundLIM(msg);
-    return true;
-  }
-
-  runtime::FireAndForget
+  runtime::Task<void>
   Session::HandleOutboundLIM(LinkIntroMessage msg)
   {
     auto self = shared_from_this();
-    co_await m_Parent->actor().schedule();
-    if (not msg.Verify())
+    const bool valid = co_await msg.Verify(m_Parent->Worker());
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
+    if (not valid)
     {
       LogError("Outbound LIM verify error from ", m_RemoteAddr);
-      Close();
+      co_await Close();
       co_return;
     }
     if (msg.rc.pubkey != m_RemoteRC.pubkey)
     {
       LogError("ident key mismatch");
-      Close();
+      co_await Close();
       co_return;
     }
 
@@ -183,18 +179,19 @@ namespace llarp::iwp
     m_LimState = LimState::Reneg;
     assert(shared_from_this().use_count() > 1);
     const auto st = co_await SendOurLIM();
-    co_await m_Parent->actor().schedule();
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
     if (st == ILinkSession::DeliveryStatus::eDeliverySuccess)
     {
       m_State = State::Ready;
-      if (m_Parent->MapAddr(m_RemoteRC.pubkey, this))
-        m_Parent->Events().OnSessionEstablished(self, false);
+      if (co_await m_Parent->MapAddr(m_RemoteRC.pubkey, this))
+        co_await m_Parent->Events().OnSessionEstablished(self, false);
       else
-        Close();
+        co_await Close();
     }
     else
     {
-      Close();
+      co_await Close();
     }
   }
 
@@ -211,7 +208,8 @@ namespace llarp::iwp
       LogError("failed to sign our RC for ", m_RemoteAddr);
       co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
     }
-    co_await m_Parent->actor().schedule();
+    if (not co_await m_Parent->actor().schedule())
+      co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
     ILinkSession::Message_t data(LinkIntroMessage::MaxSize + PacketOverhead);
     auto storage = std::span<byte_t>(data);
     auto buf = storage;
@@ -223,6 +221,13 @@ namespace llarp::iwp
     data.resize(llarp::span_consumed(storage, buf).size());
     LogTrace("sending LIM to ", m_RemoteAddr);
     co_return co_await SendMessageBuffer(std::move(data), 0);
+  }
+
+  runtime::Task<void>
+  Session::SendOurLIMDetached()
+  {
+    auto self = shared_from_this();
+    co_await SendOurLIM();
   }
 
   runtime::Task<void>
@@ -241,11 +246,11 @@ namespace llarp::iwp
     TriggerPump();
   }
 
-  void
+  runtime::Task<void>
   Session::Close()
   {
     if (m_State == State::Closed)
-      return;
+      co_return;
     auto keepalive = weak_from_this().lock();
     auto close_msg = CreatePacket(Command::eCLOS, 0, 16, 16);
     m_Parent->UnmapAddr(m_RemoteAddr);
@@ -261,8 +266,8 @@ namespace llarp::iwp
       msg.InformTimeout();
     }
     if (m_SentClosed.test_and_set())
-      return;
-    runtime::detach(EncryptAndSend(close_msg));
+      co_return;
+    co_await EncryptAndSend(close_msg);
 
     LogInfo(m_Parent->PrintableName(), " closing connection to ", m_RemoteAddr);
   }
@@ -320,7 +325,7 @@ namespace llarp::iwp
     return m_Parent;
   }
 
-  void
+  runtime::Task<void>
   Session::TriggerHashGen()
   {
     std::vector<OutboundMessage> msgs;
@@ -334,41 +339,45 @@ namespace llarp::iwp
 
     m_ToHash.clear();
     if (msgs.empty())
-      return;
+      co_return;
 
-    HashManyAsync(std::move(msgs));
+    co_await HashManyAsync(std::move(msgs));
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   Session::HashManyAsync(std::vector<OutboundMessage> msgs)
   {
     auto weak = weak_from_this();
     auto* link = m_Parent;
     auto hashed = co_await link->hasher()->async_hash_many(std::move(msgs));
-    co_await link->actor().schedule();
+    if (not co_await link->actor().schedule())
+      co_return;
     auto self = weak.lock();
     if (not self)
       co_return;
     for (const auto& msg : hashed)
-      self->RecvHashed(msg);
-    self->Pump();
+    {
+      co_await self->RecvHashed(msg);
+      if (not co_await link->actor().schedule())
+        co_return;
+    }
+    co_await self->Pump();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   Session::VerifyHashAsync(uint64_t msgid, InboundMessage msg)
   {
     auto weak = weak_from_this();
     auto* link = m_Parent;
     const bool ok = co_await link->hasher()->async_verify_hash(std::move(msg));
-    co_await link->actor().schedule();
+    if (not co_await link->actor().schedule())
+      co_return;
     auto self = weak.lock();
     if (not self)
       co_return;
     if (ok)
     {
-      self->VerifiedMessage(msgid);
-      self->SendMACK();
-      self->Pump();
+      co_await self->VerifiedMessage(msgid);
     }
     else
     {
@@ -376,29 +385,30 @@ namespace llarp::iwp
     }
   }
 
-  void
+  runtime::Task<void>
   Session::RecvHashed(const OutboundMessage& msg)
   {
     log::trace(logcat, "got message {} ready to send to {}", msg.m_MsgID, m_RemoteAddr);
-    HandleGeneratedHash(msg);
+    co_await HandleGeneratedHash(msg);
   }
 
-  void
+  runtime::Task<void>
   Session::HandleGeneratedHash(const OutboundMessage& m)
   {
     uint64_t msgid = m.m_MsgID;
     auto itr = m_TXMsgs.find(msgid);
     if (itr == m_TXMsgs.end())
-      return;
+      co_return;
     auto& msg = itr->second;
     msg.m_Digest = m.m_Digest;
     auto bufsz = msg.size();
     auto now = m_Parent->Now();
-    runtime::detach(EncryptAndSend(msg.XMIT()));
+    std::vector<ILinkSession::Packet_t> pkts;
+    pkts.emplace_back(msg.XMIT());
     if (bufsz > FragmentSize)
     {
       msg.FlushUnAcked(
-          [this](ILinkSession::Packet_t pkt) { runtime::detach(EncryptAndSend(pkt)); }, now);
+          [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
     }
     else
     {
@@ -407,14 +417,24 @@ namespace llarp::iwp
     m_Stats.totalInFlightTX++;
     log::debug(
         logcat, "send message {} to {} hash={} {} bytes", msgid, m_RemoteAddr, msg.m_Digest, bufsz);
+    for (const auto& pkt : pkts)
+    {
+      co_await EncryptAndSend(pkt);
+      if (not co_await m_Parent->actor().schedule())
+        co_return;
+    }
   }
 
-  void
+  runtime::Task<void>
   Session::VerifiedMessage(uint64_t msgid)
   {
     log::debug(logcat, "got verified message {} from {}", msgid, m_RemoteAddr);
     if (m_RXMsgs.count(msgid))
-      HandleRecvMsgCompleted(m_RXMsgs[msgid]);
+    {
+      co_await HandleRecvMsgCompleted(m_RXMsgs[msgid]);
+      if (not co_await m_Parent->actor().schedule())
+        co_return;
+    }
     if (auto itr = m_PendingHash.find(msgid); itr != m_PendingHash.end())
       m_PendingHash.erase(itr);
   }
@@ -428,10 +448,11 @@ namespace llarp::iwp
       m_PendingHash.erase(itr);
   }
 
-  void
+  runtime::Task<void>
   Session::SendMACK()
   {
     // send multi acks
+    std::vector<ILinkSession::Packet_t> macks;
     while (not m_SendMACKs.empty())
     {
       const auto sz = m_SendMACKs.size();
@@ -449,7 +470,13 @@ namespace llarp::iwp
         numAcks--;
         ptr += sizeof(uint64_t);
       }
-      runtime::detach(EncryptAndSend(mack));
+      macks.emplace_back(std::move(mack));
+    }
+    for (const auto& mack : macks)
+    {
+      co_await EncryptAndSend(mack);
+      if (not co_await m_Parent->actor().schedule())
+        co_return;
     }
   }
 
@@ -459,20 +486,22 @@ namespace llarp::iwp
     m_Parent->TriggerPump();
   }
 
-  void
+  runtime::Task<void>
   Session::Pump()
   {
+    auto keepalive = weak_from_this().lock();
     const auto now = m_Parent->Now();
+    std::vector<ILinkSession::Packet_t> pkts;
+    bool need_ping = false;
     if (m_State == State::Ready || m_State == State::LinkIntro)
     {
-      if (ShouldPing())
-        SendKeepAlive();
+      need_ping = ShouldPing();
       for (auto& [id, msg] : m_RXMsgs)
       {
         if (msg.ShouldSendACKS(now))
         {
           msg.SendACKS(
-              [this](ILinkSession::Packet_t pkt) { runtime::detach(EncryptAndSend(pkt)); }, now);
+              [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
         }
       }
     }
@@ -491,67 +520,65 @@ namespace llarp::iwp
       auto* msg = to_resend.top();
       to_resend.pop();
       msg->FlushUnAcked(
-          [this](ILinkSession::Packet_t pkt) { runtime::detach(EncryptAndSend(pkt)); }, now, true);
+          [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now, true);
+    }
+
+    if (need_ping)
+    {
+      co_await SendKeepAlive();
+      if (not co_await m_Parent->actor().schedule())
+        co_return;
+    }
+    for (const auto& pkt : pkts)
+    {
+      co_await EncryptAndSend(pkt);
+      if (not co_await m_Parent->actor().schedule())
+        co_return;
     }
 
     if (not m_EncryptNext.empty())
     {
+      auto toEncrypt = std::exchange(m_EncryptNext, {});
       auto self = weak_from_this();
       auto* worker = m_Parent->Router()->linkWorker().get();
-      for (auto& msg : m_EncryptNext)
-      {
-        [](Worker* w,
-           std::weak_ptr<Session> s,
-           ILinkSession::Packet_t pkt) -> runtime::FireAndForget {
-          co_await w->Encrypt(std::move(s), pkt);
-        }(worker, self, std::move(msg));
-      }
-      m_EncryptNext.clear();
+      for (auto& msg : toEncrypt)
+        co_await worker->Encrypt(self, msg);
+      if (not co_await m_Parent->actor().schedule())
+        co_return;
     }
 
     if (not m_DecryptNext.empty())
     {
+      auto toDecrypt = std::exchange(m_DecryptNext, {});
       auto self = weak_from_this();
       auto* worker = m_Parent->Router()->linkWorker().get();
-      for (auto& msg : m_DecryptNext)
-      {
-        [](Worker* w,
-           std::weak_ptr<Session> s,
-           ILinkSession::Packet_t pkt) -> runtime::FireAndForget {
-          co_await w->Decrypt(std::move(s), pkt);
-        }(worker, self, std::move(msg));
-      }
-      m_DecryptNext.clear();
+      for (auto& msg : toDecrypt)
+        co_await worker->Decrypt(self, msg);
     }
   }
 
-  bool
-  Session::GotRenegLIM(const LinkIntroMessage& lim)
-  {
-    HandleRenegLIM(lim);
-    return true;
-  }
-
-  runtime::FireAndForget
+  runtime::Task<void>
   Session::HandleRenegLIM(LinkIntroMessage lim)
   {
     auto self = shared_from_this();
-    co_await m_Parent->actor().schedule();
-    if (not lim.Verify())
+    const bool valid = co_await lim.Verify(m_Parent->Worker());
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
+    if (not valid)
     {
       LogError("Regen LIM verify failure from ", m_RemoteAddr);
-      Close();
+      co_await Close();
       co_return;
     }
     LogDebug("renegotiate session on ", m_RemoteAddr);
-    m_Parent->Events().OnSessionRenegotiate(lim.rc, m_RemoteRC);
+    co_await m_Parent->Events().OnSessionRenegotiate(lim.rc, m_RemoteRC);
   }
 
-  bool
+  runtime::Task<bool>
   Session::RenegotiateSession()
   {
-    runtime::detach(SendOurLIM());
-    return true;
+    m_Parent->actor().dispatch([self = shared_from_this()] { return self->SendOurLIMDetached(); });
+    co_return true;
   }
 
   bool
@@ -601,7 +628,7 @@ namespace llarp::iwp
     m_RXRate = 0;
   }
 
-  void
+  runtime::Task<void>
   Session::Tick(llarp_time_t now)
   {
     auto keepalive = weak_from_this().lock();
@@ -649,7 +676,7 @@ namespace llarp::iwp
     }
     if (m_State == State::Closed)
     {
-      return;
+      co_return;
     }
     if (close_dead_session)
     {
@@ -660,9 +687,9 @@ namespace llarp::iwp
           " after ",
           m_ConsecutiveTXTimeouts,
           " consecutive TX timeouts with no RX");
-      Close();
+      co_await Close();
       TriggerPump();
-      return;
+      co_return;
     }
     {
       // remove pending inbound messages that timed out
@@ -702,7 +729,7 @@ namespace llarp::iwp
   static constexpr size_t INTROSIZE = PubKey::SIZE + PubKey::SIZE + TUNNONCESIZE + Signature::SIZE;
   using Introduction = AlignedBuffer<INTROSIZE>;
 
-  runtime::FireAndForget
+  runtime::Task<void>
   Session::GenerateAndSendIntro()
   {
     auto self = shared_from_this();
@@ -731,12 +758,15 @@ namespace llarp::iwp
       LogError("failed to transport_dh_client on outbound session to ", m_RemoteAddr);
       co_return;
     }
-    co_await m_Parent->actor().schedule();
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
     if (m_State == State::Closed)
       co_return;
     std::ranges::copy(Z, req.data() + PacketOverhead + (INTROSIZE - Signature::SIZE));
     CryptoManager::instance()->randbytes(req.data() + HMACSIZE, TUNNONCESIZE);
-    runtime::detach(EncryptAndSend(req));
+    co_await EncryptAndSend(req);
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
     m_State = State::Introduction;
     m_SessionKey = derived_key;
     LogTrace("sent intro to ", m_RemoteAddr);
@@ -770,16 +800,16 @@ namespace llarp::iwp
     }
     m_LastRX = m_Parent->Now();
     m_State = State::LinkIntro;
-    runtime::detach(SendOurLIM());
+    m_Parent->actor().dispatch([self = shared_from_this()] { return self->SendOurLIMDetached(); });
   }
 
-  void
+  runtime::Task<void>
   Session::HandleGotIntro(Packet_t pkt)
   {
     if (pkt.size() < (INTROSIZE + PacketOverhead))
     {
       LogWarn(m_Parent->PrintableName(), " intro too small from ", m_RemoteAddr);
-      return;
+      co_return;
     }
     byte_t* ptr = pkt.data() + PacketOverhead;
     TunnelNonce N;
@@ -796,7 +826,7 @@ namespace llarp::iwp
     if (!CryptoManager::instance()->verify(m_ExpectedIdent, verifybuf, Z))
     {
       LogError(m_Parent->PrintableName(), " intro verify failed from ", m_RemoteAddr);
-      return;
+      co_return;
     }
     const PubKey pk = m_Parent->TransportSecretKey().toPublic();
     LogDebug("got intro: remote-pk=", m_RemoteOnionKey.ToHex(), " N=", N, " local-pk=", pk.ToHex());
@@ -804,7 +834,7 @@ namespace llarp::iwp
             m_SessionKey, m_RemoteOnionKey, m_Parent->TransportSecretKey(), N))
     {
       LogError("failed to transport_dh_server on inbound intro from ", m_RemoteAddr);
-      return;
+      co_return;
     }
     Packet_t reply(token.size() + PacketOverhead);
     // random nonce
@@ -812,12 +842,14 @@ namespace llarp::iwp
     // set token
     std::ranges::copy(token, reply.data() + PacketOverhead);
     m_LastRX = m_Parent->Now();
-    runtime::detach(EncryptAndSend(reply));
+    co_await EncryptAndSend(reply);
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
     LogDebug("sent intro ack to ", m_RemoteAddr);
     m_State = State::Introduction;
   }
 
-  void
+  runtime::Task<void>
   Session::HandleGotIntroAck(Packet_t pkt)
   {
     if (pkt.size() < (token.size() + PacketOverhead))
@@ -830,20 +862,22 @@ namespace llarp::iwp
           token.size() + PacketOverhead,
           " from ",
           m_RemoteAddr);
-      return;
+      co_return;
     }
     Packet_t reply(token.size() + PacketOverhead);
     if (not DecryptMessageInPlace(pkt))
     {
       LogError(m_Parent->PrintableName(), " intro ack decrypt failed from ", m_RemoteAddr);
-      return;
+      co_return;
     }
     m_LastRX = m_Parent->Now();
     std::ranges::copy(std::span{pkt.data() + PacketOverhead, token.size()}, token.data());
     std::ranges::copy(token, reply.data() + PacketOverhead);
     // random nounce
     CryptoManager::instance()->randbytes(reply.data() + HMACSIZE, TUNNONCESIZE);
-    runtime::detach(EncryptAndSend(reply));
+    co_await EncryptAndSend(reply);
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
     LogDebug("sent session request to ", m_RemoteAddr);
     m_State = State::LinkIntro;
   }
@@ -889,12 +923,12 @@ namespace llarp::iwp
     return CryptoManager::instance()->xchacha20(curbuf, m_SessionKey, N);
   }
 
-  void
+  runtime::Task<void>
   Session::Start()
   {
     if (m_Inbound)
-      return;
-    GenerateAndSendIntro();
+      co_return;
+    co_await GenerateAndSendIntro();
   }
 
   void
@@ -904,12 +938,12 @@ namespace llarp::iwp
     TriggerPump();
   }
 
-  void
+  runtime::Task<void>
   Session::HandlePlaintext()
   {
     auto keepalive = weak_from_this().lock();
     if (m_PlaintextEmpty.test_and_set())
-      return;
+      co_return;
     util::descending_priority_queue<PlaintextEvent_t> queue{};
     while (auto maybe = m_PlaintextRecv.tryPopFront())
     {
@@ -919,7 +953,8 @@ namespace llarp::iwp
     {
       if (m_State == State::Closed)
         break;
-      const auto& [seq, result] = queue.top();
+      auto [seq, result] = std::move(const_cast<PlaintextEvent_t&>(queue.top()));
+      queue.pop();
 
       log::debug(logcat, "Command {} from {}", int(result[PacketOverhead + 1]), m_RemoteAddr);
       switch (result[PacketOverhead + 1])
@@ -930,12 +965,16 @@ namespace llarp::iwp
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eDATA:
-          HandleDATA(result);
+          co_await HandleDATA(result);
+          if (not co_await m_Parent->actor().schedule())
+            co_return;
           m_LastRX = m_Parent->Now();
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eACKS:
-          HandleACKS(result);
+          co_await HandleACKS(result);
+          if (not co_await m_Parent->actor().schedule())
+            co_return;
           m_LastRX = m_Parent->Now();
           m_ConsecutiveTXTimeouts = 0;
           break;
@@ -945,12 +984,16 @@ namespace llarp::iwp
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eNACK:
-          HandleNACK(result);
+          co_await HandleNACK(result);
+          if (not co_await m_Parent->actor().schedule())
+            co_return;
           m_LastRX = m_Parent->Now();
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eCLOS:
-          HandleCLOS(result);
+          co_await HandleCLOS(result);
+          if (not co_await m_Parent->actor().schedule())
+            co_return;
           m_LastRX = m_Parent->Now();
           m_ConsecutiveTXTimeouts = 0;
           break;
@@ -962,10 +1005,9 @@ namespace llarp::iwp
         default:
           LogError("invalid command ", int(result[PacketOverhead + 1]), " from ", m_RemoteAddr);
       }
-      queue.pop();
     }
     if (m_State != State::Closed)
-      SendMACK();
+      co_await SendMACK();
     m_Parent->WakeupPlaintext();
   }
 
@@ -1014,13 +1056,13 @@ namespace llarp::iwp
     }
   }
 
-  void
+  runtime::Task<void>
   Session::HandleNACK(const Packet_t& data)
   {
     if (data.size() < (CommandOverhead + sizeof(uint64_t) + PacketOverhead))
     {
       LogError("short nack from ", m_RemoteAddr);
-      return;
+      co_return;
     }
     auto txid = oxenc::load_big_to_host<uint64_t>(data.data() + CommandOverhead + PacketOverhead);
     LogTrace("got nack on ", txid, " from ", m_RemoteAddr);
@@ -1029,12 +1071,19 @@ namespace llarp::iwp
     if (itr != m_TXMsgs.end() && itr->second.ShouldRespondToNACK(now))
     {
       itr->second.m_LastNACK = now;
-      runtime::detach(EncryptAndSend(itr->second.XMIT()));
+      std::vector<ILinkSession::Packet_t> pkts;
+      pkts.emplace_back(itr->second.XMIT());
       if (itr->second.size() > FragmentSize)
         itr->second.FlushUnAcked(
-            [this](ILinkSession::Packet_t pkt) { runtime::detach(EncryptAndSend(pkt)); }, now);
+            [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
       else
         itr->second.m_LastFlush = now;
+      for (const auto& pkt : pkts)
+      {
+        co_await EncryptAndSend(pkt);
+        if (not co_await m_Parent->actor().schedule())
+          co_return;
+      }
     }
   }
 
@@ -1099,13 +1148,13 @@ namespace llarp::iwp
     }
   }
 
-  void
+  runtime::Task<void>
   Session::HandleDATA(const Packet_t& data)
   {
     if (data.size() < (CommandOverhead + sizeof(uint16_t) + sizeof(uint64_t) + PacketOverhead))
     {
       LogError("short DATA from ", m_RemoteAddr, " ", data.size());
-      return;
+      co_return;
     }
     auto sz = oxenc::load_big_to_host<uint16_t>(data.data() + CommandOverhead + PacketOverhead);
     auto rxid = oxenc::load_big_to_host<uint64_t>(
@@ -1118,14 +1167,14 @@ namespace llarp::iwp
         LogTrace("no rxid=", rxid, " for ", m_RemoteAddr);
         auto nack = CreatePacket(Command::eNACK, 8);
         oxenc::write_host_as_big(rxid, nack.data() + PacketOverhead + CommandOverhead);
-        runtime::detach(EncryptAndSend(nack));
+        co_await EncryptAndSend(nack);
       }
       else
       {
         LogTrace("replay hit for rxid=", rxid, " for ", m_RemoteAddr);
         m_SendMACKs.emplace(rxid);
       }
-      return;
+      co_return;
     }
 
     {
@@ -1136,33 +1185,42 @@ namespace llarp::iwp
     maybe_queue_verify(itr);
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   Session::DeliverMessage(ILinkSession::Message_t data)
   {
     auto self = shared_from_this();
     co_await m_Parent->Events().HandleLinkMessage(self, data);
   }
 
-  void
+  runtime::Task<void>
   Session::HandleRecvMsgCompleted(InboundMessage& msg)
   {
     const auto rxid = msg.m_MsgID;
+    std::optional<ILinkSession::Message_t> toDeliver;
     if (m_ReplayFilter.emplace(rxid, m_Parent->Now()).second)
     {
-      DeliverMessage(std::move(msg.m_Data));
+      toDeliver = std::move(msg.m_Data);
       m_SendMACKs.emplace(rxid);
     }
     m_RXMsgs.erase(rxid);
+    if (auto itr = m_PendingHash.find(rxid); itr != m_PendingHash.end())
+      m_PendingHash.erase(itr);
+    co_await SendMACK();
+    if (not co_await m_Parent->actor().schedule())
+      co_return;
+    co_await Pump();
+    if (toDeliver)
+      co_await DeliverMessage(std::move(*toDeliver));
   }
 
-  void
+  runtime::Task<void>
   Session::HandleACKS(const Packet_t& data)
   {
     auto keepalive = weak_from_this().lock();
     if (data.size() < (11 + PacketOverhead))
     {
       LogError("short ACKS from ", m_RemoteAddr);
-      return;
+      co_return;
     }
     const auto now = m_Parent->Now();
     auto txid = oxenc::load_big_to_host<uint64_t>(data.data() + 2 + PacketOverhead);
@@ -1170,7 +1228,7 @@ namespace llarp::iwp
     if (itr == m_TXMsgs.end())
     {
       LogTrace("no txid=", txid, " for ", m_RemoteAddr);
-      return;
+      co_return;
     }
     const bool first_ack = not itr->second.m_ReceivedACK;
     itr->second.Ack(data[10 + PacketOverhead]);
@@ -1188,31 +1246,38 @@ namespace llarp::iwp
     }
     else if (first_ack || itr->second.ShouldFlush(now))
     {
+      std::vector<ILinkSession::Packet_t> pkts;
       itr->second.FlushUnAcked(
-          [this](ILinkSession::Packet_t pkt) { runtime::detach(EncryptAndSend(pkt)); }, now, true);
+          [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now, true);
+      for (const auto& pkt : pkts)
+      {
+        co_await EncryptAndSend(pkt);
+        if (not co_await m_Parent->actor().schedule())
+          co_return;
+      }
     }
   }
 
-  void
+  runtime::Task<void>
   Session::HandleCLOS(const Packet_t&)
   {
     LogInfo("remote closed by ", m_RemoteAddr);
-    Close();
+    co_await Close();
   }
 
   void
   Session::HandlePING(const Packet_t&)
   {}
 
-  bool
+  runtime::Task<bool>
   Session::SendKeepAlive()
   {
     if (m_State == State::Ready)
     {
-      runtime::detach(EncryptAndSend(CreatePacket(Command::ePING, 0)));
-      return true;
+      co_await EncryptAndSend(CreatePacket(Command::ePING, 0));
+      co_return true;
     }
-    return false;
+    co_return false;
   }
 
   bool
@@ -1242,7 +1307,7 @@ namespace llarp::iwp
           // enter introduction phase
           if (DecryptMessageInPlace(data))
           {
-            HandleGotIntro(std::move(data));
+            co_await HandleGotIntro(std::move(data));
           }
           else
           {
@@ -1261,7 +1326,7 @@ namespace llarp::iwp
         {
           // we got an intro ack
           // send a session request
-          HandleGotIntroAck(std::move(data));
+          co_await HandleGotIntroAck(std::move(data));
         }
         break;
       case State::LinkIntro:
@@ -1301,7 +1366,10 @@ namespace llarp::iwp
       if (m_PendingHash.emplace(itr->first).second)
       {
         log::debug(logcat, "message {} is completed", itr->first);
-        VerifyHashAsync(itr->first, itr->second);
+        m_Parent->actor().dispatch(
+            [self = shared_from_this(), id = itr->first, msg = itr->second]() mutable {
+              return self->VerifyHashAsync(id, std::move(msg));
+            });
       }
     }
     else

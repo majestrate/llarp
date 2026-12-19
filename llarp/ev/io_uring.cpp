@@ -529,7 +529,7 @@ namespace llarp::io_uring
     thread::Queue<UDPPacket> m_RecvQueue{2048};
     std::atomic<RecvWaiter*> m_RecvWaiter{nullptr};
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RunSendWaker()
     {
       auto waker = m_SendWaker;
@@ -557,7 +557,7 @@ namespace llarp::io_uring
     {
       m_Sender = std::make_shared<UDPSender>(loop);
       m_SendWaker = m_Loop.make_waker();
-      RunSendWaker();
+      m_Loop.spawn(RunSendWaker());
     }
 
     ~UDPSocket() override
@@ -1283,6 +1283,16 @@ namespace llarp::io_uring
     m_LogicWaker.reset();
     m_TickerWaker.reset();
 
+    if (m_LogicCalls)
+    {
+      m_LogicCalls->disable();
+      while (auto maybe = m_LogicCalls->tryPopFront())
+      {
+        if (*maybe)
+          maybe->resume();
+      }
+    }
+
     if (m_RingInitialized)
     {
       ::io_uring_queue_exit(&m_Ring);
@@ -1378,10 +1388,10 @@ namespace llarp::io_uring
   Loop::make_ticker()
   {
     auto ticker = std::make_shared<Ticker>();
-    [](Loop* self, std::shared_ptr<Ticker> t) -> runtime::FireAndForget {
+    spawn([](Loop* self, std::shared_ptr<Ticker> t) -> runtime::Task<void> {
       co_await self->schedule();
       self->m_Tickers.emplace_back(std::move(t));
-    }(this, ticker);
+    }(this, ticker));
     return ticker;
   }
 
@@ -1428,11 +1438,11 @@ namespace llarp::io_uring
   Loop::make_repeater()
   {
     auto h = std::make_shared<Repeater>(*this);
-    [](Loop* self, std::shared_ptr<Repeater> r) -> runtime::FireAndForget {
+    spawn([](Loop* self, std::shared_ptr<Repeater> r) -> runtime::Task<void> {
       co_await self->schedule();
       self->m_Timers.emplace_back(r);
       self->m_Handles.emplace_back(std::move(r));
-    }(this, h);
+    }(this, h));
     return h;
   }
 
@@ -1440,11 +1450,11 @@ namespace llarp::io_uring
   Loop::make_waker()
   {
     auto h = std::make_shared<Wakeup>(*this, false);
-    [](Loop* self, std::shared_ptr<Wakeup> w) -> runtime::FireAndForget {
+    spawn([](Loop* self, std::shared_ptr<Wakeup> w) -> runtime::Task<void> {
       co_await self->schedule();
       self->m_Handles.emplace_back(w);
       w->submit();
-    }(this, h);
+    }(this, h));
     return h;
   }
 
@@ -1459,7 +1469,7 @@ namespace llarp::io_uring
     }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   Loop::run_logic_waker()
   {
     auto waker = m_LogicWaker;
@@ -1467,7 +1477,7 @@ namespace llarp::io_uring
       flush_logic();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   Loop::run_ticker_waker()
   {
     auto waker = m_TickerWaker;
@@ -1475,7 +1485,7 @@ namespace llarp::io_uring
       io_wakeup();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   Loop::run_cleanup_handles()
   {
     auto cleanup_handles = make_repeater();
@@ -1503,9 +1513,9 @@ namespace llarp::io_uring
     m_TickerWaker = ticker_waker;
     logic_waker->submit();
     ticker_waker->submit();
-    run_logic_waker();
-    run_ticker_waker();
-    run_cleanup_handles();
+    spawn(run_logic_waker());
+    spawn(run_ticker_waker());
+    spawn(run_cleanup_handles());
 
     auto worker_threads = m_WorkerThreads.capacity();
     for (size_t idx = 0; idx < worker_threads; ++idx)
@@ -1626,10 +1636,10 @@ namespace llarp::io_uring
   Loop::make_udp()
   {
     auto h = std::make_shared<UDPSocket>(*this);
-    [](Loop* self, std::shared_ptr<UDPSocket> s) -> runtime::FireAndForget {
+    spawn([](Loop* self, std::shared_ptr<UDPSocket> s) -> runtime::Task<void> {
       co_await self->schedule();
       self->m_Handles.emplace_back(std::move(s));
-    }(this, h);
+    }(this, h));
     return h;
   }
 
@@ -1637,11 +1647,11 @@ namespace llarp::io_uring
   Loop::add_poller(int fd)
   {
     auto h = std::make_shared<Poller>(*this, fd);
-    [](Loop* self, std::shared_ptr<Poller> p) -> runtime::FireAndForget {
+    spawn([](Loop* self, std::shared_ptr<Poller> p) -> runtime::Task<void> {
       co_await self->schedule();
       self->m_Handles.emplace_back(p);
       p->submit();
-    }(this, h);
+    }(this, h));
     return h;
   }
 
@@ -1655,15 +1665,13 @@ namespace llarp::io_uring
     auto poller = add_poller(fd);
     if (not poller)
       co_return;
-    [](std::weak_ptr<vpn::NetworkInterface> weak_iface,
-       std::weak_ptr<EventLoopPoller> weak_poller) -> runtime::FireAndForget {
-      auto iface = weak_iface.lock();
-      if (not iface)
-        co_return;
-      co_await iface->WaitStop();
-      if (auto p = weak_poller.lock())
-        p->close();
-    }(netif, poller);
+    spawn(
+        [](std::weak_ptr<vpn::I_Packet_IO> weak_iface,
+           std::weak_ptr<EventLoopPoller> weak_poller) -> runtime::Task<void> {
+          co_await vpn::I_Packet_IO::WaitStop(std::move(weak_iface));
+          if (auto p = weak_poller.lock())
+            p->close();
+        }(netif, poller));
     while (co_await poller->Wait())
     {
       for (auto pkt = netif->ReadNextPacket(); not pkt.empty(); pkt = netif->ReadNextPacket())

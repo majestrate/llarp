@@ -10,6 +10,11 @@ namespace llarp
   struct ILinkEventHandler;
   struct ILinkSession;
 
+  namespace runtime
+  {
+    class Actor;
+  }
+
   struct LinkIntroMessage : public ILinkMessage
   {
     static constexpr size_t MaxSize = MAX_RC_SIZE + 256;
@@ -28,14 +33,14 @@ namespace llarp
     bool
     BEncode(std::span<byte_t>& buf) const override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;
 
     runtime::Task<bool>
     Sign(ILinkEventHandler& events);
 
-    bool
-    Verify() const;
+    runtime::Task<bool>
+    Verify(runtime::Actor& worker) const;
 
     void
     Clear() override;

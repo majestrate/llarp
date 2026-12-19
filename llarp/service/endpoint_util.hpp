@@ -1,12 +1,13 @@
 #pragma once
 
 #include "endpoint_types.hpp"
+#include <llarp/runtime/task.hpp>
 
 namespace llarp::service
 {
   struct EndpointUtil
   {
-    static void
+    static runtime::Task<void>
     ExpireSNodeSessions(llarp_time_t now, SNodeSessions& sessions);
 
     static void
@@ -18,7 +19,7 @@ namespace llarp::service
     static void
     DeregisterDeadSessions(llarp_time_t now, Sessions& sessions);
 
-    static void
+    static runtime::Task<void>
     TickRemoteSessions(
         llarp_time_t now, Sessions& remoteSessions, Sessions& deadSessions, ConvoMap& sessions);
 

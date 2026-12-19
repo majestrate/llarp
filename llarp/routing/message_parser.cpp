@@ -106,36 +106,39 @@ namespace llarp::routing
     return msg->DecodeKey(*key, buffer);
   }
 
-  bool
+  runtime::Task<bool>
   InboundMessageParser::ParseMessageBuffer(
       std::span<const byte_t> buf, IMessageHandler* h, const PathID_t& from, AbstractRouter* r)
   {
+    // Parse into a coroutine-local parser instance so concurrent coroutines
+    // suspended inside HandleMessage cannot clobber shared message storage.
+    InboundMessageParser local;
     bool result = false;
-    msg = nullptr;
-    firstKey = true;
+    local.msg = nullptr;
+    local.firstKey = true;
     uint64_t v = 0;
     if (BEncodeSeekDictVersion(v, buf, 'V'))
     {
-      version = v;
+      local.version = v;
     }
-    if (bencode_read_dict(*this, buf))
+    if (bencode_read_dict(local, buf))
     {
-      msg->from = from;
-      LogDebug("handle routing message ", msg->S, " from ", from.ToHex());
-      result = msg->HandleMessage(h, r);
+      local.msg->from = from;
+      LogDebug("handle routing message ", local.msg->S, " from ", from.ToHex());
+      result = co_await local.msg->HandleMessage(h, r);
       if (!result)
       {
-        llarp::LogWarn("Failed to handle inbound routing message ", ourKey);
+        llarp::LogWarn("Failed to handle inbound routing message ", local.ourKey);
       }
     }
     else
     {
       llarp::LogError("read dict failed in routing layer");
     }
-    if (msg)
-      msg->Clear();
-    msg = nullptr;
-    version = 0;
-    return result;
+    if (local.msg)
+      local.msg->Clear();
+    local.msg = nullptr;
+    local.version = 0;
+    co_return result;
   }
 }  // namespace llarp::routing

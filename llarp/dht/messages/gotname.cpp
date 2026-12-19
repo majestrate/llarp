@@ -56,14 +56,14 @@ namespace llarp::dht
     return bencode_discard(val);
   }
 
-  bool
+  runtime::Task<bool>
   GotNameMessage::HandleMessage(struct llarp_dht_context* ctx, std::vector<Ptr_t>&) const
   {
     auto pathset = ctx->impl->GetRouter()->pathContext().GetLocalPathSet(pathID);
     if (pathset == nullptr)
-      return false;
+      co_return false;
     auto copy = std::make_shared<const GotNameMessage>(*this);
-    return pathset->HandleGotNameMessage(copy);
+    co_return pathset->HandleGotNameMessage(copy);
   }
 
 }  // namespace llarp::dht

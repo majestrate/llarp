@@ -9,16 +9,16 @@ namespace llarp::exit
   {}
   Context::~Context() = default;
 
-  void
+  runtime::Task<void>
   Context::Tick(llarp_time_t now)
   {
     {
-      auto itr = m_Exits.begin();
-      while (itr != m_Exits.end())
-      {
-        itr->second->Tick(now);
-        ++itr;
-      }
+      std::vector<std::shared_ptr<handlers::ExitEndpoint>> exits;
+      exits.reserve(m_Exits.size());
+      for (const auto& [name, ep] : m_Exits)
+        exits.push_back(ep);
+      for (auto& ep : exits)
+        co_await ep->Tick(now);
     }
     {
       auto itr = m_Closed.begin();

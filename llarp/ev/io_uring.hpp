@@ -37,13 +37,13 @@ namespace llarp::io_uring
     void
     flush_logic();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     run_logic_waker();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     run_ticker_waker();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     run_cleanup_handles();
 
    public:

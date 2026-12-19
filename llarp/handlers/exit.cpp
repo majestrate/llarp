@@ -24,6 +24,10 @@ namespace llarp::handlers
   ExitEndpoint::~ExitEndpoint()
   {
     m_Alive.reset();
+    if (m_NetIf)
+      m_NetIf->Stop();
+    if (m_Resolver)
+      m_Resolver->Stop();
   }
 
   runtime::Task<std::optional<EndpointBase::AddressVariant_t>>
@@ -115,14 +119,17 @@ namespace llarp::handlers
         if (not m_Router->PathToRouterAllowed(*rid))
           return false;
 
-        SendPacketToSNodeAsync(*rid, llarp::span_copy(payload), type);
+        m_Router->logicActor().dispatch(
+            [this, r = *rid, pkt = llarp::span_copy(payload), type]() mutable {
+              return SendPacketToSNodeAsync(r, std::move(pkt), type);
+            });
       }
       return true;
     }
     return false;
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ExitEndpoint::SendPacketToSNodeAsync(
       RouterID rid, std::vector<byte_t> pkt, service::ProtocolType type)
   {
@@ -192,7 +199,7 @@ namespace llarp::handlers
     return false;
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   ExitEndpoint::DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query)
   {
     std::weak_ptr<bool> alive{m_Alive};
@@ -219,7 +226,9 @@ namespace llarp::handlers
       co_return false;
 
     auto job = std::make_shared<dns::QueryJob>(std::move(source), query, to, from);
-    DispatchHookedDNS(std::move(job), query);
+    m_Router->logicActor().dispatch([this, job = std::move(job), q = query]() mutable {
+      return DispatchHookedDNS(std::move(job), std::move(q));
+    });
     co_return true;
   }
 
@@ -254,9 +263,8 @@ namespace llarp::handlers
     {
       if (msg.questions[0].IsName("random.snode"))
       {
-        RouterID random;
-        if (GetRouter()->GetRandomGoodRouter(random))
-          msg.AddCNAMEReply(random.ToString(), 1);
+        if (auto random = co_await GetRouter()->GetRandomGoodRouter())
+          msg.AddCNAMEReply(random->ToString(), 1);
         else
           msg.AddNXReply();
       }
@@ -274,11 +282,10 @@ namespace llarp::handlers
       const bool isV4 = msg.questions[0].qtype == dns::qTypeA;
       if (msg.questions[0].IsName("random.snode"))
       {
-        RouterID random;
-        if (GetRouter()->GetRandomGoodRouter(random))
+        if (auto random = co_await GetRouter()->GetRandomGoodRouter())
         {
-          msg.AddCNAMEReply(random.ToString(), 1);
-          auto ip = ObtainServiceNodeIP(random);
+          msg.AddCNAMEReply(random->ToString(), 1);
+          auto ip = ObtainServiceNodeIP(*random);
           msg.AddINReply(net::ToHost(ip), false);
         }
         else
@@ -483,6 +490,64 @@ namespace llarp::handlers
     }
   }
 
+  runtime::Task<void>
+  ExitEndpoint::RunPacketLoop(
+      EventLoop_ptr loop,
+      runtime::AsyncGenerator<net::IPPacket> packets,
+      runtime::Actor& logic,
+      ExitEndpoint& self,
+      std::weak_ptr<bool> alive)
+  {
+    while (auto pkt = co_await packets.next())
+    {
+      if (alive.expired())
+        co_return;
+      if (not co_await logic.schedule())
+        co_return;
+      if (alive.lock())
+        self.OnInetPacket(std::move(*pkt));
+      if (not loop->running())
+        co_return;
+      co_await loop->schedule();
+    }
+  }
+
+  runtime::Task<void>
+  ExitEndpoint::RunFlushLoop(
+      EventLoop_ptr loop,
+      std::shared_ptr<EventLoopTicker> t,
+      runtime::Actor& logic,
+      ExitEndpoint& self,
+      std::weak_ptr<bool> alive)
+  {
+    while (t && co_await t->Wait())
+    {
+      if (alive.expired())
+      {
+        t->stop();
+        co_return;
+      }
+      if (not co_await logic.schedule())
+      {
+        t->stop();
+        co_return;
+      }
+      if (alive.lock())
+        self.Flush();
+      else
+      {
+        t->stop();
+        co_return;
+      }
+      if (not loop->running())
+      {
+        t->stop();
+        co_return;
+      }
+      co_await loop->schedule();
+    }
+  }
+
   bool
   ExitEndpoint::Start()
   {
@@ -514,33 +579,17 @@ namespace llarp::handlers
       llarp::LogError("Could not create interface");
       return false;
     }
-    [](runtime::AsyncGenerator<net::IPPacket> packets,
-       ExitEndpoint* self,
-       std::weak_ptr<bool> alive) -> runtime::FireAndForget {
-      while (auto pkt = co_await packets.next())
-      {
-        if (alive.expired())
-          co_return;
-        if (alive.lock())
-          self->OnInetPacket(std::move(*pkt));
-      }
-    }(GetRouter()->loop()->add_network_interface(m_NetIf), this, std::weak_ptr<bool>{m_Alive});
+    auto loop = GetRouter()->loop();
+    loop->spawn(RunPacketLoop(
+        loop,
+        loop->add_network_interface(m_NetIf),
+        GetRouter()->logicActor(),
+        *this,
+        std::weak_ptr<bool>{m_Alive}));
 
-    auto ticker = GetRouter()->loop()->make_ticker();
-    [](std::shared_ptr<EventLoopTicker> t,
-       ExitEndpoint* self,
-       std::weak_ptr<bool> alive) -> runtime::FireAndForget {
-      while (t && co_await t->Wait())
-      {
-        if (alive.lock())
-          self->Flush();
-        else
-        {
-          t->stop();
-          co_return;
-        }
-      }
-    }(std::move(ticker), this, std::weak_ptr<bool>{m_Alive});
+    auto ticker = loop->make_ticker();
+    loop->spawn(RunFlushLoop(
+        loop, std::move(ticker), GetRouter()->logicActor(), *this, std::weak_ptr<bool>{m_Alive}));
     return true;
   }
 
@@ -559,6 +608,10 @@ namespace llarp::handlers
   bool
   ExitEndpoint::Stop()
   {
+    if (m_NetIf)
+      m_NetIf->Stop();
+    if (m_Resolver)
+      m_Resolver->Stop();
     for (auto& item : m_SNodeSessions)
       item.second->Stop();
     return true;
@@ -919,10 +972,11 @@ namespace llarp::handlers
     }
   }
 
-  void
+  runtime::Task<void>
   ExitEndpoint::Tick(llarp_time_t now)
   {
     {
+      std::vector<std::shared_ptr<exit::SNodeSession>> toTick;
       auto itr = m_SNodeSessions.begin();
       while (itr != m_SNodeSessions.end())
       {
@@ -930,10 +984,12 @@ namespace llarp::handlers
           itr = m_SNodeSessions.erase(itr);
         else
         {
-          itr->second->Tick(now);
+          toTick.push_back(itr->second);
           ++itr;
         }
       }
+      for (auto& session : toTick)
+        co_await session->Tick(now);
     }
     {
       // expire

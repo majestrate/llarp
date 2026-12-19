@@ -13,7 +13,7 @@ namespace llarp
   {
     virtual ~I_RCGossiper() = default;
     /// try gossiping RC
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     GossipRC(RouterContact rc) = 0;
 
     using Time_t = Duration_t;

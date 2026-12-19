@@ -167,7 +167,7 @@ namespace llarp
       bool
       Verify(const ServiceInfo& from) const;
 
-      bool
+      runtime::Task<bool>
       HandleMessage(routing::IMessageHandler* h, AbstractRouter* r) const override;
     };
 

@@ -71,7 +71,7 @@ namespace llarp::dht
     return bencode_end(buf);
   }
 
-  bool
+  runtime::Task<bool>
   FindIntroMessage::HandleMessage(
       llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const
   {
@@ -79,19 +79,19 @@ namespace llarp::dht
     if (dht.pendingIntrosetLookups().HasPendingLookupFrom(TXOwner{From, txID}))
     {
       llarp::LogWarn("duplicate FIM from ", From, " txid=", txID);
-      return false;
+      co_return false;
     }
 
     if (not tagName.Empty())
     {
-      return false;
+      co_return false;
     }
     // bad request (request for zero-key)
     if (location.IsZero())
     {
       // we dont got it
       replies.emplace_back(new GotIntroMessage({}, txID));
-      return true;
+      co_return true;
     }
 
     // we are relaying this message for e.g. a client
@@ -101,17 +101,19 @@ namespace llarp::dht
       {
         llarp::LogWarn("Invalid relayOrder received: ", relayOrder);
         replies.emplace_back(new GotIntroMessage({}, txID));
-        return true;
+        co_return true;
       }
 
-      auto closestRCs =
-          dht.GetRouter()->nodedb()->FindManyClosestTo(location, IntroSetStorageRedundancy);
+      auto closestRCs = co_await dht.GetRouter()->nodedb()->FindManyClosestTo(
+          location, IntroSetStorageRedundancy);
+      if (not co_await dht.GetRouter()->logicActor().schedule())
+        co_return false;
 
       if (closestRCs.size() <= relayOrder)
       {
         llarp::LogWarn("Can't fulfill FindIntro for relayOrder: ", relayOrder);
         replies.emplace_back(new GotIntroMessage({}, txID));
-        return true;
+        co_return true;
       }
 
       const auto& entry = closestRCs[relayOrder];
@@ -132,6 +134,6 @@ namespace llarp::dht
         replies.emplace_back(new GotIntroMessage({}, txID));
       }
     }
-    return true;
+    co_return true;
   }
 }  // namespace llarp::dht

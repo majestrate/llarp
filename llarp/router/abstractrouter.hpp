@@ -274,14 +274,14 @@ namespace llarp
     OurPublicIP() const = 0;
 
     /// connect to N random routers
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     ConnectToRandomRouters(int N) = 0;
 
     virtual bool
     TryConnectAsync(RouterContact rc, uint16_t tries) = 0;
 
     /// called by link when a remote session has no more sessions open
-    virtual void
+    virtual runtime::Task<void>
     SessionClosed(RouterID remote) = 0;
 
     /// returns system clock milliseconds since epoch
@@ -292,16 +292,19 @@ namespace llarp
     virtual llarp_time_t
     Uptime() const = 0;
 
-    virtual bool
-    GetRandomGoodRouter(RouterID& r) = 0;
+    virtual runtime::Task<std::optional<RouterID>>
+    GetRandomGoodRouter() = 0;
 
     virtual runtime::Task<SendStatus>
     SendToOrQueue(const RouterID& remote, const ILinkMessage& msg) = 0;
 
-    virtual void
+    virtual runtime::Task<bool>
+    QueueToOrQueue(const RouterID& remote, const ILinkMessage& msg) = 0;
+
+    virtual runtime::Task<void>
     PersistSessionUntil(const RouterID& remote, llarp_time_t until) = 0;
 
-    virtual bool
+    virtual runtime::Task<bool>
     ParseRoutingMessageBuffer(
         std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid) = 0;
 

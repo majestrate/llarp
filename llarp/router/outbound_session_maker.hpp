@@ -23,7 +23,7 @@ namespace llarp
   {
     struct SessionWaiter
     {
-      OutboundSessionMaker* owner = nullptr;
+      OutboundSessionMaker& owner;
       RouterID router{};
       std::optional<RouterContact> rc{};
       SessionResult result{SessionResult::Timeout};
@@ -62,10 +62,13 @@ namespace llarp
     runtime::Task<SessionResult>
     CreateSessionTo(RouterContact rc) override EXCLUDES(_mutex);
 
+    void
+    EnsureSessionTo(RouterID router) override EXCLUDES(_mutex);
+
     bool
     HavePendingSessionTo(const RouterID& router) const override EXCLUDES(_mutex);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     ConnectToRandomRouters(int numDesired) override;
 
     runtime::Task<bool>
@@ -92,16 +95,19 @@ namespace llarp
     size_t maxConnectedRouters = 6;
 
    private:
-    runtime::FireAndForget
+    static runtime::Task<void>
+    ResumeOnLoop(EventLoop_ptr loop, std::coroutine_handle<> coro);
+
+    runtime::Task<void>
     StartSessionTo(RouterID router);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     StartSessionToRC(RouterContact rc);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     DoEstablish(RouterID router) EXCLUDES(_mutex);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     GotRouterContact(RouterID router, RouterContact rc) EXCLUDES(_mutex);
 
     void
@@ -110,7 +116,7 @@ namespace llarp
     void
     RouterNotFound(const RouterID& router);
 
-    void
+    runtime::Task<void>
     OnRouterContactResult(const RouterID& router, const RCRequestOutcome& outcome);
 
     void
@@ -118,9 +124,6 @@ namespace llarp
 
     void
     CreatePendingSession(const RouterID& router) EXCLUDES(_mutex);
-
-    runtime::FireAndForget
-    VerifyRCAsync(RouterContact rc);
 
     void
     FinalizeRequest(const RouterID& router, const SessionResult type) EXCLUDES(_mutex);

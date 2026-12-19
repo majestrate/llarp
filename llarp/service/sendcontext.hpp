@@ -60,7 +60,7 @@ namespace llarp::service
 
     struct AuthWaiter
     {
-      SendContext* owner = nullptr;
+      SendContext& owner;
       std::span<const byte_t> authdata{};
       AuthResult result{AuthResultCode::eAuthFailed, "unknown reason"};
       std::coroutine_handle<> handle{};
@@ -113,7 +113,13 @@ namespace llarp::service
     AsyncSendAuth();
 
    private:
-    runtime::FireAndForget
+    runtime::Task<void>
+    FlushBatch(
+        std::shared_ptr<void> selfRef,
+        std::shared_ptr<path::PathSet> epRef,
+        std::vector<SendEvent_t> items);
+
+    runtime::Task<void>
     EncryptAndSendAsync(
         Introduction introReply,
         std::deque<ProtocolMessage> msgs,

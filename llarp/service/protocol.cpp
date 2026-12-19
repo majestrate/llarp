@@ -474,62 +474,62 @@ namespace llarp::service
         }
       }
 
-      // Dispatch Endpoint session lookup and auth handling onto the event loop thread.
-      [](EventLoop_ptr loop,
-         std::shared_ptr<AsyncFrameDecrypt> ctx,
-         SharedSecret key) -> runtime::FireAndForget {
-        co_await loop->schedule_soon();
-        auto alive = ctx->handlerAlive.lock();
-        if (not alive)
-          co_return;
-        if (ctx->msgs.empty())
-          co_return;
-        if (ctx->handler->HasConvoTag(ctx->msgs[0].tag))
-        {
-          LogError("dropping duplicate convo tag T=", ctx->msgs[0].tag);
-          co_return;
-        }
+      // Dispatch Endpoint session lookup and auth handling onto the endpoint actor.
+      auto* handler = self->handler;
+      handler->actor().dispatch(
+          [ctx = std::move(self), key = sharedKey]() mutable -> runtime::Task<void> {
+            auto alive = ctx->handlerAlive.lock();
+            if (not alive)
+              co_return;
+            if (ctx->msgs.empty())
+              co_return;
+            if (ctx->handler->HasConvoTag(ctx->msgs[0].tag))
+            {
+              LogError("dropping duplicate convo tag T=", ctx->msgs[0].tag);
+              co_return;
+            }
 
-        const PathID_t from = ctx->frame.F;
-        for (auto& msg : ctx->msgs)
-        {
-          auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
-          msg_ptr->handler = ctx->handler;
-          [](std::shared_ptr<AsyncFrameDecrypt> frame_ctx,
-             std::shared_ptr<ProtocolMessage> m,
-             PathID_t reply_from,
-             SharedSecret sharedKey) -> runtime::FireAndForget {
-            auto maybe_result = co_await frame_ctx->handler->AsyncProcessAuthMessage(m);
-            if (not maybe_result)
-              co_return;
-            auto still_alive = frame_ctx->handlerAlive.lock();
-            if (not still_alive)
-              co_return;
-            auto& result = *maybe_result;
-            auto* handler = frame_ctx->handler;
-            if (result.code == AuthResultCode::eAuthAccepted)
+            const PathID_t from = ctx->frame.F;
+            for (auto& msg : ctx->msgs)
             {
-              if (handler->WantsOutboundSession(m->sender.Addr()))
-              {
-                handler->PutSenderFor(m->tag, m->sender, false);
-              }
-              else
-              {
-                handler->PutSenderFor(m->tag, m->sender, true);
-              }
-              handler->PutReplyIntroFor(m->tag, m->introReply);
-              handler->PutCachedSessionKeyFor(m->tag, sharedKey);
-              handler->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);
-              LogInfo("auth okay for T=", m->tag, " from ", m->sender.Addr());
-              ProtocolMessage::ProcessAsync(frame_ctx->path, reply_from, m);
+              auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
+              msg_ptr->handler = ctx->handler;
+              ctx->handler->actor().dispatch(
+                  [frame_ctx = ctx, m = std::move(msg_ptr), reply_from = from, sharedKey = key]()
+                      -> runtime::Task<void> {
+                    auto maybe_result = co_await frame_ctx->handler->AsyncProcessAuthMessage(m);
+                    if (not maybe_result)
+                      co_return;
+                    if (not co_await frame_ctx->handler->actor().schedule())
+                      co_return;
+                    auto still_alive = frame_ctx->handlerAlive.lock();
+                    if (not still_alive)
+                      co_return;
+                    auto& result = *maybe_result;
+                    auto* h = frame_ctx->handler;
+                    if (result.code == AuthResultCode::eAuthAccepted)
+                    {
+                      if (h->WantsOutboundSession(m->sender.Addr()))
+                      {
+                        h->PutSenderFor(m->tag, m->sender, false);
+                      }
+                      else
+                      {
+                        h->PutSenderFor(m->tag, m->sender, true);
+                      }
+                      h->PutReplyIntroFor(m->tag, m->introReply);
+                      h->PutCachedSessionKeyFor(m->tag, sharedKey);
+                      h->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);
+                      LogInfo("auth okay for T=", m->tag, " from ", m->sender.Addr());
+                      ProtocolMessage::ProcessAsync(frame_ctx->path, reply_from, m);
+                    }
+                    else
+                    {
+                      LogWarn("auth not okay for T=", m->tag, ": ", result.reason);
+                    }
+                  });
             }
-            else
-            {
-              LogWarn("auth not okay for T=", m->tag, ": ", result.reason);
-            }
-          }(ctx, std::move(msg_ptr), from, key);
-        }
-      }(self->loop, self, sharedKey);
+          });
     }
   };
 
@@ -550,7 +550,7 @@ namespace llarp::service
 
   namespace
   {
-    runtime::FireAndForget
+    runtime::Task<void>
     RunAsyncFrameDecrypt(AbstractRouter* router, std::shared_ptr<AsyncFrameDecrypt> dh)
     {
       co_await router->ScheduleWork();
@@ -572,7 +572,7 @@ namespace llarp::service
       auto dh =
           std::make_shared<AsyncFrameDecrypt>(loop, localIdent, handler, frame, recvPath->intro);
       dh->path = std::move(recvPath);
-      RunAsyncFrameDecrypt(handler->Router(), std::move(dh));
+      loop->spawn(RunAsyncFrameDecrypt(handler->Router(), std::move(dh)));
       co_return std::vector<std::shared_ptr<ProtocolMessage>>{};
     }
 
@@ -679,9 +679,9 @@ namespace llarp::service
     return svc.Verify(buf, Z);
   }
 
-  bool
+  runtime::Task<bool>
   ProtocolFrame::HandleMessage(routing::IMessageHandler* h, AbstractRouter* /*r*/) const
   {
-    return h->HandleHiddenServiceFrame(*this);
+    co_return co_await h->HandleHiddenServiceFrame(*this);
   }
 }  // namespace llarp::service

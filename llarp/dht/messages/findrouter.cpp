@@ -13,7 +13,7 @@
 
 namespace llarp::dht
 {
-  bool
+  runtime::Task<bool>
   RelayedFindRouterMessage::HandleMessage(
       llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const
   {
@@ -27,9 +27,9 @@ namespace llarp::dht
       if (path)
       {
         replies.emplace_back(new GotRouterMessage(k, txid, {dht.GetRouter()->rc()}, false));
-        return true;
+        co_return true;
       }
-      return false;
+      co_return false;
     }
 
     Key_t peer;
@@ -38,20 +38,22 @@ namespace llarp::dht
     {
       // explicitly disallowed by network
       replies.emplace_back(new GotRouterMessage(k, txid, {}, false));
-      return true;
+      co_return true;
     }
     // check netdb
     const auto now = dht.Now();
-    const auto rc = dht.GetRouter()->nodedb()->FindClosestTo(k);
+    const auto rc = co_await dht.GetRouter()->nodedb()->FindClosestTo(k);
+    if (not co_await dht.GetRouter()->logicActor().schedule())
+      co_return false;
     if (rc.pubkey == targetKey and not rc.IsExpired(now) and not rc.ExpiresSoon(now))
     {
       replies.emplace_back(new GotRouterMessage(k, txid, {rc}, false));
-      return true;
+      co_return true;
     }
     peer = Key_t(rc.pubkey);
     // lookup if we don't have it in our nodedb or it is expiring/expired
     dht.LookupRouterForPath(targetKey, txid, pathID, peer);
-    return true;
+    co_return true;
   }
 
   FindRouterMessage::~FindRouterMessage() = default;
@@ -146,7 +148,7 @@ namespace llarp::dht
     return false;
   }
 
-  bool
+  runtime::Task<bool>
   FindRouterMessage::HandleMessage(
       llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const
   {
@@ -155,23 +157,23 @@ namespace llarp::dht
     if (!dht.AllowTransit())
     {
       llarp::LogWarn("Got DHT lookup from ", From, " when we are not allowing dht transit");
-      return false;
+      co_return false;
     }
     if (dht.pendingRouterLookups().HasPendingLookupFrom({From, txid}))
     {
       llarp::LogWarn("Duplicate FRM from ", From.ToHex(), " txid=", txid);
-      return false;
+      co_return false;
     }
     RouterContact found;
     if (targetKey.IsZero())
     {
       llarp::LogError("invalid FRM from ", From.ToHex(), " key is zero");
-      return false;
+      co_return false;
     }
     const Key_t k(targetKey);
     if (exploritory)
-      return dht.HandleExploritoryRouterLookup(From, txid, targetKey, replies);
-    dht.LookupRouterRelayed(From, txid, k, !iterative, replies);
-    return true;
+      co_return dht.HandleExploritoryRouterLookup(From, txid, targetKey, replies);
+    co_await dht.LookupRouterRelayed(From, txid, k, !iterative, replies);
+    co_return true;
   }
 }  // namespace llarp::dht

@@ -55,10 +55,12 @@ namespace llarp::path
     BuildCooldownHit(RouterID edge) const;
 
    private:
+    runtime::Actor& m_BuilderActor;
+
     void
     DoPathBuildBackoff();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     RefreshTimedOutRouter(RouterID router);
 
    public:
@@ -69,7 +71,8 @@ namespace llarp::path
     llarp_time_t buildIntervalLimit = MIN_PATH_BUILD_INTERVAL;
 
     /// construct
-    Builder(AbstractRouter* p_router, size_t numDesiredPaths, size_t numHops);
+    Builder(
+        AbstractRouter* p_router, size_t numDesiredPaths, size_t numHops, runtime::Actor& actor);
 
     virtual ~Builder() = default;
 
@@ -113,16 +116,16 @@ namespace llarp::path
     Now() const override;
 
     /// actor that owns this path builder's state
-    virtual runtime::Actor*
-    BuilderActor() const;
+    runtime::Actor&
+    BuilderActor() const noexcept;
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     Tick(llarp_time_t now) override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     BuildOne(PathRole roles = ePathRoleAny) override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     BuildOneAlignedTo(RouterID endpoint) override;
 
     runtime::Task<std::optional<std::vector<RouterContact>>>
@@ -138,7 +141,7 @@ namespace llarp::path
     virtual runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;
 
-    void
+    runtime::Task<void>
     ManualRebuild(size_t N, PathRole roles = ePathRoleAny);
 
     virtual const SecretKey&

@@ -56,10 +56,10 @@ namespace llarp::routing
     return read or bencode_discard(buf);
   }
 
-  bool
+  runtime::Task<bool>
   TransferTrafficMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h->HandleTransferTrafficMessage(*this, r);
+    co_return co_await h->HandleTransferTrafficMessage(*this, r);
   }
 
 }  // namespace llarp::routing

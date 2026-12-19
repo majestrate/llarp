@@ -11,6 +11,11 @@ namespace llarp
 {
   class NodeDB;
 
+  namespace runtime
+  {
+    class Actor;
+  }
+
   namespace service
   {
     struct RouterLookupWaiter
@@ -26,10 +31,12 @@ namespace llarp
           llarp_time_t started,
           RouterID router,
           std::shared_ptr<NodeDB> nodedb,
+          runtime::Actor* logicActor,
           RouterLookupWaiter* waiter);
 
       RouterID router;
       std::shared_ptr<NodeDB> nodedb;
+      runtime::Actor* logicActor;
       RouterLookupWaiter* waiter;
       uint64_t txid;
       llarp_time_t started;

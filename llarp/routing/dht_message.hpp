@@ -20,7 +20,7 @@ namespace llarp::routing
     bool
     BEncode(std::span<byte_t>& buf) const override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
 
     void

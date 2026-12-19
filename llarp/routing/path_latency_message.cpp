@@ -43,10 +43,10 @@ namespace llarp::routing
     return bencode_end(buf);
   }
 
-  bool
+  runtime::Task<bool>
   PathLatencyMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h && h->HandlePathLatencyMessage(*this, r);
+    co_return h&& co_await h->HandlePathLatencyMessage(*this, r);
   }
 
 }  // namespace llarp::routing

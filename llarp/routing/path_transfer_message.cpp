@@ -47,10 +47,10 @@ namespace llarp::routing
     return bencode_end(buf);
   }
 
-  bool
+  runtime::Task<bool>
   PathTransferMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h->HandlePathTransferMessage(*this, r);
+    co_return co_await h->HandlePathTransferMessage(*this, r);
   }
 
   size_t

@@ -59,4 +59,44 @@ namespace llarp::vpn
 
     co_await StopAwaiter{.io = this};
   }
+
+  runtime::Task<void>
+  I_Packet_IO::WaitStop(std::weak_ptr<I_Packet_IO> weak_io)
+  {
+    struct WeakStopAwaiter
+    {
+      std::weak_ptr<I_Packet_IO> weak_io;
+
+      bool
+      await_ready() const noexcept
+      {
+        auto io = weak_io.lock();
+        if (not io)
+          return true;
+        std::scoped_lock lock{io->m_StopMutex};
+        return io->m_Stopped;
+      }
+
+      bool
+      await_suspend(std::coroutine_handle<> h) const
+      {
+        if (auto io = weak_io.lock())
+        {
+          std::scoped_lock lock{io->m_StopMutex};
+          if (not io->m_Stopped)
+          {
+            io->m_StopWaiters.push_back(h);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      void
+      await_resume() const noexcept
+      {}
+    };
+
+    co_await WeakStopAwaiter{.weak_io = std::move(weak_io)};
+  }
 }  // namespace llarp::vpn

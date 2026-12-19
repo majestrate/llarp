@@ -24,24 +24,34 @@ namespace llarp::iwp
       , m_HashingWakeup{ev->make_waker()}
       , m_Inbound{allowInbound}
   {
-    RunWakeupLoop();
-    RunHashingLoop();
+    Loop()->spawn(RunWakeupLoop());
+    Loop()->spawn(RunHashingLoop());
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LinkLayer::RunWakeupLoop()
   {
     auto waker = m_Wakeup;
     while (waker && co_await waker->Wait())
-      HandleWakeupPlaintext();
+    {
+      co_await HandleWakeupPlaintext();
+      if (not Loop()->running())
+        co_return;
+      co_await Loop()->schedule();
+    }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LinkLayer::RunHashingLoop()
   {
     auto waker = m_HashingWakeup;
     while (waker && co_await waker->Wait())
-      FlushHashing();
+    {
+      co_await FlushHashing();
+      if (not Loop()->running())
+        co_return;
+      co_await Loop()->schedule();
+    }
   }
 
   std::shared_ptr<Session>
@@ -92,10 +102,11 @@ namespace llarp::iwp
     return Router()->linkHasher().get();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LinkLayer::RunRecvLoop()
   {
-    co_await actor().schedule();
+    if (not co_await actor().schedule())
+      co_return;
     while (true)
     {
       auto packets = co_await RecvFrom();
@@ -153,20 +164,33 @@ namespace llarp::iwp
     return std::make_shared<Session>(this, rc, ai);
   }
 
-  runtime::FireAndForget
+  void
   LinkLayer::WakeupPlaintext()
   {
     if (not actor().running())
     {
-      m_Wakeup->Trigger();
-      log::debug(logcat, "wakeup plaintext");
-      co_return;
+      if (not actor().started())
+      {
+        m_Wakeup->Trigger();
+        log::debug(logcat, "wakeup plaintext");
+      }
+      return;
     }
     if (m_PlaintextScheduled.exchange(true, std::memory_order_acq_rel))
+      return;
+    actor().dispatch([this] { return RunScheduledWakeup(); });
+  }
+
+  runtime::Task<void>
+  LinkLayer::RunScheduledWakeup()
+  {
+    if (not co_await actor().defer())
+    {
+      m_PlaintextScheduled.store(false, std::memory_order_release);
       co_return;
-    co_await actor().defer();
+    }
     m_PlaintextScheduled.store(false, std::memory_order_release);
-    HandleWakeupPlaintext();
+    co_await HandleWakeupPlaintext();
   }
 
   size_t
@@ -176,56 +200,77 @@ namespace llarp::iwp
     return h(s->GetRemoteEndpoint());
   }
 
-  runtime::FireAndForget
+  void
   LinkLayer::TriggerHashing(std::shared_ptr<Session> s)
   {
-    co_await actor().schedule();
+    actor().dispatch([this, s = std::move(s)]() mutable { return EnqueueHashing(std::move(s)); });
+  }
+
+  runtime::Task<void>
+  LinkLayer::EnqueueHashing(std::shared_ptr<Session> s)
+  {
+    if (not co_await actor().schedule())
+      co_return;
     m_CollectHash.emplace(std::move(s));
     if (actor().running())
-      FlushHashing();
-    else
+      co_await FlushHashing();
+    else if (not actor().started())
       m_HashingWakeup->Trigger();
     log::debug(logcat, "trigger hashing");
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LinkLayer::FlushHashing()
   {
     if (actor().running())
     {
       if (m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
         co_return;
-      co_await actor().defer();
+      if (not co_await actor().defer())
+      {
+        m_HashingScheduled.store(false, std::memory_order_release);
+        co_return;
+      }
       m_HashingScheduled.store(false, std::memory_order_release);
     }
     else
     {
-      co_await actor().schedule();
+      if (not co_await actor().schedule())
+        co_return;
     }
-    for (auto& session : m_CollectHash)
-      session->TriggerHashGen();
-    m_CollectHash.clear();
+    auto sessions = std::exchange(m_CollectHash, {});
+    for (auto& session : sessions)
+    {
+      co_await session->TriggerHashGen();
+      if (not co_await actor().schedule())
+        co_return;
+    }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LinkLayer::HandleWakeupPlaintext()
   {
-    co_await actor().schedule();
-    // Copy bare pointers out first because HandlePlaintext can end up removing themselves from
-    // the structures.
-    m_WakingUp.clear();  // Reused to minimize allocations.
+    if (not co_await actor().schedule())
+      co_return;
+    // Snapshot shared_ptrs so HandlePlaintext can safely suspend and mutate session maps.
+    std::vector<std::shared_ptr<ILinkSession>> wakingUp;
     {
       Lock_t l(m_AuthedLinksMutex);
+      wakingUp.reserve(m_AuthedLinks.size());
       for (const auto& [router_id, session] : m_AuthedLinks)
-        m_WakingUp.push_back(session.get());
+        wakingUp.push_back(session);
     }
     {
       Lock_t l(m_PendingMutex);
       for (const auto& [addr, session] : m_Pending)
-        m_WakingUp.push_back(session.get());
+        wakingUp.push_back(session);
     }
-    for (auto* session : m_WakingUp)
-      session->HandlePlaintext();
+    for (auto& session : wakingUp)
+    {
+      co_await session->HandlePlaintext();
+      if (not co_await actor().schedule())
+        co_return;
+    }
   }
 
 }  // namespace llarp::iwp

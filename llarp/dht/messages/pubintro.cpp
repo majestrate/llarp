@@ -50,7 +50,7 @@ namespace llarp::dht
     return false;
   }
 
-  bool
+  runtime::Task<bool>
   PublishIntroMessage::HandleMessage(
       llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const
   {
@@ -63,7 +63,7 @@ namespace llarp::dht
       llarp::LogWarn("Received PublishIntroMessage with invalid introset: ", introset);
       // don't propogate or store
       replies.emplace_back(new GotIntroMessage({}, txID));
-      return true;
+      co_return true;
     }
 
     if (introset.IsExpired(now + llarp::service::MAX_INTROSET_TIME_DELTA))
@@ -71,16 +71,19 @@ namespace llarp::dht
       // don't propogate or store
       llarp::LogWarn("Received PublishIntroMessage with expired Introset: ", introset);
       replies.emplace_back(new GotIntroMessage({}, txID));
-      return true;
+      co_return true;
     }
 
     // identify closest 4 routers
-    auto closestRCs = dht.GetRouter()->nodedb()->FindManyClosestTo(addr, IntroSetStorageRedundancy);
+    auto closestRCs =
+        co_await dht.GetRouter()->nodedb()->FindManyClosestTo(addr, IntroSetStorageRedundancy);
+    if (not co_await dht.GetRouter()->logicActor().schedule())
+      co_return false;
     if (closestRCs.size() != IntroSetStorageRedundancy)
     {
       llarp::LogWarn("Received PublishIntroMessage but only know ", closestRCs.size(), " nodes");
       replies.emplace_back(new GotIntroMessage({}, txID));
-      return true;
+      co_return true;
     }
 
     const auto& us = dht.OurKey();
@@ -119,7 +122,7 @@ namespace llarp::dht
       {
         llarp::LogWarn("Received PublishIntroMessage with invalid relayOrder: ", relayOrder);
         replies.emplace_back(new GotIntroMessage({}, txID));
-        return true;
+        co_return true;
       }
 
       llarp::LogInfo("Relaying PublishIntroMessage for ", addr, ", txid=", txID);
@@ -165,7 +168,7 @@ namespace llarp::dht
       }
     }
 
-    return true;
+    co_return true;
   }
 
   bool

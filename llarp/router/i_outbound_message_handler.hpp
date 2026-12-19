@@ -51,10 +51,13 @@ namespace llarp
     virtual runtime::Task<SendStatus>
     QueueMessage(const RouterID& remote, const ILinkMessage& msg) = 0;
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<bool>
+    QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg) = 0;
+
+    virtual runtime::Task<void>
     Pump() = 0;
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     RemovePath(PathID_t pathid) = 0;
   };
 }  // namespace llarp

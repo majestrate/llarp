@@ -401,6 +401,11 @@ namespace llarp::thread
 
       if (empty())
       {
+        if (not enabled())
+        {
+          m_waitingPoppers.fetch_sub(1, std::memory_order_relaxed);
+          break;
+        }
         m_popSemaphore.waitFor(timeout);
         secondTry = true;
       }
@@ -453,11 +458,18 @@ namespace llarp::thread
   {
     m_manager.disable();
 
-    uint32_t numWaiting = m_waitingPushers;
+    uint32_t numWaitingPushers = m_waitingPushers;
 
-    while (numWaiting--)
+    while (numWaitingPushers--)
     {
       m_pushSemaphore.notify();
+    }
+
+    uint32_t numWaitingPoppers = m_waitingPoppers;
+
+    while (numWaitingPoppers--)
+    {
+      m_popSemaphore.notify();
     }
   }
 

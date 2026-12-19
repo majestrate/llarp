@@ -5,6 +5,7 @@
 #include <llarp/util/types.hpp>
 
 #include <coroutine>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -30,6 +31,10 @@ namespace llarp::vpn
     /// suspend until Stop() is called (or the interface is destroyed)
     runtime::Task<void>
     WaitStop();
+
+    /// suspend until Stop() is called without holding a strong reference across suspension
+    static runtime::Task<void>
+    WaitStop(std::weak_ptr<I_Packet_IO> weak_io);
 
     /// read next ip packet, return an empty packet if there are none ready.
     virtual net::IPPacket

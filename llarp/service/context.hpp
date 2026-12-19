@@ -17,7 +17,7 @@ namespace llarp::service
     explicit Context(AbstractRouter* r);
     ~Context();
 
-    void
+    runtime::Task<void>
     Tick(llarp_time_t now);
 
     /// stop all held services
@@ -32,7 +32,7 @@ namespace llarp::service
     ForEachService(std::function<bool(const std::string&, const Endpoint_ptr&)> visit) const;
 
     /// Pumps the hidden service endpoints, called during Router::PumpLL
-    void
+    runtime::Task<void>
     Pump();
 
     /// add endpoint via config

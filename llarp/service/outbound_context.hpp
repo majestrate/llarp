@@ -20,11 +20,8 @@ namespace llarp::service
 
     ~OutboundContext() override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Tick(llarp_time_t now) override;
-
-    runtime::Actor*
-    BuilderActor() const override;
 
     void
     BlacklistSNode(const RouterID) override {};
@@ -123,10 +120,10 @@ namespace llarp::service
     runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     HandleHiddenServiceFrame(path::Path_ptr p, ProtocolFrame frame);
 
-    bool
+    runtime::Task<bool>
     HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame) override;
 
     std::string
@@ -195,10 +192,15 @@ namespace llarp::service
     llarp_time_t m_LastKeepAliveAt = 0s;
 
     std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
-    std::shared_ptr<EventLoopWakeup> m_Wakeup;
+    std::atomic<bool> m_SendScheduled{false};
 
-    runtime::FireAndForget
-    RunWakeupLoop();
+    static runtime::Task<void>
+    WaitReadyTimeout(
+        EventLoop_ptr loop,
+        std::shared_ptr<path::PathSet> epKeepAlive,
+        runtime::Actor& resumeOn,
+        std::weak_ptr<OutboundContext> weak,
+        llarp_time_t sleep_for);
   };
 
 }  // namespace llarp::service

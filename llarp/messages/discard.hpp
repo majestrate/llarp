@@ -51,10 +51,10 @@ namespace llarp
       return false;
     }
 
-    bool
+    runtime::Task<bool>
     HandleMessage(AbstractRouter* /*router*/) const override
     {
-      return true;
+      co_return true;
     }
   };
 
@@ -78,10 +78,10 @@ namespace llarp
         version = 0;
       }
 
-      bool
+      runtime::Task<bool>
       HandleMessage(IMessageHandler* h, AbstractRouter* r) const override
       {
-        return h->HandleDataDiscardMessage(*this, r);
+        co_return co_await h->HandleDataDiscardMessage(*this, r);
       }
 
       bool

@@ -69,14 +69,16 @@ namespace llarp::service
     }
   }
 
-  void
+  runtime::Task<void>
   Context::Pump()
   {
     auto now = time_now_ms();
+    std::vector<Endpoint_ptr> eps;
+    eps.reserve(m_Endpoints.size());
     for (auto& [name, endpoint] : m_Endpoints)
-    {
-      endpoint->Pump(now);
-    }
+      eps.push_back(endpoint);
+    for (auto& endpoint : eps)
+      co_await endpoint->Pump(now);
   }
 
   bool
@@ -92,7 +94,7 @@ namespace llarp::service
     return true;
   }
 
-  void
+  runtime::Task<void>
   Context::Tick(llarp_time_t now)
   {
     // erase stopped endpoints that are done
@@ -107,10 +109,12 @@ namespace llarp::service
       }
     }
     // tick active endpoints
+    std::vector<Endpoint_ptr> eps;
+    eps.reserve(m_Endpoints.size());
     for (const auto& item : m_Endpoints)
-    {
-      item.second->Tick(now);
-    }
+      eps.push_back(item.second);
+    for (auto& ep : eps)
+      co_await ep->Tick(now);
   }
 
   bool

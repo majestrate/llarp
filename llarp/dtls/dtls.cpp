@@ -37,10 +37,11 @@ namespace llarp::dtls
     return 2;
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LinkLayer::RunRecvLoop()
   {
-    co_await actor().schedule();
+    if (not co_await actor().schedule())
+      co_return;
     while (true)
     {
       auto packets = co_await RecvFrom();

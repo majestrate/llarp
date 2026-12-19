@@ -95,7 +95,7 @@ namespace llarp::service
     virtual bool
     Configure(const NetworkConfig& conf, const DnsConfig& dnsConf);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Tick(llarp_time_t now) override;
 
     /// return true if we have a resolvable ip address
@@ -203,10 +203,10 @@ namespace llarp::service
     bool
     HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage> msg) override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     HandleHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame msg);
 
-    bool
+    runtime::Task<bool>
     HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& msg) override;
 
     void
@@ -261,7 +261,7 @@ namespace llarp::service
     LookupServiceAsync(std::string name, std::string service) override;
 
     /// called on event loop pump
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     Pump(llarp_time_t now);
 
     /// stop this endpoint
@@ -480,10 +480,10 @@ namespace llarp::service
     PrefetchServicesByTag(const Tag& tag);
 
    private:
-    runtime::FireAndForget
+    runtime::Task<void>
     VerifyGotRouterAsync(RouterContact rc, dht::GotRouterMessage_constptr msg);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     FlushPendingTrafficBatchAsync(
         std::deque<ProtocolMessage> msgs,
         path::Path_ptr p,
@@ -491,7 +491,7 @@ namespace llarp::service
         Introduction replyIntro,
         ConvoTag tag);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     HandleVerifyGotRouter(dht::GotRouterMessage_constptr msg, RouterID id, bool valid);
 
     bool
@@ -575,44 +575,43 @@ namespace llarp::service
     bool
     StopLocal();
 
-    runtime::FireAndForget
-    StopOnActor(std::shared_ptr<bool> ok);
-
-    runtime::FireAndForget
+    runtime::Task<void>
     ResolveStartupLNSMapping(
         std::string name, std::pair<std::optional<IPRange>, std::optional<AuthInfo>> info);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     SendToSNodeAsync(RouterID addr, std::shared_ptr<net::IPPacket> pkt, ProtocolType t);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     FlushPendingTrafficForService(Address remote);
-
-    runtime::FireAndForget
-    RunRecvQueueFlusher();
-
-    runtime::FireAndForget
-    RunTrafficFlusher();
-
-    runtime::FireAndForget
-    RunPumpFlusher();
 
     std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
 
    protected:
-    std::shared_ptr<EventLoopWakeup> m_RecvQueueFlusher, m_TrafficFlusher, m_PumpFlusher;
+    void
+    TriggerRecvFlush();
+
+    void
+    TriggerTrafficFlush();
+
+    void
+    TriggerPumpFlush();
+
+    std::atomic<bool> m_RecvFlushScheduled{false};
+    std::atomic<bool> m_TrafficFlushScheduled{false};
+    std::atomic<bool> m_PumpFlushScheduled{false};
     OverheadStats m_Overhead{};
     mutable runtime::Actor m_Actor;
 
    public:
     runtime::Actor&
-    actor()
+    actor() override
     {
       return m_Actor;
     }
 
     runtime::Actor*
-    BuilderActor() const override
+    owningActor() override
     {
       return &m_Actor;
     }

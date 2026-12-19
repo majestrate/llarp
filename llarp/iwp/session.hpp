@@ -63,10 +63,10 @@ namespace llarp::iwp
     TriggerPump();
 
     // Does the actual pump
-    void
+    runtime::Task<void>
     Pump() override;
 
-    void
+    runtime::Task<void>
     Tick(llarp_time_t now) override;
 
     runtime::Task<DeliveryStatus>
@@ -106,15 +106,15 @@ namespace llarp::iwp
     runtime::Task<void>
     EncryptAndSend(std::span<const byte_t> data);
 
-    void
+    runtime::Task<void>
     Start() override;
 
-    void
+    runtime::Task<void>
     Close() override;
 
     runtime::Task<bool> Recv_LL(ILinkSession::Packet_t) override;
 
-    bool
+    runtime::Task<bool>
     SendKeepAlive() override;
 
     bool
@@ -150,7 +150,7 @@ namespace llarp::iwp
     ILinkLayer*
     GetLinkLayer() const override;
 
-    bool
+    runtime::Task<bool>
     RenegotiateSession() override;
 
     bool
@@ -164,25 +164,25 @@ namespace llarp::iwp
     {
       return m_Inbound;
     }
-    void
+    runtime::Task<void>
     HandlePlaintext() override;
 
-    bool
+    runtime::Task<bool>
     HandleLIM(const LinkIntroMessage& msg) override;
 
-    void
+    runtime::Task<void>
     VerifiedMessage(uint64_t msgid);
 
     void
     DropMessage(uint64_t msgid);
 
-    void
+    runtime::Task<void>
     TriggerHashGen();
 
-    void
+    runtime::Task<void>
     SendMACK();
 
-    void
+    runtime::Task<void>
     RecvHashed(const OutboundMessage& msg);
     using PlaintextEvent_t = std::pair<uint64_t, Packet_t>;
 
@@ -265,13 +265,13 @@ namespace llarp::iwp
     void
     maybe_queue_verify(Iter_t itr);
 
-    void
+    runtime::Task<void>
     HandleGeneratedHash(const OutboundMessage&);
 
-    void
+    runtime::Task<void>
     HandleGotIntro(Packet_t pkt);
 
-    void
+    runtime::Task<void>
     HandleGotIntroAck(Packet_t pkt);
 
     void
@@ -286,13 +286,13 @@ namespace llarp::iwp
     bool
     DecryptMessageInPlace(Packet_t& pkt);
 
-    void
+    runtime::Task<void>
     HandleRecvMsgCompleted(InboundMessage& msg);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     DeliverMessage(ILinkSession::Message_t data);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     GenerateAndSendIntro();
 
     enum class LimState
@@ -304,52 +304,46 @@ namespace llarp::iwp
 
     LimState m_LimState{LimState::Outbound};
 
-    bool
-    GotInboundLIM(const LinkIntroMessage& msg);
-
-    bool
-    GotOutboundLIM(const LinkIntroMessage& msg);
-
-    bool
-    GotRenegLIM(const LinkIntroMessage& msg);
-
-    runtime::FireAndForget
+    runtime::Task<void>
     HandleInboundLIM(LinkIntroMessage msg);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     HandleOutboundLIM(LinkIntroMessage msg);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     HandleRenegLIM(LinkIntroMessage msg);
 
     runtime::Task<DeliveryStatus>
     SendOurLIM();
 
+    runtime::Task<void>
+    SendOurLIMDetached();
+
     void
     HandleXMIT(const Packet_t& msg);
 
-    void
+    runtime::Task<void>
     HandleDATA(const Packet_t& msg);
 
-    void
+    runtime::Task<void>
     HandleACKS(const Packet_t& msg);
 
-    void
+    runtime::Task<void>
     HandleNACK(const Packet_t& msg);
 
     void
     HandlePING(const Packet_t& msg);
 
-    void
+    runtime::Task<void>
     HandleCLOS(const Packet_t& msg);
 
     void
     HandleMACK(const Packet_t& msg);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     HashManyAsync(std::vector<OutboundMessage> msgs);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     VerifyHashAsync(uint64_t msgid, InboundMessage msg);
   };
 

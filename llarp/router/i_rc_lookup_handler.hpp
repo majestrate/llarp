@@ -71,10 +71,10 @@ namespace llarp
     virtual bool
     CheckRenegotiateValid(RouterContact newrc, RouterContact oldrc) = 0;
 
-    virtual void
+    virtual runtime::Task<void>
     PeriodicUpdate(llarp_time_t now) = 0;
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     ExploreNetwork() = 0;
 
     virtual size_t

@@ -24,23 +24,24 @@ namespace llarp::dht
     llarp::LogDebug("got ", valuesFound.size(), " routers from exploration");
 
     auto* router = parent->GetRouter();
+    if (not router)
+      co_return;
     for (const auto& pk : valuesFound)
     {
       // lookup router
-      if (router and router->nodedb()->Has(pk))
+      if (co_await router->nodedb()->Has(pk))
         continue;
-      [](AbstractRouter* r,
-         runtime::Task<std::optional<std::vector<RouterContact>>> task,
-         RouterID id) -> runtime::FireAndForget {
-        if (auto res = co_await std::move(task))
-        {
-          if (r)
-          {
-            co_await r->logicActor().schedule();
-            r->HandleDHTLookupForExplore(id, *res);
-          }
-        }
-      }(router, parent->LookupRouter(pk), pk);
+      if (not co_await router->logicActor().schedule())
+        co_return;
+      auto task = parent->LookupRouter(pk);
+      router->logicActor().dispatch(
+          [r = router, task = std::move(task), id = pk]() mutable -> runtime::Task<void> {
+            if (auto res = co_await std::move(task))
+            {
+              co_await r->logicActor().schedule();
+              r->HandleDHTLookupForExplore(id, *res);
+            }
+          });
     }
     co_return;
   }

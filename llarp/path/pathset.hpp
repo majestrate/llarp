@@ -118,7 +118,7 @@ namespace llarp
       virtual std::weak_ptr<PathSet>
       GetWeak() = 0;
 
-      virtual runtime::FireAndForget
+      virtual runtime::Task<void>
       BuildOne(PathRole roles = ePathRoleAny) = 0;
 
       /// manual build on these hops
@@ -126,7 +126,7 @@ namespace llarp
       Build(std::vector<RouterContact> hops, PathRole roles = ePathRoleAny) = 0;
 
       /// tick owned paths
-      virtual runtime::FireAndForget
+      virtual runtime::Task<void>
       Tick(llarp_time_t now);
 
       /// count the number of paths that will exist at this timestamp in future
@@ -157,10 +157,10 @@ namespace llarp
       }
 
       /// called when a path receives an inbound hidden service ProtocolFrame
-      virtual bool
+      virtual runtime::Task<bool>
       HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&)
       {
-        return false;
+        co_return false;
       }
 
       /// called when a path receives exit traffic
@@ -193,7 +193,7 @@ namespace llarp
       Path_ptr
       GetByUpstream(RouterID remote, PathID_t rxid) const;
 
-      void
+      runtime::Task<void>
       ExpirePaths(llarp_time_t now, AbstractRouter* router);
 
       /// get the number of paths in this status
@@ -315,7 +315,7 @@ namespace llarp
       virtual void
       ResetInternalState() = 0;
 
-      virtual runtime::FireAndForget
+      virtual runtime::Task<void>
       BuildOneAlignedTo(RouterID endpoint) = 0;
 
       virtual void
@@ -341,7 +341,7 @@ namespace llarp
      protected:
       BuildStats m_BuildStats;
 
-      void
+      runtime::Task<void>
       TickPaths(AbstractRouter* r);
 
       using Mtx_t = util::NullMutex;

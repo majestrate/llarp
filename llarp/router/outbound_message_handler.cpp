@@ -17,6 +17,13 @@ namespace llarp
       : outboundQueue(maxQueueSize), recentlyRemovedPaths(5s), removedSomePaths(false)
   {}
 
+  runtime::Task<void>
+  OutboundMessageHandler::ResumeOnLoop(EventLoop_ptr loop, std::coroutine_handle<> coro)
+  {
+    co_await loop->schedule();
+    coro.resume();
+  }
+
   void
   OutboundMessageHandler::SendWaiter::Resolve(SendStatus s)
   {
@@ -27,10 +34,7 @@ namespace llarp
     {
       if (router and router->loop())
       {
-        [](EventLoop_ptr loop, std::coroutine_handle<> coro) -> runtime::FireAndForget {
-          co_await loop->schedule();
-          coro.resume();
-        }(router->loop(), h);
+        router->loop()->spawn(ResumeOnLoop(router->loop(), h));
       }
       else
         h.resume();
@@ -51,6 +55,12 @@ namespace llarp
   OutboundMessageHandler::ImmediateStatus(SendStatus status)
   {
     co_return status;
+  }
+
+  runtime::Task<bool>
+  OutboundMessageHandler::ImmediateBool(bool value)
+  {
+    co_return value;
   }
 
   runtime::Task<SendStatus>
@@ -78,6 +88,64 @@ namespace llarp
     return QueueEncodedMessage(std::move(ent));
   }
 
+  runtime::Task<bool>
+  OutboundMessageHandler::QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg)
+  {
+    MessageQueueEntry ent;
+    ent.router = remote;
+    ent.pathid = msg.pathid;
+    ent.priority = msg.Priority();
+    ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
+
+    std::array<byte_t, MAX_LINK_MSG_SIZE> linkmsg_buffer;
+    auto buf_storage = std::span<byte_t>{linkmsg_buffer};
+    auto buf = buf_storage;
+
+    if (!EncodeBuffer(msg, buf))
+    {
+      return ImmediateBool(false);
+    }
+
+    auto written = llarp::span_consumed(buf_storage, buf);
+    ent.message.assign(written.begin(), written.end());
+
+    return QueueEncodedMessageNoWait(std::move(ent));
+  }
+
+  runtime::Task<bool>
+  OutboundMessageHandler::QueueEncodedMessageNoWait(MessageQueueEntry ent)
+  {
+    if (not co_await m_Actor.schedule())
+      co_return false;
+    const auto remote = ent.router;
+    const auto is_client = co_await _router->linkManager().SessionIsClient(remote);
+    if (not co_await m_Actor.schedule())
+      co_return false;
+    if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
+      co_return false;
+
+    const bool has_session = co_await _router->linkManager().HasSessionTo(remote);
+    if (not co_await m_Actor.schedule())
+      co_return false;
+
+    if (has_session)
+      co_return QueueOutboundMessage(std::move(ent));
+
+    bool shouldCreateSession = false;
+    {
+      util::Lock l{_mutex};
+      auto [queue_itr, is_new] = pendingSessionMessageQueues.emplace(remote, MessageQueue());
+      queue_itr->second.push(std::move(ent));
+      shouldCreateSession = is_new;
+    }
+
+    if (shouldCreateSession)
+    {
+      m_Actor.dispatch([this, remote] { return QueueSessionCreation(remote); });
+    }
+    co_return true;
+  }
+
   runtime::Task<SendStatus>
   OutboundMessageHandler::QueueEncodedMessage(MessageQueueEntry ent)
   {
@@ -98,7 +166,7 @@ namespace llarp
 
     struct EnqueueAwaiter
     {
-      OutboundMessageHandler* self;
+      OutboundMessageHandler& self;
       MessageQueueEntry ent;
       bool has_session;
       SendWaiter waiter;
@@ -113,12 +181,12 @@ namespace llarp
       await_suspend(std::coroutine_handle<> h)
       {
         waiter.handle = h;
-        waiter.router = self->_router;
+        waiter.router = self._router;
         ent.waiter = &waiter;
         // if we have a session to the destination, queue the message and return
         if (has_session)
         {
-          self->QueueOutboundMessage(std::move(ent));
+          self.QueueOutboundMessage(std::move(ent));
           return;
         }
 
@@ -129,10 +197,10 @@ namespace llarp
         bool shouldCreateSession = false;
         const auto dst = ent.router;
         {
-          util::Lock l{self->_mutex};
+          util::Lock l{self._mutex};
 
           // create queue for <remote> if it doesn't exist, and get iterator
-          auto [queue_itr, is_new] = self->pendingSessionMessageQueues.emplace(dst, MessageQueue());
+          auto [queue_itr, is_new] = self.pendingSessionMessageQueues.emplace(dst, MessageQueue());
           queue_itr->second.push(std::move(ent));
 
           shouldCreateSession = is_new;
@@ -140,7 +208,7 @@ namespace llarp
 
         if (shouldCreateSession)
         {
-          self->QueueSessionCreation(dst);
+          self.m_Actor.dispatch([&s = self, dst] { return s.QueueSessionCreation(dst); });
         }
       }
 
@@ -151,13 +219,15 @@ namespace llarp
       }
     };
 
-    co_return co_await EnqueueAwaiter{this, std::move(ent), has_session, {}};
+    co_return co_await EnqueueAwaiter{
+        .self = *this, .ent = std::move(ent), .has_session = has_session, .waiter = {}};
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   OutboundMessageHandler::Pump()
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     m_Killer.TryAccess([this]() {
       recentlyRemovedPaths.Decay();
       ProcessOutboundQueue();
@@ -169,10 +239,11 @@ namespace llarp
     });
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   OutboundMessageHandler::RemovePath(PathID_t pathid)
   {
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     m_Killer.TryAccess([this, pathid]() {
       /* add the path id to a list of recently removed paths to act as a filter
        * for messages that are queued but haven't been sorted into path queues yet.
@@ -268,11 +339,12 @@ namespace llarp
         fmt::format("SessionResult {} has no corresponding SendStatus when transforming", result)};
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   OutboundMessageHandler::QueueSessionCreation(RouterID remote)
   {
     const auto result = co_await _router->linkManager().GetSessionMaker()->CreateSessionTo(remote);
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     FinalizeSessionRequest(remote, ToSendStatus(result));
   }
 
@@ -287,7 +359,7 @@ namespace llarp
     return true;
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   OutboundMessageHandler::Send(MessageQueueEntry ent)
   {
     m_queueStats.sent++;
@@ -319,6 +391,7 @@ namespace llarp
       m_queueStats.dropped++;
       if (waiter)
         waiter->Resolve(SendStatus::Congestion);
+      return false;
     }
     else
     {
@@ -380,7 +453,7 @@ namespace llarp
     {
       auto entry = std::move(const_cast<MessageQueueEntry&>(routing_mq.top()));
       routing_mq.pop();
-      Send(std::move(entry));
+      m_Actor.dispatch([this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
     }
 
     size_t num_queues = roundRobinOrder.size();
@@ -423,7 +496,7 @@ namespace llarp
         auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
         message_queue.pop();
 
-        Send(std::move(entry));
+        m_Actor.dispatch([this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
 
         consecutive_empty = 0;
         sent_count++;
@@ -472,7 +545,7 @@ namespace llarp
 
       if (status == SendStatus::Success)
       {
-        Send(std::move(entry));
+        m_Actor.dispatch([this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
       }
       else
       {

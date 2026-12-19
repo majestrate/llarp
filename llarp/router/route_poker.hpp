@@ -4,7 +4,9 @@
 #include <string>
 #include <memory>
 #include <optional>
+#include <llarp/ev/ev.hpp>
 #include <llarp/net/net_int.hpp>
+#include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
 
 namespace llarp
@@ -25,11 +27,11 @@ namespace llarp
     ~RoutePoker();
 
     /// explicitly put routes up
-    runtime::FireAndForget
+    runtime::Task<void>
     Up();
 
     /// explicitly put routes down
-    runtime::FireAndForget
+    runtime::Task<void>
     Down();
 
     /// set dns resolver
@@ -38,7 +40,10 @@ namespace llarp
     SetDNSMode(bool using_exit_mode) const;
 
    private:
-    void
+    static runtime::Task<void>
+    RunLoop(EventLoop_ptr loop, runtime::Actor& logic, std::weak_ptr<RoutePoker> self);
+
+    runtime::Task<void>
     Update();
 
     bool

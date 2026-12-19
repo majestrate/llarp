@@ -53,7 +53,7 @@ namespace
   std::shared_ptr<llarp::Context> ctx;
   std::promise<int> exit_code;
 
-  llarp::runtime::FireAndForget
+  llarp::runtime::Task<void>
   handle_signal_async(int sig)
   {
     auto context = ctx;
@@ -69,7 +69,7 @@ namespace
   {
     llarp::log::info(logcat, "Handling signal {}", sig);
     if (ctx)
-      handle_signal_async(sig);
+      ctx->loop->spawn(handle_signal_async(sig));
     else
       std::cerr << "Received signal " << sig << ", but have no context yet. Ignoring!" << std::endl;
   }

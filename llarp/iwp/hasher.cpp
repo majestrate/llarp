@@ -26,6 +26,11 @@ namespace llarp::iwp
   Hasher::Hasher(EventLoop_ptr)
   {}
 
+  Hasher::~Hasher()
+  {
+    stop();
+  }
+
   void
   Hasher::start(size_t N_workers)
   {
@@ -46,7 +51,10 @@ namespace llarp::iwp
   {
     m_WorkQueue.disable();
     for (auto& thread : m_Threads)
-      thread.join();
+    {
+      if (thread.joinable())
+        thread.join();
+    }
     m_Threads.clear();
   }
 
@@ -61,25 +69,25 @@ namespace llarp::iwp
   {
     struct WorkerAwaiter
     {
-      Hasher* self;
+      Hasher& self;
 
       bool
       await_ready() const noexcept
       {
-        return not self->is_running() or not self->m_WorkQueue.enabled();
+        return not self.is_running() or not self.m_WorkQueue.enabled();
       }
 
       void
       await_suspend(std::coroutine_handle<> h) const
       {
-        self->m_WorkQueue.pushBack(h);
+        self.m_WorkQueue.pushBack(h);
       }
 
       void
       await_resume() const noexcept
       {}
     };
-    co_await WorkerAwaiter{this};
+    co_await WorkerAwaiter{*this};
   }
 
   runtime::Task<bool>

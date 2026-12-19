@@ -44,7 +44,7 @@ namespace llarp
     virtual bool
     BEncode(std::span<byte_t>& buf) const = 0;
 
-    virtual bool
+    virtual runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const = 0;
 
     virtual void

@@ -17,8 +17,16 @@ namespace llarp::runtime
       return;
     m_Name = std::move(name);
     m_Queue.enable();
+    m_Started.store(true, std::memory_order_release);
     m_Running.store(true, std::memory_order_release);
     m_Thread = std::thread([this] { run(); });
+  }
+
+  void
+  Actor::start(std::string name, std::chrono::microseconds wait_interval)
+  {
+    set_wait_interval(wait_interval);
+    start(std::move(name));
   }
 
   void
@@ -38,14 +46,22 @@ namespace llarp::runtime
     m_ThreadId.store({}, std::memory_order_release);
   }
 
+  bool
+  Actor::try_post(std::coroutine_handle<> handle) noexcept
+  {
+    if (not handle)
+      return false;
+    if (not running())
+      return false;
+    return m_Queue.pushBack(handle) == thread::QueueReturn::Success;
+  }
+
   void
   Actor::post(std::coroutine_handle<> handle)
   {
     if (not handle)
       return;
-    if (not running())
-      throw std::runtime_error{fmt::format("actor {} is not running", m_Name)};
-    if (m_Queue.pushBack(handle) != thread::QueueReturn::Success)
+    if (not try_post(handle))
     {
       log::error(logcat, "actor {} failed to queue coroutine", m_Name);
       throw std::runtime_error{fmt::format("actor {} failed to queue coroutine", m_Name)};
@@ -78,7 +94,7 @@ namespace llarp::runtime
 
     while (m_Queue.enabled())
     {
-      auto maybe = m_Queue.popFrontWithTimeout(1s);
+      auto maybe = m_Queue.popFrontWithTimeout(wait_interval());
       if (not maybe)
         continue;
       resume_coro(*maybe);

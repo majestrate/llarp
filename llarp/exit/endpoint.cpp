@@ -223,16 +223,17 @@ namespace llarp::exit
       if (not batch.empty())
       {
         sent = true;
-        [](path::HopHandler_ptr hop,
-           std::vector<routing::TransferTrafficMessage> msgs,
-           AbstractRouter* router) -> runtime::FireAndForget {
-          co_await hop->owningActor().schedule();
-          for (auto& msg : msgs)
-          {
-            msg.S = hop->NextSeqNo();
-            co_await hop->SendRoutingMessage(msg, router);
-          }
-        }(std::move(path), std::move(batch), m_Parent->GetRouter());
+        auto& actor = path->owningActor();
+        actor.dispatch(
+            [hop = std::move(path),
+             msgs = std::move(batch),
+             router = m_Parent->GetRouter()]() mutable -> runtime::Task<void> {
+              for (auto& msg : msgs)
+              {
+                msg.S = hop->NextSeqNo();
+                (void)co_await hop->SendRoutingMessage(msg, router);
+              }
+            });
       }
     }
     for (auto& item : m_DownstreamQueues)

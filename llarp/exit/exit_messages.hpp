@@ -48,7 +48,7 @@ namespace llarp::routing
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
 
@@ -72,7 +72,7 @@ namespace llarp::routing
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
 
     void
@@ -115,7 +115,7 @@ namespace llarp::routing
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
 
@@ -142,7 +142,7 @@ namespace llarp::routing
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
 
@@ -166,7 +166,7 @@ namespace llarp::routing
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
 
     void
@@ -192,7 +192,7 @@ namespace llarp::routing
     bool
     DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
 
     bool

@@ -33,7 +33,7 @@ namespace mocks
     std::shared_ptr<llarp::NodeDB>
     makeNodeDB() override
     {
-      return std::make_shared<llarp::NodeDB>();
+      return std::make_shared<llarp::NodeDB>(router->diskActor());
     }
   };
 

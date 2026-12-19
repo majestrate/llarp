@@ -80,7 +80,7 @@ namespace llarp
     co_return std::nullopt;
   }
 
-  void
+  runtime::Task<void>
   LinkManager::DeregisterPeer(RouterID remote)
   {
     {
@@ -89,26 +89,26 @@ namespace llarp
     }
     for (const auto& link : inboundLinks)
     {
-      link->CloseSessionTo(remote);
+      co_await link->CloseSessionTo(remote);
     }
     for (const auto& link : outboundLinks)
     {
-      link->CloseSessionTo(remote);
+      co_await link->CloseSessionTo(remote);
     }
     LogInfo(remote, " has been de-registered");
   }
 
-  void
+  runtime::Task<void>
   LinkManager::PumpLinks()
   {
     log::debug(logcat, "LinkManager::PumpLinks");
     for (const auto& link : inboundLinks)
     {
-      link->Pump();
+      co_await link->Pump();
     }
     for (const auto& link : outboundLinks)
     {
-      link->Pump();
+      co_await link->Pump();
     }
   }
 
@@ -177,7 +177,7 @@ namespace llarp
       link->Stop();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LinkManager::PersistSessionUntil(RouterID remote, llarp_time_t until)
   {
     if (stopping)
@@ -308,7 +308,7 @@ namespace llarp
     co_return std::nullopt;
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   LinkManager::CheckPersistingSessions(llarp_time_t now)
   {
     if (stopping)
@@ -332,7 +332,7 @@ namespace llarp
         auto link = co_await GetLinkWithSessionTo(remote);
         if (link)
         {
-          link->KeepAliveSessionTo(remote);
+          co_await link->KeepAliveSessionTo(remote);
         }
         else
         {
@@ -352,7 +352,7 @@ namespace llarp
     for (const auto& router : sessionsNeeded)
     {
       LogDebug("ensuring session to ", router, " for previously made commitment");
-      runtime::detach(_sessionMaker->CreateSessionTo(router));
+      _sessionMaker->EnsureSessionTo(router);
     }
 
     for (const auto& router : sessionsClosed)
@@ -361,7 +361,8 @@ namespace llarp
         util::Lock l(_mutex);
         m_PersistingSessions.erase(router);
       }
-      ForEachOutboundLink([router](auto link) { link->CloseSessionTo(router); });
+      for (const auto& link : outboundLinks)
+        co_await link->CloseSessionTo(router);
     }
   }
 

@@ -54,10 +54,13 @@ namespace llarp
     virtual runtime::Task<SessionResult>
     CreateSessionTo(RouterContact rc) = 0;
 
+    virtual void
+    EnsureSessionTo(RouterID router) = 0;
+
     virtual bool
     HavePendingSessionTo(const RouterID& router) const = 0;
 
-    virtual runtime::FireAndForget
+    virtual runtime::Task<void>
     ConnectToRandomRouters(int numDesired) = 0;
 
     virtual runtime::Task<bool>

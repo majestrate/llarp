@@ -77,13 +77,13 @@ namespace llarp
     bool
     BEncode(std::span<byte_t>& buf) const override;
 
-    bool
+    runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;
 
     void
     SetDummyFrames();
 
-    static bool
+    static runtime::Task<bool>
     CreateAndSend(
         AbstractRouter* router,
         std::shared_ptr<path::TransitHop> hop,
@@ -95,14 +95,14 @@ namespace llarp
     bool
     AddFrame(const SharedSecret& pathKey, uint64_t newStatus);
 
-    static void
+    static runtime::Task<void>
     QueueSendMessage(
         AbstractRouter* router,
         const RouterID nextHop,
         std::shared_ptr<LR_StatusMessage> msg,
         std::shared_ptr<path::TransitHop> hop);
 
-    static runtime::FireAndForget
+    static runtime::Task<void>
     SendMessage(
         AbstractRouter* router,
         const RouterID nextHop,

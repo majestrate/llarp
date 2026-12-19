@@ -15,6 +15,7 @@
 #include <llarp/util/thread/queue.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <unordered_set>
@@ -22,6 +23,11 @@
 
 namespace llarp
 {
+  namespace runtime
+  {
+    class Actor;
+  }
+
   struct AbstractRouter;
   struct LR_CommitMessage;
 
@@ -72,7 +78,8 @@ namespace llarp
       thread::Queue<std::pair<Ptr_t, RelayDownstreamMessage>> m_DownstreamGather;
       std::vector<std::jthread> m_Workers;
       PathContext& m_PathContext;
-      std::shared_ptr<EventLoopWakeup> m_Wakeup;
+      runtime::Actor& m_Actor;
+      std::atomic<bool> m_WakeupScheduled{false};
 
       void
       UpstreamWork();
@@ -81,18 +88,18 @@ namespace llarp
       DownstreamWork();
 
       void
+      TriggerWakeup();
+
+      runtime::Task<void>
+      WakeupLoop();
+
+      runtime::Task<void>
       Wakeup();
-
-      runtime::FireAndForget
-      RunWakeupLoop();
-
-      runtime::FireAndForget
-      WakeupOnLogic();
 
       static constexpr size_t queue_size = 128;
 
      public:
-      explicit PathWorker(PathContext&, const EventLoop_ptr&);
+      explicit PathWorker(PathContext&, runtime::Actor& actor);
       ~PathWorker();
       void
       Start(size_t upstream_threads, size_t downstream_threads);
@@ -249,7 +256,7 @@ namespace llarp
         return m_LastRecvMessage;
       }
 
-      bool
+      runtime::Task<bool>
       HandleLRSM(
           uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r) override;
 
@@ -276,59 +283,59 @@ namespace llarp
       void
       Rebuild();
 
-      void
+      runtime::Task<void>
       Tick(llarp_time_t now, AbstractRouter* r);
 
       runtime::Task<bool>
       SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleObtainExitMessage(const routing::ObtainExitMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleUpdateExitVerifyMessage(
           const routing::UpdateExitVerifyMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleTransferTrafficMessage(
           const routing::TransferTrafficMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleUpdateExitMessage(const routing::UpdateExitMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleCloseExitMessage(const routing::CloseExitMessage& msg, AbstractRouter* r) override;
-      bool
+      runtime::Task<bool>
       HandleGrantExitMessage(const routing::GrantExitMessage& msg, AbstractRouter* r) override;
-      bool
+      runtime::Task<bool>
       HandleRejectExitMessage(const routing::RejectExitMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleDataDiscardMessage(const routing::DataDiscardMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandlePathConfirmMessage(AbstractRouter* r);
 
-      bool
+      runtime::Task<bool>
       HandlePathConfirmMessage(const routing::PathConfirmMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandlePathLatencyMessage(const routing::PathLatencyMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandlePathTransferMessage(
           const routing::PathTransferMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleHiddenServiceFrame(const service::ProtocolFrame& frame) override;
 
       bool
       HandleGotIntroMessage(const dht::GotIntroMessage& msg);
 
-      bool
+      runtime::Task<bool>
       HandleDHTMessage(const dht::IMessage& msg, AbstractRouter* r) override;
 
-      bool
+      runtime::Task<bool>
       HandleRoutingMessage(std::span<const byte_t> buf, AbstractRouter* r);
 
       bool
@@ -368,10 +375,10 @@ namespace llarp
       DecayFilters(llarp_time_t now) override;
 
      protected:
-      runtime::FireAndForget
+      runtime::Task<void>
       HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) override;
 
-      runtime::FireAndForget
+      runtime::Task<void>
       HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r) override;
 
      private:

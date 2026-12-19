@@ -47,18 +47,13 @@ namespace llarp
 
     if (isOutbound)
     {
-      VerifyRCAsync(rc);
+      if (_worker)
+        _worker->dispatch([this, rc] { VerifyRC(rc); });
+      else
+        VerifyRC(rc);
       return true;
     }
     return _rcLookup->CheckRC(rc);
-  }
-
-  runtime::FireAndForget
-  OutboundSessionMaker::VerifyRCAsync(RouterContact rc)
-  {
-    if (_worker)
-      co_await _worker->schedule();
-    VerifyRC(rc);
   }
 
   void
@@ -75,17 +70,18 @@ namespace llarp
     handle = h;
     bool alreadyPending = false;
     {
-      util::Lock l(owner->_mutex);
-      auto itr_pair = owner->pendingWaiters.emplace(router, WaitersQueue{});
+      util::Lock l(owner._mutex);
+      auto itr_pair = owner.pendingWaiters.emplace(router, WaitersQueue{});
       itr_pair.first->second.push_back(this);
-      alreadyPending = owner->pendingSessions.find(router) != owner->pendingSessions.end();
+      alreadyPending = owner.pendingSessions.find(router) != owner.pendingSessions.end();
       if (not alreadyPending)
-        owner->pendingSessions.emplace(router, nullptr);
+        owner.pendingSessions.emplace(router, nullptr);
     }
 
     if (rc)
     {
-      owner->StartSessionToRC(std::move(*rc));
+      owner._router->logicActor().dispatch(
+          [&o = owner, r = std::move(*rc)]() mutable { return o.StartSessionToRC(std::move(r)); });
       return;
     }
 
@@ -95,16 +91,25 @@ namespace llarp
       return;
     }
 
-    owner->StartSessionTo(router);
+    owner._router->logicActor().dispatch([&o = owner, r = router] { return o.StartSessionTo(r); });
   }
 
   runtime::Task<SessionResult>
   OutboundSessionMaker::CreateSessionTo(RouterID router)
   {
-    co_return co_await SessionWaiter{this, router, std::nullopt};
+    co_return co_await SessionWaiter{.owner = *this, .router = router, .rc = std::nullopt};
   }
 
-  runtime::FireAndForget
+  void
+  OutboundSessionMaker::EnsureSessionTo(RouterID router)
+  {
+    if (HavePendingSessionTo(router))
+      return;
+    _router->logicActor().dispatch(
+        [this, router]() -> runtime::Task<void> { (void)co_await CreateSessionTo(router); });
+  }
+
+  runtime::Task<void>
   OutboundSessionMaker::StartSessionTo(RouterID router)
   {
     // short-circuit to success callback if we already have an outbound session
@@ -121,17 +126,17 @@ namespace llarp
 
     auto outcome = co_await _rcLookup->GetRC(router);
     co_await _router->logicActor().schedule();
-    OnRouterContactResult(router, outcome);
+    co_await OnRouterContactResult(router, outcome);
   }
 
   runtime::Task<SessionResult>
   OutboundSessionMaker::CreateSessionTo(RouterContact rc)
   {
     const RouterID router{rc.pubkey};
-    co_return co_await SessionWaiter{this, router, std::move(rc)};
+    co_return co_await SessionWaiter{.owner = *this, .router = router, .rc = std::move(rc)};
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   OutboundSessionMaker::StartSessionToRC(RouterContact rc)
   {
     const RouterID router{rc.pubkey};
@@ -145,7 +150,7 @@ namespace llarp
     }
     co_await _router->logicActor().schedule();
 
-    GotRouterContact(router, std::move(rc));
+    co_await GotRouterContact(router, std::move(rc));
   }
 
   bool
@@ -155,7 +160,7 @@ namespace llarp
     return pendingSessions.find(router) != pendingSessions.end();
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   OutboundSessionMaker::ConnectToRandomRouters(int numDesired)
   {
     co_await _router->logicActor().schedule();
@@ -166,12 +171,14 @@ namespace llarp
       auto filter = [exclude](const auto& rc) -> bool { return exclude.count(rc.pubkey) == 0; };
 
       RouterContact other;
-      if (const auto maybe = _nodedb->GetRandom(filter))
+      if (const auto maybe = co_await _nodedb->GetRandom(filter))
       {
         other = *maybe;
       }
       else
         break;
+      if (not co_await _router->logicActor().schedule())
+        co_return;
 
       exclude.insert(other.pubkey);
       if (not _rcLookup->SessionIsAllowed(other.pubkey))
@@ -182,7 +189,10 @@ namespace llarp
       co_await _router->logicActor().schedule();
       if (not(has_session || HavePendingSessionTo(other.pubkey)))
       {
-        runtime::detach(CreateSessionTo(std::move(other)));
+        _router->logicActor().dispatch(
+            [this, rc = std::move(other)]() mutable -> runtime::Task<void> {
+              (void)co_await CreateSessionTo(std::move(rc));
+            });
         --remainingDesired;
       }
 
@@ -209,7 +219,7 @@ namespace llarp
     _worker = &worker;
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   OutboundSessionMaker::DoEstablish(RouterID router)
   {
     LinkLayer_ptr link;
@@ -235,7 +245,7 @@ namespace llarp
     }
   }
 
-  runtime::FireAndForget
+  runtime::Task<void>
   OutboundSessionMaker::GotRouterContact(RouterID router, RouterContact rc)
   {
     {
@@ -265,7 +275,7 @@ namespace llarp
     if (co_await ShouldConnectTo(router))
     {
       co_await _router->logicActor().schedule();
-      DoEstablish(router);
+      co_await DoEstablish(router);
     }
     else
     {
@@ -307,14 +317,14 @@ namespace llarp
     FinalizeRequest(router, SessionResult::RouterNotFound);
   }
 
-  void
+  runtime::Task<void>
   OutboundSessionMaker::OnRouterContactResult(
       const RouterID& router, const RCRequestOutcome& outcome)
   {
     if (not HavePendingSessionTo(router))
     {
       LogError("no pending session to ", router);
-      return;
+      co_return;
     }
 
     switch (outcome.result)
@@ -322,7 +332,7 @@ namespace llarp
       case RCRequestResult::Success:
         if (outcome.rc)
         {
-          GotRouterContact(router, *outcome.rc);
+          co_await GotRouterContact(router, *outcome.rc);
         }
         else
         {
@@ -361,6 +371,13 @@ namespace llarp
     pendingSessions.emplace(router, nullptr);
   }
 
+  runtime::Task<void>
+  OutboundSessionMaker::ResumeOnLoop(EventLoop_ptr loop, std::coroutine_handle<> coro)
+  {
+    co_await loop->schedule();
+    coro.resume();
+  }
+
   void
   OutboundSessionMaker::FinalizeRequest(const RouterID& router, const SessionResult type)
   {
@@ -390,10 +407,10 @@ namespace llarp
     for (auto* waiter : movedWaiters)
     {
       waiter->result = type;
-      [](EventLoop_ptr loop, std::coroutine_handle<> coro) -> runtime::FireAndForget {
-        co_await loop->schedule();
-        coro.resume();
-      }(_loop, waiter->handle);
+      if (_loop)
+        _loop->spawn(ResumeOnLoop(_loop, waiter->handle));
+      else
+        waiter->handle.resume();
     }
 
     {

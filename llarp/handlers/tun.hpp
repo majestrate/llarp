@@ -77,7 +77,7 @@ namespace llarp::handlers
     std::string
     GetIfName() const override;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Tick(llarp_time_t now) override;
 
     std::unordered_map<std::string, std::string>
@@ -213,7 +213,7 @@ namespace llarp::handlers
     /// queue for sending packets to user from network
     util::descending_priority_queue<WritePacket> m_NetworkToUserPktQueue;
 
-    runtime::FireAndForget
+    runtime::Task<void>
     Pump(llarp_time_t now) override;
 
     /// return true if we have a remote loki address for this ip address
@@ -284,13 +284,23 @@ namespace llarp::handlers
 
     static constexpr size_t MaxPendingPacketsPerDest = 256;
 
-    runtime::FireAndForget
+    static runtime::Task<void>
+    RunTunPacketLoop(
+        runtime::AsyncGenerator<net::IPPacket> packets,
+        std::shared_ptr<vpn::NetworkInterface> netif,
+        std::shared_ptr<vpn::PacketRouter> pkt_router,
+        std::weak_ptr<TunEndpoint> weak_self);
+
+    static runtime::Task<void>
+    ResetDNSModeOnLoop(EventLoop_ptr loop, AbstractRouter* router);
+
+    runtime::Task<void>
     DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     SendPacketToExitAsync(service::Address addr);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     EnsureAndSendPacketAsync(std::variant<service::Address, RouterID> to);
 
     std::unordered_map<service::Address, PendingExitSend> m_PendingExitSends;
@@ -333,7 +343,7 @@ namespace llarp::handlers
     void
     QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt);
 
-    runtime::FireAndForget
+    runtime::Task<void>
     DrainUserPacketsAsync(std::shared_ptr<vpn::PacketRouter> pkt_router);
 
     std::optional<net::TrafficPolicy> m_TrafficPolicy;

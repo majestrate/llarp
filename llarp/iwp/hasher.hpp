@@ -39,6 +39,8 @@ namespace llarp::iwp
    public:
     explicit Hasher(EventLoop_ptr ev);
 
+    ~Hasher();
+
     void
     start(size_t N_threads);
 

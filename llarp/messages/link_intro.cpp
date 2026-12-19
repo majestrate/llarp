@@ -5,6 +5,7 @@
 #include <llarp/link/server.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/runtime/actor.hpp>
 #include <llarp/util/bencode.h>
 #include <llarp/util/logging.hpp>
 
@@ -100,12 +101,10 @@ namespace llarp
     return bencode_end(buf);
   }
 
-  bool
+  runtime::Task<bool>
   LinkIntroMessage::HandleMessage(AbstractRouter* /*router*/) const
   {
-    if (!Verify())
-      return false;
-    return session->HandleLIM(*this);
+    co_return session != nullptr and co_await session->HandleLIM(*this);
   }
 
   void
@@ -131,9 +130,11 @@ namespace llarp
     co_return co_await events.SignLinkBuffer(Z, buf);
   }
 
-  bool
-  LinkIntroMessage::Verify() const
+  runtime::Task<bool>
+  LinkIntroMessage::Verify(runtime::Actor& worker) const
   {
+    if (not co_await worker.schedule())
+      co_return false;
     LinkIntroMessage copy;
     copy = *this;
     copy.Z.Zero();
@@ -141,21 +142,21 @@ namespace llarp
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     if (!copy.BEncode(buf))
-      return false;
+      co_return false;
     buf = llarp::span_consumed(buf_storage, buf);
     // outer signature
     if (!CryptoManager::instance()->verify(rc.pubkey, buf, Z))
     {
       llarp::LogError("outer signature failure");
-      return false;
+      co_return false;
     }
     // verify RC
     if (!rc.Verify(llarp::time_now_ms()))
     {
       llarp::LogError("invalid RC in link intro");
-      return false;
+      co_return false;
     }
-    return true;
+    co_return true;
   }
 
 }  // namespace llarp

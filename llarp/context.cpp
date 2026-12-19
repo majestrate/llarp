@@ -82,7 +82,7 @@ namespace llarp
   Context::makeNodeDB()
   {
     fs::path root = config->router.data_dir_file(nodedb_dirname);
-    return std::make_shared<NodeDB>(root, &router->diskActor());
+    return std::make_shared<NodeDB>(root, router->diskActor());
   }
 
   std::shared_ptr<AbstractRouter>
@@ -112,7 +112,10 @@ namespace llarp
     }
 
     if (not router->Run())
+    {
+      Close();
       return 2;
+    }
 
     // run net io thread
     llarp::LogInfo("running mainloop");
@@ -133,10 +136,10 @@ namespace llarp
     if (IsStopping())
       return;
 
-    [](EventLoop_ptr l, Context* self) -> runtime::FireAndForget {
+    loop->spawn([](EventLoop_ptr l, Context* self) -> runtime::Task<void> {
       co_await l->schedule();
       self->HandleSignal(SIGTERM);
-    }(loop, this);
+    }(loop, this));
     closeWaiter = std::make_unique<std::promise<void>>();
   }
 

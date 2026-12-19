@@ -61,7 +61,7 @@ namespace llarp
       SendToOrQueue(
           service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType t) override;
 
-      void
+      runtime::Task<void>
       Tick(llarp_time_t now);
 
       void
@@ -161,10 +161,26 @@ namespace llarp
       ObtainSNodeSession(RouterID router);
 
      private:
-      runtime::FireAndForget
+      static runtime::Task<void>
+      RunPacketLoop(
+          EventLoop_ptr loop,
+          runtime::AsyncGenerator<net::IPPacket> packets,
+          runtime::Actor& logic,
+          ExitEndpoint& self,
+          std::weak_ptr<bool> alive);
+
+      static runtime::Task<void>
+      RunFlushLoop(
+          EventLoop_ptr loop,
+          std::shared_ptr<EventLoopTicker> t,
+          runtime::Actor& logic,
+          ExitEndpoint& self,
+          std::weak_ptr<bool> alive);
+
+      runtime::Task<void>
       DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query);
 
-      runtime::FireAndForget
+      runtime::Task<void>
       SendPacketToSNodeAsync(RouterID rid, std::vector<byte_t> pkt, service::ProtocolType type);
       net::ipv6addr_t
       AllocateNewAddress();

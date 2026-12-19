@@ -45,7 +45,7 @@ namespace llarp::iwp
    private:
     struct ScheduleAwaiter
     {
-      EncryptWorker* worker;
+      EncryptWorker& worker;
       bool scheduled = false;
 
       bool
@@ -57,7 +57,7 @@ namespace llarp::iwp
       bool
       await_suspend(std::coroutine_handle<> h)
       {
-        scheduled = worker->m_SubmitQueue.pushBack(h) == thread::QueueReturn::Success;
+        scheduled = worker.m_SubmitQueue.pushBack(h) == thread::QueueReturn::Success;
         return scheduled;
       }
 
@@ -71,7 +71,7 @@ namespace llarp::iwp
     ScheduleAwaiter
     Schedule()
     {
-      return ScheduleAwaiter{this};
+      return ScheduleAwaiter{*this};
     }
 
     thread::Queue<std::coroutine_handle<>> m_SubmitQueue{worker_queue_size};
@@ -119,7 +119,7 @@ namespace llarp::iwp
    private:
     struct ScheduleAwaiter
     {
-      DecryptWorker* worker;
+      DecryptWorker& worker;
       bool scheduled = false;
 
       bool
@@ -131,7 +131,7 @@ namespace llarp::iwp
       bool
       await_suspend(std::coroutine_handle<> h)
       {
-        scheduled = worker->m_SubmitQueue.pushBack(h) == thread::QueueReturn::Success;
+        scheduled = worker.m_SubmitQueue.pushBack(h) == thread::QueueReturn::Success;
         return scheduled;
       }
 
@@ -145,7 +145,7 @@ namespace llarp::iwp
     ScheduleAwaiter
     Schedule()
     {
-      return ScheduleAwaiter{this};
+      return ScheduleAwaiter{*this};
     }
 
     using Event_t = std::pair<uint64_t, Packet_t>;

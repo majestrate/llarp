@@ -80,7 +80,8 @@ namespace llarp::service
       co_return nullptr;
     }
 
-    co_await self->loop->schedule();
+    if (not co_await self->handler->actor().schedule())
+      co_return nullptr;
     // put values
     self->handler->PutSenderFor(self->msg.tag, self->m_remote, false);
     self->handler->PutCachedSessionKeyFor(self->msg.tag, self->sharedKey);

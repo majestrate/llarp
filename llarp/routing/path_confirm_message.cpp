@@ -44,10 +44,10 @@ namespace llarp::routing
     return bencode_end(buf);
   }
 
-  bool
+  runtime::Task<bool>
   PathConfirmMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
-    return h && h->HandlePathConfirmMessage(*this, r);
+    co_return h&& co_await h->HandlePathConfirmMessage(*this, r);
   }
 
 }  // namespace llarp::routing

@@ -54,25 +54,25 @@ namespace llarp::dtls
     Session(LinkLayer* parent, const SockAddr& from);
     ~Session() override;
 
-    void
+    runtime::Task<void>
     Pump() override;
 
-    void
+    runtime::Task<void>
     Tick(llarp_time_t now) override;
 
     runtime::Task<DeliveryStatus>
     SendMessageBuffer(Message_t msg, uint16_t priority = 0) override;
 
-    void
+    runtime::Task<void>
     Start() override;
 
-    void
+    runtime::Task<void>
     Close() override;
 
     runtime::Task<bool>
     Recv_LL(Packet_t pkt) override;
 
-    bool
+    runtime::Task<bool>
     SendKeepAlive() override;
 
     bool
@@ -114,7 +114,7 @@ namespace llarp::dtls
     ILinkLayer*
     GetLinkLayer() const override;
 
-    bool
+    runtime::Task<bool>
     RenegotiateSession() override;
 
     bool
@@ -123,7 +123,7 @@ namespace llarp::dtls
     SessionStats
     GetSessionStats() const override;
 
-    void
+    runtime::Task<void>
     HandlePlaintext() override;
 
    private:
@@ -137,19 +137,19 @@ namespace llarp::dtls
     bool
     InitTLS();
 
-    bool
+    runtime::Task<bool>
     PumpHandshake();
 
-    bool
+    runtime::Task<bool>
     DrainApplicationData();
 
-    runtime::FireAndForget
+    runtime::Task<void>
     DeliverMessage(ILinkSession::Message_t data);
 
-    bool
+    runtime::Task<bool>
     FlushCiphertext();
 
-    bool
+    runtime::Task<bool>
     SendAppData(const Message_t& msg, DeliveryWaiter* waiter, uint16_t priority);
 
     LinkLayer* const m_Parent;
