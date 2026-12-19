@@ -702,6 +702,7 @@ namespace llarp::uv
         }
         return;
       }
+      m_Loop.mark_io_cycle();
       if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_acq_rel))
       {
         m_Pending.store(false, std::memory_order_release);
@@ -775,7 +776,7 @@ namespace llarp::uv
 
       struct Awaiter
       {
-        UVWakeup* self;
+        UVWakeup& self;
         Waiter waiter;
 
         bool
@@ -788,20 +789,20 @@ namespace llarp::uv
         await_suspend(std::coroutine_handle<> h) noexcept
         {
           waiter.handle = h;
-          self->m_Waiter.store(&waiter, std::memory_order_release);
-          if (self->m_Stopped.load(std::memory_order_acquire))
+          self.m_Waiter.store(&waiter, std::memory_order_release);
+          if (self.m_Stopped.load(std::memory_order_acquire))
           {
-            if (self->m_Waiter.exchange(nullptr, std::memory_order_acq_rel) == &waiter)
+            if (self.m_Waiter.exchange(nullptr, std::memory_order_acq_rel) == &waiter)
             {
               waiter.ok = false;
               return false;
             }
           }
           else if (
-              self->m_Loop.inEventLoop()
-              and self->m_Pending.exchange(false, std::memory_order_acq_rel))
+              self.m_Loop.inEventLoop()
+              and self.m_Pending.exchange(false, std::memory_order_acq_rel))
           {
-            if (self->m_Waiter.exchange(nullptr, std::memory_order_acq_rel) == &waiter)
+            if (self.m_Waiter.exchange(nullptr, std::memory_order_acq_rel) == &waiter)
             {
               waiter.ok = true;
               return false;
@@ -817,7 +818,7 @@ namespace llarp::uv
         }
       };
 
-      co_return co_await Awaiter{this, {}};
+      co_return co_await Awaiter{.self = *this, .waiter = {}};
     }
 
     ~UVWakeup() override
@@ -846,6 +847,7 @@ namespace llarp::uv
       bool ok = false;
     };
 
+    Loop& m_Loop;
     std::shared_ptr<uvw::TimerHandle> timer;
     bool m_Stopped{false};
     bool m_Pending{false};
@@ -862,7 +864,8 @@ namespace llarp::uv
     }
 
    public:
-    UVRepeater(uvw::Loop& loop) : timer{loop.resource<uvw::TimerHandle>()}
+    UVRepeater(Loop& loop, uvw::Loop& uvloop)
+        : m_Loop{loop}, timer{uvloop.resource<uvw::TimerHandle>()}
     {
       if (timer)
       {
@@ -872,6 +875,7 @@ namespace llarp::uv
             ResumeWaiter(false);
             return;
           }
+          m_Loop.mark_io_cycle();
           if (m_Waiter)
           {
             m_Pending = false;
@@ -908,7 +912,7 @@ namespace llarp::uv
 
       struct Awaiter
       {
-        UVRepeater* self;
+        UVRepeater& self;
         Waiter waiter;
 
         bool
@@ -921,7 +925,7 @@ namespace llarp::uv
         await_suspend(std::coroutine_handle<> h) noexcept
         {
           waiter.handle = h;
-          self->m_Waiter = &waiter;
+          self.m_Waiter = &waiter;
         }
 
         bool
@@ -931,7 +935,7 @@ namespace llarp::uv
         }
       };
 
-      co_return co_await Awaiter{this, {}};
+      co_return co_await Awaiter{.self = *this, .waiter = {}};
     }
 
     void
@@ -967,7 +971,6 @@ namespace llarp::uv
       bool ok = false;
     };
 
-    std::shared_ptr<uvw::CheckHandle> check;
     bool m_Stopped{false};
     Waiter* m_Waiter{nullptr};
 
@@ -982,19 +985,7 @@ namespace llarp::uv
     }
 
    public:
-    explicit UVTicker(uvw::Loop& loop) : check{loop.resource<uvw::CheckHandle>()}
-    {
-      if (check)
-      {
-        check->on<uvw::CheckEvent>([this](auto&, auto&) { Tick(); });
-        check->on<uvw::CloseEvent>([this](auto&, auto&) {
-          m_Stopped = true;
-          check.reset();
-          ResumeWaiter(false);
-        });
-        check->start();
-      }
-    }
+    UVTicker() = default;
 
     void
     Tick()
@@ -1015,7 +1006,7 @@ namespace llarp::uv
 
       struct Awaiter
       {
-        UVTicker* self;
+        UVTicker& self;
         Waiter waiter;
 
         bool
@@ -1028,7 +1019,7 @@ namespace llarp::uv
         await_suspend(std::coroutine_handle<> h) noexcept
         {
           waiter.handle = h;
-          self->m_Waiter = &waiter;
+          self.m_Waiter = &waiter;
         }
 
         bool
@@ -1038,7 +1029,7 @@ namespace llarp::uv
         }
       };
 
-      co_return co_await Awaiter{this, {}};
+      co_return co_await Awaiter{.self = *this, .waiter = {}};
     }
 
     void
@@ -1047,16 +1038,6 @@ namespace llarp::uv
       if (m_Stopped)
         return;
       m_Stopped = true;
-      if (check)
-      {
-        auto h = std::move(check);
-        h->clear();
-        if (not h->closing())
-        {
-          h->stop();
-          h->close();
-        }
-      }
       ResumeWaiter(false);
     }
 
@@ -1090,7 +1071,7 @@ namespace llarp::uv
         batch.emplace_back(std::move(*maybe));
       if (not batch.empty())
       {
-        m_Loop.io_cycle_complete();
+        m_Loop.mark_io_cycle();
         co_return batch;
       }
       if (m_Closed.load(std::memory_order_acquire))
@@ -1098,7 +1079,7 @@ namespace llarp::uv
 
       struct RecvAwaiter
       {
-        UDPHandle* self;
+        UDPHandle& self;
         RecvWaiter waiter;
 
         bool
@@ -1111,12 +1092,12 @@ namespace llarp::uv
         await_suspend(std::coroutine_handle<> h) noexcept
         {
           waiter.handle = h;
-          self->m_RecvWaiter.store(&waiter, std::memory_order_release);
-          if (not self->m_Gather.empty() or self->m_Closed.load(std::memory_order_acquire))
+          self.m_RecvWaiter.store(&waiter, std::memory_order_release);
+          if (not self.m_Gather.empty() or self.m_Closed.load(std::memory_order_acquire))
           {
-            if (self->m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel) == &waiter)
+            if (self.m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel) == &waiter)
             {
-              while (auto maybe = self->m_Gather.tryPopFront())
+              while (auto maybe = self.m_Gather.tryPopFront())
                 waiter.packets.emplace_back(std::move(*maybe));
               return false;
             }
@@ -1131,9 +1112,9 @@ namespace llarp::uv
         }
       };
 
-      auto packets = co_await RecvAwaiter{this, {}};
+      auto packets = co_await RecvAwaiter{.self = *this, .waiter = {}};
       if (not packets.empty())
-        m_Loop.io_cycle_complete();
+        m_Loop.mark_io_cycle();
       co_return packets;
     }
 
@@ -1502,6 +1483,14 @@ namespace llarp::uv
     if (!(m_WakeUp = m_Impl->resource<uvw::AsyncHandle>()))
       throw std::runtime_error{"Failed to create libuv async"};
     m_WakeUp->on<uvw::AsyncEvent>([this](const auto&, auto&) { tick_event_loop(); });
+    m_Check = m_Impl->resource<uvw::CheckHandle>();
+    if (not m_Check)
+      throw std::runtime_error{"Failed to create libuv check"};
+    m_Check->on<uvw::CheckEvent>([this](const auto&, auto&) {
+      if (std::exchange(m_IOCycleDirty, false))
+        io_cycle_complete();
+    });
+    m_Check->start();
     m_DiskThread =
         std::make_unique<std::thread>([queue = &m_DiskCalls]() { run_disk_thread(queue); });
 
@@ -1554,6 +1543,7 @@ namespace llarp::uv
       });
       while (m_Impl->alive())
         m_Impl->run<uvw::Loop::Mode::NOWAIT>();
+      m_Check.reset();
       m_WakeUp.reset();
       m_Impl->close();
       m_Impl.reset();
@@ -1605,6 +1595,7 @@ namespace llarp::uv
 
     struct SleepAwaiter
     {
+      Loop& self;
       uvw::Loop& loop;
       llarp_time_t delay;
 
@@ -1619,7 +1610,8 @@ namespace llarp::uv
       {
         auto state = std::make_shared<std::coroutine_handle<>>(h);
         auto timer = loop.resource<uvw::TimerHandle>();
-        timer->on<uvw::TimerEvent>([state](const auto&, auto& t) {
+        timer->on<uvw::TimerEvent>([state, &self = self](const auto&, auto& t) {
+          self.mark_io_cycle();
           t.stop();
           if (not t.closing())
             t.close();
@@ -1638,7 +1630,7 @@ namespace llarp::uv
       {}
     };
 
-    co_await SleepAwaiter{*m_Impl, delay_ms};
+    co_await SleepAwaiter{.self = *this, .loop = *m_Impl, .delay = delay_ms};
   }
 
   Loop::~Loop()
@@ -1675,6 +1667,7 @@ namespace llarp::uv
       });
       while (m_Impl->alive())
         m_Impl->run<uvw::Loop::Mode::NOWAIT>();
+      m_Check.reset();
       m_WakeUp.reset();
       m_Impl->close();
       m_Impl.reset();
@@ -1702,6 +1695,12 @@ namespace llarp::uv
         p->close();
     }
     m_Pollers.clear();
+    for (auto& weak : m_tickers)
+    {
+      if (auto t = weak.lock())
+        t->stop();
+    }
+    m_tickers.clear();
   }
 
   void
@@ -1712,10 +1711,10 @@ namespace llarp::uv
 
     if (not inEventLoop())
     {
-      spawn([](Loop* self) -> runtime::Task<void> {
-        co_await self->schedule_soon();
-        self->stop();
-      }(this));
+      spawn([](Loop& self) -> runtime::Task<void> {
+        co_await self.schedule_soon();
+        self.stop();
+      }(*this));
       return;
     }
 
@@ -1756,7 +1755,7 @@ namespace llarp::uv
   std::shared_ptr<EventLoopTicker>
   Loop::make_ticker()
   {
-    auto ticker = std::make_shared<UVTicker>(*m_Impl);
+    auto ticker = std::make_shared<UVTicker>();
     m_tickers.emplace_back(ticker);
     return ticker;
   }
@@ -1791,32 +1790,32 @@ namespace llarp::uv
   {
     struct SoonAwaiter
     {
-      Loop* self;
+      Loop& self;
 
       bool
       await_ready() const noexcept
       {
-        return not self->m_Run.load() || not self->m_WakeUp;
+        return not self.m_Run.load() || not self.m_WakeUp;
       }
 
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        if (not self->m_EventLoopThreadID.has_value())
+        if (not self.m_EventLoopThreadID.has_value())
         {
-          if (self->m_LogicCalls.tryPushBack(h) != thread::QueueReturn::Success)
+          if (self.m_LogicCalls.tryPushBack(h) != thread::QueueReturn::Success)
             return false;
-          self->m_WakeUp->send();
+          self.m_WakeUp->send();
           return true;
         }
 
-        if (self->inEventLoop() and self->m_LogicCalls.full())
+        if (self.inEventLoop() and self.m_LogicCalls.full())
         {
-          self->FlushLogic();
+          self.FlushLogic();
         }
-        if (self->m_LogicCalls.pushBack(h) != thread::QueueReturn::Success)
+        if (self.m_LogicCalls.pushBack(h) != thread::QueueReturn::Success)
           return false;
-        self->m_WakeUp->send();
+        self.m_WakeUp->send();
         return true;
       }
 
@@ -1825,7 +1824,7 @@ namespace llarp::uv
       {}
     };
 
-    co_await SoonAwaiter{this};
+    co_await SoonAwaiter{.self = *this};
   }
 
   llarp::uv::UDPHandle::UDPHandle(Loop& loop) : llarp::UDPHandle{}, m_Loop{loop}, m_Gather{2048}
@@ -1964,7 +1963,8 @@ namespace llarp::uv
   std::shared_ptr<EventLoopRepeater>
   Loop::make_repeater()
   {
-    return std::static_pointer_cast<EventLoopRepeater>(std::make_shared<UVRepeater>(*m_Impl));
+    return std::static_pointer_cast<EventLoopRepeater>(
+        std::make_shared<UVRepeater>(*this, *m_Impl));
   }
 
   bool
@@ -2000,25 +2000,25 @@ namespace llarp::uv
   {
     struct WorkerAwaiter
     {
-      Loop* self;
+      Loop& self;
 
       bool
       await_ready() const noexcept
       {
-        return not self->m_WorkCalls.enabled();
+        return not self.m_WorkCalls.enabled();
       }
 
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self->m_WorkCalls.pushBack(h) == thread::QueueReturn::Success;
+        return self.m_WorkCalls.pushBack(h) == thread::QueueReturn::Success;
       }
 
       void
       await_resume() const noexcept
       {}
     };
-    co_await WorkerAwaiter{this};
+    co_await WorkerAwaiter{.self = *this};
   }
 
   void
@@ -2047,25 +2047,25 @@ namespace llarp::uv
   {
     struct DiskAwaiter
     {
-      Loop* self;
+      Loop& self;
 
       bool
       await_ready() const noexcept
       {
-        return not self->m_DiskCalls.enabled();
+        return not self.m_DiskCalls.enabled();
       }
 
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self->m_DiskCalls.pushBack(h) == thread::QueueReturn::Success;
+        return self.m_DiskCalls.pushBack(h) == thread::QueueReturn::Success;
       }
 
       void
       await_resume() const noexcept
       {}
     };
-    co_await DiskAwaiter{this};
+    co_await DiskAwaiter{.self = *this};
   }
 
   class Poller final : public EventLoopPoller
@@ -2076,6 +2076,7 @@ namespace llarp::uv
       bool ok = false;
     };
 
+    Loop& m_Loop;
     std::shared_ptr<uvw::PollHandle> m_Poll;
     bool m_Closing{false};
     bool m_Readable{false};
@@ -2092,14 +2093,15 @@ namespace llarp::uv
     }
 
    public:
-    Poller(Loop&, uvw::Loop& native_loop, int fd)
-        : m_Poll{native_loop.resource<uvw::PollHandle>(fd)}
+    Poller(Loop& loop, uvw::Loop& native_loop, int fd)
+        : m_Loop{loop}, m_Poll{native_loop.resource<uvw::PollHandle>(fd)}
     {
       if (not m_Poll)
         throw std::runtime_error{"uvw::PollHandle creation failed"};
       m_Poll->on<uvw::PollEvent>([this](const uvw::PollEvent&, uvw::PollHandle&) {
         if (m_Closing)
           return;
+        m_Loop.mark_io_cycle();
         if (m_Waiter)
         {
           m_Readable = false;
@@ -2137,7 +2139,7 @@ namespace llarp::uv
 
       struct Awaiter
       {
-        Poller* self;
+        Poller& self;
         Waiter waiter;
 
         bool
@@ -2150,7 +2152,7 @@ namespace llarp::uv
         await_suspend(std::coroutine_handle<> h) noexcept
         {
           waiter.handle = h;
-          self->m_Waiter = &waiter;
+          self.m_Waiter = &waiter;
         }
 
         bool
@@ -2160,7 +2162,7 @@ namespace llarp::uv
         }
       };
 
-      co_return co_await Awaiter{this, {}};
+      co_return co_await Awaiter{.self = *this, .waiter = {}};
     }
 
     void

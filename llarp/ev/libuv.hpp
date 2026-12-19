@@ -5,6 +5,7 @@
 #include <llarp/util/thread/queue.hpp>
 #include <uvw/loop.h>
 #include <uvw/async.h>
+#include <uvw/check.h>
 #include <uvw/poll.h>
 
 #include <coroutine>
@@ -27,6 +28,8 @@ namespace llarp::uv
   {
    public:
     friend UDPHandle;
+    friend UVWakeup;
+    friend UVRepeater;
     friend UVTicker;
     friend TCPConnectionPoolImpl;
     friend TCPAcceptorImpl;
@@ -103,6 +106,12 @@ namespace llarp::uv
     TCPConnectionPool&
     connection_pool() override;
 
+    void
+    mark_io_cycle() noexcept
+    {
+      m_IOCycleDirty = true;
+    }
+
    protected:
     std::shared_ptr<uvw::Loop> m_Impl;
     std::optional<std::thread::id> m_EventLoopThreadID;
@@ -115,6 +124,8 @@ namespace llarp::uv
     close_tracked_handles();
 
     std::shared_ptr<uvw::AsyncHandle> m_WakeUp;
+    std::shared_ptr<uvw::CheckHandle> m_Check;
+    bool m_IOCycleDirty{false};
     std::atomic<bool> m_Run;
     using CoroQueue_t = llarp::thread::Queue<std::coroutine_handle<>>;
 

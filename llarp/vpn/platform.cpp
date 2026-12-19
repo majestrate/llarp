@@ -1,7 +1,9 @@
 #include <llarp/util/alloc.h>
 #include "platform.hpp"
+#include <cerrno>
 #include <cstdint>
 #include <stdexcept>
+#include <system_error>
 #include <queue>
 
 #ifdef __linux__
@@ -37,7 +39,8 @@ namespace llarp::vpn
     void
     Start() override
     {
-      ::pipe(m_PipeFD.data());
+      if (::pipe(m_PipeFD.data()) != 0)
+        throw std::system_error{errno, std::generic_category(), "DummyInterface::Start pipe"};
     }
 
     void
@@ -87,7 +90,8 @@ namespace llarp::vpn
       auto pkt = net::IPPacket::make_icmp_reply(_pkt);
 
       byte_t x{};
-      ::write(m_PipeFD[1], &x, sizeof(x));
+      if (::write(m_PipeFD[1], &x, sizeof(x)) != sizeof(x))
+        return false;
       m_GottenPackets.emplace(std::move(pkt));
 
       return true;
@@ -100,9 +104,11 @@ namespace llarp::vpn
       if (not m_GottenPackets.empty())
       {
         byte_t x{};
-        ::read(m_PipeFD[0], &x, sizeof(x));
-        pkt = std::move(m_GottenPackets.front());
-        m_GottenPackets.pop();
+        if (::read(m_PipeFD[0], &x, sizeof(x)) == sizeof(x))
+        {
+          pkt = std::move(m_GottenPackets.front());
+          m_GottenPackets.pop();
+        }
       }
       return pkt;
     }
