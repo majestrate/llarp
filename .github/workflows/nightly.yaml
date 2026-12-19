@@ -31,7 +31,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || 'dev' }}
+          ref: dev
           submodules: recursive
       - name: Resolve checked-out commit
         id: git
