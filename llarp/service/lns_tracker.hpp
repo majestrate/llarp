@@ -1,10 +1,11 @@
 #pragma once
 
-#include <functional>
+#include <coroutine>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
+#include <vector>
 
 #include "address.hpp"
 #include <llarp/router_id.hpp>
@@ -12,6 +13,12 @@
 
 namespace llarp::service
 {
+  struct NameLookupWaiter
+  {
+    std::coroutine_handle<> handle{};
+    std::optional<std::variant<Address, RouterID>> result{};
+  };
+
   /// tracks and manages consensus of lns names we fetch from the network
   class LNSLookupTracker
   {
@@ -22,32 +29,32 @@ namespace llarp::service
     struct LookupInfo
     {
       std::unordered_set<Addr_t> m_CurrentValues;
-      std::function<void(std::optional<Addr_t>)> m_HandleResult;
+      std::vector<NameLookupWaiter*> m_Waiters;
       std::size_t m_ResultsGotten = 0;
-      std::size_t m_ResultsNeeded;
+      std::size_t m_ResultsNeeded = 0;
 
-      LookupInfo(std::size_t wantResults, std::function<void(std::optional<Addr_t>)> resultHandler)
-          : m_HandleResult{std::move(resultHandler)}, m_ResultsNeeded{wantResults}
+      LookupInfo(std::size_t wantResults, NameLookupWaiter* waiter)
+          : m_Waiters{waiter}, m_ResultsNeeded{wantResults}
       {}
 
       bool
       IsDone() const;
 
-      void
-      HandleOneResult(std::optional<Addr_t> result);
+      std::optional<Addr_t>
+      FinalResult() const;
     };
 
     std::unordered_map<std::string, LookupInfo> m_PendingLookups;
 
    public:
-    /// make a function that will handle consensus of an lns request
-    /// name is the name we are requesting
-    /// numPeers is the number of peers we asked
-    /// resultHandler is a function that we are wrapping that will handle the final result
-    std::function<void(std::optional<Addr_t>)>
-    MakeResultHandler(
-        std::string name,
-        std::size_t numPeers,
-        std::function<void(std::optional<Addr_t>)> resultHandler);
+    /// register a waiter for an lns name lookup.
+    /// returns true if this caller should dispatch per-peer requests,
+    /// or false if a lookup for `name` is already in flight.
+    bool
+    RegisterWaiter(std::string name, std::size_t numPeers, NameLookupWaiter* waiter);
+
+    /// report one per-peer result for `name` and resume all waiters when consensus completes.
+    void
+    ReportResult(const std::string& name, std::optional<Addr_t> found);
   };
 }  // namespace llarp::service

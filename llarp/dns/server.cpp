@@ -7,15 +7,14 @@
 #include <array>
 #include <stdexcept>
 #include <utility>
+#include <llarp/ev/tcp_handle.hpp>
 #include <llarp/ev/udp_handle.hpp>
+#include <llarp/runtime/actor.hpp>
+#include <atomic>
 #include <optional>
 #include <memory>
 #include <chrono>
 #include <unordered_map>
-#include <sys/socket.h>
-#include <unistd.h>
-#include <cerrno>
-#include <cstring>
 #include <fmt/core.h>
 #include <llarp/util/logging.hpp>
 #include "sd_platform.hpp"
@@ -27,12 +26,13 @@ namespace llarp::dns
 {
   static auto logcat = log::Cat("dns");
 
-  void
+  runtime::Task<void>
   QueryJob_Base::Cancel()
   {
     Message reply{m_Query};
     reply.AddServFail();
-    SendReply(reply.ToBuffer());
+    auto buf = reply.ToBuffer();
+    co_await SendReply(buf);
   }
 
   /// sucks up udp packets from a bound socket and feeds it to a server
@@ -46,14 +46,7 @@ namespace llarp::dns
     explicit UDPReader(Server& dns, const EventLoop_ptr& loop, llarp::SockAddr bindaddr)
         : m_DNS{dns}
     {
-      m_udp = loop->make_udp([&](auto&, SockAddr src, llarp::OwnedBuffer buf) {
-        if (src == m_LocalAddr)
-          return;
-        if (not m_DNS.MaybeHandlePacket(shared_from_this(), m_LocalAddr, src, std::move(buf)))
-        {
-          log::warning(logcat, "did not handle dns packet from {} to {}", src, m_LocalAddr);
-        }
-      });
+      m_udp = loop->make_udp();
       m_udp->listen(bindaddr);
       if (auto maybe_addr = BoundOn())
       {
@@ -61,6 +54,28 @@ namespace llarp::dns
       }
       else
         throw std::runtime_error{"cannot find which address our dns socket is bound on"};
+    }
+
+    runtime::FireAndForget
+    Start()
+    {
+      auto self = shared_from_this();
+      auto udp = m_udp;
+      while (udp)
+      {
+        auto batch = co_await udp->recv();
+        if (batch.empty())
+          co_return;
+        for (auto& [src, buf] : batch)
+        {
+          if (src == m_LocalAddr)
+            continue;
+          if (not co_await m_DNS.MaybeHandlePacket(self, m_LocalAddr, src, buf))
+          {
+            log::warning(logcat, "did not handle dns packet from {} to {}", src, m_LocalAddr);
+          }
+        }
+      }
     }
 
     std::optional<SockAddr>
@@ -75,10 +90,10 @@ namespace llarp::dns
       return to != m_LocalAddr;
     }
 
-    void
-    SendTo(const SockAddr& to, const SockAddr&, llarp::OwnedBuffer buf) const override
+    runtime::Task<void>
+    SendTo(const SockAddr& to, const SockAddr&, std::span<const byte_t> buf) const override
     {
-      m_udp->send(to, std::move(buf));
+      co_await m_udp->send(to, buf);
     }
 
     void
@@ -113,8 +128,8 @@ namespace llarp::dns
       {}
       std::weak_ptr<Resolver> parent;
 
-      void
-      SendReply(llarp::OwnedBuffer replyBuf) override;
+      runtime::Task<void>
+      SendReply(std::span<const byte_t> replyBuf) override;
     };
 
     /// Resolver_Base that forwards DNS queries to upstream servers via UDP and TCP
@@ -134,176 +149,181 @@ namespace llarp::dns
         SockAddr upstream;
         llarp::OwnedBuffer raw_query;
         bool tcp_inflight{false};
+        std::weak_ptr<TCPConnection> tcp_conn{};
       };
       std::unordered_map<uint16_t, PendingQuery> m_Pending;
 
+      runtime::Actor& m_Actor;
+
       llarp::DnsConfig m_conf;
 
-      static bool
-      send_exact(int fd, const byte_t* data, size_t size)
+      runtime::FireAndForget
+      StartTCPFallback(
+          uint16_t id, std::weak_ptr<Query> wquery, SockAddr dst, std::vector<byte_t> qbytes)
       {
-        size_t sent = 0;
-        while (sent < size)
+        auto ev = m_Loop.lock();
+        if (not ev)
+          co_return;
+
+        auto& actor = m_Actor;
+        auto wself = weak_from_this();
+
+        auto fail_query = [&](std::string_view reason) -> runtime::Task<void> {
+          auto self = wself.lock();
+          if (not self)
+            co_return;
+          auto it = self->m_Pending.find(id);
+          if (it == self->m_Pending.end() or it->second.query != wquery.lock())
+            co_return;
+          log::warning(logcat, "dns tcp fallback for id {:#06x} to {} failed: {}", id, dst, reason);
+          auto failed = std::move(it->second.query);
+          self->m_Pending.erase(it);
+          co_await failed->Cancel();
+        };
+
+        if (qbytes.size() > 0xffff)
         {
-          const auto n = ::send(fd, data + sent, size - sent, 0);
-          if (n <= 0)
-            return false;
-          sent += static_cast<size_t>(n);
+          co_await actor.schedule();
+          co_await fail_query("query too large for dns tcp framing");
+          co_return;
         }
-        return true;
-      }
 
-      static bool
-      recv_exact(int fd, byte_t* data, size_t size)
-      {
-        size_t got = 0;
-        while (got < size)
+        std::vector<byte_t> framed(qbytes.size() + 2);
+        framed[0] = static_cast<byte_t>((qbytes.size() >> 8U) & 0xffU);
+        framed[1] = static_cast<byte_t>(qbytes.size() & 0xffU);
+        std::ranges::copy(qbytes, framed.data() + 2);
+
+        co_await ev->schedule();
+
+        auto [conn, ec] = co_await ev->connection_pool().Connect(dst);
+        if (ec or not conn)
         {
-          const auto n = ::recv(fd, data + got, size - got, 0);
-          if (n <= 0)
-            return false;
-          got += static_cast<size_t>(n);
+          if (conn)
+            co_await conn->Close();
+          co_await actor.schedule();
+          co_await fail_query(fmt::format("connect() failed: {}", ec.message()));
+          co_return;
         }
-        return true;
-      }
 
-      void
-      StartTCPFallback(uint16_t msg_id, const PendingQuery& pending)
-      {
-        auto loop = m_Loop.lock();
-        if (not loop)
-          return;
-
-        auto response = std::make_shared<std::vector<byte_t>>();
-        auto error = std::make_shared<std::string>();
-
-        std::weak_ptr<Query> weak_query = pending.query;
-        auto weak_self = weak_from_this();
-        auto upstream = pending.upstream;
-        auto query_bytes = std::make_shared<std::vector<byte_t>>(pending.raw_query.sz);
-        std::ranges::copy(
-            std::span{pending.raw_query.buf.get(), pending.raw_query.sz}, query_bytes->data());
-
-        auto work = std::make_unique<EventLoopWork>(
-            [weak_self, weak_query, msg_id, upstream, response, error](bool cancelled) {
-              if (cancelled)
-                return;
-
-              auto self = weak_self.lock();
-              if (not self)
-                return;
-
-              auto it = self->m_Pending.find(msg_id);
-              if (it == self->m_Pending.end() or it->second.query != weak_query.lock())
-                return;
-
-              if (not error->empty())
-              {
-                log::warning(
-                    logcat,
-                    "dns tcp fallback for id {:#06x} to {} failed: {}",
-                    msg_id,
-                    upstream,
-                    *error);
-                auto failed = std::move(it->second.query);
-                self->m_Pending.erase(it);
-                failed->Cancel();
-                return;
-              }
-
-              if (response->size() < MessageHeader::Size)
-              {
-                log::warning(
-                    logcat,
-                    "dns tcp fallback for id {:#06x} from {} returned truncated response",
-                    msg_id,
-                    upstream);
-                auto failed = std::move(it->second.query);
-                self->m_Pending.erase(it);
-                failed->Cancel();
-                return;
-              }
-
-              OwnedBuffer reply{response->size()};
-              std::ranges::copy(*response, reply.buf.get());
-              self->ProcessUpstreamResponse(upstream, std::move(reply), true);
-            });
-
-        work->add_work([upstream, query_bytes, response, error]() mutable {
-          int fd = -1;
-          auto fail = [&](std::string_view err) {
-            *error = err;
-            if (fd >= 0)
+        {
+          co_await actor.schedule();
+          auto self = wself.lock();
+          bool still_pending = false;
+          if (self)
+          {
+            auto it = self->m_Pending.find(id);
+            if (it != self->m_Pending.end() and it->second.query == wquery.lock())
             {
-              ::close(fd);
-              fd = -1;
+              it->second.tcp_conn = conn;
+              still_pending = true;
             }
-          };
-
-          fd = ::socket(upstream.Family(), SOCK_STREAM, IPPROTO_TCP);
-          if (fd < 0)
-          {
-            fail(fmt::format("socket() failed: {}", std::strerror(errno)));
-            return;
           }
-
-          timeval timeout{5, 0};
-          ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-          ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-
-          if (::connect(fd, static_cast<const sockaddr*>(upstream), upstream.sockaddr_len()) != 0)
+          co_await ev->schedule();
+          if (not still_pending)
           {
-            fail(fmt::format("connect() failed: {}", std::strerror(errno)));
-            return;
+            co_await conn->Close();
+            co_return;
           }
+        }
 
-          if (query_bytes->size() > 0xffff)
+        auto finished = std::make_shared<std::atomic<bool>>(false);
+        [](EventLoop_ptr loop,
+           runtime::Actor* act,
+           std::weak_ptr<TCPConnection> weak_conn,
+           std::shared_ptr<std::atomic<bool>> done) -> runtime::FireAndForget {
+          co_await loop->sleep(5s, *act);
+          if (done->load(std::memory_order_acquire))
+            co_return;
+          if (auto c = weak_conn.lock())
           {
-            fail("query too large for dns tcp framing");
-            return;
+            co_await loop->schedule();
+            co_await c->Close();
           }
+        }(ev, &actor, conn, finished);
 
-          std::vector<byte_t> framed;
-          framed.resize(query_bytes->size() + 2);
-          framed[0] = static_cast<byte_t>((query_bytes->size() >> 8) & 0xff);
-          framed[1] = static_cast<byte_t>(query_bytes->size() & 0xff);
-          std::ranges::copy(*query_bytes, framed.data() + 2);
+        std::vector<byte_t> response;
+        std::string error;
 
-          if (not send_exact(fd, framed.data(), framed.size()))
+        if (not conn->Start())
+        {
+          error = "TCPConnection::Start() failed";
+        }
+        else if (auto send_ec = co_await conn->Send(framed); send_ec)
+        {
+          error = fmt::format("send() failed: {}", send_ec.message());
+        }
+        else
+        {
+          auto stream = conn->RecvAll();
+          std::vector<byte_t> buf;
+          std::optional<size_t> expected_len;
+          while (auto chunk = co_await stream.next())
           {
-            fail(fmt::format("send() failed: {}", std::strerror(errno)));
-            return;
+            auto& [data, recv_ec] = *chunk;
+            if (recv_ec)
+            {
+              error = fmt::format("recv() failed: {}", recv_ec.message());
+              break;
+            }
+            if (not data or data->sz == 0)
+              continue;
+            const auto* raw = data->buf.get();
+            buf.insert(buf.end(), raw, raw + data->sz);
+            if (not expected_len and buf.size() >= 2)
+              expected_len = (static_cast<size_t>(buf[0]) << 8U) | static_cast<size_t>(buf[1]);
+            if (expected_len and buf.size() >= 2 + *expected_len)
+            {
+              response.assign(
+                  buf.begin() + 2, buf.begin() + 2 + static_cast<std::ptrdiff_t>(*expected_len));
+              break;
+            }
           }
+          if (error.empty() and (not expected_len or response.size() < *expected_len))
+            error = "connection closed before full dns tcp response received";
+        }
 
-          byte_t lenbuf[2];
-          if (not recv_exact(fd, lenbuf, sizeof(lenbuf)))
-          {
-            fail(fmt::format("recv(length) failed: {}", std::strerror(errno)));
-            return;
-          }
+        finished->store(true, std::memory_order_release);
+        co_await conn->Close();
+        co_await actor.schedule();
 
-          const auto resp_len = static_cast<size_t>((lenbuf[0] << 8) | lenbuf[1]);
-          response->resize(resp_len);
+        if (not error.empty())
+        {
+          co_await fail_query(error);
+          co_return;
+        }
 
-          if (not recv_exact(fd, response->data(), resp_len))
-          {
-            fail(fmt::format("recv(payload) failed: {}", std::strerror(errno)));
-            return;
-          }
+        auto self = wself.lock();
+        if (not self)
+          co_return;
 
-          ::close(fd);
-        });
+        auto it = self->m_Pending.find(id);
+        if (it == self->m_Pending.end() or it->second.query != wquery.lock())
+          co_return;
 
-        loop->queue_slow_work(std::move(work));
+        if (response.size() < MessageHeader::Size)
+        {
+          log::warning(
+              logcat,
+              "dns tcp fallback for id {:#06x} from {} returned truncated response",
+              id,
+              dst);
+          auto failed = std::move(it->second.query);
+          self->m_Pending.erase(it);
+          co_await failed->Cancel();
+          co_return;
+        }
+
+        co_await self->ProcessUpstreamResponse(dst, response, true);
       }
 
-      void
-      ProcessUpstreamResponse(SockAddr from, llarp::OwnedBuffer buf, bool from_tcp = false)
+      runtime::Task<void>
+      ProcessUpstreamResponse(SockAddr from, std::span<byte_t> buf, bool from_tcp = false)
       {
-        if (buf.sz < MessageHeader::Size)
+        co_await m_Actor.schedule();
+        if (buf.size() < MessageHeader::Size)
         {
           log::warning(logcat, "got truncated dns response from upstream {}", from);
-          return;
+          co_return;
         }
 
         // Read the DNS message ID from the response
@@ -312,7 +332,7 @@ namespace llarp::dns
         if (not hdr.Decode(hdr_buf))
         {
           log::warning(logcat, "got malformed dns response from upstream {}", from);
-          return;
+          co_return;
         }
 
         auto it = m_Pending.find(hdr.id);
@@ -320,7 +340,7 @@ namespace llarp::dns
         {
           log::trace(
               logcat, "got dns response from {} with unknown id {:#06x}, ignoring", from, hdr.id);
-          return;
+          co_return;
         }
 
         if (from != it->second.upstream)
@@ -332,7 +352,7 @@ namespace llarp::dns
               hdr.id,
               from,
               it->second.upstream);
-          return;
+          co_return;
         }
 
         if (not from_tcp and (hdr.fields & flags_TC))
@@ -345,9 +365,13 @@ namespace llarp::dns
                 "dns response for id {:#06x} from {} is truncated; retrying via tcp",
                 hdr.id,
                 from);
-            StartTCPFallback(hdr.id, it->second);
+            std::vector<byte_t> query_bytes(it->second.raw_query.sz);
+            std::ranges::copy(
+                std::span{it->second.raw_query.buf.get(), it->second.raw_query.sz},
+                query_bytes.data());
+            StartTCPFallback(hdr.id, it->second.query, it->second.upstream, std::move(query_bytes));
           }
-          return;
+          co_return;
         }
 
         auto pending = std::move(it->second);
@@ -359,26 +383,27 @@ namespace llarp::dns
         uint16_t orig_id = pending.query->Underlying().hdr_id;
         if (hdr.id != orig_id)
         {
-          auto rewrite_buf = std::span<byte_t>{buf};
+          auto rewrite_buf = buf;
           MessageHeader rewrite_hdr;
           rewrite_hdr.Decode(rewrite_buf);
           rewrite_hdr.id = orig_id;
-          rewrite_buf = std::span<byte_t>{buf};
+          rewrite_buf = buf;
           rewrite_hdr.Encode(rewrite_buf);
         }
 
-        pending.query->SendReply(std::move(buf));
+        co_await pending.query->SendReply(buf);
       }
 
-      void
-      OnUpstreamResponse(SockAddr from, llarp::OwnedBuffer buf)
+      runtime::Task<void>
+      OnUpstreamResponse(SockAddr from, std::span<byte_t> buf)
       {
-        ProcessUpstreamResponse(std::move(from), std::move(buf));
+        co_await ProcessUpstreamResponse(std::move(from), buf);
       }
 
      public:
-      explicit Resolver(const EventLoop_ptr& loop, llarp::DnsConfig conf)
-          : m_Loop{loop}, m_conf{std::move(conf)}
+      explicit Resolver(
+          const EventLoop_ptr& loop, runtime::Actor& logicActor, llarp::DnsConfig conf)
+          : m_Loop{loop}, m_Actor{logicActor}, m_conf{std::move(conf)}
       {
         Up();
       }
@@ -412,6 +437,23 @@ namespace llarp::dns
         }
       }
 
+      runtime::FireAndForget
+      RunUpstreamRecvLoop(std::shared_ptr<llarp::UDPHandle> udp)
+      {
+        auto weak = weak_from_this();
+        while (udp)
+        {
+          auto batch = co_await udp->recv();
+          if (batch.empty())
+            co_return;
+          auto self = weak.lock();
+          if (not self)
+            co_return;
+          for (auto& [src, buf] : batch)
+            co_await self->OnUpstreamResponse(std::move(src), buf);
+        }
+      }
+
       void
       Up()
       {
@@ -420,9 +462,7 @@ namespace llarp::dns
 
         if (auto loop = m_Loop.lock())
         {
-          m_upstream_udp = loop->make_udp([this](auto&, SockAddr src, llarp::OwnedBuffer buf) {
-            OnUpstreamResponse(std::move(src), std::move(buf));
-          });
+          m_upstream_udp = loop->make_udp();
 
           // Bind to any available port for outgoing queries
           if (m_conf.m_upstreamDNS.empty() or m_conf.m_upstreamDNS.front().isIPv4())
@@ -430,6 +470,7 @@ namespace llarp::dns
           else
             m_upstream_udp->listen(SockAddr{"[::]:0"});
           m_LocalAddr = m_upstream_udp->LocalAddr();
+          RunUpstreamRecvLoop(m_upstream_udp);
 
           if (m_LocalAddr)
             log::info(logcat, "dns forwarder sending queries from {}", *m_LocalAddr);
@@ -450,9 +491,21 @@ namespace llarp::dns
         if (not m_Pending.empty())
         {
           log::debug(logcat, "cancelling {} pending queries", m_Pending.size());
+          auto loop = m_Loop.lock();
           auto copy = std::move(m_Pending);
           for (auto& [id, pending] : copy)
-            pending.query->Cancel();
+          {
+            if (auto c = pending.tcp_conn.lock(); c and loop)
+            {
+              [](EventLoop_ptr ev, std::shared_ptr<TCPConnection> conn) -> runtime::FireAndForget {
+                co_await ev->schedule();
+                co_await conn->Close();
+              }(loop, std::move(c));
+            }
+            [](std::shared_ptr<Query> q) -> runtime::FireAndForget {
+              co_await q->Cancel();
+            }(std::move(pending.query));
+          }
         }
       }
 
@@ -472,13 +525,14 @@ namespace llarp::dns
         Up();
       }
 
-      bool
+      runtime::Task<bool>
       MaybeHookDNS(
           std::shared_ptr<PacketSource_Base> source,
           const Message& query,
           const SockAddr& to,
           const SockAddr& from) override
       {
+        co_await m_Actor.schedule();
         auto tmp = std::make_shared<Query>(weak_from_this(), query, source, to, from);
 
         if (query.questions.empty())
@@ -488,8 +542,8 @@ namespace llarp::dns
               "dns from {} to {} has empty query questions, sending failure reply",
               from,
               to);
-          tmp->Cancel();
-          return true;
+          co_await tmp->Cancel();
+          co_return true;
         }
 
         for (const auto& q : query.questions)
@@ -502,8 +556,8 @@ namespace llarp::dns
                 "sending failure reply",
                 from,
                 to);
-            tmp->Cancel();
-            return true;
+            co_await tmp->Cancel();
+            co_return true;
           }
         }
 
@@ -515,12 +569,12 @@ namespace llarp::dns
               "sending failure reply",
               from,
               to);
-          tmp->Cancel();
-          return true;
+          co_await tmp->Cancel();
+          co_return true;
         }
 
         // Pick the next upstream server (round-robin)
-        const auto& upstream = m_conf.m_upstreamDNS[m_next_upstream % m_conf.m_upstreamDNS.size()];
+        const auto upstream = m_conf.m_upstreamDNS[m_next_upstream % m_conf.m_upstreamDNS.size()];
         m_next_upstream++;
 
         // Build raw DNS query packet
@@ -545,8 +599,8 @@ namespace llarp::dns
           if (not found)
           {
             log::warning(logcat, "dns pending table is full, sending failure reply");
-            tmp->Cancel();
-            return true;
+            co_await tmp->Cancel();
+            co_return true;
           }
 
           auto rewrite_storage = std::span<byte_t>{raw};
@@ -555,8 +609,8 @@ namespace llarp::dns
           if (not rewrite_hdr.Decode(rewrite_buf))
           {
             log::warning(logcat, "failed to decode dns query header for id rewrite");
-            tmp->Cancel();
-            return true;
+            co_await tmp->Cancel();
+            co_return true;
           }
 
           rewrite_hdr.id = msg_id;
@@ -564,54 +618,67 @@ namespace llarp::dns
           if (not rewrite_hdr.Encode(rewrite_buf))
           {
             log::warning(logcat, "failed to encode dns query header for id rewrite");
-            tmp->Cancel();
-            return true;
+            co_await tmp->Cancel();
+            co_return true;
           }
         }
 
         log::trace(logcat, "dns from {} to {} forwarding to upstream {}", from, to, upstream);
 
-        // Send the raw query to the upstream DNS server
-        std::span<byte_t> send_buf{raw};
-        if (not m_upstream_udp->send(upstream, send_buf))
-        {
-          log::warning(logcat, "failed to send dns query to upstream {}", upstream);
-          tmp->Cancel();
-          return true;
-        }
+        // Track the pending query before sending so an immediate response can match it
+        auto raw_copy = OwnedBuffer::copy_from(raw);
+        m_Pending.emplace(
+            msg_id,
+            PendingQuery{.query = tmp, .upstream = upstream, .raw_query = std::move(raw_copy)});
 
-        // Track the pending query
-        m_Pending.emplace(msg_id, PendingQuery{tmp, upstream, std::move(raw)});
+        // Send the raw query to the upstream DNS server
+        auto udp = m_upstream_udp;
+        if (not co_await udp->send(upstream, raw))
+        {
+          co_await m_Actor.schedule();
+          log::warning(logcat, "failed to send dns query to upstream {}", upstream);
+          auto it = m_Pending.find(msg_id);
+          if (it != m_Pending.end() and it->second.query == tmp)
+          {
+            auto failed = std::move(it->second.query);
+            m_Pending.erase(it);
+            co_await failed->Cancel();
+          }
+          co_return true;
+        }
 
         if (auto loop = m_Loop.lock())
         {
-          auto weak_self = weak_from_this();
-          std::weak_ptr<Query> weak_query = tmp;
-          loop->call_later(std::chrono::seconds{10}, [weak_self, weak_query, msg_id]() {
-            if (auto self = weak_self.lock())
+          [](EventLoop_ptr ev,
+             runtime::Actor& actor,
+             std::weak_ptr<Resolver> wself,
+             std::weak_ptr<Query> wquery,
+             uint16_t id) -> runtime::FireAndForget {
+            co_await ev->sleep(std::chrono::seconds{10}, actor);
+            if (auto self = wself.lock())
             {
-              auto it = self->m_Pending.find(msg_id);
-              if (it != self->m_Pending.end() and it->second.query == weak_query.lock())
+              auto it = self->m_Pending.find(id);
+              if (it != self->m_Pending.end() and it->second.query == wquery.lock())
               {
-                log::debug(
-                    logcat, "dns query id {:#06x} timed out waiting for upstream reply", msg_id);
+                log::debug(logcat, "dns query id {:#06x} timed out waiting for upstream reply", id);
                 auto timed_out = std::move(it->second.query);
                 self->m_Pending.erase(it);
-                timed_out->Cancel();
+                co_await timed_out->Cancel();
               }
             }
-          });
+          }(std::move(loop), m_Actor, weak_from_this(), tmp, msg_id);
         }
 
-        return true;
+        co_return true;
       }
     };
 
-    void
-    Query::SendReply(llarp::OwnedBuffer replyBuf)
+    runtime::Task<void>
+    Query::SendReply(std::span<const byte_t> replyBuf)
     {
       if (m_Done.test_and_set())
-        return;
+        co_return;
+      auto self = shared_from_this();
       auto parent_ptr = parent.lock();
       if (parent_ptr)
       {
@@ -621,16 +688,18 @@ namespace llarp::dns
             "askerAddr: {})",
             resolverAddr,
             askerAddr);
-        src->SendTo(askerAddr, resolverAddr, std::move(replyBuf));
-        parent_ptr->RemovePending(shared_from_this());
+        parent_ptr->RemovePending(self);
+        co_await src->SendTo(askerAddr, resolverAddr, replyBuf);
       }
       else
         log::error(logcat, "no parent");
     }
   }  // namespace forwarder
 
-  Server::Server(EventLoop_ptr loop, llarp::DnsConfig conf, unsigned int netif)
+  Server::Server(
+      EventLoop_ptr loop, runtime::Actor& logicActor, llarp::DnsConfig conf, unsigned int netif)
       : m_Loop{std::move(loop)}
+      , m_LogicActor{logicActor}
       , m_Config{std::move(conf)}
       , m_Platform{CreatePlatform()}
       , m_NetIfIndex{std::move(netif)}
@@ -674,7 +743,9 @@ namespace llarp::dns
   std::shared_ptr<PacketSource_Base>
   Server::MakePacketSourceOn(const llarp::SockAddr& addr, const llarp::DnsConfig&)
   {
-    return std::make_shared<UDPReader>(*this, m_Loop, addr);
+    auto reader = std::make_shared<UDPReader>(*this, m_Loop, addr);
+    reader->Start();
+    return reader;
   }
 
   std::shared_ptr<Resolver_Base>
@@ -689,7 +760,7 @@ namespace llarp::dns
       return nullptr;
     }
 
-    return std::make_shared<forwarder::Resolver>(m_Loop, m_Config);
+    return std::make_shared<forwarder::Resolver>(m_Loop, m_LogicActor, m_Config);
   }
 
   std::vector<SockAddr>
@@ -770,25 +841,25 @@ namespace llarp::dns
       m_Platform->set_resolver(m_NetIfIndex, *maybe_addr, all_queries);
   }
 
-  bool
+  runtime::Task<bool>
   Server::MaybeHandlePacket(
       std::shared_ptr<PacketSource_Base> ptr,
       const SockAddr& to,
       const SockAddr& from,
-      llarp::OwnedBuffer buf)
+      std::span<const byte_t> buf)
   {
     // dont process to prevent feedback loop
     if (ptr->WouldLoop(to, from))
     {
       log::warning(logcat, "preventing dns packet replay to={} from={}", to, from);
-      return false;
+      co_return false;
     }
 
     auto maybe = MaybeParseDNSMessage(buf);
     if (not maybe)
     {
       log::warning(logcat, "invalid dns message format from {} to dns listener on {}", from, to);
-      return false;
+      co_return false;
     }
 
     auto& msg = *maybe;
@@ -805,8 +876,9 @@ namespace llarp::dns
         // yea it is, let's turn off DoH because god is dead.
         msg.AddNXReply();
         // press F to pay respects and send it back where it came from
-        ptr->SendTo(from, to, msg.ToBuffer());
-        return true;
+        auto reply = msg.ToBuffer();
+        co_await ptr->SendTo(from, to, reply);
+        co_return true;
       }
     }
 
@@ -816,15 +888,15 @@ namespace llarp::dns
       {
         log::trace(
             logcat, "check resolver {} for dns from {} to {}", res_ptr->ResolverName(), from, to);
-        if (res_ptr->MaybeHookDNS(ptr, msg, to, from))
+        if (co_await res_ptr->MaybeHookDNS(ptr, msg, to, from))
         {
           log::trace(
               logcat, "resolver {} handling dns from {} to {}", res_ptr->ResolverName(), from, to);
-          return true;
+          co_return true;
         }
       }
     }
-    return false;
+    co_return false;
   }
 
 }  // namespace llarp::dns

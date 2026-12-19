@@ -27,7 +27,7 @@ namespace llarp::dht
     void
     Start(const TXOwner& peer) override;
 
-    virtual void
+    runtime::Task<void>
     SendReply() override;
   };
 
@@ -43,7 +43,7 @@ namespace llarp::dht
         AbstractContext* ctx,
         uint64_t relayOrder);
 
-    void
+    runtime::Task<void>
     SendReply() override;
   };
 }  // namespace llarp::dht

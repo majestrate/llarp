@@ -165,9 +165,7 @@ namespace llarp
   {
     using Context = llarp::path::PathContext;
     using Hop = llarp::path::TransitHop;
-    using Decrypter = AsyncFrameDecrypter<LRCMFrameDecrypt>;
-    using Decrypter_ptr = std::unique_ptr<Decrypter>;
-    Decrypter_ptr decrypter;
+    AsyncFrameDecrypter decrypter;
     std::array<EncryptedFrame, 8> frames;
     Context* context;
     // decrypted record
@@ -177,11 +175,11 @@ namespace llarp
 
     const std::optional<SockAddr> fromAddr;
 
-    LRCMFrameDecrypt(Context* ctx, Decrypter_ptr dec, const LR_CommitMessage* commit)
-        : decrypter(std::move(dec))
+    LRCMFrameDecrypt(Context* ctx, const LR_CommitMessage* commit)
+        : decrypter(ctx->EncryptionSecretKey())
         , frames(commit->frames)
         , context(ctx)
-        , hop(std::make_shared<Hop>())
+        , hop(std::make_shared<Hop>(ctx->Router()->logicActor()))
         , fromAddr(
               commit->session->GetRemoteRC().IsPublicRouter()
                   ? std::optional<SockAddr>{}
@@ -192,7 +190,7 @@ namespace llarp
 
     ~LRCMFrameDecrypt() = default;
 
-    static void
+    static runtime::FireAndForget
     OnForwardLRCMResult(
         AbstractRouter* router,
         std::shared_ptr<path::TransitHop> path,
@@ -207,7 +205,7 @@ namespace llarp
       {
         case SendStatus::Success:
           // do nothing, will forward success message later
-          return;
+          co_return;
         case SendStatus::Timeout:
           status = LR_StatusRecord::FAIL_TIMEOUT;
           break;
@@ -228,13 +226,12 @@ namespace llarp
           std::abort();
           break;
       }
-      router->QueueWork([router, path, pathid, nextHop, pathKey, status] {
-        LR_StatusMessage::CreateAndSend(router, path, pathid, nextHop, pathKey, status);
-      });
+      co_await router->ScheduleWork();
+      LR_StatusMessage::CreateAndSend(router, path, pathid, nextHop, pathKey, status);
     }
 
     /// this is done from logic thread
-    static void
+    static runtime::FireAndForget
     SendLRCM(std::shared_ptr<LRCMFrameDecrypt> self)
     {
       if (self->context->HasTransitHop(self->hop->info))
@@ -248,7 +245,7 @@ namespace llarp
             self->hop->pathKey,
             LR_StatusRecord::FAIL_DUPLICATE_HOP);
         self->hop = nullptr;
-        return;
+        co_return;
       }
 
       if (self->fromAddr)
@@ -267,7 +264,7 @@ namespace llarp
               self->hop->pathKey,
               SendStatus::Congestion);
           self->hop = nullptr;
-          return;
+          co_return;
         }
 #endif
       }
@@ -287,7 +284,7 @@ namespace llarp
             self->hop->pathKey,
             SendStatus::InvalidRouter);
         self->hop = nullptr;
-        return;
+        co_return;
       }
       // persist sessions to upstream and downstream routers until the commit
       // ends
@@ -298,23 +295,16 @@ namespace llarp
       // put hop
       self->context->PutTransitHop(self->hop);
       // forward to next hop
-      using std::placeholders::_1;
-      auto func = [self](auto status) {
-        OnForwardLRCMResult(
-            self->context->Router(),
-            self->hop,
-            self->hop->info.rxID,
-            self->hop->info.downstream,
-            self->hop->pathKey,
-            status);
-        self->hop = nullptr;
-      };
-      if (not self->context->ForwardLRCM(self->hop->info.upstream, self->frames, func))
-      {
-        func(SendStatus::Congestion);
-      }
-      // trigger idempotent pump to ensure that the build messages propagate
-      self->context->Router()->TriggerPump();
+      const auto status =
+          co_await self->context->ForwardLRCM(self->hop->info.upstream, self->frames);
+      OnForwardLRCMResult(
+          self->context->Router(),
+          self->hop,
+          self->hop->info.rxID,
+          self->hop->info.downstream,
+          self->hop->pathKey,
+          status);
+      self->hop = nullptr;
     }
 
     // this is called from the logic thread
@@ -353,16 +343,18 @@ namespace llarp
     // TODO: If decryption has succeeded here but we otherwise don't
     //       want to or can't accept the path build request, send
     //       a status message saying as much.
-    static void
-    HandleDecrypted(std::optional<std::span<byte_t>> buf, std::shared_ptr<LRCMFrameDecrypt> self)
+    static runtime::FireAndForget
+    RunAsync(std::shared_ptr<LRCMFrameDecrypt> self, runtime::Actor& owner)
     {
+      auto buf = co_await self->decrypter.AsyncDecrypt(
+          self->frames[0], self->context->Router()->workerActor());
+
       auto now = self->context->Router()->Now();
       auto& info = self->hop->info;
       if (!buf)
       {
         llarp::LogError("LRCM decrypt failed from ", info.downstream);
-        self->decrypter = nullptr;
-        return;
+        co_return;
       }
       llarp::LogDebug("decrypted LRCM from ", info.downstream);
       // successful decrypt
@@ -371,8 +363,7 @@ namespace llarp
       if (!self->record.BDecode(cursor))
       {
         llarp::LogError("malformed frame inside LRCM from ", info.downstream);
-        self->decrypter = nullptr;
-        return;
+        co_return;
       }
 
       info.txID = self->record.txid;
@@ -381,26 +372,26 @@ namespace llarp
       if (info.txID.IsZero() || info.rxID.IsZero())
       {
         llarp::LogError("LRCM refusing zero pathid");
-        self->decrypter = nullptr;
-        return;
+        co_return;
       }
 
       info.upstream = self->record.nextHop;
 
-      // generate path key as we are in a worker thread
-      auto crypto = CryptoManager::instance();
+      // generate path key and nonceXOR on worker actor
       {
+        co_await self->context->Router()->workerActor().schedule();
+        auto crypto = CryptoManager::instance();
         const KeyExchangeNonce n{self->record.tunnelNonce.data()};
         if (!crypto->dh_server(
                 self->hop->pathKey, self->record.commkey, self->context->EncryptionSecretKey(), n))
         {
           llarp::LogError("LRCM DH Failed ", info);
-          self->decrypter = nullptr;
-          return;
+          co_return;
         }
+        // generate hash of hop key for nonce mutation
+        crypto->shorthash(self->hop->nonceXOR, std::span<byte_t>(self->hop->pathKey));
       }
-      // generate hash of hop key for nonce mutation
-      crypto->shorthash(self->hop->nonceXOR, std::span<byte_t>(self->hop->pathKey));
+      co_await owner.schedule();
       if (self->record.lifetime < path::default_lifetime && self->record.lifetime > 10s)
       {
         self->hop->lifetime = self->record.lifetime;
@@ -431,19 +422,12 @@ namespace llarp
         // we are the farthest hop
         llarp::LogDebug("We are the farthest hop for ", info);
         // send a LRSM down the path
-        self->context->loop()->call([self] {
-          SendPathConfirm(self);
-          self->decrypter = nullptr;
-        });
+        SendPathConfirm(self);
       }
       else
       {
         // forward upstream
-        // we are still in the worker thread so post job to logic
-        self->context->loop()->call([self] {
-          SendLRCM(self);
-          self->decrypter = nullptr;
-        });
+        SendLRCM(self);
       }
       // trigger idempotent pump to ensure that the build messages propagate
       self->context->Router()->TriggerPump();
@@ -453,16 +437,10 @@ namespace llarp
   bool
   LR_CommitMessage::AsyncDecrypt(llarp::path::PathContext* context) const
   {
-    auto decrypter = std::make_unique<LRCMFrameDecrypt::Decrypter>(
-        context->EncryptionSecretKey(), &LRCMFrameDecrypt::HandleDecrypted);
     // copy frames so we own them
-    auto frameDecrypt = std::make_shared<LRCMFrameDecrypt>(context, std::move(decrypter), this);
-
+    auto frameDecrypt = std::make_shared<LRCMFrameDecrypt>(context, this);
     // decrypt frames async
-    frameDecrypt->decrypter->AsyncDecrypt(
-        frameDecrypt->frames[0], frameDecrypt, [r = context->Router()](auto func) {
-          r->QueueWork(std::move(func));
-        });
+    LRCMFrameDecrypt::RunAsync(std::move(frameDecrypt), context->Router()->logicActor());
     return true;
   }
 }  // namespace llarp

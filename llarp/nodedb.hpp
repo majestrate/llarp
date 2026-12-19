@@ -8,6 +8,8 @@
 #include "util/thread/annotations.hpp"
 #include "dht/key.hpp"
 #include "crypto/crypto.hpp"
+#include "runtime/actor.hpp"
+#include "runtime/task.hpp"
 
 #include <set>
 #include <optional>
@@ -33,22 +35,25 @@ namespace llarp
 
     const fs::path m_Root;
 
-    const std::function<void(std::function<void()>)> disk;
+    runtime::Actor* m_DiskActor = nullptr;
 
     llarp_time_t m_NextFlushAt;
 
     mutable util::NullMutex m_Access;
 
     /// asynchronously remove the files for a set of rcs on disk given their public ident key
-    void
+    runtime::FireAndForget
     AsyncRemoveManyFromDisk(std::unordered_set<RouterID> idents) const;
+
+    runtime::FireAndForget
+    FlushToDiskAsync(std::vector<RouterContact> data) const;
 
     /// get filename of an RC file given its public ident key
     fs::path
     GetPathForPubkey(RouterID pk) const;
 
    public:
-    explicit NodeDB(fs::path rootdir, std::function<void(std::function<void()>)> diskCaller);
+    explicit NodeDB(fs::path rootdir, runtime::Actor* diskActor = nullptr);
 
     /// in memory nodedb
     NodeDB();

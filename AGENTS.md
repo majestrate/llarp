@@ -10,3 +10,5 @@ Rules:
 * code MUST compile with warnings as errors before committing
 * code MUST pass clang-tidy before committing
 * code MUST be formatted with ./contrib/format.sh before committing
+* ALL builds MUST use -DCMAKE_BUILD_TYPE=Debug when testing changes
+* ALWAYS prefer coroutines over using a blocking call or mutex / lock

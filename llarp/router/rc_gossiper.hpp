@@ -14,8 +14,8 @@ namespace llarp
 
     ~RCGossiper() override = default;
 
-    bool
-    GossipRC(const RouterContact& rc) override;
+    runtime::FireAndForget
+    GossipRC(RouterContact rc) override;
 
     void
     Decay(Time_t now) override;

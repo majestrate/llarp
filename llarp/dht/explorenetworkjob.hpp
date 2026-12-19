@@ -22,7 +22,7 @@ namespace llarp::dht
     void
     Start(const TXOwner& peer) override;
 
-    void
+    runtime::Task<void>
     SendReply() override;
   };
 }  // namespace llarp::dht

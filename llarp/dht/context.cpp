@@ -46,16 +46,14 @@ namespace llarp::dht
         const Key_t& whoasked,
         uint64_t whoaskedTX,
         const Key_t& askpeer,
-        uint64_t relayOrder,
-        service::EncryptedIntroSetLookupHandler result = nullptr) override;
+        uint64_t relayOrder) override;
 
     void
     LookupIntroSetDirect(
         const Key_t& target,
         const Key_t& whoasked,
         uint64_t whoaskedTX,
-        const Key_t& askpeer,
-        service::EncryptedIntroSetLookupHandler result = nullptr) override;
+        const Key_t& askpeer) override;
 
     /// on behalf of whoasked request router with public key target from dht
     /// router with key askpeer
@@ -64,19 +62,20 @@ namespace llarp::dht
         const RouterID& target,
         const Key_t& whoasked,
         uint64_t whoaskedTX,
-        const Key_t& askpeer,
-        RouterLookupHandler result = nullptr) override;
+        const Key_t& askpeer) override;
 
-    bool
-    LookupRouter(const RouterID& target, RouterLookupHandler result) override
+    runtime::Task<std::optional<std::vector<RouterContact>>>
+    LookupRouter(RouterID target) override
     {
       Key_t askpeer;
       if (!_nodes->FindClosest(Key_t(target), askpeer))
       {
-        return false;
+        co_return std::nullopt;
       }
-      LookupRouterRecursive(target, OurKey(), 0, askpeer, result);
-      return true;
+      const TXOwner asker(OurKey(), 0);
+      const TXOwner peer(askpeer, ++ids);
+      co_return co_await _pendingRouterLookups.NewTX(
+          peer, asker, target, std::make_shared<RecursiveRouterLookup>(asker, target, this));
     }
 
     bool
@@ -194,13 +193,19 @@ namespace llarp::dht
     void
     PutRCNodeAsync(const RCNode& val) override
     {
-      router->loop()->call([nodes = Nodes(), val] { nodes->PutNode(val); });
+      [](EventLoop_ptr loop, Bucket<RCNode>* nodes, RCNode v) -> runtime::FireAndForget {
+        co_await loop->schedule();
+        nodes->PutNode(v);
+      }(router->loop(), Nodes(), val);
     }
 
     void
     DelRCNodeAsync(const Key_t& val) override
     {
-      router->loop()->call([nodes = Nodes(), val] { nodes->DelNode(val); });
+      [](EventLoop_ptr loop, Bucket<RCNode>* nodes, Key_t v) -> runtime::FireAndForget {
+        co_await loop->schedule();
+        nodes->DelNode(v);
+      }(router->loop(), Nodes(), val);
     }
 
     const Key_t&
@@ -317,7 +322,9 @@ namespace llarp::dht
     const TXOwner peer(askpeer, txid);
     const TXOwner whoasked(OurKey(), txid);
     const RouterID K(askpeer.as_array());
-    pendingExploreLookups().NewTX(peer, whoasked, K, new ExploreNetworkJob(askpeer.Router(), this));
+    runtime::detach(
+        pendingExploreLookups().NewTX(
+            peer, whoasked, K, std::make_shared<ExploreNetworkJob>(askpeer.Router(), this)));
   }
 
   void
@@ -450,7 +457,16 @@ namespace llarp::dht
     llarp::LogDebug("initialize dht with key ", ourKey);
     // start cleanup timer
     _timer_keepalive = std::make_shared<int>(0);
-    router->loop()->call_every(1s, _timer_keepalive, [this] { handle_cleaner_timer(); });
+    [](EventLoop_ptr loop, std::weak_ptr<int> alive, Context* self) -> runtime::FireAndForget {
+      auto repeater = loop->make_repeater();
+      repeater->start(1s);
+      while (co_await repeater->Wait())
+      {
+        if (alive.expired())
+          co_return;
+        self->handle_cleaner_timer();
+      }
+    }(router->loop(), _timer_keepalive, this);
   }
 
   void
@@ -458,7 +474,7 @@ namespace llarp::dht
   {
     llarp::DHTImmediateMessage m;
     m.msgs.emplace_back(msg);
-    router->SendToOrQueue(peer, m);
+    runtime::detach(router->SendToOrQueue(peer, m));
     auto now = Now();
     router->PersistSessionUntil(peer, now + 1min);
   }
@@ -476,7 +492,10 @@ namespace llarp::dht
     if (not reply.M.empty())
     {
       auto path = router->pathContext().GetByUpstream(RouterID{router->pubkey()}, id);
-      return path && path->SendRoutingMessage(reply, router);
+      if (not path)
+        return false;
+      runtime::detach(path->SendRoutingMessage(reply, router));
+      return true;
     }
     return true;
   }
@@ -491,11 +510,11 @@ namespace llarp::dht
   {
     const TXOwner asker(OurKey(), txid);
     const TXOwner peer(askpeer, ++ids);
-    _pendingIntrosetLookups.NewTX(
+    runtime::detach(_pendingIntrosetLookups.NewTX(
         peer,
         asker,
         asker,
-        new LocalServiceAddressLookup(path, txid, relayOrder, addr, this, askpeer));
+        std::make_shared<LocalServiceAddressLookup>(path, txid, relayOrder, addr, this, askpeer)));
   }
 
   void
@@ -508,8 +527,11 @@ namespace llarp::dht
   {
     const TXOwner asker(from, txid);
     const TXOwner peer(tellpeer, ++ids);
-    _pendingIntrosetLookups.NewTX(
-        peer, asker, asker, new PublishServiceJob(asker, introset, this, relayOrder));
+    runtime::detach(_pendingIntrosetLookups.NewTX(
+        peer,
+        asker,
+        asker,
+        std::make_shared<PublishServiceJob>(asker, introset, this, relayOrder)));
   }
 
   void
@@ -522,11 +544,11 @@ namespace llarp::dht
   {
     const TXOwner asker(OurKey(), txid);
     const TXOwner peer(tellpeer, ++ids);
-    _pendingIntrosetLookups.NewTX(
+    runtime::detach(_pendingIntrosetLookups.NewTX(
         peer,
         asker,
         peer,
-        new LocalPublishServiceJob(peer, from, txid, introset, this, relayOrder));
+        std::make_shared<LocalPublishServiceJob>(peer, from, txid, introset, this, relayOrder)));
   }
 
   void
@@ -535,27 +557,22 @@ namespace llarp::dht
       const Key_t& whoasked,
       uint64_t txid,
       const Key_t& askpeer,
-      uint64_t relayOrder,
-      service::EncryptedIntroSetLookupHandler handler)
+      uint64_t relayOrder)
   {
     const TXOwner asker(whoasked, txid);
     const TXOwner peer(askpeer, ++ids);
-    _pendingIntrosetLookups.NewTX(
-        peer, asker, asker, new ServiceAddressLookup(asker, addr, this, relayOrder, handler));
+    runtime::detach(_pendingIntrosetLookups.NewTX(
+        peer, asker, asker, std::make_shared<ServiceAddressLookup>(asker, addr, this, relayOrder)));
   }
 
   void
   Context::LookupIntroSetDirect(
-      const Key_t& addr,
-      const Key_t& whoasked,
-      uint64_t txid,
-      const Key_t& askpeer,
-      service::EncryptedIntroSetLookupHandler handler)
+      const Key_t& addr, const Key_t& whoasked, uint64_t txid, const Key_t& askpeer)
   {
     const TXOwner asker(whoasked, txid);
     const TXOwner peer(askpeer, ++ids);
-    _pendingIntrosetLookups.NewTX(
-        peer, asker, asker, new ServiceAddressLookup(asker, addr, this, 0, handler), 1s);
+    runtime::detach(_pendingIntrosetLookups.NewTX(
+        peer, asker, asker, std::make_shared<ServiceAddressLookup>(asker, addr, this, 0), 1s));
   }
 
   bool
@@ -607,26 +624,21 @@ namespace llarp::dht
   void
   Context::LookupRouterForPath(
       const RouterID& target, uint64_t txid, const llarp::PathID_t& path, const Key_t& askpeer)
-
   {
     const TXOwner peer(askpeer, ++ids);
     const TXOwner whoasked(OurKey(), txid);
-    _pendingRouterLookups.NewTX(
-        peer, whoasked, target, new LocalRouterLookup(path, txid, target, this));
+    runtime::detach(_pendingRouterLookups.NewTX(
+        peer, whoasked, target, std::make_shared<LocalRouterLookup>(path, txid, target, this)));
   }
 
   void
   Context::LookupRouterRecursive(
-      const RouterID& target,
-      const Key_t& whoasked,
-      uint64_t txid,
-      const Key_t& askpeer,
-      RouterLookupHandler handler)
+      const RouterID& target, const Key_t& whoasked, uint64_t txid, const Key_t& askpeer)
   {
     const TXOwner asker(whoasked, txid);
     const TXOwner peer(askpeer, ++ids);
-    _pendingRouterLookups.NewTX(
-        peer, asker, target, new RecursiveRouterLookup(asker, target, this, handler));
+    runtime::detach(_pendingRouterLookups.NewTX(
+        peer, asker, target, std::make_shared<RecursiveRouterLookup>(asker, target, this)));
   }
 
   llarp_time_t

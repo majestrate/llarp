@@ -5,7 +5,10 @@
 #include <llarp/config/config.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/net.hpp>
+#include <llarp/runtime/actor.hpp>
+#include <llarp/vpn/i_packet_sink.hpp>
 #include <llarp/util/compare_ptr.hpp>
+#include <array>
 #include <set>
 
 namespace llarp::dns
@@ -39,12 +42,12 @@ namespace llarp::dns
     }
 
     /// cancel this operation and inform anyone who cares
-    void
+    runtime::Task<void>
     Cancel();
 
     /// send a raw buffer back to the querier
-    virtual void
-    SendReply(llarp::OwnedBuffer replyBuf) = 0;
+    virtual runtime::Task<void>
+    SendReply(std::span<const byte_t> replyBuf) = 0;
   };
 
   class PacketSource_Base
@@ -58,8 +61,8 @@ namespace llarp::dns
     WouldLoop(const SockAddr& to, const SockAddr& from) const = 0;
 
     /// send packet with src and dst address containing buf on this packet source
-    virtual void
-    SendTo(const SockAddr& to, const SockAddr& from, OwnedBuffer buf) const = 0;
+    virtual runtime::Task<void>
+    SendTo(const SockAddr& to, const SockAddr& from, std::span<const byte_t> buf) const = 0;
 
     /// stop reading packets and end operation
     virtual void
@@ -75,12 +78,12 @@ namespace llarp::dns
   class PacketSource_Wrapper : public PacketSource_Base
   {
     std::weak_ptr<PacketSource_Base> m_Wrapped;
-    std::function<void(net::IPPacket)> m_WritePacket;
+    std::shared_ptr<vpn::IPacketSink> m_Sink;
 
    public:
     explicit PacketSource_Wrapper(
-        std::weak_ptr<PacketSource_Base> wrapped, std::function<void(net::IPPacket)> write_packet)
-        : m_Wrapped{wrapped}, m_WritePacket{write_packet}
+        std::weak_ptr<PacketSource_Base> wrapped, std::shared_ptr<vpn::IPacketSink> sink)
+        : m_Wrapped{std::move(wrapped)}, m_Sink{std::move(sink)}
     {}
 
     bool
@@ -91,10 +94,16 @@ namespace llarp::dns
       return true;
     }
 
-    void
-    SendTo(const SockAddr& to, const SockAddr& from, OwnedBuffer buf) const override
+    runtime::Task<void>
+    SendTo(const SockAddr& to, const SockAddr& from, std::span<const byte_t> buf) const override
     {
-      m_WritePacket(net::IPPacket::make_udp(from, to, std::move(buf)));
+      if (not m_Sink)
+        co_return;
+      auto pkt = net::IPPacket::make_udp(from, to, buf);
+      if (pkt.empty())
+        co_return;
+      const std::array<std::span<const byte_t>, 1> batch{pkt.ConstBuffer()};
+      co_await m_Sink->WritePackets(batch);
     }
 
     /// stop reading packets and end operation
@@ -132,10 +141,10 @@ namespace llarp::dns
         : QueryJob_Base{query}, src{source}, resolver{to_}, asker{from_}
     {}
 
-    void
-    SendReply(llarp::OwnedBuffer replyBuf) override
+    runtime::Task<void>
+    SendReply(std::span<const byte_t> replyBuf) override
     {
-      src->SendTo(asker, resolver, std::move(replyBuf));
+      co_await src->SendTo(asker, resolver, replyBuf);
     }
   };
 
@@ -191,7 +200,7 @@ namespace llarp::dns
 
     /// attempt to handle a dns message
     /// returns true if we consumed this query and it should not be processed again
-    virtual bool
+    virtual runtime::Task<bool>
     MaybeHookDNS(
         std::shared_ptr<PacketSource_Base> source,
         const Message& query,
@@ -217,7 +226,11 @@ namespace llarp::dns
    public:
     virtual ~Server() = default;
 
-    explicit Server(EventLoop_ptr loop, llarp::DnsConfig conf, unsigned int netif_index);
+    explicit Server(
+        EventLoop_ptr loop,
+        runtime::Actor& logicActor,
+        llarp::DnsConfig conf,
+        unsigned int netif_index);
 
     /// returns all sockaddr we have from all of our PacketSources
     std::vector<SockAddr>
@@ -261,12 +274,12 @@ namespace llarp::dns
     /// feed a packet buffer from a packet source.
     /// returns true if we decided to process the packet and consumed it
     /// returns false if we dont want to process the packet
-    bool
+    runtime::Task<bool>
     MaybeHandlePacket(
         std::shared_ptr<PacketSource_Base> pktsource,
         const SockAddr& resolver,
         const SockAddr& from,
-        llarp::OwnedBuffer buf);
+        std::span<const byte_t> buf);
     /// set which dns mode we are in.
     /// true for intercepting all queries. false for just .loki and .snode
     void
@@ -274,6 +287,7 @@ namespace llarp::dns
 
    protected:
     EventLoop_ptr m_Loop;
+    runtime::Actor& m_LogicActor;
     llarp::DnsConfig m_Config;
     std::shared_ptr<I_Platform> m_Platform;
 

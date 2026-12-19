@@ -24,7 +24,7 @@ namespace llarp
         return "snode";
       }
 
-      bool
+      runtime::Task<bool>
       MaybeHookDNS(
           std::shared_ptr<dns::PacketSource_Base> source,
           const dns::Message& query,
@@ -40,16 +40,11 @@ namespace llarp
       std::optional<service::ConvoTag>
       GetBestConvoTagFor(AddressVariant_t addr) const override;
 
-      bool
-      EnsurePathTo(
-          AddressVariant_t addr,
-          std::function<void(std::optional<service::ConvoTag>)> hook,
-          llarp_time_t timeout) override;
+      runtime::Task<std::optional<service::ConvoTag>>
+      EnsurePathTo(AddressVariant_t addr, llarp_time_t timeout) override;
 
-      void
-      LookupNameAsync(
-          std::string name,
-          std::function<void(std::optional<AddressVariant_t>)> resultHandler) override;
+      runtime::Task<std::optional<AddressVariant_t>>
+      LookupNameAsync(std::string name) override;
 
       const EventLoop_ptr&
       Loop() override;
@@ -84,14 +79,11 @@ namespace llarp
       bool
       ShouldHookDNSMessage(const dns::Message& msg) const;
 
-      bool
-      HandleHookedDNSMessage(dns::Message msg, std::function<void(dns::Message)>);
+      runtime::Task<std::optional<dns::Message>>
+      HandleHookedDNSMessage(dns::Message msg);
 
-      void
-      LookupServiceAsync(
-          std::string name,
-          std::string service,
-          std::function<void(std::vector<dns::SRVData>)> handler) override;
+      runtime::Task<std::vector<dns::SRVData>>
+      LookupServiceAsync(std::string name, std::string service) override;
 
       bool
       AllocateNewExit(const PubKey pk, const PathID_t& path, bool permitInternet);
@@ -164,11 +156,16 @@ namespace llarp
 
       net::ipv6addr_t
       GetIPForIdent(const PubKey pk);
-      /// async obtain snode session and call callback when it's ready to send
-      void
-      ObtainSNodeSession(const RouterID& router, exit::SessionReadyFunc obtainCb);
+      /// async obtain snode session when it's ready to send
+      runtime::Task<std::shared_ptr<exit::BaseSession>>
+      ObtainSNodeSession(RouterID router);
 
      private:
+      runtime::FireAndForget
+      DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query);
+
+      runtime::FireAndForget
+      SendPacketToSNodeAsync(RouterID rid, std::vector<byte_t> pkt, service::ProtocolType type);
       net::ipv6addr_t
       AllocateNewAddress();
 

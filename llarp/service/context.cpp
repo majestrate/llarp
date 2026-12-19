@@ -74,7 +74,9 @@ namespace llarp::service
   {
     auto now = time_now_ms();
     for (auto& [name, endpoint] : m_Endpoints)
+    {
       endpoint->Pump(now);
+    }
   }
 
   bool

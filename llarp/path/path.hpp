@@ -83,6 +83,12 @@ namespace llarp
       void
       Wakeup();
 
+      runtime::FireAndForget
+      RunWakeupLoop();
+
+      runtime::FireAndForget
+      WakeupOnLogic();
+
       static constexpr size_t queue_size = 128;
 
      public:
@@ -100,17 +106,7 @@ namespace llarp
     struct Path final : IHopHandler, routing::IMessageHandler, std::enable_shared_from_this<Path>
     {
       friend PathWorker;
-      using BuildResultHookFunc = std::function<void(Path_ptr)>;
-      using CheckForDeadFunc = std::function<bool(Path_ptr, llarp_time_t)>;
-      using DropHandlerFunc = std::function<bool(Path_ptr, const PathID_t&, uint64_t)>;
       using HopList = std::vector<PathHopConfig>;
-      using DataHandlerFunc = std::function<bool(Path_ptr, const service::ProtocolFrame&)>;
-      using ExitUpdatedFunc = std::function<bool(Path_ptr)>;
-      using ExitClosedFunc = std::function<bool(Path_ptr)>;
-      using ExitTrafficHandlerFunc =
-          std::function<bool(Path_ptr, std::span<const byte_t>, uint64_t, service::ProtocolType)>;
-      /// (path, backoff) backoff is 0 on success
-      using ObtainedExitHandler = std::function<bool(Path_ptr, llarp_time_t)>;
 
       HopList hops;
 
@@ -124,7 +120,16 @@ namespace llarp
           const std::vector<RouterContact>& routers,
           std::weak_ptr<PathSet> parent,
           PathRole startingRoles,
-          std::string shortName);
+          std::string shortName,
+          runtime::Actor& actor);
+
+      ~Path() override;
+
+      runtime::Actor&
+      owningActor() const noexcept override
+      {
+        return m_Actor;
+      }
 
       PathRole
       Role() const
@@ -225,12 +230,12 @@ namespace llarp
       }
 
       // handle data in upstream direction
-      bool
-      HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter*) override;
+      runtime::Task<bool>
+      HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter*) override;
       // handle data in downstream direction
 
-      bool
-      HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter*) override;
+      runtime::Task<bool>
+      HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter*) override;
 
       const std::string&
       ShortName() const;
@@ -247,45 +252,6 @@ namespace llarp
       bool
       HandleLRSM(
           uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r) override;
-
-      void
-      SetBuildResultHook(BuildResultHookFunc func);
-
-      void
-      SetExitTrafficHandler(ExitTrafficHandlerFunc handler)
-      {
-        m_ExitTrafficHandler = handler;
-      }
-
-      void
-      SetCloseExitFunc(ExitClosedFunc handler)
-      {
-        m_ExitClosed = handler;
-      }
-
-      void
-      SetUpdateExitFunc(ExitUpdatedFunc handler)
-      {
-        m_ExitUpdated = handler;
-      }
-
-      void
-      SetDataHandler(DataHandlerFunc func)
-      {
-        m_DataHandler = func;
-      }
-
-      void
-      SetDropHandler(DropHandlerFunc func)
-      {
-        m_DropHandler = func;
-      }
-
-      void
-      SetDeadChecker(CheckForDeadFunc func)
-      {
-        m_CheckForDead = func;
-      }
 
       void
       EnterState(PathStatus st, llarp_time_t now);
@@ -313,7 +279,7 @@ namespace llarp
       void
       Tick(llarp_time_t now, AbstractRouter* r);
 
-      bool
+      runtime::Task<bool>
       SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
 
       bool
@@ -391,44 +357,38 @@ namespace llarp
       std::string
       Name() const;
 
-      void
-      AddObtainExitHandler(ObtainedExitHandler handler)
-      {
-        m_ObtainedExitHooks.push_back(handler);
-      }
+      /// send exit request and await grant/reject backoff (0s on grant, nullopt on send/path fail)
+      runtime::Task<std::optional<llarp_time_t>>
+      ObtainExit(routing::ObtainExitMessage msg, AbstractRouter* r);
 
-      bool
-      SendExitRequest(const routing::ObtainExitMessage& msg, AbstractRouter* r);
-
-      bool
+      runtime::Task<bool>
       SendExitClose(const routing::CloseExitMessage& msg, AbstractRouter* r);
 
       void
       DecayFilters(llarp_time_t now) override;
 
      protected:
-      void
+      runtime::FireAndForget
       HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) override;
 
-      void
+      runtime::FireAndForget
       HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r) override;
 
      private:
-      bool
+      runtime::Task<bool>
       SendLatencyMessage(AbstractRouter* r);
 
-      /// call obtained exit hooks
+      /// resume pending ObtainExit coroutines
       bool
-      InformExitResult(llarp_time_t b);
+      InformExitResult(std::optional<llarp_time_t> b);
 
-      BuildResultHookFunc m_BuiltHook;
-      DataHandlerFunc m_DataHandler;
-      DropHandlerFunc m_DropHandler;
-      CheckForDeadFunc m_CheckForDead;
-      ExitUpdatedFunc m_ExitUpdated;
-      ExitClosedFunc m_ExitClosed;
-      ExitTrafficHandlerFunc m_ExitTrafficHandler;
-      std::vector<ObtainedExitHandler> m_ObtainedExitHooks;
+      struct ObtainExitWaiter
+      {
+        std::coroutine_handle<> handle{};
+        std::optional<llarp_time_t> backoff{};
+      };
+
+      std::vector<ObtainExitWaiter*> m_ObtainExitWaiters;
       llarp_time_t m_LastRecvMessage = 0s;
       llarp_time_t m_LastLatencyTestTime = 0s;
       uint64_t m_LastLatencyTestID = 0;
@@ -443,6 +403,7 @@ namespace llarp
       uint64_t m_TXRate = 0;
       std::deque<llarp_time_t> m_LatencySamples;
       const std::string m_shortName;
+      runtime::Actor& m_Actor;
       util::DecayingHashSet<TunnelNonce> m_UpstreamReplayFilter;
       util::DecayingHashSet<TunnelNonce> m_DownstreamReplayFilter;
     };

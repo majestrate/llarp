@@ -3,23 +3,38 @@
 
 #include "tx.hpp"
 #include "txowner.hpp"
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/time.hpp>
 
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace llarp::dht
 {
   template <typename K, typename V>
   struct TXHolder
   {
-    using TXPtr = std::unique_ptr<TX<K, V>>;
+    using TXPtr = std::shared_ptr<TX<K, V>>;
     // tx who are waiting for a reply for each key
     std::unordered_multimap<K, TXOwner> waiting;
     // tx timesouts by key
     std::unordered_map<K, llarp_time_t> timeouts;
     // maps remote peer with tx to handle reply from them
     std::unordered_map<TXOwner, TXPtr> tx;
+
+    ~TXHolder()
+    {
+      auto pending = std::move(tx);
+      tx.clear();
+      waiting.clear();
+      timeouts.clear();
+      for (auto& [owner, t] : pending)
+      {
+        if (t)
+          t->Cancel();
+      }
+    }
 
     const TX<K, V>*
     GetPendingLookupFrom(const TXOwner& owner) const;
@@ -36,13 +51,8 @@ namespace llarp::dht
       return GetPendingLookupFrom(owner) != nullptr;
     }
 
-    void
-    NewTX(
-        const TXOwner& askpeer,
-        const TXOwner& whoasked,
-        const K& k,
-        TX<K, V>* t,
-        llarp_time_t requestTimeoutMS = 15s);
+    runtime::Task<std::vector<V>>
+    NewTX(TXOwner askpeer, TXOwner whoasked, K k, TXPtr t, llarp_time_t requestTimeoutMS = 15s);
 
     /// mark tx as not fond
     void
@@ -81,16 +91,12 @@ namespace llarp::dht
   }
 
   template <typename K, typename V>
-  void
+  runtime::Task<std::vector<V>>
   TXHolder<K, V>::NewTX(
-      const TXOwner& askpeer,
-      const TXOwner& whoasked,
-      const K& k,
-      TX<K, V>* t,
-      llarp_time_t requestTimeoutMS)
+      TXOwner askpeer, TXOwner whoasked, K k, TXPtr t, llarp_time_t requestTimeoutMS)
   {
     (void)whoasked;
-    tx.emplace(askpeer, std::unique_ptr<TX<K, V>>(t));
+    tx.emplace(askpeer, t);
     auto count = waiting.count(k);
     waiting.emplace(k, askpeer);
 
@@ -99,10 +105,7 @@ namespace llarp::dht
     {
       timeouts.emplace(k, time_now_ms() + requestTimeoutMS);
     }
-    if (count == 0)
-    {
-      t->Start(askpeer);
-    }
+    co_return co_await t->Run(askpeer, count == 0);
   }
 
   template <typename K, typename V>
@@ -122,6 +125,7 @@ namespace llarp::dht
   TXHolder<K, V>::Inform(
       TXOwner from, K key, std::vector<V> values, bool sendreply, bool removeTimeouts)
   {
+    std::vector<TXPtr> completed;
     auto range = waiting.equal_range(key);
     auto itr = range.first;
     while (itr != range.second)
@@ -135,7 +139,7 @@ namespace llarp::dht
         }
         if (sendreply)
         {
-          txitr->second->SendReply();
+          completed.push_back(std::move(txitr->second));
           tx.erase(txitr);
         }
       }
@@ -151,24 +155,34 @@ namespace llarp::dht
     {
       timeouts.erase(key);
     }
+
+    for (auto& t : completed)
+    {
+      t->Complete();
+    }
   }
 
   template <typename K, typename V>
   void
   TXHolder<K, V>::Expire(llarp_time_t now)
   {
+    std::vector<K> expired;
     auto itr = timeouts.begin();
     while (itr != timeouts.end())
     {
       if (now >= itr->second)
       {
-        Inform(TXOwner{}, itr->first, {}, true, false);
+        expired.push_back(itr->first);
         itr = timeouts.erase(itr);
       }
       else
       {
         ++itr;
       }
+    }
+    for (auto& key : expired)
+    {
+      Inform(TXOwner{}, std::move(key), {}, true, false);
     }
   }
 }  // namespace llarp::dht

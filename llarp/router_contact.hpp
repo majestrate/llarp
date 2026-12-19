@@ -279,8 +279,6 @@ namespace llarp
   constexpr inline bool IsToStringFormattable<NetID> = true;
   template <>
   constexpr inline bool IsToStringFormattable<RouterContact> = true;
-
-  using RouterLookupHandler = std::function<void(const std::vector<RouterContact>&)>;
 }  // namespace llarp
 
 namespace std

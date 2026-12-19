@@ -187,9 +187,6 @@ namespace llarp::service
     return !(lhs == rhs);
   }
 
-  using EncryptedIntroSetLookupHandler = std::function<void(const std::vector<EncryptedIntroSet>&)>;
-  using IntroSetLookupHandler = std::function<void(const std::vector<IntroSet>&)>;
-
 }  // namespace llarp::service
 
 template <>

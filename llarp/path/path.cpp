@@ -17,6 +17,7 @@
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/routing/path_latency_message.hpp>
 #include <llarp/routing/transfer_traffic_message.hpp>
+#include <llarp/service/protocol.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/tooling/path_event.hpp>
 
@@ -28,12 +29,25 @@
 
 namespace llarp::path
 {
+  namespace
+  {
+    runtime::Task<bool>
+    ReadyBool(bool v)
+    {
+      co_return v;
+    }
+  }  // namespace
+
   Path::Path(
       const std::vector<RouterContact>& h,
       std::weak_ptr<PathSet> pathset,
       PathRole startingRoles,
-      std::string shortName)
-      : m_PathSet{std::move(pathset)}, _role{startingRoles}, m_shortName{std::move(shortName)}
+      std::string shortName,
+      runtime::Actor& actor)
+      : m_PathSet{std::move(pathset)}
+      , _role{startingRoles}
+      , m_shortName{std::move(shortName)}
+      , m_Actor{actor}
 
   {
     hops.resize(h.size());
@@ -63,10 +77,9 @@ namespace llarp::path
       EnterState(ePathBuilding, parent->Now());
   }
 
-  void
-  Path::SetBuildResultHook(BuildResultHookFunc func)
+  Path::~Path()
   {
-    m_BuiltHook = func;
+    InformExitResult(std::nullopt);
   }
 
   RouterID
@@ -186,7 +199,10 @@ namespace llarp::path
     if ((currentStatus & LR_StatusRecord::SUCCESS) == LR_StatusRecord::SUCCESS)
     {
       llarp::LogDebug("LR_Status message processed, path build successful");
-      r->loop()->call([r, self = shared_from_this()] { self->HandlePathConfirmMessage(r); });
+      [](AbstractRouter* router, std::shared_ptr<Path> self) -> runtime::FireAndForget {
+        co_await self->owningActor().schedule();
+        self->HandlePathConfirmMessage(router);
+      }(r, shared_from_this());
     }
     else
     {
@@ -227,10 +243,13 @@ namespace llarp::path
             "invalid destination");
         if (failedAt)
         {
-          r->loop()->call([nodedb = r->nodedb(), router = *failedAt]() {
+          [](EventLoop_ptr loop,
+             std::shared_ptr<NodeDB> nodedb,
+             RouterID router) -> runtime::FireAndForget {
+            co_await loop->schedule();
             LogInfo("router ", router, " is deregistered so we remove it");
             nodedb->Remove(router);
-          });
+          }(r->loop(), r->nodedb(), *failedAt);
         }
       }
       else if (currentStatus & LR_StatusRecord::FAIL_CANNOT_CONNECT)
@@ -258,13 +277,16 @@ namespace llarp::path
       RouterID edge{};
       if (failedAt)
         edge = *failedAt;
-      r->loop()->call([r, self = shared_from_this(), edge]() {
-        self->EnterState(ePathFailed, r->Now());
+      [](AbstractRouter* router,
+         std::shared_ptr<Path> self,
+         RouterID hopEdge) -> runtime::FireAndForget {
+        co_await self->owningActor().schedule();
+        self->EnterState(ePathFailed, router->Now());
         if (auto parent = self->m_PathSet.lock())
         {
-          parent->HandlePathBuildFailedAt(self, edge);
+          parent->HandlePathBuildFailedAt(self, hopEdge);
         }
-      });
+      }(r, shared_from_this(), edge);
     }
 
     // TODO: meaningful return value?
@@ -277,7 +299,12 @@ namespace llarp::path
     if (st == ePathFailed)
     {
       _status = st;
+      InformExitResult(std::nullopt);
       return;
+    }
+    if (st == ePathExpired)
+    {
+      InformExitResult(std::nullopt);
     }
     if (st == ePathExpired && _status == ePathBuilding)
     {
@@ -329,7 +356,7 @@ namespace llarp::path
     }
   }
 
-  bool
+  runtime::Task<bool>
   Path::SendLatencyMessage(AbstractRouter* r)
   {
     const auto now = r->Now();
@@ -373,7 +400,7 @@ namespace llarp::path
       if (m_LastLatencyTestID != 0 && now >= m_LastLatencyTestTime + 2s)
       {
         LogDebug(Name(), " retrying initial latency test while building");
-        SendLatencyMessage(r);
+        runtime::detach(SendLatencyMessage(r));
       }
       return;
     }
@@ -383,12 +410,15 @@ namespace llarp::path
       auto dlt = now - m_LastLatencyTestTime;
       if (dlt > path::latency_interval && m_LastLatencyTestID == 0)
       {
-        SendLatencyMessage(r);
+        runtime::detach(SendLatencyMessage(r));
         // latency test FEC
-        r->loop()->call_later(2s, [self = shared_from_this(), r]() {
+        [](EventLoop_ptr loop,
+           std::shared_ptr<Path> self,
+           AbstractRouter* router) -> runtime::FireAndForget {
+          co_await loop->sleep(2s, self->owningActor());
           if (self->m_LastLatencyTestID)
-            self->SendLatencyMessage(r);
-        });
+            co_await self->SendLatencyMessage(router);
+        }(r->loop(), shared_from_this(), r);
         return;
       }
       dlt = now - m_LastRecvMessage;
@@ -406,19 +436,15 @@ namespace llarp::path
     }
   }
 
-  void
+  runtime::FireAndForget
   Path::HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r)
   {
+    auto self = shared_from_this();
+    co_await owningActor().schedule();
     for (const auto& msg : msgs)
     {
-      if (r->SendToOrQueue(Upstream(), msg))
-      {
-        m_TXRate += msg.X.size();
-      }
-      else
-      {
-        LogDebug("failed to send upstream to ", Upstream());
-      }
+      m_TXRate += msg.X.size();
+      runtime::detach(r->SendToOrQueue(Upstream(), msg));
     }
     r->TriggerPump();
   }
@@ -472,11 +498,30 @@ namespace llarp::path
       , m_DownstreamGather{queue_size}
       , m_PathContext{ctx}
   {
-    m_Wakeup = loop->make_waker([self = this]() { self->Wakeup(); });
+    m_Wakeup = loop->make_waker();
+    RunWakeupLoop();
+  }
+
+  runtime::FireAndForget
+  PathWorker::RunWakeupLoop()
+  {
+    auto waker = m_Wakeup;
+    while (waker && co_await waker->Wait())
+      WakeupOnLogic();
+  }
+
+  runtime::FireAndForget
+  PathWorker::WakeupOnLogic()
+  {
+    if (auto* router = m_PathContext.Router())
+      co_await router->logicActor().schedule();
+    Wakeup();
   }
 
   PathWorker::~PathWorker()
   {
+    if (m_Wakeup)
+      m_Wakeup->Stop();
     m_UpstreamSubmit.disable();
     m_DownstreamSubmit.disable();
     for (auto& th : m_Workers)
@@ -516,31 +561,29 @@ namespace llarp::path
     m_DownstreamReplayFilter.Decay(now);
   }
 
-  bool
-  Path::HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r)
+  runtime::Task<bool>
+  Path::HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
+    auto self = shared_from_this();
+    co_await owningActor().schedule();
     if (not m_UpstreamReplayFilter.Insert(Y))
-      return false;
-    TrafficEvent_t pkt{};
-    pkt.first.resize(X.size());
-    std::ranges::copy(X, pkt.first.begin());
-    pkt.second = Y;
-    r->pathWorker().SubmitUpstream(weak_from_this(), pkt);
-    return true;
+      co_return false;
+    TrafficEvent_t pkt{std::move(X), Y};
+    r->pathWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
+    co_return true;
   }
 
   // handle data in downstream direction
-  bool
-  Path::HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r)
+  runtime::Task<bool>
+  Path::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
+    auto self = shared_from_this();
+    co_await owningActor().schedule();
     if (not m_DownstreamReplayFilter.Insert(Y))
-      return false;
-    TrafficEvent_t pkt{};
-    pkt.first.resize(X.size());
-    std::ranges::copy(X, pkt.first.begin());
-    pkt.second = Y;
-    r->pathWorker().SubmitDownstream(weak_from_this(), pkt);
-    return true;
+      co_return false;
+    TrafficEvent_t pkt{std::move(X), Y};
+    r->pathWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
+    co_return true;
   }
 
   /// how long we wait for a path to become active again after it times out
@@ -630,9 +673,11 @@ namespace llarp::path
     }
   }
 
-  void
+  runtime::FireAndForget
   Path::HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r)
   {
+    auto self = shared_from_this();
+    co_await owningActor().schedule();
     for (const auto& msg : msgs)
     {
       const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
@@ -663,20 +708,21 @@ namespace llarp::path
       const routing::UpdateExitVerifyMessage& msg, AbstractRouter* r)
   {
     (void)r;
+    auto parent = m_PathSet.lock();
+    if (!parent)
+      return false;
     if (m_UpdateExitTX && msg.T == m_UpdateExitTX)
     {
-      if (m_ExitUpdated)
-        return m_ExitUpdated(shared_from_this());
+      return parent->HandlePathExitUpdated(shared_from_this());
     }
     if (m_CloseExitTX && msg.T == m_CloseExitTX)
     {
-      if (m_ExitClosed)
-        return m_ExitClosed(shared_from_this());
+      return parent->HandlePathExitClosed(shared_from_this());
     }
     return false;
   }
 
-  bool
+  runtime::Task<bool>
   Path::SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r)
   {
     std::array<byte_t, MAX_LINK_MSG_SIZE / 2> tmp;
@@ -685,12 +731,12 @@ namespace llarp::path
     // should help prevent bad paths with uninitialized members
     // FIXME: Why would we get uninitialized IMessages?
     if (msg.version != llarp::constants::proto_version)
-      return false;
+      return ReadyBool(false);
     if (!msg.BEncode(buf))
     {
       LogError("Bencode failed");
       DumpBuffer(buf);
-      return false;
+      return ReadyBool(false);
     }
     // make nonce
     TunnelNonce N{};
@@ -704,7 +750,8 @@ namespace llarp::path
     }
     LogDebug(
         "send routing message ", msg.S, " with ", buf.size(), " bytes to endpoint ", Endpoint());
-    return HandleUpstream(buf, N, r);
+    std::vector<byte_t> payload(buf.begin(), buf.end());
+    return HandleUpstream(std::move(payload), N, r);
   }
 
   bool
@@ -719,8 +766,8 @@ namespace llarp::path
   Path::HandleDataDiscardMessage(const routing::DataDiscardMessage& msg, AbstractRouter* r)
   {
     MarkActive(r->Now());
-    if (m_DropHandler)
-      return m_DropHandler(shared_from_this(), msg.P, msg.S);
+    if (auto parent = m_PathSet.lock())
+      return parent->HandlePathDataDrop(shared_from_this(), msg.P, msg.S);
     return true;
   }
 
@@ -739,7 +786,8 @@ namespace llarp::path
       // persist session with upstream router until the path is done
       r->PersistSessionUntil(Upstream(), intro.expiresAt);
       MarkActive(now);
-      return SendLatencyMessage(r);
+      runtime::detach(SendLatencyMessage(r));
+      return true;
     }
     LogWarn("got unwarranted path confirm message on tx=", RXID(), " rx=", RXID());
     return false;
@@ -757,7 +805,7 @@ namespace llarp::path
     if (auto parent = m_PathSet.lock())
     {
       MarkActive(parent->Now());
-      return m_DataHandler && m_DataHandler(shared_from_this(), frame);
+      return parent->HandlePathHiddenServiceFrame(shared_from_this(), frame);
     }
     return false;
   }
@@ -790,10 +838,13 @@ namespace llarp::path
 
       intro.latency = computeLatency(m_LatencySamples);
       m_LastLatencyTestID = 0;
+      const bool wasBuilding = (_status == ePathBuilding);
       EnterState(ePathEstablished, now);
-      if (m_BuiltHook)
-        m_BuiltHook(shared_from_this());
-      m_BuiltHook = nullptr;
+      if (wasBuilding)
+      {
+        if (auto parent = m_PathSet.lock())
+          parent->HandlePathBuilt(shared_from_this());
+      }
     }
     return true;
   }
@@ -808,7 +859,7 @@ namespace llarp::path
     if (!msg.HandleMessage(r->dht(), reply.M))
       return false;
     if (reply.M.size())
-      return SendRoutingMessage(reply, r);
+      runtime::detach(SendRoutingMessage(reply, r));
     return true;
   }
 
@@ -832,15 +883,48 @@ namespace llarp::path
     return false;
   }
 
-  bool
-  Path::SendExitRequest(const routing::ObtainExitMessage& msg, AbstractRouter* r)
+  runtime::Task<std::optional<llarp_time_t>>
+  Path::ObtainExit(routing::ObtainExitMessage msg, AbstractRouter* r)
   {
+    auto self = shared_from_this();
+    co_await owningActor().schedule();
     LogInfo(Name(), " sending exit request to ", Endpoint());
     m_ExitObtainTX = msg.T;
-    return SendRoutingMessage(msg, r);
+    if (not co_await SendRoutingMessage(msg, r))
+      co_return std::nullopt;
+    co_await owningActor().schedule();
+    if (_status == ePathFailed || _status == ePathExpired)
+      co_return std::nullopt;
+
+    struct Awaiter
+    {
+      Path* path;
+      ObtainExitWaiter waiter{};
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      void
+      await_suspend(std::coroutine_handle<> h)
+      {
+        waiter.handle = h;
+        path->m_ObtainExitWaiters.push_back(&waiter);
+      }
+
+      std::optional<llarp_time_t>
+      await_resume() const noexcept
+      {
+        return waiter.backoff;
+      }
+    };
+
+    co_return co_await Awaiter{.path = this};
   }
 
-  bool
+  runtime::Task<bool>
   Path::SendExitClose(const routing::CloseExitMessage& msg, AbstractRouter* r)
   {
     LogInfo(Name(), " closing exit to ", Endpoint());
@@ -906,14 +990,16 @@ namespace llarp::path
   }
 
   bool
-  Path::InformExitResult(llarp_time_t B)
+  Path::InformExitResult(std::optional<llarp_time_t> B)
   {
-    auto self = shared_from_this();
-    bool result = true;
-    for (const auto& hook : m_ObtainedExitHooks)
-      result = hook(self, B) and result;
-    m_ObtainedExitHooks.clear();
-    return result;
+    auto waiters = std::exchange(m_ObtainExitWaiters, {});
+    for (auto* waiter : waiters)
+    {
+      waiter->backoff = B;
+      if (auto h = std::exchange(waiter->handle, std::coroutine_handle<>{}))
+        h.resume();
+    }
+    return true;
   }
 
   bool
@@ -922,8 +1008,8 @@ namespace llarp::path
     // check if we can handle exit data
     if (!SupportsAnyRoles(ePathRoleExit | ePathRoleSVC))
       return false;
-    // handle traffic if we have a handler
-    if (!m_ExitTrafficHandler)
+    auto parent = m_PathSet.lock();
+    if (!parent)
       return false;
     bool sent = msg.X.size() > 0;
     auto self = shared_from_this();
@@ -932,7 +1018,7 @@ namespace llarp::path
       if (pkt.size() <= 8)
         continue;
       auto counter = oxenc::load_big_to_host<uint64_t>(pkt.data());
-      if (m_ExitTrafficHandler(
+      if (parent->HandlePathExitTraffic(
               self, std::span<const byte_t>(pkt.data() + 8, pkt.size() - 8), counter, msg.protocol))
       {
         MarkActive(r->Now());

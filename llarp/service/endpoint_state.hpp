@@ -37,7 +37,7 @@ namespace llarp
 
       SNodeSessions m_SNodeSessions;
 
-      std::unordered_multimap<Address, PathEnsureHook> m_PendingServiceLookups;
+      std::unordered_multimap<Address, ServiceLookupWaiter*> m_PendingServiceLookups;
       std::unordered_map<Address, llarp_time_t> m_LastServiceLookupTimes;
 
       std::unordered_map<RouterID, uint32_t> m_ServiceLookupFails;
@@ -50,8 +50,6 @@ namespace llarp
       IntroSet m_IntroSet;
       /// pending remote service lookups by id
       PendingLookups m_PendingLookups;
-      /// on initialize functions
-      std::list<std::function<bool(void)>> m_OnInit;
 
       /// conversations
       ConvoMap m_Sessions;

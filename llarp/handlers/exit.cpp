@@ -26,20 +26,18 @@ namespace llarp::handlers
     m_Alive.reset();
   }
 
-  void
-  ExitEndpoint::LookupNameAsync(
-      std::string, std::function<void(std::optional<AddressVariant_t>)> resultHandler)
+  runtime::Task<std::optional<EndpointBase::AddressVariant_t>>
+  ExitEndpoint::LookupNameAsync(std::string)
   {
     // TODO: implement me
-    resultHandler(std::nullopt);
+    co_return std::nullopt;
   }
 
-  void
-  ExitEndpoint::LookupServiceAsync(
-      std::string, std::string, std::function<void(std::vector<dns::SRVData>)> resultHandler)
+  runtime::Task<std::vector<dns::SRVData>>
+  ExitEndpoint::LookupServiceAsync(std::string, std::string)
   {
     // TODO: implement me
-    resultHandler({});
+    co_return {};
   }
 
   std::optional<EndpointBase::AddressVariant_t>
@@ -117,52 +115,52 @@ namespace llarp::handlers
         if (not m_Router->PathToRouterAllowed(*rid))
           return false;
 
-        ObtainSNodeSession(*rid, [pkt = llarp::span_copy(payload), type](auto session) mutable {
-          if (session and session->IsReady())
-          {
-            session->SendPacketToRemote(std::move(pkt), type);
-          }
-        });
+        SendPacketToSNodeAsync(*rid, llarp::span_copy(payload), type);
       }
       return true;
     }
     return false;
   }
 
-  bool
-  ExitEndpoint::EnsurePathTo(
-      AddressVariant_t addr,
-      std::function<void(std::optional<service::ConvoTag>)> hook,
-      llarp_time_t)
+  runtime::FireAndForget
+  ExitEndpoint::SendPacketToSNodeAsync(
+      RouterID rid, std::vector<byte_t> pkt, service::ProtocolType type)
   {
+    std::weak_ptr<bool> alive{m_Alive};
+    auto session = co_await ObtainSNodeSession(rid);
+    if (not alive.lock())
+      co_return;
+    if (session and session->IsReady())
+    {
+      session->SendPacketToRemote(std::move(pkt), type);
+    }
+  }
+
+  runtime::Task<std::optional<service::ConvoTag>>
+  ExitEndpoint::EnsurePathTo(AddressVariant_t addr, llarp_time_t)
+  {
+    std::weak_ptr<bool> alive{m_Alive};
     if (std::holds_alternative<service::Address>(addr))
-      return false;
+      co_return std::nullopt;
     if (auto* rid = std::get_if<RouterID>(&addr))
     {
       if (m_SNodeKeys.count(PubKey{*rid}) or m_Router->PathToRouterAllowed(*rid))
       {
-        ObtainSNodeSession(
-            *rid, [hook, routerID = *rid](std::shared_ptr<exit::BaseSession> session) {
-              if (session and session->IsReady())
-              {
-                if (auto path = session->GetPathByRouter(routerID))
-                {
-                  hook(service::ConvoTag{path->RXID().as_array()});
-                }
-                else
-                  hook(std::nullopt);
-              }
-              else
-                hook(std::nullopt);
-            });
+        const RouterID routerID = *rid;
+        auto session = co_await ObtainSNodeSession(routerID);
+        if (not alive.lock())
+          co_return std::nullopt;
+        if (session and session->IsReady())
+        {
+          if (auto path = session->GetPathByRouter(routerID))
+            co_return service::ConvoTag{path->RXID().as_array()};
+        }
+        co_return std::nullopt;
       }
-      else
-      {
-        // probably a client
-        hook(GetBestConvoTagFor(addr));
-      }
+      // probably a client
+      co_return GetBestConvoTagFor(addr);
     }
-    return true;
+    co_return std::nullopt;
   }
 
   bool
@@ -194,7 +192,23 @@ namespace llarp::handlers
     return false;
   }
 
-  bool
+  runtime::FireAndForget
+  ExitEndpoint::DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query)
+  {
+    std::weak_ptr<bool> alive{m_Alive};
+    if (auto reply = co_await HandleHookedDNSMessage(std::move(query)))
+    {
+      if (alive.lock())
+      {
+        auto buf = reply->ToBuffer();
+        co_await job->SendReply(buf);
+      }
+    }
+    else
+      co_await job->Cancel();
+  }
+
+  runtime::Task<bool>
   ExitEndpoint::MaybeHookDNS(
       std::shared_ptr<dns::PacketSource_Base> source,
       const dns::Message& query,
@@ -202,22 +216,22 @@ namespace llarp::handlers
       const SockAddr& from)
   {
     if (not ShouldHookDNSMessage(query))
-      return false;
+      co_return false;
 
-    auto job = std::make_shared<dns::QueryJob>(source, query, to, from);
-    if (not HandleHookedDNSMessage(query, [job](auto msg) { job->SendReply(msg.ToBuffer()); }))
-      job->Cancel();
-    return true;
+    auto job = std::make_shared<dns::QueryJob>(std::move(source), query, to, from);
+    DispatchHookedDNS(std::move(job), query);
+    co_return true;
   }
 
-  bool
-  ExitEndpoint::HandleHookedDNSMessage(dns::Message msg, std::function<void(dns::Message)> reply)
+  runtime::Task<std::optional<dns::Message>>
+  ExitEndpoint::HandleHookedDNSMessage(dns::Message msg)
   {
+    std::weak_ptr<bool> alive{m_Alive};
     if (msg.questions[0].qtype == dns::qTypePTR)
     {
       auto maybe = dns::DecodePTR(msg.questions[0].qname);
       if (not maybe)
-        return false;
+        co_return std::nullopt;
       auto ip = net::ToNet(*maybe);
       if (ip == m_IfAddr)
       {
@@ -269,14 +283,12 @@ namespace llarp::handlers
         }
         else
           msg.AddNXReply();
-        reply(msg);
-        return true;
+        co_return msg;
       }
       if (msg.questions[0].IsName("localhost.loki"))
       {
         msg.AddINReply(net::ToHost(GetIfAddr()), isV6);
-        reply(msg);
-        return true;
+        co_return msg;
       }
       // forward dns for snode
       RouterID r;
@@ -291,27 +303,18 @@ namespace llarp::handlers
         else if (m_SNodeKeys.find(pubKey) == m_SNodeKeys.end())
         {
           // we do not have it mapped, async obtain it
-          ObtainSNodeSession(
-              r,
-              [this,
-               alive = std::weak_ptr<bool>{m_Alive},
-               isV6 = isV6,
-               pubKey = pubKey,
-               msg = std::make_shared<dns::Message>(msg),
-               reply](std::shared_ptr<exit::BaseSession> session) {
-                if (not alive.lock())
-                  return;
-                if (session && session->IsReady())
-                {
-                  msg->AddINReply(net::ToHost(m_KeyToIP[pubKey]), isV6);
-                }
-                else
-                {
-                  msg->AddNXReply();
-                }
-                reply(*msg);
-              });
-          return true;
+          auto session = co_await ObtainSNodeSession(r);
+          if (not alive.lock())
+            co_return std::nullopt;
+          if (session && session->IsReady())
+          {
+            msg.AddINReply(net::ToHost(m_KeyToIP[pubKey]), isV6);
+          }
+          else
+          {
+            msg.AddNXReply();
+          }
+          co_return msg;
         }
         else
         {
@@ -329,29 +332,49 @@ namespace llarp::handlers
       else
         msg.AddNXReply();
     }
-    reply(msg);
-    return true;
+    co_return msg;
   }
 
-  void
-  ExitEndpoint::ObtainSNodeSession(const RouterID& router, exit::SessionReadyFunc obtainCb)
+  runtime::Task<std::shared_ptr<exit::BaseSession>>
+  ExitEndpoint::ObtainSNodeSession(RouterID router)
   {
+    std::weak_ptr<bool> alive{m_Alive};
     if (not m_Router->rcLookupHandler().SessionIsAllowed(router))
-    {
-      obtainCb(nullptr);
-      return;
-    }
+      co_return nullptr;
+
     auto ip = ObtainServiceNodeIP(router);
     auto itr = m_SNodeSessions.find(router);
     if (itr == m_SNodeSessions.end() || not itr->second)
     {
+      class ExitSNodePacketSink final : public vpn::IPacketSink
+      {
+        ExitEndpoint* m_Endpoint;
+        std::weak_ptr<bool> m_Alive;
+        net::ipv6addr_t m_IP;
+
+       public:
+        ExitSNodePacketSink(ExitEndpoint* ep, std::weak_ptr<bool> alive, net::ipv6addr_t ip)
+            : m_Endpoint{ep}, m_Alive{std::move(alive)}, m_IP{ip}
+        {}
+
+        runtime::Task<bool>
+        WritePackets(std::span<const std::span<const byte_t>> packets) override
+        {
+          if (not m_Alive.lock())
+            co_return false;
+          bool ok = true;
+          for (const auto& buf : packets)
+          {
+            if (not m_Endpoint->QueueSNodePacket(buf, m_IP))
+              ok = false;
+          }
+          co_return ok;
+        }
+      };
+
       auto session = std::make_shared<exit::SNodeSession>(
           router,
-          [this, alive = std::weak_ptr<bool>{m_Alive}, ip](const auto& buf) {
-            if (not alive.lock())
-              return false;
-            return QueueSNodePacket(buf, ip);
-          },
+          std::make_shared<ExitSNodePacketSink>(this, alive, ip),
           GetRouter(),
           2,
           1,
@@ -359,7 +382,11 @@ namespace llarp::handlers
           this);
       itr = m_SNodeSessions.insert_or_assign(router, std::move(session)).first;
     }
-    itr->second->AddReadyHook(obtainCb);
+    auto session = itr->second;
+    auto ready = co_await session->WaitReady();
+    if (not alive.lock())
+      co_return nullptr;
+    co_return ready;
   }
 
   llarp_time_t
@@ -475,7 +502,7 @@ namespace llarp::handlers
     {
       m_NetIf = GetRouter()->GetVPNPlatform()->CreateInterface(std::move(info), m_Router);
       m_Resolver = std::make_shared<dns::Server>(
-          m_Router->loop(), m_DNSConf, if_nametoindex(m_ifname.c_str()));
+          m_Router->loop(), m_Router->logicActor(), m_DNSConf, if_nametoindex(m_ifname.c_str()));
       m_Resolver->Start();
     }
     else
@@ -487,19 +514,33 @@ namespace llarp::handlers
       llarp::LogError("Could not create interface");
       return false;
     }
-    if (not GetRouter()->loop()->add_network_interface(
-            m_NetIf, [this, alive = std::weak_ptr<bool>{m_Alive}](net::IPPacket pkt) {
-              if (alive.lock())
-                OnInetPacket(std::move(pkt));
-            }))
-    {
-      llarp::LogWarn("Could not create tunnel for exit endpoint");
-      return false;
-    }
-    GetRouter()->loop()->add_ticker([this, alive = std::weak_ptr<bool>{m_Alive}] {
-      if (alive.lock())
-        Flush();
-    });
+    [](runtime::AsyncGenerator<net::IPPacket> packets,
+       ExitEndpoint* self,
+       std::weak_ptr<bool> alive) -> runtime::FireAndForget {
+      while (auto pkt = co_await packets.next())
+      {
+        if (alive.expired())
+          co_return;
+        if (alive.lock())
+          self->OnInetPacket(std::move(*pkt));
+      }
+    }(GetRouter()->loop()->add_network_interface(m_NetIf), this, std::weak_ptr<bool>{m_Alive});
+
+    auto ticker = GetRouter()->loop()->make_ticker();
+    [](std::shared_ptr<EventLoopTicker> t,
+       ExitEndpoint* self,
+       std::weak_ptr<bool> alive) -> runtime::FireAndForget {
+      while (t && co_await t->Wait())
+      {
+        if (alive.lock())
+          self->Flush();
+        else
+        {
+          t->stop();
+          co_return;
+        }
+      }
+    }(std::move(ticker), this, std::weak_ptr<bool>{m_Alive});
     return true;
   }
 
@@ -788,13 +829,35 @@ namespace llarp::handlers
     auto ip = GetIPForIdent(pubKey);
     if (m_SNodeKeys.emplace(pubKey).second)
     {
+      class ExitSNodePacketSink final : public vpn::IPacketSink
+      {
+        ExitEndpoint* m_Endpoint;
+        std::weak_ptr<bool> m_Alive;
+        net::ipv6addr_t m_IP;
+
+       public:
+        ExitSNodePacketSink(ExitEndpoint* ep, std::weak_ptr<bool> alive, net::ipv6addr_t ip)
+            : m_Endpoint{ep}, m_Alive{std::move(alive)}, m_IP{ip}
+        {}
+
+        runtime::Task<bool>
+        WritePackets(std::span<const std::span<const byte_t>> packets) override
+        {
+          if (not m_Alive.lock())
+            co_return false;
+          bool ok = true;
+          for (const auto& buf : packets)
+          {
+            if (not m_Endpoint->QueueSNodePacket(buf, m_IP))
+              ok = false;
+          }
+          co_return ok;
+        }
+      };
+
       auto session = std::make_shared<exit::SNodeSession>(
           other,
-          [this, alive = std::weak_ptr<bool>{m_Alive}, ip](const auto& buf) {
-            if (not alive.lock())
-              return false;
-            return QueueSNodePacket(buf, ip);
-          },
+          std::make_shared<ExitSNodePacketSink>(this, std::weak_ptr<bool>{m_Alive}, ip),
           GetRouter(),
           2,
           1,

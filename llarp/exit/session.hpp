@@ -6,7 +6,9 @@
 #include <llarp/path/pathbuilder.hpp>
 #include <llarp/routing/transfer_traffic_message.hpp>
 #include <llarp/constants/path.hpp>
+#include <llarp/vpn/i_packet_sink.hpp>
 
+#include <coroutine>
 #include <deque>
 #include <queue>
 
@@ -25,8 +27,6 @@ namespace llarp
 
     using BaseSession_ptr = std::shared_ptr<BaseSession>;
 
-    using SessionReadyFunc = std::function<void(BaseSession_ptr)>;
-
     static constexpr auto LifeSpan = path::default_lifetime;
 
     /// a persisting exit session with an exit router
@@ -37,7 +37,7 @@ namespace llarp
 
       BaseSession(
           const llarp::RouterID& exitRouter,
-          std::function<bool(std::span<const byte_t>)> writepkt,
+          std::shared_ptr<vpn::IPacketSink> sink,
           AbstractRouter* r,
           size_t numpaths,
           size_t hoplen,
@@ -74,10 +74,7 @@ namespace llarp
       void
       HandlePathDied(llarp::path::Path_ptr p) override;
 
-      bool
-      CheckPathDead(path::Path_ptr p, llarp_time_t dlt);
-
-      std::optional<std::vector<RouterContact>>
+      runtime::Task<std::optional<std::vector<RouterContact>>>
       GetHopsForBuild() override;
 
       bool
@@ -97,6 +94,9 @@ namespace llarp
       /// flush downstream to user via tun
       void
       FlushDownstream();
+
+      runtime::FireAndForget
+      LookupAndConnectExit();
 
       path::PathRole
       GetRoles() const override
@@ -131,29 +131,51 @@ namespace llarp
       bool
       LoadIdentityFromFile(const char* fname);
 
-      void
-      AddReadyHook(SessionReadyFunc func);
+      struct ReadyWaiter
+      {
+        BaseSession* owner = nullptr;
+        BaseSession_ptr session{};
+        std::coroutine_handle<> handle{};
+
+        bool
+        await_ready() const noexcept
+        {
+          return owner->IsReady();
+        }
+
+        void
+        await_suspend(std::coroutine_handle<> h);
+
+        BaseSession_ptr
+        await_resume();
+      };
+
+      ReadyWaiter
+      WaitReady()
+      {
+        return ReadyWaiter{this};
+      }
 
      protected:
       llarp::RouterID m_ExitRouter;
       llarp::SecretKey m_ExitIdentity;
-      std::function<bool(std::span<const byte_t>)> m_WritePacket;
+      std::shared_ptr<vpn::IPacketSink> m_PacketSink;
 
       virtual void
       PopulateRequest(llarp::routing::ObtainExitMessage& msg) const = 0;
 
       bool
-      HandleTrafficDrop(llarp::path::Path_ptr p, const llarp::PathID_t& path, uint64_t s);
+      HandlePathDataDrop(llarp::path::Path_ptr p, const llarp::PathID_t& path, uint64_t s) override;
 
       bool
       HandleGotExit(llarp::path::Path_ptr p, llarp_time_t b);
 
       bool
-      HandleTraffic(
+      HandlePathExitTraffic(
           llarp::path::Path_ptr p,
           std::span<const byte_t> buf,
           uint64_t seqno,
-          service::ProtocolType t);
+          service::ProtocolType t) override;
 
      private:
       std::set<RouterID> m_SnodeBlacklist;
@@ -182,7 +204,7 @@ namespace llarp
       uint64_t m_Counter;
       llarp_time_t m_LastUse;
 
-      std::vector<SessionReadyFunc> m_PendingCallbacks;
+      std::vector<ReadyWaiter*> m_PendingWaiters;
       const bool m_BundleRC;
       EndpointBase* const m_Parent;
 
@@ -194,12 +216,12 @@ namespace llarp
     {
       ExitSession(
           const llarp::RouterID& snodeRouter,
-          std::function<bool(std::span<const byte_t>)> writepkt,
+          std::shared_ptr<vpn::IPacketSink> sink,
           AbstractRouter* r,
           size_t numpaths,
           size_t hoplen,
           EndpointBase* parent)
-          : BaseSession{snodeRouter, writepkt, r, numpaths, hoplen, parent}
+          : BaseSession{snodeRouter, std::move(sink), r, numpaths, hoplen, parent}
       {}
 
       ~ExitSession() override = default;
@@ -224,7 +246,7 @@ namespace llarp
     {
       SNodeSession(
           const llarp::RouterID& snodeRouter,
-          std::function<bool(std::span<const byte_t>)> writepkt,
+          std::shared_ptr<vpn::IPacketSink> sink,
           AbstractRouter* r,
           size_t numpaths,
           size_t hoplen,

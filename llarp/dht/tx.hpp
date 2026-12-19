@@ -3,9 +3,12 @@
 
 #include "key.hpp"
 #include "txowner.hpp"
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/logging.hpp>
 
+#include <coroutine>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace llarp::dht
@@ -24,10 +27,28 @@ namespace llarp::dht
     TX(const TXOwner& asker, const K& k, AbstractContext* p) : target(k), parent(p), whoasked(asker)
     {}
 
-    virtual ~TX() = default;
+    virtual ~TX()
+    {
+      Cancel();
+    }
 
     void
     OnFound(const Key_t& askedPeer, const V& value);
+
+    void
+    Complete();
+
+    /// cancel this transaction on shutdown without calling SendReply
+    void
+    Cancel();
+
+    /// suspend until the transaction receives its result or times out
+    runtime::Task<void>
+    Wait();
+
+    /// run this transaction as a coroutine: start (if sendRequest), await completion, and SendReply
+    runtime::Task<std::vector<V>>
+    Run(TXOwner peer, bool sendRequest);
 
     virtual bool
     Validate(const V& value) const = 0;
@@ -35,8 +56,13 @@ namespace llarp::dht
     virtual void
     Start(const TXOwner& peer) = 0;
 
-    virtual void
+    virtual runtime::Task<void>
     SendReply() = 0;
+
+   private:
+    bool m_Completed{false};
+    bool m_Cancelled{false};
+    std::coroutine_handle<> m_Waiter{};
   };
 
   template <typename K, typename V>
@@ -48,6 +74,70 @@ namespace llarp::dht
     {
       valuesFound.push_back(value);
     }
+  }
+
+  template <typename K, typename V>
+  inline void
+  TX<K, V>::Complete()
+  {
+    if (m_Completed)
+      return;
+    m_Completed = true;
+    if (auto h = std::exchange(m_Waiter, std::coroutine_handle<>{}))
+      h.resume();
+  }
+
+  template <typename K, typename V>
+  inline void
+  TX<K, V>::Cancel()
+  {
+    if (m_Completed)
+      return;
+    m_Cancelled = true;
+    m_Completed = true;
+    if (auto h = std::exchange(m_Waiter, std::coroutine_handle<>{}))
+      h.resume();
+  }
+
+  template <typename K, typename V>
+  inline runtime::Task<void>
+  TX<K, V>::Wait()
+  {
+    struct Awaiter
+    {
+      TX* self;
+
+      bool
+      await_ready() const noexcept
+      {
+        return self->m_Completed;
+      }
+
+      void
+      await_suspend(std::coroutine_handle<> h) noexcept
+      {
+        self->m_Waiter = h;
+      }
+
+      void
+      await_resume() const noexcept
+      {}
+    };
+
+    co_await Awaiter{.self = this};
+  }
+
+  template <typename K, typename V>
+  inline runtime::Task<std::vector<V>>
+  TX<K, V>::Run(TXOwner peer, bool sendRequest)
+  {
+    if (sendRequest)
+      Start(peer);
+    co_await Wait();
+    if (m_Cancelled)
+      co_return {};
+    co_await SendReply();
+    co_return valuesFound;
   }
 }  // namespace llarp::dht
 

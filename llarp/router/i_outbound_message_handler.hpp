@@ -1,5 +1,6 @@
 #pragma once
 #include <llarp/path/path_types.hpp>
+#include <llarp/runtime/task.hpp>
 #include <functional>
 #include <string_view>
 
@@ -39,8 +40,6 @@ namespace llarp
   struct ILinkMessage;
   struct RouterID;
 
-  using SendStatusHandler = std::function<void(SendStatus)>;
-
   static const size_t MAX_PATH_QUEUE_SIZE = 100;
   static const size_t MAX_OUTBOUND_QUEUE_SIZE = 1000;
   static const size_t MAX_OUTBOUND_MESSAGES_PER_TICK = 500;
@@ -49,14 +48,13 @@ namespace llarp
   {
     virtual ~IOutboundMessageHandler() = default;
 
-    virtual bool
-    QueueMessage(const RouterID& remote, const ILinkMessage& msg, SendStatusHandler callback) = 0;
+    virtual runtime::Task<SendStatus>
+    QueueMessage(const RouterID& remote, const ILinkMessage& msg) = 0;
 
-    virtual void
+    virtual runtime::FireAndForget
     Pump() = 0;
 
-    virtual void
-    RemovePath(const PathID_t& pathid) = 0;
+    virtual runtime::FireAndForget
+    RemovePath(PathID_t pathid) = 0;
   };
-
 }  // namespace llarp

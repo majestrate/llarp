@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <llarp/net/net_int.hpp>
+#include <llarp/runtime/task.hpp>
 
 namespace llarp
 {
@@ -24,11 +25,11 @@ namespace llarp
     ~RoutePoker();
 
     /// explicitly put routes up
-    void
+    runtime::FireAndForget
     Up();
 
     /// explicitly put routes down
-    void
+    runtime::FireAndForget
     Down();
 
     /// set dns resolver

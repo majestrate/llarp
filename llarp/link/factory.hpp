@@ -21,19 +21,11 @@ namespace llarp
       eLinkUnknown
     };
 
-    using Factory = std::function<LinkLayer_ptr(
+    using Factory = LinkLayer_ptr (*)(
         std::shared_ptr<KeyManager>,
         std::shared_ptr<EventLoop>,
-        GetRCFunc,
-        LinkMessageHandler,
-        SignBufferFunc,
-        BeforeConnectFunc_t,
-        SessionEstablishedHandler,
-        SessionRenegotiateHandler,
-        TimeoutHandler,
-        SessionClosedHandler,
-        PumpDoneHandler,
-        WorkerFunc_t)>;
+        ILinkEventHandler&,
+        runtime::Actor&);
 
     /// get link type by name string
     /// if invalid returns eLinkUnspec

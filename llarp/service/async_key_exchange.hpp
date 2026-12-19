@@ -1,8 +1,14 @@
 #pragma once
 
 #include <llarp/crypto/types.hpp>
+#include <llarp/runtime/task.hpp>
 #include "identity.hpp"
 #include "protocol.hpp"
+
+namespace llarp
+{
+  struct AbstractRouter;
+}
 
 namespace llarp::service
 {
@@ -16,7 +22,6 @@ namespace llarp::service
     Introduction intro;
     const PQPubKey introPubKey;
     Introduction remoteIntro;
-    std::function<void(std::shared_ptr<ProtocolFrame>)> hook;
     IDataHandler* handler;
     ConvoTag tag;
 
@@ -30,12 +35,10 @@ namespace llarp::service
         const ConvoTag& t,
         ProtocolType proto);
 
-    static void
-    Result(std::shared_ptr<AsyncKeyExchange> user, std::shared_ptr<ProtocolFrame> frame);
-
-    /// given protocol message make protocol frame
-    static void
-    Encrypt(std::shared_ptr<AsyncKeyExchange> user, std::shared_ptr<ProtocolFrame> frame);
+    /// Encrypt protocol message into protocol frame on a worker thread, register session state
+    /// on the event loop, and return the encrypted frame (or nullptr on failure).
+    runtime::Task<std::shared_ptr<ProtocolFrame>>
+    EncryptAsync(AbstractRouter* router, std::shared_ptr<ProtocolFrame> frame);
   };
 
 }  // namespace llarp::service

@@ -5,7 +5,10 @@
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/constants/evloop.hpp>
 #include <llarp/net/interface_info.hpp>
+#include <llarp/net/ip_packet.hpp>
+#include <llarp/runtime/task.hpp>
 #include <algorithm>
+#include <coroutine>
 #include <deque>
 #include <list>
 #include <future>
@@ -23,6 +26,11 @@ namespace llarp
 
   class TCPConnectionPool;
 
+  namespace runtime
+  {
+    class Actor;
+  }
+
   namespace vpn
   {
     class NetworkInterface;
@@ -35,64 +43,62 @@ namespace llarp
     struct IPPacket;
   }  // namespace net
 
-  /// distinct event loop waker upper; used to idempotently schedule a task on the next event loop
+  /// distinct event loop waker upper; used to idempotently schedule work on the next event loop
   ///
-  /// Created via EventLoop::make_waker(...).
+  /// Created via EventLoop::make_waker().
   class EventLoopWakeup
   {
    public:
-    /// Destructor: remove the task from the event loop task.  (Note that destruction here only
-    /// initiates removal of the task from the underlying event loop: it is *possible* for the
-    /// callback to fire again if already triggered depending on the underlying implementation).
     virtual ~EventLoopWakeup() = default;
 
-    /// trigger this task to run on the next event loop iteration; does nothing if already
+    /// trigger this wakeup to fire on the next event loop iteration; does nothing if already
     /// triggered.
     virtual void
     Trigger() = 0;
+
+    /// stop this wakeup and resume any suspended waiter with false.
+    virtual void
+    Stop() = 0;
+
+    /// suspend until Trigger() fires on the event loop (returns true) or Stop() is called (returns
+    /// false).
+    virtual runtime::Task<bool>
+    Wait() = 0;
   };
 
-  /// holds a repeated task on the event loop; the task is removed on destruction
+  /// holds a repeated timer on the event loop; the timer is removed on stop()/destruction
   class EventLoopRepeater
   {
    public:
-    // Destructor: if the task has been started then it is removed from the event loop.  Note
-    // that it is possible for a task to fire *after* destruction of this container;
-    // destruction only initiates removal of the periodic task.
     virtual ~EventLoopRepeater() = default;
 
-    // Starts the repeater to call `task` every `every` period.
+    /// starts the repeater to fire every `every` period.
     virtual void
-    start(llarp_time_t every, std::function<void()> task) = 0;
+    start(llarp_time_t every) = 0;
 
-    // Stops and closes the repeater.
+    /// suspend until the next timer tick (returns true) or stop()/loop shutdown (returns false).
+    virtual runtime::Task<bool>
+    Wait() = 0;
+
+    /// stops and closes the repeater, waking any suspended waiter with false.
     virtual void
-    stop()
-    {}
+    stop() = 0;
   };
 
-  /// thread pool work item
-  class EventLoopWork
+  /// event loop IO cycle ticker; created via EventLoop::make_ticker().
+  class EventLoopTicker
   {
-    std::vector<std::function<void()>> _pure_work;
-    std::function<void(bool)> _cleanup;
-
    public:
-    EventLoopWork(std::function<void(bool)> cleanup = nullptr);
+    virtual ~EventLoopTicker() = default;
 
-    template <typename Work_t>
-    void
-    add_work(Work_t work)
-    {
-      _pure_work.emplace_back(std::move(work));
-    }
+    /// suspend until the next event loop IO cycle tick (returns true) or stop()/shutdown (returns
+    /// false).
+    virtual runtime::Task<bool>
+    Wait() = 0;
 
-    /// do work item while in thread
-    void
-    work() const;
-    /// do cleanup while in main loop
-    void
-    cleanup(bool cancel) const;
+    /// stop the ticker and wake any suspended waiter with false.
+    virtual void
+    stop() = 0;
   };
 
   /// Abstract type to poll on a file descriptor on the event loop.
@@ -101,7 +107,12 @@ namespace llarp
    public:
     virtual ~EventLoopPoller() = default;
 
-    /// stop polling on the event loop.
+    /// suspend until the file descriptor is readable (returns true) or closed/error (returns
+    /// false).
+    virtual runtime::Task<bool>
+    Wait() = 0;
+
+    /// stop polling on the event loop and wake any suspended waiter with false.
     virtual void
     close() = 0;
   };
@@ -125,110 +136,41 @@ namespace llarp
     virtual llarp_time_t
     time_now() const = 0;
 
-    // Calls a function/lambda/etc.  If invoked from within the event loop itself this calls the
-    // given lambda immediately; otherwise it passes it to `call_soon()` to be queued to run at the
-    // next event loop iteration.
-    template <typename Callable>
-    void
-    call(Callable&& f)
+    // Ensures execution continues on the event loop thread. If already invoked from within the
+    // event loop thread this completes immediately without suspending; otherwise it suspends via
+    // `schedule_soon()` to resume on the next event loop iteration.
+    runtime::Task<void>
+    schedule()
     {
       if (inEventLoop())
       {
-        f();
         wakeup();
+        co_return;
       }
-      else
-        call_soon(std::forward<Callable>(f));
+      co_await schedule_soon();
     }
 
-    // Queues a function to be called on the next event loop cycle and triggers it to be called as
-    // soon as possible; can be called from any thread.  Note that, unlike `call()`, this queues the
-    // job even if called from the event loop thread itself and so you *usually* want to use
-    // `call()` instead.
-    virtual void
-    call_soon(std::function<void(void)> f) = 0;
+    // Suspends the calling coroutine and resumes it on the next event loop cycle; can be called
+    // from any thread. Unlike `schedule()`, this always suspends even when called from the event
+    // loop thread itself.
+    virtual runtime::Task<void>
+    schedule_soon() = 0;
 
-    // Adds a timer to the event loop to invoke the given callback after a delay.
-    virtual void
-    call_later(llarp_time_t delay_ms, std::function<void(void)> callback) = 0;
+    // Suspends the calling coroutine for `delay_ms` and resumes it on the given actor.
+    virtual runtime::Task<void>
+    sleep(llarp_time_t delay_ms, runtime::Actor& resume_on) = 0;
 
-    // Created a repeated timer that fires ever `repeat` time unit.  Lifetime of the event
-    // is tied to `owner`: callbacks will be invoked so long as `owner` remains alive, but
-    // the first time it repeats after `owner` has been destroyed the internal timer object will
-    // be destroyed and no more callbacks will be invoked.
-    //
-    // Intended to be used as:
-    //
-    //     loop->call_every(100ms, weak_from_this(), [this] { some_func(); });
-    //
-    // Alternative, when shared_from_this isn't available for a type, you can use a local member
-    // shared_ptr (or even create a simple one, for more fine-grained control) to tie the lifetime:
-    //
-    //     m_keepalive = std::make_shared<int>(42);
-    //     loop->call_every(100ms, m_keepalive, [this] { some_func(); });
-    //
-    template <typename Callable>  // Templated so that the compiler can inline the call
-    void
-    call_every(llarp_time_t repeat, std::weak_ptr<void> owner, Callable f)
-    {
-      auto repeater = make_repeater();
-      auto& r = *repeater;  // reference *before* we pass ownership into the lambda below
-      r.start(
-          repeat,
-          [repeater = std::move(repeater), owner = std::move(owner), f = std::move(f)]() mutable {
-            if (auto ptr = owner.lock())
-              f();
-            else
-            {
-              repeater->stop();
-              repeater.reset();  // Trigger timer removal on tied object destruction (we should be
-                                 // the only thing holding the repeater; ideally it would be a
-                                 // unique_ptr, but std::function says nuh-uh).
-            }
-          });
-    }
-
-    // Wraps a lambda with a lambda that triggers it to be called via loop->call()
-    // when invoked.  E.g.:
-    //
-    //     auto x = loop->make_caller([] (int a) { std::cerr << a; });
-    //     x(42);
-    //     x(99);
-    //
-    // will schedule two calls of the inner lambda (with different arguments) in the event loop.
-    // Arguments are forwarded to the inner lambda (allowing moving arguments into it).
-    template <typename Callable>
-    auto
-    make_caller(Callable f)
-    {
-      return [this, f = std::move(f)](auto&&... args) {
-        if (inEventLoop())
-          return f(std::forward<decltype(args)>(args)...);
-
-        // This shared pointer in a pain in the ass but needed because this lambda is going into a
-        // std::function that only accepts copyable lambdas.  I *want* to simply capture:
-        // args=std::make_tuple(std::forward<decltype(args)>(args)...) but that fails if any given
-        // arguments aren't copyable (because of std::function).  Dammit.
-        auto args_tuple_ptr = std::make_shared<std::tuple<std::decay_t<decltype(args)>...>>(
-            std::forward<decltype(args)>(args)...);
-        call_soon([f, args = std::move(args_tuple_ptr)]() mutable {
-          // Moving away the tuple args here is okay because this lambda will only be invoked once
-          std::apply(f, std::move(*args));
-        });
-      };
-    }
-
-    /// add a new event loop poller
+    /// add a new event loop poller for `fd`
     virtual std::shared_ptr<EventLoopPoller>
-    add_poller(int fd, std::function<void(void)> callback) = 0;
+    add_poller(int fd) = 0;
 
-    virtual bool
-    add_network_interface(
-        std::shared_ptr<vpn::NetworkInterface> netif,
-        std::function<void(net::IPPacket)> packetHandler) = 0;
+    /// attach a network interface and asynchronously yield inbound IP packets
+    virtual runtime::AsyncGenerator<net::IPPacket>
+    add_network_interface(std::shared_ptr<vpn::NetworkInterface> netif) = 0;
 
-    virtual bool
-    add_ticker(std::function<void(void)> ticker) = 0;
+    /// create a ticker that wakes once per event loop IO cycle
+    virtual std::shared_ptr<EventLoopTicker>
+    make_ticker() = 0;
 
     virtual void
     stop() = 0;
@@ -238,21 +180,18 @@ namespace llarp
     virtual const net::Platform*
     Net_ptr() const;
 
-    using UDPReceiveFunc = std::function<void(UDPHandle&, SockAddr src, llarp::OwnedBuffer buf)>;
-
-    // Constructs a UDP socket that can be used for sending and/or receiving
+    // Constructs a UDP socket that can be used for sending and/or receiving via coroutines
     virtual std::shared_ptr<UDPHandle>
-    make_udp(UDPReceiveFunc on_recv) = 0;
+    make_udp() = 0;
 
     /// Make a thread-safe event loop waker (an "async" in libuv terminology) on this event loop;
-    /// you can call `->Trigger()` on the returned shared pointer to fire the callback at the next
-    /// available event loop iteration.  (Multiple Trigger calls invoked before the call is actually
-    /// made are coalesced into one call).
+    /// producers call `->Trigger()` and a consumer coroutine awaits `->Wait()`. (Multiple Trigger
+    /// calls invoked before Wait resumes are coalesced into one wakeup).
     virtual std::shared_ptr<EventLoopWakeup>
-    make_waker(std::function<void()> callback) = 0;
+    make_waker() = 0;
 
-    // Initializes a new repeated task object. Note that the task is not actually added to the event
-    // loop until you call start() on the returned object.  Typically invoked via call_every.
+    // Initializes a new repeated timer object. Note that the timer is not actually started until
+    // you call start() on the returned object.
     virtual std::shared_ptr<EventLoopRepeater>
     make_repeater() = 0;
 
@@ -273,16 +212,18 @@ namespace llarp
     }
 
     // Triggers an event loop wakeup; use when something has been done that requires the event loop
-    // to wake up (e.g. adding to queues).  This is called implicitly by call() and call_soon().
-    // Idempotent and thread-safe.
+    // to wake up (e.g. adding to queues).  This is called implicitly by schedule() and
+    // schedule_soon(). Idempotent and thread-safe.
     virtual void
     wakeup() = 0;
 
-    virtual void
-    queue_work(std::unique_ptr<EventLoopWork> work) = 0;
+    /// Suspend and resume the calling coroutine on a worker thread.
+    virtual runtime::Task<void>
+    schedule_work() = 0;
 
-    virtual void
-    queue_slow_work(std::unique_ptr<EventLoopWork> work) = 0;
+    /// Suspend and resume the calling coroutine on the slow/disk I/O thread.
+    virtual runtime::Task<void>
+    schedule_slow_work() = 0;
 
     virtual size_t
     num_worker_threads() const = 0;

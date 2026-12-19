@@ -18,19 +18,30 @@ namespace llarp::dht
     parent->DHTSendTo(peer.node.Router(), msg);
   }
 
-  void
+  runtime::Task<void>
   ExploreNetworkJob::SendReply()
   {
     llarp::LogDebug("got ", valuesFound.size(), " routers from exploration");
 
-    auto router = parent->GetRouter();
+    auto* router = parent->GetRouter();
     for (const auto& pk : valuesFound)
     {
       // lookup router
       if (router and router->nodedb()->Has(pk))
         continue;
-      parent->LookupRouter(
-          pk, [router, pk](const auto& res) { router->HandleDHTLookupForExplore(pk, res); });
+      [](AbstractRouter* r,
+         runtime::Task<std::optional<std::vector<RouterContact>>> task,
+         RouterID id) -> runtime::FireAndForget {
+        if (auto res = co_await std::move(task))
+        {
+          if (r)
+          {
+            co_await r->logicActor().schedule();
+            r->HandleDHTLookupForExplore(id, *res);
+          }
+        }
+      }(router, parent->LookupRouter(pk), pk);
     }
+    co_return;
   }
 }  // namespace llarp::dht

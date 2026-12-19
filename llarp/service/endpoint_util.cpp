@@ -58,6 +58,7 @@ namespace llarp::service
   void
   EndpointUtil::ExpirePendingRouterLookups(llarp_time_t now, PendingRouters& routers)
   {
+    std::vector<RouterLookupJob> expired;
     for (auto itr = routers.begin(); itr != routers.end();)
     {
       if (!itr->second.IsExpired(now))
@@ -66,9 +67,11 @@ namespace llarp::service
         continue;
       }
       LogWarn("lookup for ", itr->first, " timed out");
-      itr->second.InformResult({});
+      expired.push_back(std::move(itr->second));
       itr = routers.erase(itr);
     }
+    for (auto& job : expired)
+      job.InformResult({});
   }
 
   void

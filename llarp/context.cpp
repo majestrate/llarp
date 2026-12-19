@@ -30,15 +30,6 @@ namespace llarp
 {
   static auto logcat = llarp::log::Cat("llarp-context");
 
-  bool
-  Context::CallSafe(std::function<void(void)> f)
-  {
-    if (!loop)
-      return false;
-    loop->call_soon(std::move(f));
-    return true;
-  }
-
   void
   Context::Configure(std::shared_ptr<Config> conf)
   {
@@ -91,8 +82,7 @@ namespace llarp
   Context::makeNodeDB()
   {
     fs::path root = config->router.data_dir_file(nodedb_dirname);
-    return std::make_shared<NodeDB>(
-        root, [r = router.get()](auto call) { r->QueueDiskIO(std::move(call)); });
+    return std::make_shared<NodeDB>(root, &router->diskActor());
   }
 
   std::shared_ptr<AbstractRouter>
@@ -143,7 +133,10 @@ namespace llarp
     if (IsStopping())
       return;
 
-    loop->call([this]() { HandleSignal(SIGTERM); });
+    [](EventLoop_ptr l, Context* self) -> runtime::FireAndForget {
+      co_await l->schedule();
+      self->HandleSignal(SIGTERM);
+    }(loop, this);
     closeWaiter = std::make_unique<std::promise<void>>();
   }
 

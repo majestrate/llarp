@@ -31,7 +31,21 @@ namespace llarp::handlers
 {
   static auto logcat = log::Cat("tun");
 
-  bool
+  runtime::FireAndForget
+  TunEndpoint::DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query)
+  {
+    auto self = shared_from_this();
+    if (auto reply = co_await HandleHookedDNSMessage(std::move(query)))
+    {
+      auto buf = reply->ToBuffer();
+      co_await job->SendReply(buf);
+      Router()->TriggerPump();
+    }
+    else
+      co_await job->Cancel();
+  }
+
+  runtime::Task<bool>
   TunEndpoint::MaybeHookDNS(
       std::shared_ptr<dns::PacketSource_Base> source,
       const dns::Message& query,
@@ -39,42 +53,42 @@ namespace llarp::handlers
       const SockAddr& from)
   {
     if (not ShouldHookDNSMessage(query))
-      return false;
+      co_return false;
 
-    auto job = std::make_shared<dns::QueryJob>(source, query, to, from);
-    if (HandleHookedDNSMessage(query, [job](auto msg) { job->SendReply(msg.ToBuffer()); }))
-      Router()->TriggerPump();
-    else
-      job->Cancel();
-    return true;
+    auto job = std::make_shared<dns::QueryJob>(std::move(source), query, to, from);
+    DispatchHookedDNS(std::move(job), query);
+    co_return true;
   }
 
   /// Intercepts DNS IP packets on platforms where binding to a low port isn't viable.
   /// (windows/macos/ios/android ... aka everything that is not linux... funny that)
   class DnsInterceptor : public dns::PacketSource_Base
   {
-    std::function<void(net::IPPacket)> m_Reply;
+    std::shared_ptr<vpn::IPacketSink> m_Sink;
     net::ipaddr_t m_OurIP;
     std::vector<SockAddr> m_Upstreams;
 
    public:
     explicit DnsInterceptor(
-        std::function<void(net::IPPacket)> reply, net::ipaddr_t our_ip, llarp::DnsConfig conf)
-        : m_Reply{std::move(reply)}
+        std::shared_ptr<vpn::IPacketSink> sink, net::ipaddr_t our_ip, llarp::DnsConfig conf)
+        : m_Sink{std::move(sink)}
         , m_OurIP{std::move(our_ip)}
         , m_Upstreams{std::move(conf.m_upstreamDNS)}
     {}
 
     ~DnsInterceptor() override = default;
 
-    void
-    SendTo(const SockAddr& to, const SockAddr& from, OwnedBuffer buf) const override
+    runtime::Task<void>
+    SendTo(const SockAddr& to, const SockAddr& from, std::span<const byte_t> buf) const override
     {
-      auto pkt = net::IPPacket::make_udp(from, to, std::move(buf));
+      if (not m_Sink)
+        co_return;
+      auto pkt = net::IPPacket::make_udp(from, to, buf);
 
       if (pkt.empty())
-        return;
-      m_Reply(std::move(pkt));
+        co_return;
+      const std::array<std::span<const byte_t>, 1> batch{pkt.ConstBuffer()};
+      co_await m_Sink->WritePackets(batch);
     }
 
     void
@@ -116,18 +130,40 @@ namespace llarp::handlers
     virtual ~TunDNS() = default;
 
     explicit TunDNS(TunEndpoint* ep, const llarp::DnsConfig& conf)
-        : dns::Server{ep->Router()->loop(), conf, 0}, m_OurIP{ep->GetIfAddr()}, m_Endpoint{ep}
+        : dns::Server{ep->Router()->loop(), ep->Router()->logicActor(), conf, 0}
+        , m_OurIP{ep->GetIfAddr()}
+        , m_Endpoint{ep}
     {}
+
+    class TunReplySink final : public vpn::IPacketSink
+    {
+      TunEndpoint* m_Endpoint;
+
+     public:
+      explicit TunReplySink(TunEndpoint* ep) : m_Endpoint{ep}
+      {}
+
+      runtime::Task<bool>
+      WritePackets(std::span<const std::span<const byte_t>> packets) override
+      {
+        bool ok = true;
+        for (const auto& buf : packets)
+        {
+          net::IPPacket pkt;
+          if (not pkt.Load(buf)
+              or not m_Endpoint->HandleWriteIPPacket(
+                  pkt.ConstBuffer(), pkt.srcv6(), pkt.dstv6(), 0))
+            ok = false;
+        }
+        co_return ok;
+      }
+    };
 
     std::shared_ptr<dns::PacketSource_Base>
     MakePacketSourceOn(const SockAddr&, const llarp::DnsConfig& conf) override
     {
       auto ptr = std::make_shared<DnsInterceptor>(
-          [ep = m_Endpoint](auto pkt) {
-            ep->HandleWriteIPPacket(pkt.ConstBuffer(), pkt.srcv6(), pkt.dstv6(), 0);
-          },
-          m_OurIP,
-          conf);
+          std::make_shared<TunReplySink>(m_Endpoint), m_OurIP, conf);
       m_Interceptor = ptr;
       PacketSource = std::static_pointer_cast<dns::PacketSource_Base>(ptr);
       return PacketSource;
@@ -166,24 +202,35 @@ namespace llarp::handlers
       m_DNS = dns;
 
       m_PacketRouter->AddUDPHandler(huint16_t{53}, [this, dns](net::IPPacket pkt) {
-        auto dns_pkt_src = dns->PacketSource;
-        if (const auto& reply = pkt.reply)
-          dns_pkt_src = std::make_shared<dns::PacketSource_Wrapper>(dns_pkt_src, reply);
-        if (dns->MaybeHandlePacket(
-                std::move(dns_pkt_src), pkt.dst(), pkt.src(), *pkt.L4OwnedBuffer()))
-          return;
-        try
-        {
-          HandleGotUserPacket(std::move(pkt));
-        }
-        catch (std::exception& e)
-        {
-          log::warning(logcat, "TunEndpoint::HandleGotUserPacket(): {}", e.what());
-        }
+        auto self = shared_from_this();
+        [](std::shared_ptr<TunEndpoint> ep,
+           std::shared_ptr<TunDNS> dns_srv,
+           net::IPPacket p) -> runtime::FireAndForget {
+          auto dns_pkt_src = dns_srv->PacketSource;
+          if (const auto& reply = p.reply_sink)
+            dns_pkt_src = std::make_shared<dns::PacketSource_Wrapper>(dns_pkt_src, reply);
+          const auto dst = p.dst();
+          const auto src = p.src();
+          if (auto l4 = p.L4Buffer())
+          {
+            if (co_await dns_srv->MaybeHandlePacket(std::move(dns_pkt_src), dst, src, *l4))
+              co_return;
+          }
+          co_await ep->Router()->logicActor().schedule();
+          try
+          {
+            ep->HandleGotUserPacket(std::move(p));
+          }
+          catch (std::exception& e)
+          {
+            log::warning(logcat, "TunEndpoint::HandleGotUserPacket(): {}", e.what());
+          }
+        }(std::move(self), dns, std::move(pkt));
       });
     }
     else
-      m_DNS = std::make_shared<dns::Server>(Loop(), m_DnsConfig, info.index);
+      m_DNS =
+          std::make_shared<dns::Server>(Loop(), Router()->logicActor(), m_DnsConfig, info.index);
 
     m_DNS->AddResolver(weak_from_this());
     m_DNS->Start();
@@ -392,9 +439,11 @@ namespace llarp::handlers
     return m_IPToAddr.find(ip) != m_IPToAddr.end();
   }
 
-  void
+  runtime::FireAndForget
   TunEndpoint::Pump(llarp_time_t now)
   {
+    auto self = shared_from_this();
+    co_await actor().schedule();
     // flush network to user
     while (not m_NetworkToUserPktQueue.empty())
     {
@@ -439,69 +488,37 @@ namespace llarp::handlers
       return service::Address{itr->second};
   }
 
-  bool
-  TunEndpoint::HandleHookedDNSMessage(dns::Message msg, std::function<void(dns::Message)> reply)
+  runtime::Task<std::optional<dns::Message>>
+  TunEndpoint::HandleHookedDNSMessage(dns::Message msg)
   {
-    auto ReplyToSNodeDNSWhenReady = [this, reply](RouterID snode, auto msg, bool isV6) -> bool {
-      return EnsurePathToSNode(
-          snode,
-          [this, snode, msg, reply, isV6](
-              const RouterID&, exit::BaseSession_ptr s, [[maybe_unused]] service::ConvoTag tag) {
-            SendDNSReply(snode, s, msg, reply, isV6);
-          });
+    auto self = shared_from_this();
+    co_await actor().schedule();
+
+    auto ReplyToSNodeDNSWhenReady = [this](RouterID snode, dns::Message replyMsg, bool isV6)
+        -> runtime::Task<std::optional<dns::Message>> {
+      auto [s, tag] = co_await EnsurePathToSNode(snode);
+      co_await actor().schedule();
+      PopulateDNSReply(snode, s, replyMsg, isV6);
+      co_return replyMsg;
     };
-    auto ReplyToLokiDNSWhenReady = [this, reply, timeout = PathAlignmentTimeout()](
-                                       service::Address addr, auto msg, bool isV6) -> bool {
-      using service::Address;
-      using service::OutboundContext;
+
+    auto ReplyToLokiDNSWhenReady = [this, timeout = PathAlignmentTimeout()](
+                                       service::Address addr,
+                                       dns::Message replyMsg,
+                                       bool isV6) -> runtime::Task<std::optional<dns::Message>> {
       if (HasInboundConvo(addr))
       {
         // if we have an inbound convo to this address don't mark as outbound so we don't have a
         // state race this codepath is hit when an application verifies that reverse and forward
         // dns records match for an inbound session
-        SendDNSReply(addr, this, msg, reply, isV6);
-        return true;
+        PopulateDNSReply(addr, this, replyMsg, isV6);
+        co_return replyMsg;
       }
       MarkAddressOutbound(addr);
-      return EnsurePathToService(
-          addr,
-          [this, addr, msg, reply, isV6](const Address&, OutboundContext* ctx) {
-            SendDNSReply(addr, ctx, msg, reply, isV6);
-          },
-          timeout);
-    };
-
-    auto ReplyToDNSWhenReady = [ReplyToLokiDNSWhenReady, ReplyToSNodeDNSWhenReady](
-                                   auto addr, auto msg, bool isV6) {
-      if (auto ptr = std::get_if<RouterID>(&addr))
-      {
-        ReplyToSNodeDNSWhenReady(*ptr, msg, isV6);
-        return;
-      }
-      if (auto ptr = std::get_if<service::Address>(&addr))
-      {
-        ReplyToLokiDNSWhenReady(*ptr, msg, isV6);
-        return;
-      }
-    };
-
-    auto ReplyToLokiSRVWhenReady = [this, reply, timeout = PathAlignmentTimeout()](
-                                       service::Address addr, auto msg) -> bool {
-      using service::Address;
-      using service::OutboundContext;
-      // TODO: how do we handle SRV record lookups for inbound sessions?
-      MarkAddressOutbound(addr);
-      return EnsurePathToService(
-          addr,
-          [msg, addr, reply](const Address&, OutboundContext* ctx) {
-            if (ctx == nullptr)
-              return;
-
-            const auto& introset = ctx->GetCurrentIntroSet();
-            msg->AddSRVReply(introset.GetMatchingSRVRecords(addr.subdomain));
-            reply(*msg);
-          },
-          timeout);
+      auto* ctx = co_await EnsurePathToService(addr, timeout);
+      co_await actor().schedule();
+      PopulateDNSReply(addr, ctx, replyMsg, isV6);
+      co_return replyMsg;
     };
 
     if (msg.answers.size() > 0)
@@ -513,12 +530,11 @@ namespace llarp::handlers
         std::span<byte_t> buf{raw};
         auto qname = dns::DecodeName(buf, true);
         if (not qname)
-          return false;
+          co_return std::nullopt;
         RouterID addr;
         if (not addr.FromString(*qname))
-          return false;
-        auto replyMsg = std::make_shared<dns::Message>(clear_dns_message(msg));
-        return ReplyToSNodeDNSWhenReady(addr, std::move(replyMsg), false);
+          co_return std::nullopt;
+        co_return co_await ReplyToSNodeDNSWhenReady(addr, clear_dns_message(msg), false);
       }
       else if (answer.HasCNameForTLD(".loki"))
       {
@@ -526,20 +542,19 @@ namespace llarp::handlers
         std::span<byte_t> buf{raw};
         auto qname = dns::DecodeName(buf, true);
         if (not qname)
-          return false;
+          co_return std::nullopt;
 
         service::Address addr;
         if (not addr.FromString(*qname))
-          return false;
+          co_return std::nullopt;
 
-        auto replyMsg = std::make_shared<dns::Message>(clear_dns_message(msg));
-        return ReplyToLokiDNSWhenReady(addr, replyMsg, false);
+        co_return co_await ReplyToLokiDNSWhenReady(addr, clear_dns_message(msg), false);
       }
     }
     if (msg.questions.size() != 1)
     {
       llarp::LogWarn("bad number of dns questions: ", msg.questions.size());
-      return false;
+      co_return std::nullopt;
     }
     std::string qname = msg.questions[0].Name();
     const auto nameparts = split(qname, ".");
@@ -554,21 +569,20 @@ namespace llarp::handlers
       RouterID snode;
       if (snode.FromString(qname))
       {
-        m_router->LookupRouter(snode, [reply, msg = std::move(msg)](const auto& found) mutable {
-          if (found.empty())
-          {
-            msg.AddNXReply();
-          }
-          else
-          {
-            std::string recs;
-            for (const auto& rc : found)
-              recs += rc.ToTXTRecord();
-            msg.AddTXTReply(std::move(recs));
-          }
-          reply(msg);
-        });
-        return true;
+        auto found = co_await m_router->LookupRouter(snode);
+        co_await actor().schedule();
+        if (found.empty())
+        {
+          msg.AddNXReply();
+        }
+        else
+        {
+          std::string recs;
+          for (const auto& rc : found)
+            recs += rc.ToTXTRecord();
+          msg.AddTXTReply(std::move(recs));
+        }
+        co_return msg;
       }
       else if (msg.questions[0].IsLocalhost() and msg.questions[0].HasSubdomains())
       {
@@ -602,7 +616,7 @@ namespace llarp::handlers
         msg.AddNXReply();
       }
 
-      reply(msg);
+      co_return msg;
     }
     else if (msg.questions[0].qtype == dns::qTypeMX)
     {
@@ -615,22 +629,21 @@ namespace llarp::handlers
       }
       else if (service::NameIsValid(lnsName))
       {
-        LookupNameAsync(lnsName, [msg, lnsName, reply](auto maybe) mutable {
-          if (maybe.has_value())
-          {
-            var::visit([&](auto&& value) { msg.AddMXReply(value.ToString(), 1); }, *maybe);
-          }
-          else
-          {
-            msg.AddNXReply();
-          }
-          reply(msg);
-        });
-        return true;
+        auto maybe = co_await LookupNameAsync(lnsName);
+        co_await actor().schedule();
+        if (maybe.has_value())
+        {
+          var::visit([&](auto&& value) { msg.AddMXReply(value.ToString(), 1); }, *maybe);
+        }
+        else
+        {
+          msg.AddNXReply();
+        }
+        co_return msg;
       }
       else
         msg.AddNXReply();
-      reply(msg);
+      co_return msg;
     }
     else if (msg.questions[0].qtype == dns::qTypeCNAME)
     {
@@ -672,7 +685,7 @@ namespace llarp::handlers
       }
       else
         msg.AddNXReply();
-      reply(msg);
+      co_return msg;
     }
     else if (msg.questions[0].qtype == dns::qTypeA || msg.questions[0].qtype == dns::qTypeAAAA)
     {
@@ -690,7 +703,7 @@ namespace llarp::handlers
         if (Router()->GetRandomGoodRouter(random))
         {
           msg.AddCNAMEReply(random.ToString(), 1);
-          return ReplyToSNodeDNSWhenReady(random, std::make_shared<dns::Message>(msg), isV6);
+          co_return co_await ReplyToSNodeDNSWhenReady(random, std::move(msg), isV6);
         }
         else
           msg.AddNXReply();
@@ -733,7 +746,7 @@ namespace llarp::handlers
         }
         else
         {
-          return ReplyToLokiDNSWhenReady(addr, std::make_shared<dns::Message>(msg), isV6);
+          co_return co_await ReplyToLokiDNSWhenReady(addr, std::move(msg), isV6);
         }
       }
       else if (addr.FromString(qname, ".snode"))
@@ -745,34 +758,29 @@ namespace llarp::handlers
         else
         {
           const RouterID snode{addr.data()};
-          return ReplyToSNodeDNSWhenReady(snode, std::make_shared<dns::Message>(msg), isV6);
+          co_return co_await ReplyToSNodeDNSWhenReady(snode, std::move(msg), isV6);
         }
       }
       else if (service::NameIsValid(lnsName))
       {
-        LookupNameAsync(
-            lnsName,
-            [msg = std::make_shared<dns::Message>(msg),
-             name = Name(),
-             lnsName,
-             isV6,
-             reply,
-             ReplyToDNSWhenReady](auto maybe) {
-              if (not maybe.has_value())
-              {
-                LogWarn(name, " lns name ", lnsName, " not resolved");
-                msg->AddNXReply();
-                reply(*msg);
-                return;
-              }
-              ReplyToDNSWhenReady(*maybe, msg, isV6);
-            });
-        return true;
+        auto maybe = co_await LookupNameAsync(lnsName);
+        co_await actor().schedule();
+        if (not maybe.has_value())
+        {
+          LogWarn(Name(), " lns name ", lnsName, " not resolved");
+          msg.AddNXReply();
+          co_return msg;
+        }
+        if (auto* ptr = std::get_if<RouterID>(&*maybe))
+          co_return co_await ReplyToSNodeDNSWhenReady(*ptr, std::move(msg), isV6);
+        if (auto* ptr = std::get_if<service::Address>(&*maybe))
+          co_return co_await ReplyToLokiDNSWhenReady(*ptr, std::move(msg), isV6);
+        co_return std::nullopt;
       }
       else
         msg.AddNXReply();
 
-      reply(msg);
+      co_return msg;
     }
     else if (msg.questions[0].qtype == dns::qTypePTR)
     {
@@ -782,14 +790,12 @@ namespace llarp::handlers
         if (auto maybe = ObtainAddrForIP(net::ToNet(*ip)))
         {
           var::visit([&msg](auto&& result) { msg.AddAReply(result.ToString()); }, *maybe);
-          reply(msg);
-          return true;
+          co_return msg;
         }
       }
 
       msg.AddNXReply();
-      reply(msg);
-      return true;
+      co_return msg;
     }
     else if (msg.questions[0].qtype == dns::qTypeSRV)
     {
@@ -798,31 +804,25 @@ namespace llarp::handlers
       if (is_localhost_loki(msg))
       {
         msg.AddSRVReply(introSet().GetMatchingSRVRecords(srv_for));
-        reply(msg);
-        return true;
+        co_return msg;
       }
-      LookupServiceAsync(
-          name,
-          srv_for,
-          [reply, msg = std::make_shared<dns::Message>(std::move(msg))](auto records) {
-            if (records.empty())
-            {
-              msg->AddNXReply();
-            }
-            else
-            {
-              msg->AddSRVReply(records);
-            }
-            reply(*msg);
-          });
-      return true;
+      auto records = co_await LookupServiceAsync(name, srv_for);
+      co_await actor().schedule();
+      if (records.empty())
+      {
+        msg.AddNXReply();
+      }
+      else
+      {
+        msg.AddSRVReply(records);
+      }
+      co_return msg;
     }
     else
     {
       msg.AddNXReply();
-      reply(msg);
+      co_return msg;
     }
-    return true;
   }
 
   void
@@ -911,6 +911,32 @@ namespace llarp::handlers
     return false;
   }
 
+  void
+  TunEndpoint::QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt)
+  {
+    m_PendingUserPackets.tryPushBack(std::move(pkt));
+    if (not m_UserPacketDrainScheduled.exchange(true, std::memory_order_acq_rel))
+      DrainUserPacketsAsync(std::move(pkt_router));
+  }
+
+  runtime::FireAndForget
+  TunEndpoint::DrainUserPacketsAsync(std::shared_ptr<vpn::PacketRouter> pkt_router)
+  {
+    auto self = shared_from_this();
+    co_await actor().schedule();
+    while (true)
+    {
+      while (auto maybe = m_PendingUserPackets.tryPopFront())
+        pkt_router->HandleIPPacket(std::move(*maybe));
+
+      m_UserPacketDrainScheduled.store(false, std::memory_order_release);
+      if (m_PendingUserPackets.empty())
+        co_return;
+      if (m_UserPacketDrainScheduled.exchange(true, std::memory_order_acq_rel))
+        co_return;
+    }
+  }
+
   bool
   TunEndpoint::SetupTun()
   {
@@ -954,16 +980,16 @@ namespace llarp::handlers
     m_IfName = m_NetIf->Info().ifname;
     LogInfo(Name(), " got network interface ", m_IfName, " fd=", m_NetIf->PollFD());
 
-    auto handle_packet = [netif = m_NetIf, pkt_router = m_PacketRouter](auto pkt) {
-      pkt.reply = [netif](auto pkt) { netif->WritePacket(std::move(pkt)); };
-      pkt_router->HandleIPPacket(std::move(pkt));
-    };
-
-    if (not Router()->loop()->add_network_interface(m_NetIf, std::move(handle_packet)))
-    {
-      LogError(Name(), " failed to add network interface");
-      return false;
-    }
+    [](runtime::AsyncGenerator<net::IPPacket> packets,
+       std::shared_ptr<vpn::NetworkInterface> netif,
+       std::shared_ptr<vpn::PacketRouter> pkt_router,
+       TunEndpoint* self) -> runtime::FireAndForget {
+      while (auto pkt = co_await packets.next())
+      {
+        pkt->reply_sink = netif;
+        self->QueueIPPacket(pkt_router, std::move(*pkt));
+      }
+    }(Router()->loop()->add_network_interface(m_NetIf), m_NetIf, m_PacketRouter, this);
 
     m_OurIPv6 = net::ipv6addr_t::from_host(
         llarp::uint128_t{
@@ -980,7 +1006,10 @@ namespace llarp::handlers
 
     LogInfo(Name(), " setting up dns...");
     SetupDNS();
-    Loop()->call_soon([this]() { m_router->routePoker()->SetDNSMode(false); });
+    [](EventLoop_ptr loop, AbstractRouter* router) -> runtime::FireAndForget {
+      co_await loop->schedule_soon();
+      router->routePoker()->SetDNSMode(false);
+    }(Loop(), m_router);
     return HasAddress(ourAddr.as_array());
   }
 
@@ -1005,10 +1034,10 @@ namespace llarp::handlers
     return SetupTun();
   }
 
-  void
+  runtime::FireAndForget
   TunEndpoint::Tick(llarp_time_t now)
   {
-    Endpoint::Tick(now);
+    return Endpoint::Tick(now);
   }
 
   bool
@@ -1117,26 +1146,17 @@ namespace llarp::handlers
 
         return;
       }
-      std::function<void(void)> extra_cb;
-      if (not HasFlowToService(addr))
-      {
-        extra_cb = [poker = Router()->routePoker()]() { poker->Up(); };
-      }
+      const bool bringRoutePokerUp = not HasFlowToService(addr);
       pkt.ZeroSourceAddress();
       MarkAddressOutbound(addr);
-      EnsurePathToService(
-          addr,
-          [pkt, extra_cb, this](service::Address addr, service::OutboundContext* ctx) {
-            if (ctx)
-            {
-              if (extra_cb)
-                extra_cb();
-              ctx->SendPacketToRemote(pkt.ConstBuffer(), service::ProtocolType::Exit);
-              return;
-            }
-            LogWarn("cannot ensure path to exit ", addr, " so we drop some packets");
-          },
-          PathAlignmentTimeout());
+      auto [pending_itr, started] = m_PendingExitSends.try_emplace(addr);
+      pending_itr->second.bringRoutePokerUp =
+          pending_itr->second.bringRoutePokerUp or bringRoutePokerUp;
+      if (pending_itr->second.packets.size() >= MaxPendingPacketsPerDest)
+        pending_itr->second.packets.pop_front();
+      pending_itr->second.packets.emplace_back(std::move(pkt));
+      if (started)
+        SendPacketToExitAsync(addr);
       return;
     }
     std::variant<service::Address, RouterID> to;
@@ -1175,34 +1195,78 @@ namespace llarp::handlers
     }
     // try establishing a path to this guy
     // will fail if it's an inbound convo
-    EnsurePathTo(
-        to,
-        [pkt, type, dst, to, alive = AliveToken(), this](auto maybe) {
-          if (not alive.lock())
-            return;
-          if (not maybe)
-          {
-            var::visit(
-                [this](auto&& addr) {
-                  LogWarn(Name(), " failed to ensure path to ", addr, " no convo tag found");
-                },
-                to);
-            return;
-          }
-          if (SendToOrQueue(*maybe, pkt.ConstBuffer(), type))
-          {
-            MarkIPActive(dst);
-          }
-          else
-          {
-            var::visit(
-                [this](auto&& addr) {
-                  LogWarn(Name(), " failed to send to ", addr, ", SendToOrQueue failed");
-                },
-                to);
-          }
-        },
-        PathAlignmentTimeout());
+    auto [pending_itr, started] = m_PendingEnsureSends.try_emplace(to);
+    if (pending_itr->second.size() >= MaxPendingPacketsPerDest)
+      pending_itr->second.pop_front();
+    pending_itr->second.push_back(PendingEnsureSend{std::move(pkt), type, dst});
+    if (started)
+      EnsureAndSendPacketAsync(to);
+  }
+
+  runtime::FireAndForget
+  TunEndpoint::SendPacketToExitAsync(service::Address addr)
+  {
+    auto self = shared_from_this();
+    auto* ctx = co_await EnsurePathToService(addr, PathAlignmentTimeout());
+    co_await actor().schedule();
+    auto itr = m_PendingExitSends.find(addr);
+    if (itr == m_PendingExitSends.end())
+      co_return;
+    auto pending = std::move(itr->second);
+    m_PendingExitSends.erase(itr);
+    if (ctx)
+    {
+      if (pending.bringRoutePokerUp)
+        Router()->routePoker()->Up();
+      for (auto& pkt : pending.packets)
+        ctx->SendPacketToRemote(pkt.ConstBuffer(), service::ProtocolType::Exit);
+      co_return;
+    }
+    LogWarn(
+        "cannot ensure path to exit ", addr, " so we drop ", pending.packets.size(), " packets");
+  }
+
+  runtime::FireAndForget
+  TunEndpoint::EnsureAndSendPacketAsync(std::variant<service::Address, RouterID> to)
+  {
+    auto self = shared_from_this();
+    auto maybe = co_await EnsurePathTo(to, PathAlignmentTimeout());
+    co_await actor().schedule();
+    auto itr = m_PendingEnsureSends.find(to);
+    if (itr == m_PendingEnsureSends.end())
+      co_return;
+    auto queue = std::move(itr->second);
+    m_PendingEnsureSends.erase(itr);
+    if (not maybe)
+    {
+      var::visit(
+          [this, count = queue.size()](auto&& addr) {
+            LogWarn(
+                Name(),
+                " failed to ensure path to ",
+                addr,
+                " no convo tag found, dropping ",
+                count,
+                " packets");
+          },
+          to);
+      co_return;
+    }
+    for (auto& item : queue)
+    {
+      if (SendToOrQueue(*maybe, item.pkt.ConstBuffer(), item.type))
+      {
+        MarkIPActive(item.dst);
+      }
+      else
+      {
+        var::visit(
+            [this](auto&& addr) {
+              LogWarn(Name(), " failed to send to ", addr, ", SendToOrQueue failed");
+            },
+            to);
+      }
+    }
   }
 
   bool

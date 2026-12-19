@@ -27,6 +27,7 @@
 #include <llarp/util/fs.hpp>
 #include <llarp/util/time.hpp>
 #include <llarp/iwp/worker.hpp>
+#include <llarp/runtime/actor.hpp>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -34,7 +35,7 @@
 namespace llarp
 {
 
-  struct Router : public AbstractRouter
+  struct Router : public AbstractRouter, public ILinkEventHandler
   {
     llarp_time_t _lastPump = 0s;
 
@@ -55,9 +56,7 @@ namespace llarp
     path::BuildLimiter m_PathBuildLimiter;
 
     std::shared_ptr<EventLoopWakeup> m_Pump;
-
-    std::unique_ptr<EventLoopWork> m_CurrentEvLoopWork;
-    std::shared_ptr<EventLoopWakeup> m_LoopWorkPumper;
+    std::shared_ptr<EventLoopTicker> m_Ticker;
     std::unique_ptr<iwp::Worker> m_LinkWorker;
     std::unique_ptr<iwp::Hasher> m_LinkHasher;
 
@@ -180,17 +179,41 @@ namespace llarp
       return _loop;
     }
 
+    runtime::Actor&
+    logicActor() override
+    {
+      return m_LogicActor;
+    }
+
+    runtime::Actor&
+    outboundActor() override
+    {
+      return _outboundMessageHandler.actor();
+    }
+
+    runtime::Actor&
+    workerActor() override
+    {
+      return m_WorkerActor;
+    }
+
+    runtime::Actor&
+    diskActor() override
+    {
+      return m_DiskActor;
+    }
+
     vpn::Platform*
     GetVPNPlatform() const override
     {
       return _vpnPlatform.get();
     }
 
-    void
-    QueueWork(std::function<void(void)> func) override;
+    runtime::Task<void>
+    ScheduleWork() override;
 
-    void
-    QueueDiskIO(std::function<void(void)> func) override;
+    runtime::Task<void>
+    ScheduleDiskIO() override;
 
     /// return true if we look like we are a decommissioned service node
     bool
@@ -254,14 +277,6 @@ namespace llarp
 
     llarp_time_t _lastTick = 0s;
 
-    std::function<void(void)> _onDown;
-
-    void
-    SetDownHook(std::function<void(void)> hook) override
-    {
-      _onDown = hook;
-    }
-
     bool
     LooksAlive() const override
     {
@@ -290,6 +305,9 @@ namespace llarp
 
     Profiling _routerProfiling;
     fs::path _profilesFile;
+    runtime::Actor m_LogicActor;
+    runtime::Actor m_WorkerActor;
+    runtime::Actor m_DiskActor;
     OutboundMessageHandler _outboundMessageHandler;
     OutboundSessionMaker _outboundSessionMaker;
     LinkManager _linkManager;
@@ -341,8 +359,30 @@ namespace llarp
 
     ~Router() override;
 
-    bool
-    HandleRecvLinkMessageBuffer(ILinkSession* from, std::span<const byte_t> msg) override;
+    runtime::Task<bool>
+    HandleRecvLinkMessageBuffer(
+        std::shared_ptr<ILinkSession> from, std::span<const byte_t> msg) override;
+
+    runtime::FireAndForget
+    RunPumpLoop();
+
+    runtime::FireAndForget
+    RunTickLoop();
+
+    runtime::FireAndForget
+    RunReachabilityLoop();
+
+    runtime::FireAndForget
+    RunTickerLoop();
+
+    runtime::FireAndForget
+    StopAsync();
+
+    runtime::FireAndForget
+    WriteRCAsync(RouterContact rc, std::string fname);
+
+    runtime::FireAndForget
+    SaveProfilesAsync(fs::path path);
 
     void
     InitInboundLinks();
@@ -432,20 +472,13 @@ namespace llarp
     TryConnectAsync(RouterContact rc, uint16_t tries) override;
 
     /// send to remote router or queue for sending
-    /// returns false on overflow
-    /// returns true on successful queue
     /// NOT threadsafe
     /// MUST be called in the logic thread
-    bool
-    SendToOrQueue(
-        const RouterID& remote, const ILinkMessage& msg, SendStatusHandler handler) override;
+    runtime::Task<SendStatus>
+    SendToOrQueue(const RouterID& remote, const ILinkMessage& msg) override;
 
-    void
-    ForEachPeer(std::function<void(const ILinkSession*, bool)> visit, bool randomize = false)
-        const override;
-
-    void
-    ForEachPeer(std::function<void(ILinkSession*)> visit);
+    runtime::Task<std::vector<PeerInfo>>
+    GetPeers(bool randomize = false) const override;
 
     bool IsBootstrapNode(RouterID) const override;
 
@@ -469,7 +502,7 @@ namespace llarp
     ConnectionEstablished(ILinkSession* session, bool inbound);
 
     /// call internal router ticker
-    void
+    runtime::FireAndForget
     Tick();
 
     llarp_time_t
@@ -485,7 +518,7 @@ namespace llarp
     ParseRoutingMessageBuffer(
         std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid) override;
 
-    void
+    runtime::FireAndForget
     ConnectToRandomRouters(int N) override;
 
     /// count the number of unique service nodes connected via pubkey
@@ -496,17 +529,17 @@ namespace llarp
     size_t
     NumberOfConnectedClients() const override;
 
-    bool
-    GetRandomConnectedRouter(RouterContact& result) const override;
+    runtime::Task<std::optional<RouterContact>>
+    GetRandomConnectedRouter() const override;
 
     void
     HandleDHTLookupForExplore(RouterID remote, const std::vector<RouterContact>& results) override;
 
-    void
-    LookupRouter(RouterID remote, RouterLookupHandler resultHandler) override;
+    runtime::Task<std::vector<RouterContact>>
+    LookupRouter(RouterID remote) override;
 
-    bool
-    HasSessionTo(const RouterID& remote) const override;
+    runtime::Task<bool>
+    HasSessionTo(RouterID remote) const override;
 
     std::string
     ShortName() const override;
@@ -541,8 +574,51 @@ namespace llarp
     bool
     ShouldReportStats(llarp_time_t now) const;
 
-    void
+    runtime::FireAndForget
     ReportStats();
+
+    const RouterContact&
+    GetOurRC() const override
+    {
+      return rc();
+    }
+
+    runtime::Task<bool>
+    HandleLinkMessage(std::shared_ptr<ILinkSession> session, std::span<const byte_t> data) override
+    {
+      return HandleRecvLinkMessageBuffer(std::move(session), data);
+    }
+
+    runtime::Task<bool>
+    SignLinkBuffer(Signature& sig, std::span<const byte_t> buf) override
+    {
+      co_await workerActor().schedule();
+      co_return Sign(sig, buf);
+    }
+
+    void
+    OnPumpDone() override
+    {
+      TriggerPump();
+    }
+
+    runtime::FireAndForget
+    OnBeforeConnect(RouterContact rc) override;
+
+    runtime::FireAndForget
+    OnSessionEstablished(std::shared_ptr<ILinkSession> session, bool inbound) override;
+
+    runtime::FireAndForget
+    OnSessionRenegotiate(RouterContact newrc, RouterContact oldrc) override;
+
+    runtime::FireAndForget
+    OnConnectionTimedOut(std::shared_ptr<ILinkSession> session) override;
+
+    runtime::FireAndForget
+    OnSessionClosed(RouterID remote) override;
+
+    runtime::FireAndForget
+    TestReachability(RouterID router, int previous_fails);
 
     bool
     UpdateOurRC(bool rotateKeys = false);

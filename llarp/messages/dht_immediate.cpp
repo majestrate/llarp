@@ -75,7 +75,7 @@ namespace llarp
     {
       if (result)
       {
-        result = router->SendToOrQueue(session->GetPubKey(), reply);
+        runtime::detach(router->SendToOrQueue(session->GetPubKey(), reply));
       }
     }
     return true;

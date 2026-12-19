@@ -14,7 +14,7 @@ namespace llarp::dht
     LocalRouterLookup(
         const PathID_t& path, uint64_t txid, const RouterID& target, AbstractContext* ctx);
 
-    void
+    runtime::Task<void>
     SendReply() override;
   };
 }  // namespace llarp::dht

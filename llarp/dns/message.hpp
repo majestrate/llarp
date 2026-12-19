@@ -101,7 +101,7 @@ namespace llarp
     };
 
     std::optional<Message>
-    MaybeParseDNSMessage(std::span<byte_t> buf);
+    MaybeParseDNSMessage(std::span<const byte_t> buf);
   }  // namespace dns
 
   template <>

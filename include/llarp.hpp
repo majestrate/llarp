@@ -81,12 +81,6 @@ namespace llarp
     void
     Wait();
 
-    /// call a function in logic thread
-    /// return true if queued for calling
-    /// return false if not queued for calling
-    bool
-    CallSafe(std::function<void(void)> f);
-
     /// Creates a router. Can be overridden to allow a different class of router
     /// to be created instead. Defaults to llarp::Router.
     virtual std::shared_ptr<AbstractRouter>

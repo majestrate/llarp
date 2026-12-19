@@ -40,10 +40,11 @@ namespace llarp::dht
         peer.node.Router(), new PublishIntroMessage(introset, peer.txid, false, relayOrder));
   }
 
-  void
+  runtime::Task<void>
   PublishServiceJob::SendReply()
   {
     parent->DHTSendTo(whoasked.node.Router(), new GotIntroMessage({introset}, whoasked.txid));
+    co_return;
   }
 
   LocalPublishServiceJob::LocalPublishServiceJob(
@@ -56,7 +57,7 @@ namespace llarp::dht
       : PublishServiceJob(peer, introset, ctx, relayOrder), localPath(fromID), txid(_txid)
   {}
 
-  void
+  runtime::Task<void>
   LocalPublishServiceJob::SendReply()
   {
     auto path =
@@ -67,11 +68,11 @@ namespace llarp::dht
           "did not send reply for relayed dht request, no such local path "
           "for pathid=",
           localPath.ToHex());
-      return;
+      co_return;
     }
     routing::DHTMessage msg;
     msg.M.emplace_back(new GotIntroMessage({introset}, txid));
-    if (!path->SendRoutingMessage(msg, parent->GetRouter()))
+    if (not co_await path->SendRoutingMessage(msg, parent->GetRouter()))
     {
       llarp::LogWarn(
           "failed to send routing message when informing result of dht "

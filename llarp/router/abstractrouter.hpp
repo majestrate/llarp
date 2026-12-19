@@ -7,6 +7,8 @@
 #include "i_outbound_message_handler.hpp"
 #include <vector>
 #include <llarp/ev/ev.hpp>
+#include <llarp/link/session.hpp>
+#include <llarp/runtime/actor.hpp>
 #include <functional>
 #include <llarp/router_contact.hpp>
 #include <llarp/tooling/router_event.hpp>
@@ -40,6 +42,7 @@ namespace llarp
   struct IOutboundSessionMaker;
   struct ILinkManager;
   struct I_RCLookupHandler;
+  struct PeerInfo;
   struct RoutePoker;
   struct KeyManager;
 
@@ -100,8 +103,9 @@ namespace llarp
 
     virtual ~AbstractRouter() = default;
 
-    virtual bool
-    HandleRecvLinkMessageBuffer(ILinkSession* from, std::span<const byte_t> msg) = 0;
+    virtual runtime::Task<bool>
+    HandleRecvLinkMessageBuffer(
+        std::shared_ptr<ILinkSession> from, std::span<const byte_t> msg) = 0;
 
     virtual path::TransitWorker&
     transitWorker() = 0;
@@ -159,11 +163,29 @@ namespace llarp
     virtual const EventLoop_ptr&
     loop() const = 0;
 
-    /// call function in crypto worker
-    virtual void QueueWork(std::function<void(void)>) = 0;
+    /// Router logic, message parsing, and router state live on this actor.
+    virtual runtime::Actor&
+    logicActor() = 0;
 
-    /// call function in disk io thread
-    virtual void QueueDiskIO(std::function<void(void)>) = 0;
+    /// Outbound message queues live on this actor.
+    virtual runtime::Actor&
+    outboundActor() = 0;
+
+    /// Background crypto/verification work runs on this actor.
+    virtual runtime::Actor&
+    workerActor() = 0;
+
+    /// Background disk I/O runs on this actor.
+    virtual runtime::Actor&
+    diskActor() = 0;
+
+    /// schedule coroutine onto crypto worker thread
+    virtual runtime::Task<void>
+    ScheduleWork() = 0;
+
+    /// schedule coroutine onto disk io thread
+    virtual runtime::Task<void>
+    ScheduleDiskIO() = 0;
 
     virtual std::shared_ptr<Config>
     GetConfig() const
@@ -252,7 +274,7 @@ namespace llarp
     OurPublicIP() const = 0;
 
     /// connect to N random routers
-    virtual void
+    virtual runtime::FireAndForget
     ConnectToRandomRouters(int N) = 0;
 
     virtual bool
@@ -273,9 +295,8 @@ namespace llarp
     virtual bool
     GetRandomGoodRouter(RouterID& r) = 0;
 
-    virtual bool
-    SendToOrQueue(
-        const RouterID& remote, const ILinkMessage& msg, SendStatusHandler handler = nullptr) = 0;
+    virtual runtime::Task<SendStatus>
+    SendToOrQueue(const RouterID& remote, const ILinkMessage& msg) = 0;
 
     virtual void
     PersistSessionUntil(const RouterID& remote, llarp_time_t until) = 0;
@@ -292,19 +313,17 @@ namespace llarp
     virtual size_t
     NumberOfConnectedClients() const = 0;
 
-    virtual bool
-    GetRandomConnectedRouter(RouterContact& result) const = 0;
+    virtual runtime::Task<std::optional<RouterContact>>
+    GetRandomConnectedRouter() const = 0;
 
     virtual void
     HandleDHTLookupForExplore(RouterID remote, const std::vector<RouterContact>& results) = 0;
 
-    virtual void SetDownHook(std::function<void(void)>){};
-
     /// lookup router by pubkey
     /// if we are a service node this is done direct otherwise it's done via
     /// path
-    virtual void
-    LookupRouter(RouterID remote, RouterLookupHandler resultHandler) = 0;
+    virtual runtime::Task<std::vector<RouterContact>>
+    LookupRouter(RouterID remote) = 0;
 
     /// check if newRc matches oldRC and update local rc for this remote contact
     /// if valid
@@ -323,9 +342,9 @@ namespace llarp
     virtual std::unordered_set<RouterID>
     GetRouterWhitelist() const = 0;
 
-    /// visit each connected link session
-    virtual void
-    ForEachPeer(std::function<void(const ILinkSession*, bool)> visit, bool randomize) const = 0;
+    /// snapshot connected link sessions
+    virtual runtime::Task<std::vector<PeerInfo>>
+    GetPeers(bool randomize = false) const = 0;
 
     virtual bool
     SessionToRouterAllowed(const RouterID& router) const = 0;
@@ -351,8 +370,8 @@ namespace llarp
 
     /// return true if we have at least 1 session to this router in either
     /// direction
-    virtual bool
-    HasSessionTo(const RouterID& router) const = 0;
+    virtual runtime::Task<bool>
+    HasSessionTo(RouterID router) const = 0;
 
     virtual uint32_t
     NextPathBuildNumber() = 0;

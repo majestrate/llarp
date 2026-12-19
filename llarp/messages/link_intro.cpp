@@ -2,6 +2,7 @@
 #include "link_intro.hpp"
 
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/link/server.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/util/bencode.h>
@@ -104,7 +105,7 @@ namespace llarp
   {
     if (!Verify())
       return false;
-    return session->GotLIM(this);
+    return session->HandleLIM(*this);
   }
 
   void
@@ -117,17 +118,17 @@ namespace llarp
     version = 0;
   }
 
-  bool
-  LinkIntroMessage::Sign(std::function<bool(Signature&, std::span<const byte_t>)> signer)
+  runtime::Task<bool>
+  LinkIntroMessage::Sign(ILinkEventHandler& events)
   {
     Z.Zero();
     std::array<byte_t, MaxSize> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     if (!BEncode(buf))
-      return false;
+      co_return false;
     buf = llarp::span_consumed(buf_storage, buf);
-    return signer(Z, buf);
+    co_return co_await events.SignLinkBuffer(Z, buf);
   }
 
   bool

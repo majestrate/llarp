@@ -20,8 +20,11 @@ namespace llarp::service
 
     ~OutboundContext() override;
 
-    void
+    runtime::FireAndForget
     Tick(llarp_time_t now) override;
+
+    runtime::Actor*
+    BuilderActor() const override;
 
     void
     BlacklistSNode(const RouterID) override {};
@@ -54,7 +57,7 @@ namespace llarp::service
     Stop() override;
 
     bool
-    HandleDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s);
+    HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s) override;
 
     void
     HandlePathDied(path::Path_ptr p) override;
@@ -82,8 +85,8 @@ namespace llarp::service
     bool
     ReadyToSend() const;
 
-    void
-    AddReadyHook(std::function<void(OutboundContext*)> readyHook, llarp_time_t timeout);
+    runtime::Task<OutboundContext*>
+    WaitUntilReady(llarp_time_t timeout);
 
     /// for exits
     void
@@ -101,9 +104,6 @@ namespace llarp::service
     bool
     IsDone(llarp_time_t now) const;
 
-    bool
-    CheckPathIsDead(path::Path_ptr p, llarp_time_t dlt);
-
     void
     AsyncGenIntro(std::span<const byte_t>, ProtocolType t) override;
 
@@ -120,11 +120,14 @@ namespace llarp::service
     void
     HandlePathBuildFailedAt(path::Path_ptr path, RouterID hop) override;
 
-    std::optional<std::vector<RouterContact>>
+    runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;
 
+    runtime::FireAndForget
+    HandleHiddenServiceFrame(path::Path_ptr p, ProtocolFrame frame);
+
     bool
-    HandleHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame);
+    HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame) override;
 
     std::string
     Name() const override;
@@ -175,14 +178,27 @@ namespace llarp::service
     uint16_t m_BuildFails = 0;
     llarp_time_t m_LastInboundTraffic = 0s;
     bool m_GotInboundTraffic = false;
+    struct ReadyWaiter
+    {
+      std::coroutine_handle<> handle{};
+      OutboundContext* result = nullptr;
+      bool resolved = false;
+    };
+
+    void
+    ResolveReadyWaiters(OutboundContext* result);
+
     bool generatedIntro = false;
     bool sentIntro = false;
-    std::vector<std::function<void(OutboundContext*)>> m_ReadyHooks;
+    std::vector<ReadyWaiter*> m_ReadyWaiters;
     llarp_time_t m_LastIntrosetUpdateAt = 0s;
     llarp_time_t m_LastKeepAliveAt = 0s;
 
     std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
     std::shared_ptr<EventLoopWakeup> m_Wakeup;
+
+    runtime::FireAndForget
+    RunWakeupLoop();
   };
 
 }  // namespace llarp::service

@@ -15,24 +15,30 @@ namespace llarp::iwp
       auto maybe = m_SubmitQueue.popFrontWithTimeout(1s);
       if (not maybe)
         continue;
-      auto& [weak, pkt] = *maybe;
-      auto session = weak.lock();
-      if (not session)
-        continue;
-      EncryptPacket(session.get(), std::move(pkt));
+      if (*maybe)
+        maybe->resume();
+    }
+    while (auto maybe = m_SubmitQueue.tryPopFront())
+    {
+      if (*maybe)
+        maybe->resume();
     }
   }
-  void
-  EncryptWorker::EncryptPacket(Session* session, Packet_t pkt)
+
+  runtime::Task<void>
+  EncryptWorker::EncryptPackets(Session* session, std::span<Packet_t> pkts)
   {
-    byte_t* ptr = pkt.data() + HMACSIZE;
-    TunnelNonce nonce_ptr{};
-    std::ranges::copy(std::span{ptr, nonce_ptr.size()}, nonce_ptr.begin());
-    auto pktbuf = std::span<byte_t>{pkt}.subspan(PacketOverhead);
-    CryptoManager::instance()->xchacha20(pktbuf, session->m_SessionKey, nonce_ptr);
-    pktbuf = std::span<byte_t>{pkt.data() + HMACSIZE, pkt.size() - HMACSIZE};
-    CryptoManager::instance()->hmac(pkt.data(), pktbuf, session->m_SessionKey);
-    session->Send_LL(pkt.data(), pkt.size());
+    for (auto& pkt : pkts)
+    {
+      byte_t* ptr = pkt.data() + HMACSIZE;
+      TunnelNonce nonce_ptr{};
+      std::ranges::copy(std::span{ptr, nonce_ptr.size()}, nonce_ptr.begin());
+      auto pktbuf = std::span<byte_t>{pkt}.subspan(PacketOverhead);
+      CryptoManager::instance()->xchacha20(pktbuf, session->m_SessionKey, nonce_ptr);
+      pktbuf = std::span<byte_t>{pkt.data() + HMACSIZE, pkt.size() - HMACSIZE};
+      CryptoManager::instance()->hmac(pkt.data(), pktbuf, session->m_SessionKey);
+    }
+    co_await session->SendMany_LL(pkts);
   }
 
   void
@@ -47,10 +53,15 @@ namespace llarp::iwp
     }
   }
 
-  void
-  EncryptWorker::Submit(std::weak_ptr<Session> ptr, Packet_t pkt)
+  runtime::Task<void>
+  EncryptWorker::Submit(std::weak_ptr<Session> ptr, Packet_t& pkt)
   {
-    m_SubmitQueue.pushBack(std::make_pair(std::move(ptr), std::move(pkt)));
+    if (not co_await Schedule())
+      co_return;
+    auto session = ptr.lock();
+    if (not session)
+      co_return;
+    co_await EncryptPackets(session.get(), std::span<Packet_t>{&pkt, 1});
   }
 
   EncryptWorker::~EncryptWorker()
@@ -69,31 +80,13 @@ namespace llarp::iwp
       auto maybe = m_SubmitQueue.popFrontWithTimeout(1s);
       if (not maybe)
         continue;
-      auto& [weak, ev] = *maybe;
-      auto session = weak.lock();
-      if (not session)
-        continue;
-
-      auto& [seq, pkt] = ev;
-
-      if (not session->DecryptMessageInPlace(pkt))
-      {
-        LogError("failed to decrypt session data from ", session->m_RemoteAddr);
-        continue;
-      }
-      if (pkt[PacketOverhead] != llarp::constants::proto_version)
-      {
-        LogError(
-            "protocol version mismatch ",
-            int(pkt[PacketOverhead]),
-            " != ",
-            llarp::constants::proto_version);
-        continue;
-      }
-      LogDebug("decrypted from ", session->m_RemoteAddr);
-      session->m_PlaintextRecv.tryPushBack(std::move(ev));
-      session->m_PlaintextEmpty.clear();
-      session->m_Parent->WakeupPlaintext();
+      if (*maybe)
+        maybe->resume();
+    }
+    while (auto maybe = m_SubmitQueue.tryPopFront())
+    {
+      if (*maybe)
+        maybe->resume();
     }
   }
 
@@ -109,10 +102,34 @@ namespace llarp::iwp
     }
   }
 
-  void
-  DecryptWorker::Submit(std::weak_ptr<Session> ptr, Packet_t pkt)
+  runtime::Task<void>
+  DecryptWorker::Submit(std::weak_ptr<Session> ptr, Packet_t& pkt)
   {
-    m_SubmitQueue.pushBack(std::make_pair(std::move(ptr), std::make_pair(m_Seq++, std::move(pkt))));
+    const auto seq = m_Seq.fetch_add(1, std::memory_order_relaxed);
+    if (not co_await Schedule())
+      co_return;
+    auto session = ptr.lock();
+    if (not session)
+      co_return;
+
+    if (not session->DecryptMessageInPlace(pkt))
+    {
+      LogError("failed to decrypt session data from ", session->m_RemoteAddr);
+      co_return;
+    }
+    if (pkt[PacketOverhead] != llarp::constants::proto_version)
+    {
+      LogError(
+          "protocol version mismatch ",
+          int(pkt[PacketOverhead]),
+          " != ",
+          llarp::constants::proto_version);
+      co_return;
+    }
+    LogDebug("decrypted from ", session->m_RemoteAddr);
+    session->m_PlaintextRecv.tryPushBack(Event_t{seq, std::move(pkt)});
+    session->m_PlaintextEmpty.clear();
+    session->m_Parent->WakeupPlaintext();
   }
 
   DecryptWorker::~DecryptWorker()
@@ -122,15 +139,16 @@ namespace llarp::iwp
       th.join();
   }
 
-  void
-  Worker::Encrypt(std::weak_ptr<Session> ptr, EncryptWorker::Packet_t pkt)
+  runtime::Task<void>
+  Worker::Encrypt(std::weak_ptr<Session> ptr, EncryptWorker::Packet_t& pkt)
   {
-    m_Encrypt.Submit(std::move(ptr), std::move(pkt));
+    co_await m_Encrypt.Submit(std::move(ptr), pkt);
   }
-  void
-  Worker::Decrypt(std::weak_ptr<Session> ptr, DecryptWorker::Packet_t pkt)
+
+  runtime::Task<void>
+  Worker::Decrypt(std::weak_ptr<Session> ptr, DecryptWorker::Packet_t& pkt)
   {
-    m_Decrypt.Submit(std::move(ptr), std::move(pkt));
+    co_await m_Decrypt.Submit(std::move(ptr), pkt);
   }
 
   void

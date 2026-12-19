@@ -40,8 +40,18 @@ namespace llarp
     {
       case LinkType::eLinkIWP:
         if (permitInbound)
-          return llarp::iwp::NewInboundLink;
-        return llarp::iwp::NewOutboundLink;
+          return [](std::shared_ptr<KeyManager> km,
+                    std::shared_ptr<EventLoop> loop,
+                    ILinkEventHandler& events,
+                    runtime::Actor& worker) -> LinkLayer_ptr {
+            return llarp::iwp::NewInboundLink(std::move(km), std::move(loop), events, worker);
+          };
+        return [](std::shared_ptr<KeyManager> km,
+                  std::shared_ptr<EventLoop> loop,
+                  ILinkEventHandler& events,
+                  runtime::Actor& worker) -> LinkLayer_ptr {
+          return llarp::iwp::NewOutboundLink(std::move(km), std::move(loop), events, worker);
+        };
       default:
         return nullptr;
     }

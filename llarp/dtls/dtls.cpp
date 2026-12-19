@@ -11,20 +11,10 @@ namespace llarp::dtls
   LinkLayer::LinkLayer(
       std::shared_ptr<KeyManager> keyManager,
       std::shared_ptr<EventLoop> loop,
-      GetRCFunc getrc,
-      LinkMessageHandler h,
-      SignBufferFunc sign,
-      BeforeConnectFunc_t before,
-      SessionEstablishedHandler est,
-      SessionRenegotiateHandler reneg,
-      TimeoutHandler timeout,
-      SessionClosedHandler closed,
-      PumpDoneHandler pumpDone,
-      WorkerFunc_t work,
+      ILinkEventHandler& events,
+      runtime::Actor& worker,
       bool permitInbound)
-      : ILinkLayer{
-            keyManager, loop, getrc, h, sign, before, est, reneg, timeout, closed, pumpDone, work}
-      , m_Inbound{permitInbound}
+      : ILinkLayer{keyManager, loop, events, worker}, m_Inbound{permitInbound}
   {}
 
   std::shared_ptr<ILinkSession>
@@ -47,35 +37,43 @@ namespace llarp::dtls
     return 2;
   }
 
-  void
-  LinkLayer::RecvFrom(const SockAddr& from, ILinkSession::Packet_t pkt)
+  runtime::FireAndForget
+  LinkLayer::RunRecvLoop()
   {
-    std::shared_ptr<ILinkSession> session;
-    auto itr = m_AuthedAddrs.find(from);
-    bool isNewSession = false;
-    if (itr == m_AuthedAddrs.end())
+    co_await actor().schedule();
+    while (true)
     {
-      Lock_t lock{m_PendingMutex};
-      auto it = m_Pending.find(from);
-      if (it == m_Pending.end())
+      auto packets = co_await RecvFrom();
+      if (packets.empty())
+        co_return;
+      for (auto& [from, pkt] : packets)
       {
-        if (not m_Inbound)
-          return;
-        isNewSession = true;
-        it = m_Pending.emplace(from, std::make_shared<Session>(this, from)).first;
+        std::shared_ptr<ILinkSession> session;
+        auto itr = m_AuthedAddrs.find(from);
+        bool isNewSession = false;
+        if (itr == m_AuthedAddrs.end())
+        {
+          Lock_t lock{m_PendingMutex};
+          auto it = m_Pending.find(from);
+          if (it == m_Pending.end())
+          {
+            if (not m_Inbound)
+              continue;
+            isNewSession = true;
+            it = m_Pending.emplace(from, std::make_shared<Session>(this, from)).first;
+          }
+          session = it->second;
+        }
+        else if (auto s_itr = m_AuthedLinks.find(itr->second); s_itr != m_AuthedLinks.end())
+          session = s_itr->second;
+
+        if (not session)
+          continue;
+
+        if (not co_await session->Recv_LL(std::move(pkt)) and isNewSession)
+          m_Pending.erase(from);
       }
-      session = it->second;
     }
-    else if (auto s_itr = m_AuthedLinks.find(itr->second); s_itr != m_AuthedLinks.end())
-      session = s_itr->second;
-
-    if (not session)
-    {
-      return;
-    }
-
-    if (not session->Recv_LL(std::move(pkt)) and isNewSession)
-      m_Pending.erase(from);
   }
 
   std::shared_ptr<Session>
@@ -95,61 +93,19 @@ namespace llarp::dtls
   NewInboundLink(
       std::shared_ptr<KeyManager> keyManager,
       std::shared_ptr<EventLoop> loop,
-      GetRCFunc getrc,
-      LinkMessageHandler h,
-      SignBufferFunc sign,
-      BeforeConnectFunc_t before,
-      SessionEstablishedHandler est,
-      SessionRenegotiateHandler reneg,
-      TimeoutHandler timeout,
-      SessionClosedHandler closed,
-      PumpDoneHandler pumpDone,
-      WorkerFunc_t work)
+      ILinkEventHandler& events,
+      runtime::Actor& worker)
   {
-    return std::make_shared<LinkLayer>(
-        keyManager,
-        loop,
-        getrc,
-        h,
-        sign,
-        before,
-        est,
-        reneg,
-        timeout,
-        closed,
-        pumpDone,
-        work,
-        true);
+    return std::make_shared<LinkLayer>(keyManager, loop, events, worker, true);
   }
 
   LinkLayer_ptr
   NewOutboundLink(
       std::shared_ptr<KeyManager> keyManager,
       std::shared_ptr<EventLoop> loop,
-      GetRCFunc getrc,
-      LinkMessageHandler h,
-      SignBufferFunc sign,
-      BeforeConnectFunc_t before,
-      SessionEstablishedHandler est,
-      SessionRenegotiateHandler reneg,
-      TimeoutHandler timeout,
-      SessionClosedHandler closed,
-      PumpDoneHandler pumpDone,
-      WorkerFunc_t work)
+      ILinkEventHandler& events,
+      runtime::Actor& worker)
   {
-    return std::make_shared<LinkLayer>(
-        keyManager,
-        loop,
-        getrc,
-        h,
-        sign,
-        before,
-        est,
-        reneg,
-        timeout,
-        closed,
-        pumpDone,
-        work,
-        false);
+    return std::make_shared<LinkLayer>(keyManager, loop, events, worker, false);
   }
 }  // namespace llarp::dtls

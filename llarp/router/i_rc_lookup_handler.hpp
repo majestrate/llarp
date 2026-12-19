@@ -2,8 +2,11 @@
 
 #include <llarp/util/types.hpp>
 #include <llarp/router_id.hpp>
+#include <llarp/router_contact.hpp>
+#include <llarp/runtime/task.hpp>
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -19,8 +22,11 @@ namespace llarp
     BadRC
   };
 
-  using RCRequestCallback =
-      std::function<void(const RouterID&, const RouterContact* const, const RCRequestResult)>;
+  struct RCRequestOutcome
+  {
+    std::optional<RouterContact> rc;
+    RCRequestResult result = RCRequestResult::RouterNotFound;
+  };
 
   struct I_RCLookupHandler
   {
@@ -38,8 +44,8 @@ namespace llarp
         const std::vector<RouterID>& greylist,
         const std::vector<RouterID>& greenlist) = 0;
 
-    virtual void
-    GetRC(const RouterID& router, RCRequestCallback callback, bool forceLookup = false) = 0;
+    virtual runtime::Task<RCRequestOutcome>
+    GetRC(RouterID router, bool forceLookup = false) = 0;
 
     virtual bool
     PathIsAllowed(const RouterID& remote) const = 0;
@@ -68,7 +74,7 @@ namespace llarp
     virtual void
     PeriodicUpdate(llarp_time_t now) = 0;
 
-    virtual void
+    virtual runtime::FireAndForget
     ExploreNetwork() = 0;
 
     virtual size_t

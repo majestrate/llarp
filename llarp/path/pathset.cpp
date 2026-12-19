@@ -73,7 +73,7 @@ namespace llarp::path
     }
   }
 
-  void
+  runtime::FireAndForget
   PathSet::Tick(llarp_time_t)
   {
     std::unordered_set<RouterID> endpoints;
@@ -90,6 +90,7 @@ namespace llarp::path
         m_PathCache[ep] = path->weak_from_this();
       }
     }
+    return {};
   }
 
   void

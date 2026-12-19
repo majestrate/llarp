@@ -10,61 +10,19 @@ namespace llarp::iwp
   NewInboundLink(
       std::shared_ptr<KeyManager> keyManager,
       std::shared_ptr<EventLoop> loop,
-      GetRCFunc getrc,
-      LinkMessageHandler h,
-      SignBufferFunc sign,
-      BeforeConnectFunc_t before,
-      SessionEstablishedHandler est,
-      SessionRenegotiateHandler reneg,
-      TimeoutHandler timeout,
-      SessionClosedHandler closed,
-      PumpDoneHandler pumpDone,
-      WorkerFunc_t work)
+      ILinkEventHandler& events,
+      runtime::Actor& worker)
   {
-    return std::make_shared<LinkLayer>(
-        keyManager,
-        loop,
-        getrc,
-        h,
-        sign,
-        before,
-        est,
-        reneg,
-        timeout,
-        closed,
-        pumpDone,
-        work,
-        true);
+    return std::make_shared<LinkLayer>(keyManager, loop, events, worker, true);
   }
 
   LinkLayer_ptr
   NewOutboundLink(
       std::shared_ptr<KeyManager> keyManager,
       std::shared_ptr<EventLoop> loop,
-      GetRCFunc getrc,
-      LinkMessageHandler h,
-      SignBufferFunc sign,
-      BeforeConnectFunc_t before,
-      SessionEstablishedHandler est,
-      SessionRenegotiateHandler reneg,
-      TimeoutHandler timeout,
-      SessionClosedHandler closed,
-      PumpDoneHandler pumpDone,
-      WorkerFunc_t work)
+      ILinkEventHandler& events,
+      runtime::Actor& worker)
   {
-    return std::make_shared<LinkLayer>(
-        keyManager,
-        loop,
-        getrc,
-        h,
-        sign,
-        before,
-        est,
-        reneg,
-        timeout,
-        closed,
-        pumpDone,
-        work,
-        false);
+    return std::make_shared<LinkLayer>(keyManager, loop, events, worker, false);
   }
 }  // namespace llarp::iwp

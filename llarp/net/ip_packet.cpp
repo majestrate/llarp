@@ -695,7 +695,7 @@ namespace llarp::net
         net::port_t srcport,
         net::ipv4addr_t dstaddr,
         net::port_t dstport,
-        std::vector<byte_t> udp_data)
+        std::span<const byte_t> udp_data)
     {
       constexpr auto pkt_overhead = constants::udp_header_bytes + constants::ip_header_min_bytes;
       net::IPPacket pkt{udp_data.size() + pkt_overhead};
@@ -736,7 +736,7 @@ namespace llarp::net
       net::port_t srcport,
       net::ipaddr_t dstaddr,
       net::port_t dstport,
-      std::vector<byte_t> udp_data)
+      std::span<const byte_t> udp_data)
   {
     auto getfam = [](auto&& v) {
       if (std::holds_alternative<net::ipv4addr_t>(v))
@@ -756,7 +756,7 @@ namespace llarp::net
           srcport,
           *std::get_if<net::ipv4addr_t>(&dstaddr),
           dstport,
-          std::move(udp_data));
+          udp_data);
     }
     // TODO: ipv6
     return net::IPPacket{size_t{}};

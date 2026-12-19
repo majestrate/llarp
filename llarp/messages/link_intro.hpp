@@ -3,9 +3,11 @@
 #include <llarp/crypto/types.hpp>
 #include "link_message.hpp"
 #include <llarp/router_contact.hpp>
+#include <llarp/runtime/task.hpp>
 
 namespace llarp
 {
+  struct ILinkEventHandler;
   struct ILinkSession;
 
   struct LinkIntroMessage : public ILinkMessage
@@ -29,8 +31,8 @@ namespace llarp
     bool
     HandleMessage(AbstractRouter* router) const override;
 
-    bool
-    Sign(std::function<bool(Signature&, std::span<const byte_t>)> signer);
+    runtime::Task<bool>
+    Sign(ILinkEventHandler& events);
 
     bool
     Verify() const;

@@ -53,13 +53,23 @@ namespace
   std::shared_ptr<llarp::Context> ctx;
   std::promise<int> exit_code;
 
+  llarp::runtime::FireAndForget
+  handle_signal_async(int sig)
+  {
+    auto context = ctx;
+    if (not context)
+      co_return;
+    co_await context->loop->schedule();
+    context->HandleSignal(sig);
+  }
+
   // operational function definitions
   void
   handle_signal(int sig)
   {
     llarp::log::info(logcat, "Handling signal {}", sig);
     if (ctx)
-      ctx->loop->call([sig] { ctx->HandleSignal(sig); });
+      handle_signal_async(sig);
     else
       std::cerr << "Received signal " << sig << ", but have no context yet. Ignoring!" << std::endl;
   }

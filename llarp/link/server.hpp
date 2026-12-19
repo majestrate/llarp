@@ -5,110 +5,140 @@
 #include "session.hpp"
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/router_contact.hpp>
+#include <llarp/util/thread/queue.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/config/key_manager.hpp>
+#include <llarp/runtime/actor.hpp>
 
+#include <atomic>
+#include <concepts>
 #include <list>
 #include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 namespace llarp
 {
 
   struct AbstractRouter;
 
-  /// handle a link layer message. this allows for the message to be handled by "upper layers"
-  ///
-  /// currently called from iwp::Session when messages are sent or received.
-  using LinkMessageHandler = std::function<bool(ILinkSession*, std::span<const byte_t>)>;
+  /// Snapshot of an established/pending session safe to pass across actor threads.
+  struct PeerInfo
+  {
+    RouterID pubkey;
+    RouterContact rc;
+    SockAddr remoteAddr;
+    bool established = false;
+    bool isRelay = false;
+    bool isOutbound = false;
+  };
 
-  /// sign a buffer with identity key. this function should take the given `std::span<byte_t>` and
-  /// sign it, prividing the signature in the out variable `Signature&`.
-  ///
-  /// currently called from iwp::Session for signing LIMs (link introduction messages)
-  using SignBufferFunc = std::function<bool(Signature&, std::span<const byte_t>)>;
+  /// Delegate interface for link-layer events, signing, and RC access.
+  struct ILinkEventHandler
+  {
+    virtual ~ILinkEventHandler() = default;
 
-  /// handle connection timeout
-  ///
-  /// currently called from ILinkLayer::Pump() when an unestablished session times out
-  using TimeoutHandler = std::function<void(ILinkSession*)>;
+    /// get our RouterContact for link introduction messages
+    virtual const RouterContact&
+    GetOurRC() const = 0;
 
-  /// get our RC
-  ///
-  /// currently called by iwp::Session to include as part of a LIM (link introduction message)
-  using GetRCFunc = std::function<const llarp::RouterContact&(void)>;
+    /// handle an inbound link-layer message from a session
+    virtual runtime::Task<bool>
+    HandleLinkMessage(std::shared_ptr<ILinkSession> session, std::span<const byte_t> data) = 0;
 
-  /// handler of session established
-  /// return false to reject
-  /// return true to accept
-  ///
-  /// currently called in iwp::Session when a valid LIM is received.
-  using SessionEstablishedHandler = std::function<bool(ILinkSession*, bool)>;
+    /// sign a buffer with our identity key
+    virtual runtime::Task<bool>
+    SignLinkBuffer(Signature& sig, std::span<const byte_t> buf) = 0;
 
-  /// f(new, old)
-  /// handler of session renegotiation
-  /// returns true if the new rc is valid
-  /// returns false otherwise and the session is terminated
-  ///
-  /// currently called from iwp::Session when we receive a renegotiation LIM
-  using SessionRenegotiateHandler = std::function<bool(llarp::RouterContact, llarp::RouterContact)>;
+    /// called before attempting an outbound connection
+    virtual runtime::FireAndForget
+    OnBeforeConnect(RouterContact rc)
+    {
+      (void)rc;
+      return {};
+    }
 
-  /// handles close of all sessions with pubkey
-  ///
-  /// Note that this handler is called while m_AuthedLinksMutex is held
-  ///
-  /// currently called from iwp::ILinkSession when a previously established session times out
-  using SessionClosedHandler = std::function<void(llarp::RouterID)>;
+    /// called when a session handshake completes
+    virtual runtime::FireAndForget
+    OnSessionEstablished(std::shared_ptr<ILinkSession> session, bool inbound) = 0;
 
-  /// notifies router that a link session has ended its pump and we should flush
-  /// messages to upper layers
-  ///
-  /// currently called at the end of every iwp::Session::Pump() call
-  using PumpDoneHandler = std::function<void(void)>;
+    /// called when a session receives a renegotiation LIM
+    virtual runtime::FireAndForget
+    OnSessionRenegotiate(RouterContact newrc, RouterContact oldrc) = 0;
 
-  using Work_t = std::function<void(void)>;
-  /// queue work to worker thread
-  using WorkerFunc_t = std::function<void(Work_t)>;
+    /// called when an unestablished outbound session times out
+    virtual runtime::FireAndForget
+    OnConnectionTimedOut(std::shared_ptr<ILinkSession> session) = 0;
 
-  /// before connection hook, called before we try connecting via outbound link
-  using BeforeConnectFunc_t = std::function<void(llarp::RouterContact)>;
+    /// called when all sessions to a peer have closed
+    virtual runtime::FireAndForget
+    OnSessionClosed(RouterID remote) = 0;
+
+    /// notifies the upper layer that a link pump finished
+    virtual void
+    OnPumpDone() = 0;
+  };
 
   struct ILinkLayer
   {
     ILinkLayer(
         std::shared_ptr<KeyManager> keyManager,
         EventLoop_ptr evloop,
-        GetRCFunc getrc,
-        LinkMessageHandler handler,
-        SignBufferFunc signFunc,
-        BeforeConnectFunc_t before,
-        SessionEstablishedHandler sessionEstablish,
-        SessionRenegotiateHandler renegotiate,
-        TimeoutHandler timeout,
-        SessionClosedHandler closed,
-        PumpDoneHandler pumpDone,
-        WorkerFunc_t doWork);
+        ILinkEventHandler& events,
+        runtime::Actor& worker);
     virtual ~ILinkLayer() = default;
 
     /// get current time via event loop
     llarp_time_t
     Now() const;
 
-    bool
-    HasSessionTo(const RouterID& pk);
+    runtime::Task<bool>
+    HasSessionTo(RouterID pk) const;
 
-    void
-    ForEachSession(std::function<void(const ILinkSession*)> visit, bool randomize = false) const
-        EXCLUDES(m_AuthedLinksMutex);
+    runtime::Task<std::optional<bool>>
+    SessionIsClient(RouterID pk) const;
 
-    void
-    ForEachSession(std::function<void(ILinkSession*)> visit) EXCLUDES(m_AuthedLinksMutex);
+    runtime::Task<std::vector<PeerInfo>>
+    GetSessions(bool randomize = false, bool isOutbound = false) const;
 
     void
     UnmapAddr(const SockAddr& addr);
 
-    void
+    runtime::Task<void>
     SendTo_LL(const SockAddr& to, std::span<const byte_t> pkt);
+
+    runtime::Task<void>
+    SendManyTo_LL(const SockAddr& to, std::span<const std::span<const byte_t>> pkts);
+
+    template <std::ranges::input_range Range>
+      requires(
+          not std::same_as<std::remove_cvref_t<Range>, std::span<const std::span<const byte_t>>>
+          and std::convertible_to<std::ranges::range_reference_t<Range>, std::span<const byte_t>>)
+    runtime::Task<void>
+    SendManyTo_LL(const SockAddr& to, Range&& pkts)
+    {
+      if constexpr (
+          std::ranges::contiguous_range<Range>
+          and std::
+              same_as<std::remove_cv_t<std::ranges::range_value_t<Range>>, std::span<const byte_t>>)
+      {
+        co_await SendManyTo_LL(to, std::span<const std::span<const byte_t>>{pkts});
+      }
+      else
+      {
+        std::vector<std::span<const byte_t>> batch;
+        if constexpr (std::ranges::sized_range<Range>)
+          batch.reserve(std::ranges::size(pkts));
+        for (const auto& pkt : pkts)
+          batch.emplace_back(pkt);
+        co_await SendManyTo_LL(to, std::span<const std::span<const byte_t>>{batch});
+      }
+    }
 
     void
     Bind(AbstractRouter* router, SockAddr addr);
@@ -116,20 +146,31 @@ namespace llarp
     virtual std::shared_ptr<ILinkSession>
     NewOutboundSession(const RouterContact& rc, const AddressInfo& ai) = 0;
 
-    /// fetch a session by the identity pubkey it claims
+    /// fetch a session by the identity pubkey it claims (link actor only)
     std::shared_ptr<ILinkSession>
     FindSessionByPubkey(RouterID pk);
 
-    virtual void
+    /// fetch a session by remote address (link actor only)
+    std::shared_ptr<ILinkSession>
+    FindSessionByAddr(const SockAddr& addr);
+
+    virtual runtime::FireAndForget
     Pump();
 
-    virtual void
-    RecvFrom(const SockAddr& from, ILinkSession::Packet_t pkt) = 0;
+    using RecvBatch_t = std::vector<std::tuple<SockAddr, ILinkSession::Packet_t>>;
+
+    /// suspend until inbound UDP packets arrive and return a batch for one IO cycle
+    /// (returns an empty vector on stop)
+    runtime::Task<RecvBatch_t>
+    RecvFrom();
+
+    virtual runtime::FireAndForget
+    RunRecvLoop() = 0;
 
     bool
     PickAddress(const RouterContact& rc, AddressInfo& picked) const;
 
-    bool
+    runtime::Task<bool>
     TryEstablishTo(RouterContact rc);
 
     bool
@@ -141,25 +182,26 @@ namespace llarp
     virtual std::string_view
     Name() const = 0;
 
-    void
-    CloseSessionTo(const RouterID& remote);
+    runtime::FireAndForget
+    CloseSessionTo(RouterID remote);
 
-    void
-    KeepAliveSessionTo(const RouterID& remote);
+    runtime::FireAndForget
+    CloseAllAuthedSessions();
 
-    virtual bool
-    SendTo(
-        const RouterID& remote,
-        std::span<const byte_t> buf,
-        ILinkSession::CompletionHandler completed,
-        uint16_t priority);
+    runtime::FireAndForget
+    CloseAllSessions();
+
+    runtime::FireAndForget
+    RenegotiateAllSessions();
+
+    runtime::FireAndForget
+    KeepAliveSessionTo(RouterID remote);
+
+    virtual runtime::Task<ILinkSession::DeliveryStatus>
+    SendTo(RouterID remote, ILinkSession::Message_t pkt, uint16_t priority);
 
     virtual bool
     GetOurAddressInfo(AddressInfo& addr) const;
-
-    bool
-    VisitSessionByPubkey(const RouterID& pk, std::function<bool(ILinkSession*)> visit)
-        EXCLUDES(m_AuthedLinksMutex);
 
     virtual uint16_t
     Rank() const = 0;
@@ -189,20 +231,22 @@ namespace llarp
     bool
     MapAddr(const RouterID& pk, ILinkSession* s);
 
-    void
+    runtime::FireAndForget
     Tick(llarp_time_t now);
 
-    LinkMessageHandler HandleMessage;
-    TimeoutHandler HandleTimeout;
-    SignBufferFunc Sign;
-    GetRCFunc GetOurRC;
-    BeforeConnectFunc_t BeforeConnect;
-    SessionEstablishedHandler SessionEstablished;
-    SessionClosedHandler SessionClosed;
-    SessionRenegotiateHandler SessionRenegotiate;
-    PumpDoneHandler PumpDone;
+    ILinkEventHandler&
+    Events() const
+    {
+      return m_Events;
+    }
+
+    runtime::Actor&
+    Worker() const
+    {
+      return m_Worker;
+    }
+
     std::shared_ptr<KeyManager> keyManager;
-    WorkerFunc_t QueueWork;
 
     bool
     operator<(const ILinkLayer& other) const
@@ -212,17 +256,9 @@ namespace llarp
       return std::tie(rankA, nameA, m_ourAddr) < std::tie(rankB, nameB, other.m_ourAddr);
     }
 
-    /// called by link session to remove a pending session who is timed out
-    // void
-    // RemovePending(ILinkSession* s) EXCLUDES(m_PendingMutex);
-
     /// count the number of sessions that are yet to be fully connected
-    size_t
-    NumberOfPendingSessions() const
-    {
-      Lock_t lock(m_PendingMutex);
-      return m_Pending.size();
-    }
+    runtime::Task<size_t>
+    NumberOfPendingSessions() const;
 
     // Returns the file description of the UDP server, if available.
     std::optional<int>
@@ -242,20 +278,23 @@ namespace llarp
       return m_ourAddr;
     }
 
-    void
+    runtime::FireAndForget
     TriggerPump();
 
+    runtime::Actor&
+    actor() const
+    {
+      return m_Actor;
+    }
+
    private:
+    ILinkEventHandler& m_Events;
+    runtime::Actor& m_Worker;
     const SecretKey& m_RouterEncSecret;
 
    protected:
-#ifdef TRACY_ENABLE
-    using Lock_t = std::lock_guard<LockableBase(std::mutex)>;
-    using Mutex_t = std::mutex;
-#else
     using Lock_t = util::NullLock;
     using Mutex_t = util::NullMutex;
-#endif
     bool
     PutSession(const std::shared_ptr<ILinkSession>& s);
 
@@ -274,8 +313,44 @@ namespace llarp
     std::unordered_map<SockAddr, llarp_time_t> m_RecentlyClosed;
 
    private:
-    std::shared_ptr<int> m_repeater_keepalive;
+    struct RecvWaiter
+    {
+      ILinkLayer* owner = nullptr;
+      std::coroutine_handle<> handle{};
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      bool
+      await_suspend(std::coroutine_handle<> h);
+
+      void
+      await_resume() const noexcept
+      {}
+    };
+
+    void
+    EnqueueRecv(RecvBatch_t batch);
+
+    runtime::FireAndForget
+    RunPumpLoop();
+
+    runtime::FireAndForget
+    RunUDPRecvLoop();
+
+    runtime::FireAndForget
+    RunTickLoop();
+
+    thread::Queue<RecvBatch_t> m_RecvQueue{256};
+    std::atomic<RecvWaiter*> m_RecvWaiter{nullptr};
+
+    std::shared_ptr<EventLoopRepeater> m_TickRepeater;
     std::shared_ptr<EventLoopWakeup> m_Pumper;
+    std::atomic<bool> m_PumpScheduled{false};
+    mutable runtime::Actor m_Actor;
   };
 
   using LinkLayer_ptr = std::shared_ptr<ILinkLayer>;

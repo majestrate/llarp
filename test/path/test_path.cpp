@@ -17,10 +17,12 @@ MakeHop(const char name)
 static Path_ptr
 MakePath(std::vector< char > hops)
 {
+  static llarp::runtime::Actor actor;
   std::vector< RC_t > pathHops;
   for(const auto& hop : hops)
     pathHops.push_back(MakeHop(hop));
-  return std::make_shared< Path_t >(pathHops, std::weak_ptr<llarp::path::PathSet>{}, 0, "test");
+  return std::make_shared< Path_t >(
+      pathHops, std::weak_ptr<llarp::path::PathSet>{}, 0, "test", actor);
 }
 
 TEST_CASE("UniqueEndpointSet_t has unique endpoints", "[path]")

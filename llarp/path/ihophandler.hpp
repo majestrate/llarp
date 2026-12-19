@@ -7,6 +7,9 @@
 #include <llarp/messages/relay.hpp>
 #include <vector>
 
+#include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/task.hpp>
+
 #include <memory>
 
 namespace llarp
@@ -39,15 +42,15 @@ namespace llarp::path
     ExpiresSoon(llarp_time_t now, llarp_time_t dlt) const = 0;
 
     /// send routing message and increment sequence number
-    virtual bool
+    virtual runtime::Task<bool>
     SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) = 0;
 
     // handle data in upstream direction
-    virtual bool
-    HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r) = 0;
+    virtual runtime::Task<bool>
+    HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) = 0;
     // handle data in downstream direction
-    virtual bool
-    HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r) = 0;
+    virtual runtime::Task<bool>
+    HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) = 0;
 
     /// return timestamp last remote activity happened at
     virtual llarp_time_t
@@ -62,12 +65,17 @@ namespace llarp::path
       return m_SequenceNum++;
     }
 
+    // return the actor which owns this hop handler
+    // used for scheduling tasks on the hop handler's thread.
+    virtual runtime::Actor&
+    owningActor() const noexcept = 0;
+
    protected:
     uint64_t m_SequenceNum = 0;
 
-    virtual void
+    virtual runtime::FireAndForget
     HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) = 0;
-    virtual void
+    virtual runtime::FireAndForget
     HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r) = 0;
   };
 

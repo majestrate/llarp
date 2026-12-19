@@ -136,41 +136,40 @@ namespace llarp::service
         : m_Files{std::move(files)}, m_Type{filetype}, m_Router{r}
     {}
 
-    void
-    AuthenticateAsync(
-        std::shared_ptr<ProtocolMessage> msg, std::function<void(AuthResult)> hook) override
+    runtime::Task<AuthResult>
+    AuthenticateAsync(std::shared_ptr<ProtocolMessage> msg) override
     {
-      auto reply = m_Router->loop()->make_caller(
-          [tag = msg->tag, hook, self = shared_from_this()](AuthResult result) {
-            {
-              util::Lock _lock{self->m_Access};
-              self->m_Pending.erase(tag);
-            }
-            hook(result);
-          });
+      auto self = shared_from_this();
+      const auto tag = msg->tag;
       {
         util::Lock _lock{m_Access};
-        m_Pending.emplace(msg->tag);
+        m_Pending.emplace(tag);
       }
+      AuthResult result;
       if (msg->proto == ProtocolType::Auth)
       {
-        m_Router->QueueDiskIO(
-            [self = shared_from_this(),
-             auth = AuthInfo{std::string{
-                 reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()}},
-             reply]() {
-              try
-              {
-                reply(self->CheckFiles(auth));
-              }
-              catch (std::exception& ex)
-              {
-                reply(AuthResult{AuthResultCode::eAuthFailed, ex.what()});
-              }
-            });
+        AuthInfo auth{
+            std::string{reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()}};
+        co_await m_Router->ScheduleDiskIO();
+        try
+        {
+          result = CheckFiles(auth);
+        }
+        catch (std::exception& ex)
+        {
+          result = AuthResult{AuthResultCode::eAuthFailed, ex.what()};
+        }
       }
       else
-        reply(AuthResult{AuthResultCode::eAuthRejected, "protocol error"});
+      {
+        result = AuthResult{AuthResultCode::eAuthRejected, "protocol error"};
+      }
+      co_await m_Router->loop()->schedule();
+      {
+        util::Lock _lock{m_Access};
+        m_Pending.erase(tag);
+      }
+      co_return result;
     }
     bool
     AsyncAuthPending(ConvoTag tag) const override

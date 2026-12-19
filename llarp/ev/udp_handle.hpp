@@ -1,24 +1,115 @@
 #pragma once
 #include "ev.hpp"
+#include "../constants/platform.hpp"
 #include "../util/buffer.hpp"
+#include "../net/sock_addr.hpp"
+#include <concepts>
+#include <ranges>
+#include <span>
+#include <type_traits>
+#include <vector>
 
 namespace llarp
 {
+  namespace detail
+  {
+    struct SendMMsgResult
+    {
+      size_t sent{0};
+      bool would_block{false};
+      bool error{false};
+    };
+
+    SendMMsgResult
+    udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
+  }  // namespace detail
+
+  struct UDPPacket
+  {
+    SockAddr from;
+    OwnedBuffer buf;
+  };
+
   // Base type for UDP handling; constructed via EventLoop::make_udp().
   struct UDPHandle
   {
-    using ReceiveFunc = EventLoop::UDPReceiveFunc;
-
     // Starts listening for incoming UDP packets on the given address. Returns true on success,
     // false if the address could not be bound.
     virtual bool
     listen(const SockAddr& addr) = 0;
 
-    // Sends a packet to the given recipient, immediately.  Returns true if the send succeeded,
-    // false it could not be performed (either because of error, or because it would have blocked).
+    // Sends a packet to the given recipient asynchronously. Returns true if the send was queued/
+    // performed, false if it could not be performed.
     // If listen hasn't been called then a random IP/port will be used.
-    virtual bool
+    virtual runtime::Task<bool>
     send(const SockAddr& dest, std::span<const byte_t> buf) = 0;
+
+    // Sends a batch of packets to the given recipient asynchronously.
+    // On Linux, uses sendmmsg directly when an fd is available; otherwise loops over send().
+    virtual runtime::Task<bool>
+    SendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
+    {
+      if (bufs.empty())
+        co_return true;
+
+      bool ok = true;
+      if constexpr (llarp::platform::is_linux)
+      {
+        if (auto maybe_fd = file_descriptor())
+        {
+          const auto res = detail::udp_sendmmsg(*maybe_fd, dest, bufs);
+          if (res.error)
+            co_return false;
+          if (res.would_block)
+          {
+            for (size_t i = res.sent; i < bufs.size(); ++i)
+            {
+              if (not co_await send(dest, bufs[i]))
+                ok = false;
+            }
+            co_return ok;
+          }
+          co_return true;
+        }
+      }
+      for (const auto& buf : bufs)
+      {
+        if (not co_await send(dest, buf))
+          ok = false;
+      }
+      co_return ok;
+    }
+
+    // Convenience range overload forwarding any range of packet buffers to SendMMsg.
+    template <std::ranges::input_range Range>
+      requires(
+          not std::same_as<std::remove_cvref_t<Range>, std::span<const std::span<const byte_t>>>
+          and std::convertible_to<std::ranges::range_reference_t<Range>, std::span<const byte_t>>)
+    runtime::Task<bool>
+    SendMMsg(const SockAddr& dest, Range&& bufs)
+    {
+      if constexpr (
+          std::ranges::contiguous_range<Range>
+          and std::
+              same_as<std::remove_cv_t<std::ranges::range_value_t<Range>>, std::span<const byte_t>>)
+      {
+        co_return co_await SendMMsg(dest, std::span<const std::span<const byte_t>>{bufs});
+      }
+      else
+      {
+        std::vector<std::span<const byte_t>> batch;
+        if constexpr (std::ranges::sized_range<Range>)
+          batch.reserve(std::ranges::size(bufs));
+        for (const auto& buf : bufs)
+          batch.emplace_back(buf);
+        co_return co_await SendMMsg(dest, std::span<const std::span<const byte_t>>{batch});
+      }
+    }
+
+    // Suspends until one or more incoming UDP packets are available on the event loop thread.
+    // Returns an empty vector when the socket is closed.
+    virtual runtime::Task<std::vector<UDPPacket>>
+    recv() = 0;
 
     // Closes the listening UDP socket (if opened); this is typically called (automatically) during
     // destruction.  Does nothing if the UDP socket is already closed.
@@ -55,14 +146,8 @@ namespace llarp
     virtual ~UDPHandle() = default;
 
    protected:
-    explicit UDPHandle(ReceiveFunc on_recv) : on_recv{std::move(on_recv)}
-    {
-      // It makes no sense at all to use this with a null receive function:
-      assert(this->on_recv);
-    }
+    UDPHandle() = default;
 
-    // Callback to invoke when data is received
-    ReceiveFunc on_recv;
     int m_RecvBufferSize = 0;
   };
 }  // namespace llarp

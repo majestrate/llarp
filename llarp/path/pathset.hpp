@@ -7,6 +7,7 @@
 #include <llarp/service/intro_set.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/util/time.hpp>
+#include <llarp/runtime/task.hpp>
 
 #include <functional>
 #include <list>
@@ -39,6 +40,11 @@ namespace llarp
     struct GotRouterMessage;
     struct GotNameMessage;
   }  // namespace dht
+
+  namespace service
+  {
+    struct ProtocolFrame;
+  }  // namespace service
 
   namespace path
   {
@@ -112,7 +118,7 @@ namespace llarp
       virtual std::weak_ptr<PathSet>
       GetWeak() = 0;
 
-      virtual void
+      virtual runtime::FireAndForget
       BuildOne(PathRole roles = ePathRoleAny) = 0;
 
       /// manual build on these hops
@@ -120,7 +126,7 @@ namespace llarp
       Build(std::vector<RouterContact> hops, PathRole roles = ePathRoleAny) = 0;
 
       /// tick owned paths
-      virtual void
+      virtual runtime::FireAndForget
       Tick(llarp_time_t now);
 
       /// count the number of paths that will exist at this timestamp in future
@@ -142,6 +148,41 @@ namespace llarp
       /// a path died now what?
       virtual void
       HandlePathDied(Path_ptr path);
+
+      /// called when a path receives a DataDiscardMessage
+      virtual bool
+      HandlePathDataDrop(Path_ptr, const PathID_t&, uint64_t)
+      {
+        return true;
+      }
+
+      /// called when a path receives an inbound hidden service ProtocolFrame
+      virtual bool
+      HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&)
+      {
+        return false;
+      }
+
+      /// called when a path receives exit traffic
+      virtual bool
+      HandlePathExitTraffic(Path_ptr, std::span<const byte_t>, uint64_t, service::ProtocolType)
+      {
+        return false;
+      }
+
+      /// called when a path exit update is verified
+      virtual bool
+      HandlePathExitUpdated(Path_ptr)
+      {
+        return false;
+      }
+
+      /// called when a path exit close is verified
+      virtual bool
+      HandlePathExitClosed(Path_ptr)
+      {
+        return false;
+      }
 
       bool
       GetNewestIntro(service::Introduction& intro) const;
@@ -274,13 +315,13 @@ namespace llarp
       virtual void
       ResetInternalState() = 0;
 
-      virtual bool
-      BuildOneAlignedTo(const RouterID endpoint) = 0;
+      virtual runtime::FireAndForget
+      BuildOneAlignedTo(RouterID endpoint) = 0;
 
       virtual void
       SendPacketToRemote(std::span<const byte_t> pkt, service::ProtocolType t) = 0;
 
-      virtual std::optional<std::vector<RouterContact>>
+      virtual runtime::Task<std::optional<std::vector<RouterContact>>>
       GetHopsForBuild() = 0;
 
       void

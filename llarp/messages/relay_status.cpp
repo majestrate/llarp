@@ -47,11 +47,12 @@ namespace llarp
       hop->HandleLRSM(status, frames, router);
     }
 
-    void
+    runtime::FireAndForget
     queue_handle()
     {
-      auto func = [self = shared_from_this()] { self->handle(); };
-      router->QueueWork(func);
+      auto self = shared_from_this();
+      co_await router->ScheduleWork();
+      self->handle();
     }
   };
 
@@ -219,12 +220,16 @@ namespace llarp
       std::shared_ptr<LR_StatusMessage> msg,
       std::shared_ptr<path::TransitHop> hop)
   {
-    router->loop()->call([router, nextHop, msg = std::move(msg), hop = std::move(hop)] {
-      SendMessage(router, nextHop, msg, hop);
-    });
+    [](AbstractRouter* r,
+       RouterID next,
+       std::shared_ptr<LR_StatusMessage> m,
+       std::shared_ptr<path::TransitHop> h) -> runtime::FireAndForget {
+      co_await h->owningActor().schedule();
+      SendMessage(r, next, std::move(m), std::move(h));
+    }(router, nextHop, std::move(msg), std::move(hop));
   }
 
-  void
+  runtime::FireAndForget
   LR_StatusMessage::SendMessage(
       AbstractRouter* router,
       const RouterID nextHop,
@@ -233,42 +238,33 @@ namespace llarp
   {
     llarp::LogDebug("Attempting to send LR_Status message to (", nextHop, ")");
 
-    auto resultCallback = [hop, router, msg, nextHop](auto status) {
-      if (status != SendStatus::Success)
-      {
-        llarp::LogError(
-            "Failed to send LR_Status to ",
-            nextHop,
-            " (send=",
-            SendStatusToString(status),
-            ", build=",
-            LRStatusCodeToString(msg->status),
-            ", pathid=",
-            msg->pathid,
-            "); destroying hop");
-        hop->QueueDestroySelf(router);
-      }
-      else if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS)
-      {
-        llarp::LogDebug(
-            "Sent path-build failure LR_Status to ",
-            nextHop,
-            " (build=",
-            LRStatusCodeToString(msg->status),
-            ", pathid=",
-            msg->pathid,
-            "); destroying hop");
-        hop->QueueDestroySelf(router);
-      }
-    };
-
-    // send the status message to previous hop
-    // if it fails we are hitting a failure case we can't cope with so ... drop.
-    if (not router->SendToOrQueue(nextHop, *msg, resultCallback))
-      resultCallback(SendStatus::Congestion);
-
-    // trigger idempotent pump to make sure stuff gets sent
-    router->TriggerPump();
+    const auto status = co_await router->SendToOrQueue(nextHop, *msg);
+    if (status != SendStatus::Success)
+    {
+      llarp::LogError(
+          "Failed to send LR_Status to ",
+          nextHop,
+          " (send=",
+          SendStatusToString(status),
+          ", build=",
+          LRStatusCodeToString(msg->status),
+          ", pathid=",
+          msg->pathid,
+          "); destroying hop");
+      hop->QueueDestroySelf(router);
+    }
+    else if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS)
+    {
+      llarp::LogDebug(
+          "Sent path-build failure LR_Status to ",
+          nextHop,
+          " (build=",
+          LRStatusCodeToString(msg->status),
+          ", pathid=",
+          msg->pathid,
+          "); destroying hop");
+      hop->QueueDestroySelf(router);
+    }
   }
 
   bool

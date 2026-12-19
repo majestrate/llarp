@@ -74,11 +74,17 @@ namespace tooling
     llarp::LogInfo("Signalling all routers to stop");
     for (auto& [routerId, ctx] : relays)
     {
-      ctx->loop->call([ctx = ctx]() { ctx->HandleSignal(SIGINT); });
+      [](EventLoop_ptr loop, std::shared_ptr<llarp::Context> c) -> runtime::FireAndForget {
+        co_await loop->schedule();
+        c->HandleSignal(SIGINT);
+      }(ctx->loop, ctx);
     }
     for (auto& [routerId, ctx] : clients)
     {
-      ctx->loop->call([ctx = ctx]() { ctx->HandleSignal(SIGINT); });
+      [](EventLoop_ptr loop, std::shared_ptr<llarp::Context> c) -> runtime::FireAndForget {
+        co_await loop->schedule();
+        c->HandleSignal(SIGINT);
+      }(ctx->loop, ctx);
     }
 
     llarp::LogInfo("Waiting on routers to be stopped");
@@ -180,12 +186,18 @@ namespace tooling
     size_t done_count = 0;
     for (auto& [routerId, ctx] : relays)
     {
-      ctx->loop->call([&, i, ctx = ctx]() {
-        size_t count = ctx->router->NumberOfConnectedRouters();
-        std::lock_guard guard{results_lock};
-        results[i] = count;
-        done_count++;
-      });
+      [](EventLoop_ptr loop,
+         std::shared_ptr<llarp::Context> c,
+         std::vector<size_t>* res,
+         std::mutex* lock,
+         size_t* done,
+         size_t idx) -> runtime::FireAndForget {
+        co_await loop->schedule();
+        size_t count = c->router->NumberOfConnectedRouters();
+        std::lock_guard guard{*lock};
+        (*res)[idx] = count;
+        (*done)++;
+      }(ctx->loop, ctx, &results, &results_lock, &done_count, i);
       i++;
     }
 

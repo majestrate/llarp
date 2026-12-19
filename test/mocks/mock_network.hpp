@@ -19,8 +19,7 @@ namespace mocks
     std::optional<llarp::SockAddr> _addr;
 
    public:
-      MockUDPHandle(Network* net, llarp::UDPHandle::ReceiveFunc recv)
-        : llarp::UDPHandle{recv}, _net{net}
+    explicit MockUDPHandle(Network* net) : llarp::UDPHandle{}, _net{net}
     {}
 
     std::optional<llarp::SockAddr>
@@ -32,19 +31,25 @@ namespace mocks
     bool
     listen(const llarp::SockAddr& addr) override;
 
-    bool
+    llarp::runtime::Task<bool>
     send(const llarp::SockAddr&, std::span<const byte_t>) override
     {
-      return true;
+      co_return true;
     };
+
+    llarp::runtime::Task<std::vector<llarp::UDPPacket>>
+    recv() override
+    {
+      co_return std::vector<llarp::UDPPacket>{};
+    }
 
     void
     close() override{};
   };
   class MockAcceptor : public llarp::TCPAcceptor
   {
-  public:
-    MockAcceptor(AcceptHandler h, llarp::TCPConnectionPool& pool) : llarp::TCPAcceptor{h, pool}
+   public:
+    explicit MockAcceptor(llarp::TCPConnectionPool& pool) : llarp::TCPAcceptor{pool}
     {}
 
     ~MockAcceptor() override = default;
@@ -53,6 +58,12 @@ namespace mocks
     Bind(llarp::SockAddr) override
     {
       return true;
+    }
+
+    llarp::runtime::Task<AcceptResult>
+    Accept() override
+    {
+      co_return AcceptResult{nullptr, std::error_code{}};
     }
 
     std::optional<llarp::SockAddr>
@@ -68,22 +79,37 @@ namespace mocks
 
   class MockConnection : public llarp::TCPConnection
   {
-  public:
-    MockConnection(RecvHandler h, llarp::TCPConnectionPool& pool) : TCPConnection{h, pool}
+   public:
+    explicit MockConnection(llarp::TCPConnectionPool& pool) : TCPConnection{pool}
     {}
     ~MockConnection() override = default;
 
-    void Send(llarp::OwnedBuffer , SendCompletionHandler ) override
-    {}
-    void Close() override
-    {}
+    llarp::runtime::Task<std::error_code>
+    Send(std::span<const byte_t>) override
+    {
+      co_return std::error_code{};
+    }
 
-    llarp::SockAddr LocalAddr() const override
+    llarp::runtime::AsyncGenerator<RecvResult>
+    RecvAll() override
+    {
+      co_return;
+    }
+
+    llarp::runtime::Task<void>
+    Close() override
+    {
+      co_return;
+    }
+
+    llarp::SockAddr
+    LocalAddr() const override
     {
       return llarp::SockAddr{};
     }
 
-    llarp::SockAddr RemoteAddr() const override
+    llarp::SockAddr
+    RemoteAddr() const override
     {
       return llarp::SockAddr{};
     }
@@ -103,26 +129,29 @@ namespace mocks
 
   class MockConnectionPool : public llarp::TCPConnectionPool
   {
-  public:
+   public:
     ~MockConnectionPool() override = default;
-    void Connect(llarp::SockAddr, CompletionHandler, llarp::TCPConnection::RecvHandler, std::optional<llarp::SockAddr> laddr = std::nullopt) override
+    llarp::runtime::Task<ConnectResult>
+    Connect(llarp::SockAddr, std::optional<llarp::SockAddr> laddr = std::nullopt) override
     {
       (void)laddr;
+      co_return ConnectResult{nullptr, std::error_code{}};
     }
     std::shared_ptr<llarp::TCPAcceptor>
-    CreateAcceptor(AcceptHandler acc) override
+    CreateAcceptor() override
     {
-      auto ptr = std::make_shared<MockAcceptor>(acc, *this);
+      auto ptr = std::make_shared<MockAcceptor>(*this);
       return std::static_pointer_cast<llarp::TCPAcceptor>(ptr);
     }
     std::shared_ptr<llarp::TCPConnection>
-    MakeConnection(std::optional<llarp::SockAddr>, llarp::TCPConnection::RecvHandler recv_handler) override
+    MakeConnection(std::optional<llarp::SockAddr>) override
     {
-      auto ptr = std::make_shared<MockConnection>(std::move(recv_handler), *this);
+      auto ptr = std::make_shared<MockConnection>(*this);
       return std::static_pointer_cast<llarp::TCPConnection>(ptr);
     }
 
-    void CloseAll() override
+    void
+    CloseAll() override
     {}
   };
 
@@ -169,16 +198,16 @@ namespace mocks
       return m_MockPool;
     }
 
-    void
-    queue_slow_work(std::unique_ptr<llarp::EventLoopWork> work) override
+    llarp::runtime::Task<void>
+    schedule_slow_work() override
     {
-      m_EventLoop->queue_slow_work(std::move(work));
+      return m_EventLoop->schedule_slow_work();
     }
 
-    void
-    queue_work(std::unique_ptr<llarp::EventLoopWork> work) override
+    llarp::runtime::Task<void>
+    schedule_work() override
     {
-      m_EventLoop->queue_work(std::move(work));
+      return m_EventLoop->schedule_work();
     }
 
     void wakeup() override
@@ -199,39 +228,39 @@ namespace mocks
     }
 
     std::shared_ptr<llarp::EventLoopWakeup>
-    make_waker(std::function<void()> callback) override
+    make_waker() override
     {
-      return m_EventLoop->make_waker(std::move(callback));
+      return m_EventLoop->make_waker();
     }
 
-    bool
-    add_ticker(std::function<void()> ticker) override
+    std::shared_ptr<llarp::EventLoopTicker>
+    make_ticker() override
     {
-      return m_EventLoop->add_ticker(std::move(ticker));
+      return m_EventLoop->make_ticker();
     }
 
-    bool
-    add_network_interface(std::shared_ptr<llarp::vpn::NetworkInterface> netif, std::function<void(llarp::net::IPPacket)> packetHandler) override
+    llarp::runtime::AsyncGenerator<llarp::net::IPPacket>
+    add_network_interface(std::shared_ptr<llarp::vpn::NetworkInterface> netif) override
     {
-      return m_EventLoop->add_network_interface(std::move(netif), std::move(packetHandler));
+      return m_EventLoop->add_network_interface(std::move(netif));
     }
 
     std::shared_ptr<llarp::EventLoopPoller>
-    add_poller(int fd, std::function<void()> callback) override
+    add_poller(int fd) override
     {
-      return m_EventLoop->add_poller(fd, std::move(callback));
+      return m_EventLoop->add_poller(fd);
     }
 
-    void
-    call_later(llarp_time_t delay_ms, std::function<void()> callback) override
+    llarp::runtime::Task<void>
+    sleep(llarp_time_t delay_ms, llarp::runtime::Actor& resume_on) override
     {
-      m_EventLoop->call_later(delay_ms, std::move(callback));
+      return m_EventLoop->sleep(delay_ms, resume_on);
     }
 
-    void
-    call_soon(std::function<void()> f) override
+    llarp::runtime::Task<void>
+    schedule_soon() override
     {
-      m_EventLoop->call_soon(std::move(f));
+      return m_EventLoop->schedule_soon();
     }
 
     llarp_time_t
@@ -259,9 +288,9 @@ namespace mocks
     }
 
     std::shared_ptr<llarp::UDPHandle>
-    make_udp(UDPReceiveFunc recv) override
+    make_udp() override
     {
-      return std::make_shared<MockUDPHandle>(this, recv);
+      return std::make_shared<MockUDPHandle>(this);
     }
 
     std::optional<std::string>

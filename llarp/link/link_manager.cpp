@@ -37,64 +37,56 @@ namespace llarp
     return _sessionMaker;
   }
 
-  bool
-  LinkManager::SendTo(
-      const RouterID& remote,
-      std::span<const byte_t> buf,
-      ILinkSession::CompletionHandler completed,
-      uint16_t priority)
+  runtime::Task<ILinkSession::DeliveryStatus>
+  LinkManager::SendTo(RouterID remote, ILinkSession::Message_t buf, uint16_t priority)
   {
     if (stopping)
-      return false;
+      co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
 
-    auto link = GetLinkWithSessionTo(remote);
+    auto link = co_await GetLinkWithSessionTo(remote);
     if (link == nullptr)
-    {
-      if (completed)
-      {
-        completed(ILinkSession::DeliveryStatus::eDeliveryDropped);
-      }
-      return false;
-    }
+      co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
 
-    return link->SendTo(remote, buf, completed, priority);
+    co_return co_await link->SendTo(remote, std::move(buf), priority);
   }
 
-  bool
-  LinkManager::HasSessionTo(const RouterID& remote) const
+  runtime::Task<bool>
+  LinkManager::HasSessionTo(RouterID remote) const
   {
-    return GetLinkWithSessionTo(remote) != nullptr;
+    co_return (co_await GetLinkWithSessionTo(remote)) != nullptr;
   }
 
-  bool
-  LinkManager::HasOutboundSessionTo(const RouterID& remote) const
+  runtime::Task<bool>
+  LinkManager::HasOutboundSessionTo(RouterID remote) const
   {
     for (const auto& link : outboundLinks)
     {
-      if (link->HasSessionTo(remote))
-        return true;
+      if (co_await link->HasSessionTo(remote))
+        co_return true;
     }
-    return false;
+    co_return false;
   }
 
-  std::optional<bool>
+  runtime::Task<std::optional<bool>>
   LinkManager::SessionIsClient(RouterID remote) const
   {
     for (const auto& link : inboundLinks)
     {
-      const auto session = link->FindSessionByPubkey(remote);
-      if (session)
-        return not session->IsRelay();
+      if (auto maybe = co_await link->SessionIsClient(remote))
+        co_return maybe;
     }
-    if (HasOutboundSessionTo(remote))
-      return false;
-    return std::nullopt;
+    if (co_await HasOutboundSessionTo(remote))
+      co_return false;
+    co_return std::nullopt;
   }
 
   void
   LinkManager::DeregisterPeer(RouterID remote)
   {
-    m_PersistingSessions.erase(remote);
+    {
+      util::Lock l(_mutex);
+      m_PersistingSessions.erase(remote);
+    }
     for (const auto& link : inboundLinks)
     {
       link->CloseSessionTo(remote);
@@ -185,56 +177,47 @@ namespace llarp
       link->Stop();
   }
 
-  void
-  LinkManager::PersistSessionUntil(const RouterID& remote, llarp_time_t until)
+  runtime::FireAndForget
+  LinkManager::PersistSessionUntil(RouterID remote, llarp_time_t until)
   {
     if (stopping)
-      return;
+      co_return;
 
-    util::Lock l(_mutex);
-
-    m_PersistingSessions[remote] = std::max(until, m_PersistingSessions[remote]);
-    if (auto maybe = SessionIsClient(remote))
+    {
+      util::Lock l(_mutex);
+      m_PersistingSessions[remote] = std::max(until, m_PersistingSessions[remote]);
+    }
+    if (auto maybe = co_await SessionIsClient(remote))
     {
       if (*maybe)
       {
+        util::Lock l(_mutex);
         // mark this as a client so we don't try to back connect
         m_Clients.Upsert(remote);
       }
     }
   }
 
-  void
-  LinkManager::ForEachPeer(
-      std::function<void(const ILinkSession*, bool)> visit, bool randomize) const
+  runtime::Task<std::vector<PeerInfo>>
+  LinkManager::GetPeers(bool randomize) const
   {
+    std::vector<PeerInfo> peers;
     if (stopping)
-      return;
+      co_return peers;
 
     for (const auto& link : outboundLinks)
     {
-      link->ForEachSession([visit](const ILinkSession* peer) { visit(peer, true); }, randomize);
+      auto list = co_await link->GetSessions(randomize, true);
+      peers.insert(
+          peers.end(), std::make_move_iterator(list.begin()), std::make_move_iterator(list.end()));
     }
     for (const auto& link : inboundLinks)
     {
-      link->ForEachSession([visit](const ILinkSession* peer) { visit(peer, false); }, randomize);
+      auto list = co_await link->GetSessions(randomize, false);
+      peers.insert(
+          peers.end(), std::make_move_iterator(list.begin()), std::make_move_iterator(list.end()));
     }
-  }
-
-  void
-  LinkManager::ForEachPeer(std::function<void(ILinkSession*)> visit)
-  {
-    if (stopping)
-      return;
-
-    for (const auto& link : outboundLinks)
-    {
-      link->ForEachSession([visit](ILinkSession* peer) { visit(peer); });
-    }
-    for (const auto& link : inboundLinks)
-    {
-      link->ForEachSession([visit](ILinkSession* peer) { visit(peer); });
-    }
+    co_return peers;
   }
 
   void
@@ -255,76 +238,60 @@ namespace llarp
     }
   }
 
-  size_t
+  runtime::Task<size_t>
   LinkManager::NumberOfConnectedRouters() const
   {
     std::set<RouterID> connectedRouters;
-
-    auto fn = [&connectedRouters](const ILinkSession* session, bool) {
-      if (session->IsEstablished())
-      {
-        const RouterContact rc(session->GetRemoteRC());
-        if (rc.IsPublicRouter())
-        {
-          connectedRouters.insert(rc.pubkey);
-        }
-      }
-    };
-
-    ForEachPeer(fn);
-
-    return connectedRouters.size();
+    auto peers = co_await GetPeers(false);
+    for (const auto& peer : peers)
+    {
+      if (peer.established && peer.isRelay)
+        connectedRouters.insert(peer.pubkey);
+    }
+    const auto count = connectedRouters.size();
+    m_CachedConnectedRouters.store(count, std::memory_order_relaxed);
+    co_return count;
   }
 
-  size_t
+  runtime::Task<size_t>
   LinkManager::NumberOfConnectedClients() const
   {
     std::set<RouterID> connectedClients;
-
-    auto fn = [&connectedClients](const ILinkSession* session, bool) {
-      if (session->IsEstablished())
-      {
-        const RouterContact rc(session->GetRemoteRC());
-        if (!rc.IsPublicRouter())
-        {
-          connectedClients.insert(rc.pubkey);
-        }
-      }
-    };
-
-    ForEachPeer(fn);
-
-    return connectedClients.size();
+    auto peers = co_await GetPeers(false);
+    for (const auto& peer : peers)
+    {
+      if (peer.established && not peer.isRelay)
+        connectedClients.insert(peer.pubkey);
+    }
+    const auto count = connectedClients.size();
+    m_CachedConnectedClients.store(count, std::memory_order_relaxed);
+    co_return count;
   }
 
-  size_t
+  runtime::Task<size_t>
   LinkManager::NumberOfPendingConnections() const
   {
     size_t pending = 0;
     for (const auto& link : inboundLinks)
     {
-      pending += link->NumberOfPendingSessions();
+      pending += co_await link->NumberOfPendingSessions();
     }
 
     for (const auto& link : outboundLinks)
     {
-      pending += link->NumberOfPendingSessions();
+      pending += co_await link->NumberOfPendingSessions();
     }
 
-    return pending;
+    co_return pending;
   }
 
-  bool
-  LinkManager::GetRandomConnectedRouter(RouterContact& router) const
+  runtime::Task<std::optional<RouterContact>>
+  LinkManager::GetRandomConnectedRouter() const
   {
     std::unordered_map<RouterID, RouterContact> connectedRouters;
-
-    ForEachPeer(
-        [&connectedRouters](const ILinkSession* peer, bool unused) {
-          (void)unused;
-          connectedRouters[peer->GetPubKey()] = peer->GetRemoteRC();
-        },
-        false);
+    auto peers = co_await GetPeers(false);
+    for (const auto& peer : peers)
+      connectedRouters[peer.pubkey] = peer.rc;
 
     const auto sz = connectedRouters.size();
     if (sz)
@@ -335,55 +302,65 @@ namespace llarp
         std::advance(itr, randint() % sz);
       }
 
-      router = itr->second;
-
-      return true;
+      co_return itr->second;
     }
 
-    return false;
+    co_return std::nullopt;
   }
 
-  void
+  runtime::FireAndForget
   LinkManager::CheckPersistingSessions(llarp_time_t now)
   {
     if (stopping)
-      return;
+      co_return;
+
+    std::vector<std::pair<RouterID, llarp_time_t>> entries;
+    {
+      util::Lock l(_mutex);
+      entries.reserve(m_PersistingSessions.size());
+      for (const auto& [remote, until] : m_PersistingSessions)
+        entries.emplace_back(remote, until);
+    }
 
     std::vector<RouterID> sessionsNeeded;
     std::vector<RouterID> sessionsClosed;
 
+    for (const auto& [remote, until] : entries)
     {
-      util::Lock l(_mutex);
-      for (auto [remote, until] : m_PersistingSessions)
+      if (now < until)
       {
-        if (now < until)
+        auto link = co_await GetLinkWithSessionTo(remote);
+        if (link)
         {
-          auto link = GetLinkWithSessionTo(remote);
-          if (link)
-          {
-            link->KeepAliveSessionTo(remote);
-          }
-          else if (not m_Clients.Contains(remote))
-          {
+          link->KeepAliveSessionTo(remote);
+        }
+        else
+        {
+          util::Lock l(_mutex);
+          if (not m_Clients.Contains(remote))
             sessionsNeeded.push_back(remote);
-          }
         }
-        else if (not m_Clients.Contains(remote))
-        {
+      }
+      else
+      {
+        util::Lock l(_mutex);
+        if (not m_Clients.Contains(remote))
           sessionsClosed.push_back(remote);
-        }
       }
     }
 
     for (const auto& router : sessionsNeeded)
     {
       LogDebug("ensuring session to ", router, " for previously made commitment");
-      _sessionMaker->CreateSessionTo(router, nullptr);
+      runtime::detach(_sessionMaker->CreateSessionTo(router));
     }
 
     for (const auto& router : sessionsClosed)
     {
-      m_PersistingSessions.erase(router);
+      {
+        util::Lock l(_mutex);
+        m_PersistingSessions.erase(router);
+      }
       ForEachOutboundLink([router](auto link) { link->CloseSessionTo(router); });
     }
   }
@@ -395,27 +372,27 @@ namespace llarp
     _sessionMaker = sessionMaker;
   }
 
-  LinkLayer_ptr
-  LinkManager::GetLinkWithSessionTo(const RouterID& remote) const
+  runtime::Task<LinkLayer_ptr>
+  LinkManager::GetLinkWithSessionTo(RouterID remote) const
   {
     if (stopping)
-      return nullptr;
+      co_return nullptr;
 
     for (const auto& link : outboundLinks)
     {
-      if (link->HasSessionTo(remote))
+      if (co_await link->HasSessionTo(remote))
       {
-        return link;
+        co_return link;
       }
     }
     for (const auto& link : inboundLinks)
     {
-      if (link->HasSessionTo(remote))
+      if (co_await link->HasSessionTo(remote))
       {
-        return link;
+        co_return link;
       }
     }
-    return nullptr;
+    co_return nullptr;
   }
 
 }  // namespace llarp

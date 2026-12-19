@@ -10,10 +10,12 @@
 #include "tx.hpp"
 #include "txholder.hpp"
 #include "txowner.hpp"
+#include <llarp/runtime/task.hpp>
 #include <llarp/service/intro_set.hpp>
 #include <llarp/util/time.hpp>
 
 #include <memory>
+#include <optional>
 #include <set>
 
 namespace llarp
@@ -39,16 +41,15 @@ namespace llarp
 
       virtual ~AbstractContext() = 0;
 
-      virtual bool
-      LookupRouter(const RouterID& target, RouterLookupHandler result) = 0;
+      virtual runtime::Task<std::optional<std::vector<RouterContact>>>
+      LookupRouter(RouterID target) = 0;
 
       virtual void
       LookupRouterRecursive(
           const RouterID& target,
           const Key_t& whoasked,
           uint64_t whoaskedTX,
-          const Key_t& askpeer,
-          RouterLookupHandler result = nullptr) = 0;
+          const Key_t& askpeer) = 0;
 
       /// Ask a Service Node to perform an Introset lookup for us
       virtual void
@@ -57,9 +58,7 @@ namespace llarp
           const Key_t& whoasked,
           uint64_t whoaskedTX,
           const Key_t& askpeer,
-          uint64_t relayOrder,
-          service::EncryptedIntroSetLookupHandler result =
-              service::EncryptedIntroSetLookupHandler()) = 0;
+          uint64_t relayOrder) = 0;
 
       /// Directly as a Service Node for an Introset
       virtual void
@@ -67,9 +66,7 @@ namespace llarp
           const Key_t& target,
           const Key_t& whoasked,
           uint64_t whoaskedTX,
-          const Key_t& askpeer,
-          service::EncryptedIntroSetLookupHandler result =
-              service::EncryptedIntroSetLookupHandler()) = 0;
+          const Key_t& askpeer) = 0;
 
       virtual bool
       HasRouterLookup(const RouterID& target) const = 0;

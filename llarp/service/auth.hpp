@@ -6,6 +6,7 @@
 #include "handler.hpp"
 #include "convotag.hpp"
 #include <llarp/crypto/types.hpp>
+#include <llarp/runtime/task.hpp>
 
 namespace llarp::service
 {
@@ -49,11 +50,9 @@ namespace llarp::service
   {
     virtual ~IAuthPolicy() = default;
 
-    /// asynchronously determine if we accept new convotag from remote service, call hook with
-    /// result later
-    virtual void
-    AuthenticateAsync(
-        std::shared_ptr<ProtocolMessage> msg, std::function<void(AuthResult)> hook) = 0;
+    /// asynchronously determine if we accept new convotag from remote service
+    virtual runtime::Task<AuthResult>
+    AuthenticateAsync(std::shared_ptr<ProtocolMessage> msg) = 0;
 
     /// return true if we are asynchronously processing authentication on this convotag
     virtual bool

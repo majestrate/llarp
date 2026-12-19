@@ -60,15 +60,27 @@ namespace llarp
 
   constexpr auto FlushInterval = 5min;
 
-  NodeDB::NodeDB(fs::path root, std::function<void(std::function<void()>)> diskCaller)
+  NodeDB::NodeDB(fs::path root, runtime::Actor* diskActor)
       : m_Root{std::move(root)}
-      , disk(std::move(diskCaller))
+      , m_DiskActor(diskActor)
       , m_NextFlushAt{time_now_ms() + FlushInterval}
   {
     EnsureSkiplist(m_Root);
   }
-  NodeDB::NodeDB() : m_Root{}, disk{[](auto) {}}, m_NextFlushAt{0s}
+  NodeDB::NodeDB() : m_Root{}, m_NextFlushAt{0s}
   {}
+
+  runtime::FireAndForget
+  NodeDB::FlushToDiskAsync(std::vector<RouterContact> data) const
+  {
+    if (not m_DiskActor)
+      co_return;
+    co_await m_DiskActor->schedule();
+    for (const auto& rc : data)
+    {
+      rc.Write(GetPathForPubkey(rc.pubkey));
+    }
+  }
 
   void
   NodeDB::Tick(llarp_time_t now)
@@ -85,12 +97,7 @@ namespace llarp
         copy.push_back(item.second.rc);
       // flush them to disk in one big job
       // TODO: split this up? idk maybe some day...
-      disk([this, data = std::move(copy)]() {
-        for (const auto& rc : data)
-        {
-          rc.Write(GetPathForPubkey(rc.pubkey));
-        }
-      });
+      FlushToDiskAsync(std::move(copy));
     }
   }
 
@@ -249,22 +256,21 @@ namespace llarp
     }
   }
 
-  void
+  runtime::FireAndForget
   NodeDB::AsyncRemoveManyFromDisk(std::unordered_set<RouterID> remove) const
   {
-    if (m_Root.empty())
-      return;
+    if (m_Root.empty() or not m_DiskActor)
+      co_return;
     // build file list
     std::set<fs::path> files;
     for (auto id : remove)
     {
       files.emplace(GetPathForPubkey(std::move(id)));
     }
-    // remove them from the disk via the diskio thread
-    disk([files]() {
-      for (auto fpath : files)
-        fs::remove(fpath);
-    });
+    // remove them from the disk via the diskio actor
+    co_await m_DiskActor->schedule();
+    for (const auto& fpath : files)
+      fs::remove(fpath);
   }
 
   llarp::RouterContact

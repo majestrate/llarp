@@ -12,11 +12,11 @@ namespace llarp::iwp
       uint64_t msgid,
       ILinkSession::Message_t msg,
       llarp_time_t now,
-      ILinkSession::CompletionHandler handler,
+      ILinkSession::DeliveryWaiter* waiter,
       uint16_t priority)
       : m_Data{std::move(msg)}
       , m_MsgID{msgid}
-      , m_Completed{handler}
+      , m_Waiter{waiter}
       , m_LastFlush{now}
       , m_StartedAt{now}
       , m_ResendPriority{priority}
@@ -42,9 +42,9 @@ namespace llarp::iwp
   void
   OutboundMessage::Completed()
   {
-    if (auto completed = std::exchange(m_Completed, nullptr))
+    if (auto* waiter = std::exchange(m_Waiter, nullptr))
     {
-      completed(ILinkSession::DeliveryStatus::eDeliverySuccess);
+      waiter->Resolve(ILinkSession::DeliveryStatus::eDeliverySuccess);
     }
   }
 
@@ -129,9 +129,9 @@ namespace llarp::iwp
   void
   OutboundMessage::InformTimeout()
   {
-    if (auto completed = std::exchange(m_Completed, nullptr))
+    if (auto* waiter = std::exchange(m_Waiter, nullptr))
     {
-      completed(ILinkSession::DeliveryStatus::eDeliveryTimeout);
+      waiter->Resolve(ILinkSession::DeliveryStatus::eDeliveryTimeout);
     }
   }
 

@@ -9,19 +9,24 @@ namespace llarp::service
   /// interval for which we will add to lookup timeout interval
   constexpr auto IntrosetLookupGraceInterval = 20s;
 
+  struct HSLookupResult
+  {
+    Address remote;
+    std::optional<IntroSet> introset;
+    RouterID endpoint;
+    llarp_time_t timeLeft;
+    uint64_t relayOrder;
+  };
+
   struct Endpoint;
   struct HiddenServiceAddressLookup : public IServiceLookup
   {
     const PubKey rootkey;
     uint64_t relayOrder;
     const dht::Key_t location;
-    using HandlerFunc = std::function<bool(
-        const Address&, std::optional<IntroSet>, const RouterID&, llarp_time_t, uint64_t)>;
-    HandlerFunc handle;
 
     HiddenServiceAddressLookup(
         Endpoint* p,
-        HandlerFunc h,
         const dht::Key_t& location,
         const PubKey& rootkey,
         const RouterID& routerAsked,
@@ -41,8 +46,8 @@ namespace llarp::service
       return false;
     }
 
-    bool
-    HandleIntrosetResponse(const std::set<EncryptedIntroSet>& results) override;
+    runtime::Task<std::optional<HSLookupResult>>
+    Run(path::Path_ptr path, AbstractRouter* r);
 
     std::shared_ptr<routing::IMessage>
     BuildRequestMessage() override;

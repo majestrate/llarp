@@ -1,5 +1,6 @@
 #pragma once
 #include <llarp/router_contact.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/time.hpp>
 #include <optional>
 
@@ -11,11 +12,9 @@ namespace llarp
   struct I_RCGossiper
   {
     virtual ~I_RCGossiper() = default;
-    /// try goissping RC
-    /// return false if we hit a cooldown for this rc
-    /// return true if we gossiped this rc to at least 1 peer
-    virtual bool
-    GossipRC(const RouterContact& rc) = 0;
+    /// try gossiping RC
+    virtual runtime::FireAndForget
+    GossipRC(RouterContact rc) = 0;
 
     using Time_t = Duration_t;
 

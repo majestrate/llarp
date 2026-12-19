@@ -9,28 +9,38 @@ namespace llarp::service
 {
   HiddenServiceAddressLookup::HiddenServiceAddressLookup(
       Endpoint* p,
-      HandlerFunc h,
       const dht::Key_t& l,
       const PubKey& k,
       const RouterID& ep,
       uint64_t order,
       uint64_t tx,
       llarp_time_t timeout)
-      : IServiceLookup(p, tx, "HSLookup", timeout)
+      : IServiceLookup(p, p->actor(), tx, "HSLookup", timeout)
       , rootkey(k)
       , relayOrder(order)
       , location(l)
-      , handle(std::move(h))
   {
     endpoint = ep;
   }
 
-  bool
-  HiddenServiceAddressLookup::HandleIntrosetResponse(const std::set<EncryptedIntroSet>& results)
+  runtime::Task<std::optional<HSLookupResult>>
+  HiddenServiceAddressLookup::Run(path::Path_ptr path, AbstractRouter* r)
   {
+    auto wait = WaitForResponse();
+    const PubKey key = rootkey;
+    const Address remote{key};
+    const RouterID asked = endpoint;
+    const uint64_t order = relayOrder;
+    const llarp_time_t created = m_created;
+    const llarp_time_t timeout = m_timeout;
+
+    if (not co_await SendRequestViaPath(std::move(path), r))
+      co_return std::nullopt;
+
+    auto resp = co_await std::move(wait);
+    const auto& results = std::get<std::set<EncryptedIntroSet>>(resp);
     std::optional<IntroSet> found;
-    const Address remote{rootkey};
-    if (results.size() > 0)
+    if (not results.empty())
     {
       EncryptedIntroSet selected;
       for (const auto& introset : results)
@@ -38,14 +48,14 @@ namespace llarp::service
         if (selected.OtherIsNewer(introset))
           selected = introset;
       }
-      const auto maybe = selected.MaybeDecrypt(rootkey);
-      if (maybe)
+      if (const auto maybe = selected.MaybeDecrypt(key))
       {
         LogInfo("found result for ", remote.ToString());
         found = *maybe;
       }
     }
-    return handle(remote, found, endpoint, TimeLeft(time_now_ms()), relayOrder);
+    co_return HSLookupResult{
+        remote, std::move(found), asked, ComputeTimeLeft(created, timeout, time_now_ms()), order};
   }
 
   std::shared_ptr<routing::IMessage>

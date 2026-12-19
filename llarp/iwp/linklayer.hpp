@@ -8,6 +8,7 @@
 #include "hasher.hpp"
 #include "session.hpp"
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <unordered_set>
@@ -21,16 +22,8 @@ namespace llarp::iwp
     LinkLayer(
         std::shared_ptr<KeyManager> keyManager,
         std::shared_ptr<EventLoop> ev,
-        GetRCFunc getrc,
-        LinkMessageHandler h,
-        SignBufferFunc sign,
-        BeforeConnectFunc_t before,
-        SessionEstablishedHandler est,
-        SessionRenegotiateHandler reneg,
-        TimeoutHandler timeout,
-        SessionClosedHandler closed,
-        PumpDoneHandler pumpDone,
-        WorkerFunc_t dowork,
+        ILinkEventHandler& events,
+        runtime::Actor& worker,
         bool permitInbound);
 
     ~LinkLayer() override;
@@ -44,10 +37,10 @@ namespace llarp::iwp
     uint16_t
     Rank() const override;
 
-    void
-    RecvFrom(const SockAddr& from, ILinkSession::Packet_t pkt) override;
+    runtime::FireAndForget
+    RunRecvLoop() override;
 
-    void
+    runtime::FireAndForget
     WakeupPlaintext();
 
     std::string
@@ -56,7 +49,7 @@ namespace llarp::iwp
     Hasher*
     hasher();
 
-    void
+    runtime::FireAndForget
     TriggerHashing(std::shared_ptr<Session> s);
 
     struct SessionAddrHash
@@ -72,10 +65,21 @@ namespace llarp::iwp
     };
 
    private:
-    void
+    runtime::FireAndForget
+    RunWakeupLoop();
+
+    runtime::FireAndForget
+    RunHashingLoop();
+
+    runtime::FireAndForget
     HandleWakeupPlaintext();
 
+    runtime::FireAndForget
+    FlushHashing();
+
     const std::shared_ptr<EventLoopWakeup> m_Wakeup, m_HashingWakeup;
+    std::atomic<bool> m_PlaintextScheduled{false};
+    std::atomic<bool> m_HashingScheduled{false};
     std::vector<ILinkSession*> m_WakingUp;
     std::unordered_set<std::shared_ptr<Session>, SessionAddrHash> m_CollectHash;
 

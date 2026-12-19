@@ -2,12 +2,17 @@
 #include "ev.hpp"
 
 #include "tcp_handle.hpp"
+#include "udp_handle.hpp"
 
 #include <llarp/util/mem.hpp>
 #include <llarp/util/str.hpp>
 #include <cstddef>
 #include <cstring>
 #include <string_view>
+#ifdef __linux__
+#include <cerrno>
+#include <sys/socket.h>
+#endif
 
 #ifdef USE_IO_URING
 #include "io_uring.hpp"
@@ -36,30 +41,6 @@ namespace llarp
     return net::Platform::Default_ptr();
   }
 
-  EventLoopWork::EventLoopWork(std::function<void(bool)> cleanup) : _cleanup{std::move(cleanup)}
-  {}
-
-  void
-  EventLoopWork::work() const
-  {
-    for (const auto& work : _pure_work)
-      work();
-    log::debug(logcat, "work done");
-  }
-
-  void
-  EventLoopWork::cleanup(bool cancel) const
-  {
-    if (_cleanup)
-      _cleanup(cancel);
-  }
-
-  void
-  TCPConnection::SetRecvHandler(RecvHandler h)
-  {
-    m_RecvHandler = h;
-  }
-
   void
   TCPConnection::Untrack()
   {
@@ -75,7 +56,7 @@ namespace llarp
   std::shared_ptr<TCPConnection>
   TCPAcceptor::MakeConn()
   {
-    return m_Pool.MakeConnection(std::nullopt, [](std::optional<OwnedBuffer>, std::error_code) {});
+    return m_Pool.MakeConnection(std::nullopt);
   }
 
   void
@@ -97,11 +78,61 @@ namespace llarp
       m_Connections.erase(itr);
   }
 
-  TCPConnection::TCPConnection(RecvHandler handler, TCPConnectionPool& pool)
-      : m_RecvHandler{handler}, m_Pool{pool}
+  TCPConnection::TCPConnection(TCPConnectionPool& pool) : m_Pool{pool}
   {}
 
-  TCPAcceptor::TCPAcceptor(AcceptHandler handler, TCPConnectionPool& pool)
-      : m_AcceptHandler{handler}, m_Pool{pool}
+  TCPAcceptor::TCPAcceptor(TCPConnectionPool& pool) : m_Pool{pool}
   {}
+
+  namespace detail
+  {
+    SendMMsgResult
+    udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
+    {
+#ifdef __linux__
+      std::vector<::mmsghdr> msgs(bufs.size());
+      std::vector<::iovec> iovs(bufs.size());
+      const int send_flags = static_cast<int>(
+          static_cast<unsigned>(MSG_DONTWAIT) | static_cast<unsigned>(MSG_NOSIGNAL));
+      auto* name =
+          const_cast<void*>(reinterpret_cast<const void*>(static_cast<const sockaddr*>(dest)));
+      const auto namelen = dest.sockaddr_len();
+      for (size_t i = 0; i < bufs.size(); ++i)
+      {
+        iovs[i].iov_base = const_cast<byte_t*>(bufs[i].data());
+        iovs[i].iov_len = bufs[i].size();
+        auto& hdr = msgs[i].msg_hdr;
+        hdr.msg_name = name;
+        hdr.msg_namelen = namelen;
+        hdr.msg_iov = &iovs[i];
+        hdr.msg_iovlen = 1;
+      }
+
+      size_t offset = 0;
+      while (offset < msgs.size())
+      {
+        const int ret = ::sendmmsg(
+            fd, msgs.data() + offset, static_cast<unsigned int>(msgs.size() - offset), send_flags);
+        if (ret < 0)
+        {
+          const int err = errno;
+          if (err == EINTR)
+            continue;
+          if (err == EAGAIN or err == EWOULDBLOCK or err == ENOBUFS)
+            return SendMMsgResult{.sent = offset, .would_block = true, .error = false};
+          return SendMMsgResult{.sent = offset, .would_block = false, .error = true};
+        }
+        if (ret == 0)
+          return SendMMsgResult{.sent = offset, .would_block = false, .error = true};
+        offset += static_cast<size_t>(ret);
+      }
+      return SendMMsgResult{.sent = offset, .would_block = false, .error = false};
+#else
+      (void)fd;
+      (void)dest;
+      (void)bufs;
+      return SendMMsgResult{.sent = 0, .would_block = true, .error = false};
+#endif
+    }
+  }  // namespace detail
 }  // namespace llarp

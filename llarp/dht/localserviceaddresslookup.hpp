@@ -17,7 +17,7 @@ namespace llarp::dht
         AbstractContext* ctx,
         [[maybe_unused]] const Key_t& askpeer);
 
-    void
+    runtime::Task<void>
     SendReply() override;
   };
 

@@ -6,6 +6,7 @@
 #include "router_id.hpp"
 #include <llarp/ev/ev.hpp>
 #include <llarp/dns/srv_data.hpp>
+#include <llarp/runtime/task.hpp>
 
 #include <functional>
 #include <memory>
@@ -95,15 +96,11 @@ namespace llarp
     virtual std::optional<service::ConvoTag>
     GetBestConvoTagFor(AddressVariant_t addr) const = 0;
 
-    virtual bool
-    EnsurePathTo(
-        AddressVariant_t addr,
-        std::function<void(std::optional<service::ConvoTag>)> hook,
-        llarp_time_t timeout) = 0;
+    virtual runtime::Task<std::optional<service::ConvoTag>>
+    EnsurePathTo(AddressVariant_t addr, llarp_time_t timeout) = 0;
 
-    virtual void
-    LookupNameAsync(
-        std::string name, std::function<void(std::optional<AddressVariant_t>)> resultHandler) = 0;
+    virtual runtime::Task<std::optional<AddressVariant_t>>
+    LookupNameAsync(std::string name) = 0;
 
     virtual const EventLoop_ptr&
     Loop() = 0;
@@ -113,11 +110,8 @@ namespace llarp
         service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType t) = 0;
 
     /// lookup srv records async
-    virtual void
-    LookupServiceAsync(
-        std::string name,
-        std::string service,
-        std::function<void(std::vector<dns::SRVData>)> resultHandler) = 0;
+    virtual runtime::Task<std::vector<dns::SRVData>>
+    LookupServiceAsync(std::string name, std::string service) = 0;
 
     virtual void
     MarkAddressOutbound(AddressVariant_t remote) = 0;

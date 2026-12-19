@@ -8,12 +8,7 @@ namespace llarp::dht
 {
   struct RecursiveRouterLookup : public TX<RouterID, RouterContact>
   {
-    RouterLookupHandler resultHandler;
-    RecursiveRouterLookup(
-        const TXOwner& whoasked,
-        const RouterID& target,
-        AbstractContext* ctx,
-        RouterLookupHandler result);
+    RecursiveRouterLookup(const TXOwner& whoasked, const RouterID& target, AbstractContext* ctx);
 
     bool
     Validate(const RouterContact& rc) const override;
@@ -21,7 +16,7 @@ namespace llarp::dht
     void
     Start(const TXOwner& peer) override;
 
-    void
+    runtime::Task<void>
     SendReply() override;
   };
 }  // namespace llarp::dht

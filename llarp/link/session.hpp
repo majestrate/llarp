@@ -4,9 +4,12 @@
 #include <llarp/net/net.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/router_contact.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/types.hpp>
 
+#include <coroutine>
 #include <functional>
+#include <utility>
 
 namespace llarp
 {
@@ -50,15 +53,27 @@ namespace llarp
     /// called every timer tick
     virtual void Tick(llarp_time_t) = 0;
 
-    /// message delivery result hook function
-    using CompletionHandler = std::function<void(DeliveryStatus)>;
+    /// intrusive delivery waiter for coroutine SendMessageBuffer
+    struct DeliveryWaiter
+    {
+      std::coroutine_handle<> handle{};
+      DeliveryStatus status{DeliveryStatus::eDeliveryDropped};
+
+      void
+      Resolve(DeliveryStatus st)
+      {
+        status = st;
+        if (auto h = std::exchange(handle, {}))
+          h.resume();
+      }
+    };
 
     using Packet_t = std::vector<byte_t>;
     using Message_t = std::vector<byte_t>;
 
     /// send a message buffer to the remote endpoint
-    virtual bool
-    SendMessageBuffer(Message_t, CompletionHandler handler, uint16_t priority) = 0;
+    virtual runtime::Task<DeliveryStatus>
+    SendMessageBuffer(Message_t msg, uint16_t priority = 0) = 0;
 
     /// start the connection
     virtual void
@@ -69,10 +84,10 @@ namespace llarp
 
     /// recv packet on low layer
     /// not used by utp
-    virtual bool
+    virtual runtime::Task<bool>
     Recv_LL(Packet_t)
     {
-      return true;
+      co_return true;
     }
 
     /// send a keepalive to the remote endpoint
@@ -108,7 +123,12 @@ namespace llarp
     IsRelay() const;
 
     /// handle a valid LIM
-    std::function<bool(const LinkIntroMessage* msg)> GotLIM;
+    virtual bool
+    HandleLIM(const LinkIntroMessage& msg)
+    {
+      (void)msg;
+      return false;
+    }
 
     /// send queue current blacklog
     virtual size_t

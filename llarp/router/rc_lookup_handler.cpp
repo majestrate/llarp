@@ -65,64 +65,75 @@ namespace llarp
   }
 
   void
-  RCLookupHandler::GetRC(const RouterID& router, RCRequestCallback callback, bool forceLookup)
+  RCLookupHandler::LookupWaiter::await_suspend(std::coroutine_handle<> h)
   {
-    RouterContact remoteRC;
+    handle = h;
+    bool shouldDoLookup = false;
+    {
+      util::Lock l(owner->_mutex);
+      auto itr_pair = owner->pendingWaiters.emplace(router, WaitersQueue{});
+      itr_pair.first->second.push_back(this);
+      shouldDoLookup = itr_pair.second;
+    }
+    if (shouldDoLookup)
+      owner->DoLookup(router);
+  }
+
+  runtime::Task<RCRequestOutcome>
+  RCLookupHandler::GetRC(RouterID router, bool forceLookup)
+  {
     if (not forceLookup)
     {
       if (const auto maybe = _nodedb->Get(router); maybe.has_value())
       {
-        remoteRC = *maybe;
-        if (callback)
+        FinalizeRequest(router, &*maybe, RCRequestResult::Success);
+        co_return RCRequestOutcome{*maybe, RCRequestResult::Success};
+      }
+    }
+
+    co_return co_await LookupWaiter{this, router};
+  }
+
+  runtime::FireAndForget
+  RCLookupHandler::DoLookup(RouterID router)
+  {
+    // if we are a client try using the hidden service endpoints
+    if (!isServiceNode)
+    {
+      LogInfo("Lookup ", router, " anonymously");
+      std::vector<std::shared_ptr<service::Endpoint>> endpoints;
+      _hiddenServiceContext->ForEachService(
+          [&](const std::string&, const std::shared_ptr<service::Endpoint>& ep) -> bool {
+            endpoints.push_back(ep);
+            return true;
+          });
+      for (const auto& ep : endpoints)
+      {
+        if (auto res = co_await ep->LookupRouterAnon(router))
         {
-          callback(router, &remoteRC, RCRequestResult::Success);
+          if (_logicActor)
+            co_await _logicActor->schedule();
+          HandleDHTLookupResult(router, *res);
+          co_return;
         }
-        FinalizeRequest(router, &remoteRC, RCRequestResult::Success);
-        return;
       }
-    }
-    bool shouldDoLookup = false;
-
-    {
-      util::Lock l(_mutex);
-
-      auto itr_pair = pendingCallbacks.emplace(router, CallbacksQueue{});
-
-      if (callback)
-      {
-        itr_pair.first->second.push_back(callback);
-      }
-      shouldDoLookup = itr_pair.second;
+      if (_logicActor)
+        co_await _logicActor->schedule();
+      LogWarn("cannot lookup ", router, " anonymously");
     }
 
-    if (shouldDoLookup)
+    _routerLookupTimes[router] = std::chrono::steady_clock::now();
+    auto res = co_await _dht->impl->LookupRouter(router);
+    if (_logicActor)
+      co_await _logicActor->schedule();
+    if (not res)
     {
-      auto fn = [this, router](const auto& res) { HandleDHTLookupResult(router, res); };
-
-      // if we are a client try using the hidden service endpoints
-      if (!isServiceNode)
-      {
-        bool sent = false;
-        LogInfo("Lookup ", router, " anonymously");
-        _hiddenServiceContext->ForEachService(
-            [&](const std::string&, const std::shared_ptr<service::Endpoint>& ep) -> bool {
-              const bool success = ep->LookupRouterAnon(router, fn);
-              sent = sent || success;
-              return !success;
-            });
-        if (sent)
-          return;
-        LogWarn("cannot lookup ", router, " anonymously");
-      }
-
-      if (!_dht->impl->LookupRouter(router, fn))
-      {
-        FinalizeRequest(router, nullptr, RCRequestResult::RouterNotFound);
-      }
-      else
-      {
-        _routerLookupTimes[router] = std::chrono::steady_clock::now();
-      }
+      _routerLookupTimes.erase(router);
+      FinalizeRequest(router, nullptr, RCRequestResult::RouterNotFound);
+    }
+    else
+    {
+      HandleDHTLookupResult(router, *res);
     }
   }
 
@@ -211,7 +222,12 @@ namespace llarp
     if (rc.IsPublicRouter())
     {
       LogDebug("Adding or updating RC for ", RouterID(rc.pubkey), " to nodedb and dht.");
-      _loop->call([rc, n = _nodedb] { n->PutIfNewer(rc); });
+      [](EventLoop_ptr loop,
+         RouterContact contact,
+         std::shared_ptr<NodeDB> n) -> runtime::FireAndForget {
+        co_await loop->schedule();
+        n->PutIfNewer(contact);
+      }(_loop, rc, _nodedb);
       _dht->impl->PutRCNodeAsync(rc);
     }
 
@@ -249,8 +265,7 @@ namespace llarp
     if (!SessionIsAllowed(newrc.pubkey))
       return false;
 
-    auto func = [this, newrc] { CheckRC(newrc); };
-    _work(func);
+    CheckRCAsync(newrc);
 
     // update dht if required
     if (_dht->impl->Nodes()->HasNode(dht::Key_t{newrc.pubkey}))
@@ -260,6 +275,14 @@ namespace llarp
 
     // TODO: check for other places that need updating the RC
     return true;
+  }
+
+  runtime::FireAndForget
+  RCLookupHandler::CheckRCAsync(RouterContact rc)
+  {
+    if (_worker)
+      co_await _worker->schedule();
+    CheckRC(rc);
   }
 
   void
@@ -278,15 +301,18 @@ namespace llarp
 
     for (const auto& router : routersToLookUp)
     {
-      GetRC(router, nullptr, true);
+      runtime::detach(GetRC(router, true));
     }
 
     _nodedb->RemoveStaleRCs(_bootstrapRouterIDList, now - RouterContact::StaleInsertionAge);
   }
 
-  void
+  runtime::FireAndForget
   RCLookupHandler::ExploreNetwork()
   {
+    if (_logicActor)
+      co_await _logicActor->schedule();
+
     constexpr size_t MinNonBootstrapPeers = 4;
     const size_t known = _nodedb->NumLoaded();
     const size_t minKnownForBootstrap =
@@ -333,28 +359,30 @@ namespace llarp
       }
 
       for (const auto& r : lookupRouters)
-        GetRC(r, nullptr, true);
-      return;
+        runtime::detach(GetRC(r, true));
+      co_return;
     }
 
     // explore via connected public peers (cap relays to a random subset per tick)
     constexpr size_t MaxRelayExplorePeers = 4;
     size_t explored = 0;
-    _linkManager->ForEachPeer(
-        [&](const ILinkSession* s, bool) {
-          if (isServiceNode && explored >= MaxRelayExplorePeers)
-            return;
-          if (!s || !s->IsEstablished())
-            return;
-          const RouterContact rc = s->GetRemoteRC();
-          if (rc.IsPublicRouter() && (_bootstrapRCList.find(rc) == _bootstrapRCList.end()))
-          {
-            LogDebug("Doing explore via public node: ", RouterID(rc.pubkey));
-            _dht->impl->ExploreNetworkVia(dht::Key_t{rc.pubkey});
-            ++explored;
-          }
-        },
-        true);
+    auto peers = co_await _linkManager->GetPeers(true);
+    if (_logicActor)
+      co_await _logicActor->schedule();
+
+    for (const auto& peer : peers)
+    {
+      if (isServiceNode && explored >= MaxRelayExplorePeers)
+        break;
+      if (!peer.established)
+        continue;
+      if (peer.rc.IsPublicRouter() && (_bootstrapRCList.find(peer.rc) == _bootstrapRCList.end()))
+      {
+        LogDebug("Doing explore via public node: ", RouterID(peer.rc.pubkey));
+        _dht->impl->ExploreNetworkVia(dht::Key_t{peer.rc.pubkey});
+        ++explored;
+      }
+    }
   }
 
   void
@@ -362,22 +390,24 @@ namespace llarp
       llarp_dht_context* dht,
       std::shared_ptr<NodeDB> nodedb,
       EventLoop_ptr loop,
-      WorkerFunc_t dowork,
+      runtime::Actor& worker,
       ILinkManager* linkManager,
       service::Context* hiddenServiceContext,
       const std::unordered_set<RouterID>& strictConnectPubkeys,
       const std::set<RouterContact>& bootstrapRCList,
       bool useWhitelist_arg,
-      bool isServiceNode_arg)
+      bool isServiceNode_arg,
+      runtime::Actor* logicActor)
   {
     _dht = dht;
     _nodedb = std::move(nodedb);
     _loop = std::move(loop);
-    _work = std::move(dowork);
+    _worker = &worker;
     _hiddenServiceContext = hiddenServiceContext;
     _strictConnectPubkeys = strictConnectPubkeys;
     _bootstrapRCList = bootstrapRCList;
     _linkManager = linkManager;
+    _logicActor = logicActor;
     useWhitelist = useWhitelist_arg;
     isServiceNode = isServiceNode_arg;
 
@@ -415,7 +445,7 @@ namespace llarp
   RCLookupHandler::HavePendingLookup(RouterID remote) const
   {
     util::Lock l(_mutex);
-    return pendingCallbacks.find(remote) != pendingCallbacks.end();
+    return pendingWaiters.find(remote) != pendingWaiters.end();
   }
 
   bool
@@ -435,22 +465,24 @@ namespace llarp
   RCLookupHandler::FinalizeRequest(
       const RouterID& router, const RouterContact* const rc, RCRequestResult result)
   {
-    CallbacksQueue movedCallbacks;
+    WaitersQueue movedWaiters;
     {
       util::Lock l(_mutex);
 
-      auto itr = pendingCallbacks.find(router);
+      auto itr = pendingWaiters.find(router);
 
-      if (itr != pendingCallbacks.end())
+      if (itr != pendingWaiters.end())
       {
-        movedCallbacks.splice(movedCallbacks.begin(), itr->second);
-        pendingCallbacks.erase(itr);
+        movedWaiters.splice(movedWaiters.begin(), itr->second);
+        pendingWaiters.erase(itr);
       }
     }  // lock
 
-    for (const auto& callback : movedCallbacks)
+    const RCRequestOutcome outcome{rc ? std::optional<RouterContact>{*rc} : std::nullopt, result};
+    for (auto* waiter : movedWaiters)
     {
-      callback(router, rc, result);
+      waiter->outcome = outcome;
+      waiter->handle.resume();
     }
   }
 

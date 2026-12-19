@@ -10,7 +10,7 @@ namespace llarp::dht
     LocalTagLookup(
         const PathID_t& path, uint64_t txid, const service::Tag& target, AbstractContext* ctx);
 
-    void
+    runtime::Task<void>
     SendReply() override;
   };
 }  // namespace llarp::dht

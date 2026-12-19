@@ -4,12 +4,16 @@
 #include <llarp/link/session.hpp>
 #include "message_buffer.hpp"
 
+#include <concepts>
 #include <map>
+#include <ranges>
 #include <set>
+#include <span>
 #include <unordered_set>
 
 #include <llarp/util/priority_queue.hpp>
 #include <llarp/util/thread/queue.hpp>
+#include <llarp/runtime/actor.hpp>
 
 namespace llarp::iwp
 {
@@ -65,16 +69,42 @@ namespace llarp::iwp
     void
     Tick(llarp_time_t now) override;
 
-    bool
-    SendMessageBuffer(
-        ILinkSession::Message_t msg,
-        CompletionHandler resultHandler,
-        uint16_t priority = 0) override;
+    runtime::Task<DeliveryStatus>
+    SendMessageBuffer(ILinkSession::Message_t msg, uint16_t priority = 0) override;
 
-    void
-    Send_LL(const byte_t* buf, size_t sz);
+    runtime::Task<void>
+    Send_LL(std::span<const byte_t> pkt);
 
-    void EncryptAndSend(ILinkSession::Packet_t);
+    runtime::Task<void>
+    SendMany_LL(std::span<const std::span<const byte_t>> pkts);
+
+    template <std::ranges::input_range Range>
+      requires(
+          not std::same_as<std::remove_cvref_t<Range>, std::span<const std::span<const byte_t>>>
+          and std::convertible_to<std::ranges::range_reference_t<Range>, std::span<const byte_t>>)
+    runtime::Task<void>
+    SendMany_LL(Range&& pkts)
+    {
+      if constexpr (
+          std::ranges::contiguous_range<Range>
+          and std::
+              same_as<std::remove_cv_t<std::ranges::range_value_t<Range>>, std::span<const byte_t>>)
+      {
+        co_await SendMany_LL(std::span<const std::span<const byte_t>>{pkts});
+      }
+      else
+      {
+        std::vector<std::span<const byte_t>> batch;
+        if constexpr (std::ranges::sized_range<Range>)
+          batch.reserve(std::ranges::size(pkts));
+        for (const auto& pkt : pkts)
+          batch.emplace_back(pkt);
+        co_await SendMany_LL(std::span<const std::span<const byte_t>>{batch});
+      }
+    }
+
+    runtime::Task<void>
+    EncryptAndSend(std::span<const byte_t> data);
 
     void
     Start() override;
@@ -82,7 +112,7 @@ namespace llarp::iwp
     void
     Close() override;
 
-    bool Recv_LL(ILinkSession::Packet_t) override;
+    runtime::Task<bool> Recv_LL(ILinkSession::Packet_t) override;
 
     bool
     SendKeepAlive() override;
@@ -136,6 +166,9 @@ namespace llarp::iwp
     }
     void
     HandlePlaintext() override;
+
+    bool
+    HandleLIM(const LinkIntroMessage& msg) override;
 
     void
     VerifiedMessage(uint64_t msgid);
@@ -254,22 +287,43 @@ namespace llarp::iwp
     DecryptMessageInPlace(Packet_t& pkt);
 
     void
-    HandleRecvMsgCompleted(const InboundMessage& msg);
+    HandleRecvMsgCompleted(InboundMessage& msg);
 
-    void
+    runtime::FireAndForget
+    DeliverMessage(ILinkSession::Message_t data);
+
+    runtime::FireAndForget
     GenerateAndSendIntro();
 
-    bool
-    GotInboundLIM(const LinkIntroMessage* msg);
+    enum class LimState
+    {
+      Inbound,
+      Outbound,
+      Reneg,
+    };
+
+    LimState m_LimState{LimState::Outbound};
 
     bool
-    GotOutboundLIM(const LinkIntroMessage* msg);
+    GotInboundLIM(const LinkIntroMessage& msg);
 
     bool
-    GotRenegLIM(const LinkIntroMessage* msg);
+    GotOutboundLIM(const LinkIntroMessage& msg);
 
-    void
-    SendOurLIM(ILinkSession::CompletionHandler h = nullptr);
+    bool
+    GotRenegLIM(const LinkIntroMessage& msg);
+
+    runtime::FireAndForget
+    HandleInboundLIM(LinkIntroMessage msg);
+
+    runtime::FireAndForget
+    HandleOutboundLIM(LinkIntroMessage msg);
+
+    runtime::FireAndForget
+    HandleRenegLIM(LinkIntroMessage msg);
+
+    runtime::Task<DeliveryStatus>
+    SendOurLIM();
 
     void
     HandleXMIT(const Packet_t& msg);
@@ -291,6 +345,12 @@ namespace llarp::iwp
 
     void
     HandleMACK(const Packet_t& msg);
+
+    runtime::FireAndForget
+    HashManyAsync(std::vector<OutboundMessage> msgs);
+
+    runtime::FireAndForget
+    VerifyHashAsync(uint64_t msgid, InboundMessage msg);
   };
 
   bool

@@ -3,21 +3,38 @@
 
 namespace llarp::service
 {
-  std::function<void(std::optional<LNSLookupTracker::Addr_t>)>
-  LNSLookupTracker::MakeResultHandler(
-      std::string name,
-      std::size_t numPeers,
-      std::function<void(std::optional<Addr_t>)> resultHandler)
+  bool
+  LNSLookupTracker::RegisterWaiter(std::string name, std::size_t numPeers, NameLookupWaiter* waiter)
   {
-    m_PendingLookups.emplace(name, LookupInfo{numPeers, resultHandler});
-    return [name, this](std::optional<Addr_t> found) {
-      auto itr = m_PendingLookups.find(name);
-      if (itr == m_PendingLookups.end())
-        return;
-      itr->second.HandleOneResult(found);
-      if (itr->second.IsDone())
-        m_PendingLookups.erase(itr);
-    };
+    auto [itr, inserted] = m_PendingLookups.try_emplace(std::move(name), numPeers, waiter);
+    if (not inserted)
+    {
+      itr->second.m_Waiters.push_back(waiter);
+      return false;
+    }
+    return true;
+  }
+
+  void
+  LNSLookupTracker::ReportResult(const std::string& name, std::optional<Addr_t> found)
+  {
+    auto it = m_PendingLookups.find(name);
+    if (it == m_PendingLookups.end())
+      return;
+    if (found)
+      it->second.m_CurrentValues.insert(*found);
+    it->second.m_ResultsGotten++;
+    if (it->second.IsDone())
+    {
+      auto info = std::move(it->second);
+      m_PendingLookups.erase(it);
+      const auto finalResult = info.FinalResult();
+      for (auto* w : info.m_Waiters)
+      {
+        w->result = finalResult;
+        w->handle.resume();
+      }
+    }
   }
 
   bool
@@ -26,24 +43,11 @@ namespace llarp::service
     return m_ResultsGotten == m_ResultsNeeded;
   }
 
-  void
-  LNSLookupTracker::LookupInfo::HandleOneResult(std::optional<Addr_t> result)
+  std::optional<LNSLookupTracker::Addr_t>
+  LNSLookupTracker::LookupInfo::FinalResult() const
   {
-    if (result)
-    {
-      m_CurrentValues.insert(*result);
-    }
-    m_ResultsGotten++;
-    if (IsDone())
-    {
-      if (m_CurrentValues.size() == 1)
-      {
-        m_HandleResult(*m_CurrentValues.begin());
-      }
-      else
-      {
-        m_HandleResult(std::nullopt);
-      }
-    }
+    if (m_CurrentValues.size() == 1)
+      return *m_CurrentValues.begin();
+    return std::nullopt;
   }
 }  // namespace llarp::service

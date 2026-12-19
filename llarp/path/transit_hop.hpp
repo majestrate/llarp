@@ -1,5 +1,7 @@
 #pragma once
 
+#include <llarp/runtime/task.hpp>
+
 #include <llarp/constants/path.hpp>
 #include <llarp/path/ihophandler.hpp>
 #include <llarp/path/path_types.hpp>
@@ -78,6 +80,12 @@ namespace llarp
       void
       Gather();
 
+      runtime::FireAndForget
+      RunWakeupLoop();
+
+      runtime::FireAndForget
+      GatherOnLogic();
+
      public:
       explicit TransitWorker(PathContext& ctx, const EventLoop_ptr&);
       ~TransitWorker();
@@ -95,7 +103,13 @@ namespace llarp
                         std::enable_shared_from_this<TransitHop>
     {
       friend TransitWorker;
-      TransitHop();
+      explicit TransitHop(runtime::Actor& actor);
+
+      runtime::Actor&
+      owningActor() const noexcept override
+      {
+        return m_Actor;
+      }
 
       TransitHopInfo info{};
       SharedSecret pathKey{};
@@ -155,7 +169,7 @@ namespace llarp
       }
 
       // send routing message when end of path
-      bool
+      runtime::Task<bool>
       SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
 
       // handle routing message when end of path
@@ -215,21 +229,23 @@ namespace llarp
       void
       QueueDestroySelf(AbstractRouter* r);
 
-      bool
-      HandleUpstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r) override;
-      bool
-      HandleDownstream(std::span<const byte_t> X, const TunnelNonce& Y, AbstractRouter* r) override;
+      runtime::Task<bool>
+      HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) override;
+      runtime::Task<bool>
+      HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) override;
 
      protected:
-      void
+      runtime::FireAndForget
       HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) override;
 
-      void
+      runtime::FireAndForget
       HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r) override;
 
      private:
       void
       SetSelfDestruct();
+
+      runtime::Actor& m_Actor;
     };
   }  // namespace path
 

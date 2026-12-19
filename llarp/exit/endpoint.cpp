@@ -209,20 +209,30 @@ namespace llarp::exit
     bool sent = path != nullptr;
     if (path)
     {
+      std::vector<routing::TransferTrafficMessage> batch;
       for (auto& item : m_DownstreamQueues)
       {
         auto& queue = item.second;
         while (queue.size())
         {
-          auto& msg = queue.front();
-          msg.S = path->NextSeqNo();
-          if (path->SendRoutingMessage(msg, m_Parent->GetRouter()))
-          {
-            m_RxRate += msg.Size();
-            sent = true;
-          }
+          m_RxRate += queue.front().Size();
+          batch.emplace_back(std::move(queue.front()));
           queue.pop_front();
         }
+      }
+      if (not batch.empty())
+      {
+        sent = true;
+        [](path::HopHandler_ptr hop,
+           std::vector<routing::TransferTrafficMessage> msgs,
+           AbstractRouter* router) -> runtime::FireAndForget {
+          co_await hop->owningActor().schedule();
+          for (auto& msg : msgs)
+          {
+            msg.S = hop->NextSeqNo();
+            co_await hop->SendRoutingMessage(msg, router);
+          }
+        }(std::move(path), std::move(batch), m_Parent->GetRouter());
       }
     }
     for (auto& item : m_DownstreamQueues)

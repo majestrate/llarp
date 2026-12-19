@@ -42,8 +42,7 @@ namespace llarp
   static auto logcat = log::Cat("router");
 
   Router::Router(EventLoop_ptr loop, std::shared_ptr<vpn::Platform> vpnPlatform)
-      : m_CurrentEvLoopWork{std::make_unique<EventLoopWork>()}
-      , _loop{std::move(loop)}
+      : _loop{std::move(loop)}
       , _vpnPlatform{std::move(vpnPlatform)}
       , paths{this}
       , m_TransitWorker{paths, _loop}
@@ -62,17 +61,25 @@ namespace llarp
     _running.store(false);
     _lastTick = llarp::time_now_ms();
     m_NextExploreAt = Clock_t::now();
-    m_Pump = _loop->make_waker([this]() { PumpLL(); });
-    m_LoopWorkPumper = _loop->make_waker([this]() {
-      LogDebug("Queue router work");
-      _loop->queue_work(std::move(m_CurrentEvLoopWork));
-      m_CurrentEvLoopWork = std::make_unique<EventLoopWork>();
-    });
+    m_Pump = _loop->make_waker();
+    RunPumpLoop();
   }
 
   Router::~Router()
   {
+    if (m_Pump)
+      m_Pump->Stop();
+    if (m_Ticker)
+      m_Ticker->stop();
     llarp_dht_context_free(_dht);
+  }
+
+  runtime::FireAndForget
+  Router::RunPumpLoop()
+  {
+    auto waker = m_Pump;
+    while (waker && co_await waker->Wait())
+      PumpLL();
   }
 
   void
@@ -88,28 +95,29 @@ namespace llarp
     llarp::LogTrace("Router::PumpLL() end");
   }
 
-  bool
-  Router::HandleRecvLinkMessageBuffer(ILinkSession* session, std::span<const byte_t> buf)
+  runtime::Task<bool>
+  Router::HandleRecvLinkMessageBuffer(
+      std::shared_ptr<ILinkSession> session, std::span<const byte_t> buf)
   {
+    co_await m_LogicActor.schedule();
     if (_stopping)
-      return true;
+      co_return true;
 
-    if (!session)
+    if (not session)
     {
       LogWarn("no link session");
-      return false;
+      co_return false;
     }
-    return inbound_link_msg_parser.ProcessFrom(session, buf);
+    co_return inbound_link_msg_parser.ProcessFrom(session.get(), buf);
   }
+
   void
   Router::Freeze()
   {
     if (IsServiceNode())
       return;
-    linkManager().ForEachPeer([](auto peer) {
-      if (peer)
-        peer->Close();
-    });
+    linkManager().ForEachOutboundLink([](const auto& link) { link->CloseAllSessions(); });
+    linkManager().ForEachInboundLink([](const auto& link) { link->CloseAllSessions(); });
   }
 
   void
@@ -117,18 +125,8 @@ namespace llarp
   {
     if (IsServiceNode())
       return;
-    // get pubkeys we are connected to
-    std::unordered_set<RouterID> peerPubkeys;
-    linkManager().ForEachPeer([&peerPubkeys](auto peer) {
-      if (not peer)
-        return;
-      peerPubkeys.emplace(peer->GetPubKey());
-    });
-    // close our sessions to them on link layer
-    linkManager().ForEachOutboundLink([peerPubkeys](const auto& link) {
-      for (const auto& remote : peerPubkeys)
-        link->CloseSessionTo(remote);
-    });
+    // close our outbound sessions on link layer
+    linkManager().ForEachOutboundLink([](const auto& link) { link->CloseAllAuthedSessions(); });
     // thaw endpoints
     hiddenServiceContext().ForEachService([](const auto& name, const auto& ep) -> bool {
       LogInfo(name, " thawing...");
@@ -184,22 +182,16 @@ namespace llarp
 #endif
   }
 
-  bool
-  Router::SendToOrQueue(const RouterID& remote, const ILinkMessage& msg, SendStatusHandler handler)
+  runtime::Task<SendStatus>
+  Router::SendToOrQueue(const RouterID& remote, const ILinkMessage& msg)
   {
-    return _outboundMessageHandler.QueueMessage(remote, msg, handler);
+    return _outboundMessageHandler.QueueMessage(remote, msg);
   }
 
-  void
-  Router::ForEachPeer(std::function<void(const ILinkSession*, bool)> visit, bool randomize) const
+  runtime::Task<std::vector<PeerInfo>>
+  Router::GetPeers(bool randomize) const
   {
-    _linkManager.ForEachPeer(visit, randomize);
-  }
-
-  void
-  Router::ForEachPeer(std::function<void(ILinkSession*)> visit)
-  {
-    _linkManager.ForEachPeer(visit);
+    return _linkManager.GetPeers(randomize);
   }
 
   void
@@ -214,7 +206,7 @@ namespace llarp
     if (remote.Verify(Now()))
     {
       LogDebug("verified signature");
-      _outboundSessionMaker.CreateSessionTo(remote, nullptr);
+      runtime::detach(_outboundSessionMaker.CreateSessionTo(std::move(remote)));
     }
     else
       LogError(rcfile, " contains invalid RC");
@@ -288,8 +280,22 @@ namespace llarp
     }
     if (m_isServiceNode)
       _nodedb->Put(_rc);
-    QueueDiskIO([rc = _rc, fname = our_rc_file.string()]() { rc.Write(fname.c_str()); });
+    WriteRCAsync(_rc, our_rc_file.string());
     return true;
+  }
+
+  runtime::FireAndForget
+  Router::WriteRCAsync(RouterContact rc, std::string fname)
+  {
+    co_await ScheduleDiskIO();
+    rc.Write(fname.c_str());
+  }
+
+  runtime::FireAndForget
+  Router::SaveProfilesAsync(fs::path path)
+  {
+    co_await ScheduleDiskIO();
+    routerProfiling().Save(path);
   }
 
   bool
@@ -319,10 +325,12 @@ namespace llarp
   Router::Close()
   {
     log::info(logcat, "closing");
-    if (_onDown)
-      _onDown();
     log::debug(logcat, "stopping mainloop");
     _loop->stop();
+    _outboundMessageHandler.stopActor();
+    m_LogicActor.stop();
+    m_WorkerActor.stop();
+    m_DiskActor.stop();
     if (m_LinkHasher)
     {
       m_LinkHasher->stop();
@@ -391,13 +399,13 @@ namespace llarp
   size_t
   Router::NumberOfConnectedRouters() const
   {
-    return _linkManager.NumberOfConnectedRouters();
+    return _linkManager.CachedConnectedRouters();
   }
 
   size_t
   Router::NumberOfConnectedClients() const
   {
-    return _linkManager.NumberOfConnectedClients();
+    return _linkManager.CachedConnectedClients();
   }
 
   bool
@@ -423,12 +431,8 @@ namespace llarp
     if (rotateKeys)
     {
       // propagate RC by renegotiating sessions
-      ForEachPeer([](ILinkSession* s) {
-        if (s->RenegotiateSession())
-          LogInfo("renegotiated session");
-        else
-          LogWarn("failed to renegotiate session");
-      });
+      _linkManager.ForEachInboundLink([](const auto& link) { link->RenegotiateAllSessions(); });
+      _linkManager.ForEachOutboundLink([](const auto& link) { link->RenegotiateAllSessions(); });
     }
     if (IsServiceNode())
       return SaveRC();
@@ -579,25 +583,25 @@ namespace llarp
 
     // Init components after relevant config settings loaded
     _outboundMessageHandler.Init(this);
+    m_LogicActor.start("llarp-logic");
+    m_WorkerActor.start("llarp-worker");
+    m_DiskActor.start("llarp-disk");
+    _outboundMessageHandler.startActor();
     _outboundSessionMaker.Init(
-        this,
-        &_linkManager,
-        &_rcLookupHandler,
-        &_routerProfiling,
-        _loop,
-        [this](std::function<void()> work) { QueueWork(std::move(work)); });
+        this, &_linkManager, &_rcLookupHandler, &_routerProfiling, _loop, m_WorkerActor);
     _linkManager.Init(&_outboundSessionMaker);
     _rcLookupHandler.Init(
         _dht,
         _nodedb,
         _loop,
-        [this](std::function<void()> work) { QueueWork(std::move(work)); },
+        m_WorkerActor,
         &_linkManager,
         &_hiddenServiceContext,
         strictConnectPubkeys,
         bootstrapRCList,
         whitelistRouters,
-        m_isServiceNode);
+        m_isServiceNode,
+        &m_LogicActor);
 
     // inbound links
     InitInboundLinks();
@@ -657,16 +661,20 @@ namespace llarp
     return now - m_LastStatsReport > ReportStatsInterval;
   }
 
-  void
+  runtime::FireAndForget
   Router::ReportStats()
   {
+    co_await m_LogicActor.schedule();
     const auto now = Now();
+    const auto routers = co_await _linkManager.NumberOfConnectedRouters();
+    const auto clients = IsServiceNode() ? co_await _linkManager.NumberOfConnectedClients() : 0;
+    co_await m_LogicActor.schedule();
     LogInfo(nodedb()->NumLoaded(), " RCs loaded");
     LogInfo(bootstrapRCList.size(), " bootstrap peers");
-    LogInfo(NumberOfConnectedRouters(), " router connections");
+    LogInfo(routers, " router connections");
     if (IsServiceNode())
     {
-      LogInfo(NumberOfConnectedClients(), " client connections");
+      LogInfo(clients, " client connections");
       LogInfo(ToString(_rc.Age(now)), " since we last updated our RC");
       LogInfo(ToString(_rc.TimeUntilExpires(now)), " until our RC expires");
     }
@@ -723,11 +731,12 @@ namespace llarp
     return status;
   }
 
-  void
+  runtime::FireAndForget
   Router::Tick()
   {
+    co_await m_LogicActor.schedule();
     if (_stopping)
-      return;
+      co_return;
     // LogDebug("tick router");
     const auto now = Now();
     if (const auto delta = now - _lastTick; _lastTick != 0s and delta > TimeskipDetectedDuration)
@@ -829,18 +838,21 @@ namespace llarp
 
     // find all deregistered relays
     std::unordered_set<PubKey> closePeers;
+    if (not(whitelistRouters and not gotWhitelist))
+    {
+      auto peers = co_await _linkManager.GetPeers(false);
+      co_await m_LogicActor.schedule();
+      if (_stopping)
+        co_return;
 
-    _linkManager.ForEachPeer([&](auto session) {
-      if (whitelistRouters and not gotWhitelist)
-        return;
-      if (not session)
-        return;
-      const auto pk = session->GetPubKey();
-      if (session->IsRelay() and not _rcLookupHandler.SessionIsAllowed(pk))
+      for (const auto& peer : peers)
       {
-        closePeers.emplace(pk);
+        if (peer.isRelay and not _rcLookupHandler.SessionIsAllowed(peer.pubkey))
+        {
+          closePeers.emplace(peer.pubkey);
+        }
       }
-    });
+    }
 
     // mark peers as de-registered
     for (auto& peer : closePeers)
@@ -848,11 +860,18 @@ namespace llarp
 
     _linkManager.CheckPersistingSessions(now);
 
-    size_t connected = NumberOfConnectedRouters();
-    if (not isSvcNode)
+    size_t connected = co_await _linkManager.NumberOfConnectedRouters();
+    if (isSvcNode)
     {
-      connected += _linkManager.NumberOfPendingConnections();
+      (void)co_await _linkManager.NumberOfConnectedClients();
     }
+    else
+    {
+      connected += co_await _linkManager.NumberOfPendingConnections();
+    }
+    co_await m_LogicActor.schedule();
+    if (_stopping)
+      co_return;
 
     const int interval = isSvcNode ? 5 : 2;
     const auto timepoint_now = Clock_t::now();
@@ -883,18 +902,23 @@ namespace llarp
     // save profiles
     if (routerProfiling().ShouldSave(now) and m_Config->network.m_saveProfiles)
     {
-      QueueDiskIO([this, path = _profilesFile]() { routerProfiling().Save(path); });
+      SaveProfilesAsync(_profilesFile);
     }
 
     _nodedb->Tick(now);
 
     // get connected peers
+    auto currentPeers = co_await _linkManager.GetPeers(false);
+    co_await m_LogicActor.schedule();
+    if (_stopping)
+      co_return;
+
     std::set<dht::Key_t> peersWeHave;
-    _linkManager.ForEachPeer([&peersWeHave](ILinkSession* s) {
-      if (!s->IsEstablished())
-        return;
-      peersWeHave.emplace(s->GetPubKey());
-    });
+    for (const auto& peer : currentPeers)
+    {
+      if (peer.established)
+        peersWeHave.emplace(peer.pubkey);
+    }
     // remove any nodes we don't have connections to
     _dht->impl->Nodes()->RemoveIf(
         [&peersWeHave](const dht::Key_t& k) -> bool { return peersWeHave.count(k) == 0; });
@@ -950,10 +974,10 @@ namespace llarp
     return _outboundSessionMaker.OnSessionEstablished(session);
   }
 
-  bool
-  Router::GetRandomConnectedRouter(RouterContact& result) const
+  runtime::Task<std::optional<RouterContact>>
+  Router::GetRandomConnectedRouter() const
   {
-    return _linkManager.GetRandomConnectedRouter(result);
+    return _linkManager.GetRandomConnectedRouter();
   }
 
   void
@@ -965,24 +989,16 @@ namespace llarp
     }
   }
 
-  // TODO: refactor callers and remove this function
-  void
-  Router::LookupRouter(RouterID remote, RouterLookupHandler resultHandler)
+  runtime::Task<std::vector<RouterContact>>
+  Router::LookupRouter(RouterID remote)
   {
-    _rcLookupHandler.GetRC(
-        remote,
-        [=](const RouterID& id, const RouterContact* const rc, const RCRequestResult result) {
-          (void)id;
-          if (resultHandler)
-          {
-            std::vector<RouterContact> routers;
-            if (result == RCRequestResult::Success && rc != nullptr)
-            {
-              routers.push_back(*rc);
-            }
-            resultHandler(routers);
-          }
-        });
+    auto outcome = co_await _rcLookupHandler.GetRC(remote);
+    std::vector<RouterContact> routers;
+    if (outcome.result == RCRequestResult::Success && outcome.rc)
+    {
+      routers.push_back(*outcome.rc);
+    }
+    co_return routers;
   }
 
   void
@@ -1141,78 +1157,84 @@ namespace llarp
 
     LogInfo("have ", _nodedb->NumLoaded(), " routers");
 
-    _loop->call_every(ROUTER_TICK_INTERVAL, weak_from_this(), [this] { Tick(); });
+    RunTickLoop();
     m_RoutePoker->Start(this);
     _running.store(true);
     _startedAt = Now();
     if (whitelistRouters)
     {
       // do service node testing if we are in service node whitelist mode
-      _loop->call_every(consensus::REACHABILITY_TESTING_TIMER_INTERVAL, weak_from_this(), [this] {
-        // dont run tests if we are not running or we are stopping
-        if (not _running)
-          return;
-        // dont run tests if we think we should not test other routers
-        // this occurs when we are deregistered or do not have the service node list
-        // yet when we expect to have one.
-        if (not ShouldTestOtherRouters())
-          return;
-        auto tests = m_routerTesting.get_failing();
-        if (auto maybe = m_routerTesting.next_random(this))
-        {
-          tests.emplace_back(*maybe, 0);
-        }
-        for (const auto& [router, fails] : tests)
-        {
-          if (not SessionToRouterAllowed(router))
-          {
-            LogDebug(
-                router,
-                " is no longer a registered service node so we remove it from the testing list");
-            m_routerTesting.remove_node_from_failing(router);
-            continue;
-          }
-          LogDebug("Establishing session to ", router, " for SN testing");
-          // try to make a session to this random router
-          // this will do a dht lookup if needed
-          _outboundSessionMaker.CreateSessionTo(
-              router, [previous_fails = fails, this](const auto& router, const auto result) {
-                if (result != SessionResult::Establish)
-                {
-                  // failed connection mark it as so
-                  m_routerTesting.add_failing_node(router, previous_fails);
-                  LogInfo(
-                      "FAILED SN connection test to ",
-                      router,
-                      " (",
-                      previous_fails + 1,
-                      " consecutive failures) result=",
-                      result);
-                }
-                else
-                {
-                  m_routerTesting.remove_node_from_failing(router);
-                  if (previous_fails > 0)
-                  {
-                    LogInfo(
-                        "Successful SN connection test to ",
-                        router,
-                        " after ",
-                        previous_fails,
-                        " failures");
-                  }
-                  else
-                  {
-                    LogDebug("Successful SN connection test to ", router);
-                  }
-                }
-              });
-        }
-      });
+      RunReachabilityLoop();
     }
-    _loop->add_ticker([self = this]() { self->PumpLL(); });
+    m_Ticker = _loop->make_ticker();
+    RunTickerLoop();
     llarp::sys::service_manager->ready();
     return _running;
+  }
+
+  runtime::FireAndForget
+  Router::RunTickLoop()
+  {
+    auto weak = weak_from_this();
+    auto repeater = _loop->make_repeater();
+    repeater->start(ROUTER_TICK_INTERVAL);
+    while (co_await repeater->Wait())
+    {
+      auto keepalive = weak.lock();
+      if (not keepalive)
+        co_return;
+      Tick();
+    }
+  }
+
+  runtime::FireAndForget
+  Router::RunReachabilityLoop()
+  {
+    auto weak = weak_from_this();
+    auto repeater = _loop->make_repeater();
+    repeater->start(consensus::REACHABILITY_TESTING_TIMER_INTERVAL);
+    while (co_await repeater->Wait())
+    {
+      auto keepalive = weak.lock();
+      if (not keepalive)
+        co_return;
+      // dont run tests if we are not running or we are stopping
+      if (not _running)
+        continue;
+      // dont run tests if we think we should not test other routers
+      // this occurs when we are deregistered or do not have the service node list
+      // yet when we expect to have one.
+      if (not ShouldTestOtherRouters())
+        continue;
+      auto tests = m_routerTesting.get_failing();
+      if (auto maybe = m_routerTesting.next_random(this))
+      {
+        tests.emplace_back(*maybe, 0);
+      }
+      for (const auto& [router, fails] : tests)
+      {
+        if (not SessionToRouterAllowed(router))
+        {
+          LogDebug(
+              router,
+              " is no longer a registered service node so we remove it from the testing list");
+          m_routerTesting.remove_node_from_failing(router);
+          continue;
+        }
+        LogDebug("Establishing session to ", router, " for SN testing");
+        // try to make a session to this random router
+        // this will do a dht lookup if needed
+        TestReachability(router, fails);
+      }
+    }
+  }
+
+  runtime::FireAndForget
+  Router::RunTickerLoop()
+  {
+    auto ticker = m_Ticker;
+    while (ticker && co_await ticker->Wait())
+      PumpLL();
   }
 
   bool
@@ -1245,7 +1267,15 @@ namespace llarp
     StopLinks();
     log::debug(logcat, "saving nodedb to disk");
     nodedb()->SaveToDisk();
-    _loop->call_later(200ms, [this] { AfterStopLinks(); });
+  }
+
+  runtime::FireAndForget
+  Router::StopAsync()
+  {
+    co_await _loop->sleep(200ms, m_LogicActor);
+    AfterStopIssued();
+    co_await _loop->sleep(200ms, m_LogicActor);
+    AfterStopLinks();
   }
 
   void
@@ -1299,11 +1329,11 @@ namespace llarp
     llarp::sys::service_manager->stopping();
     log::debug(logcat, "final links pump");
     _linkManager.PumpLinks();
-    _loop->call_later(200ms, [this] { AfterStopIssued(); });
+    StopAsync();
   }
 
-  bool
-  Router::HasSessionTo(const RouterID& remote) const
+  runtime::Task<bool>
+  Router::HasSessionTo(RouterID remote) const
   {
     return _linkManager.HasSessionTo(remote);
   }
@@ -1320,17 +1350,19 @@ namespace llarp
     return path_build_count++;
   }
 
-  void
+  runtime::FireAndForget
   Router::ConnectToRandomRouters(int _want)
   {
+    co_await m_LogicActor.schedule();
     const size_t want = _want;
-    auto connected = NumberOfConnectedRouters();
+    auto connected = co_await _linkManager.NumberOfConnectedRouters();
     if (not IsServiceNode())
     {
-      connected += _linkManager.NumberOfPendingConnections();
+      connected += co_await _linkManager.NumberOfPendingConnections();
     }
-    if (connected >= want)
-      return;
+    co_await m_LogicActor.schedule();
+    if (_stopping or connected >= want)
+      co_return;
     _outboundSessionMaker.ConnectToRandomRouters(want);
   }
 
@@ -1359,27 +1391,21 @@ namespace llarp
       return false;
     }
 
-    _outboundSessionMaker.CreateSessionTo(rc, nullptr);
+    runtime::detach(_outboundSessionMaker.CreateSessionTo(std::move(rc)));
 
     return true;
   }
 
-  void
-  Router::QueueWork(std::function<void(void)> func)
+  runtime::Task<void>
+  Router::ScheduleWork()
   {
-    _loop->call([self = this, work = std::move(func)]() {
-      LogDebug("queue work and trigger pumper");
-      self->m_CurrentEvLoopWork->add_work(std::move(work));
-      self->m_LoopWorkPumper->Trigger();
-    });
+    return _loop->schedule_work();
   }
 
-  void
-  Router::QueueDiskIO(std::function<void(void)> func)
+  runtime::Task<void>
+  Router::ScheduleDiskIO()
   {
-    auto work = std::make_unique<EventLoopWork>();
-    work->add_work(std::move(func));
-    _loop->queue_slow_work(std::move(work));
+    return _loop->schedule_slow_work();
   }
 
   bool
@@ -1405,6 +1431,94 @@ namespace llarp
         found = ai.IP();
     });
     return found;
+  }
+
+  runtime::FireAndForget
+  Router::OnBeforeConnect(RouterContact rc)
+  {
+    co_await m_LogicActor.schedule();
+    if (_stopping or IsServiceNode())
+      co_return;
+    for (const auto& addr : rc.addrs)
+      m_RoutePoker->AddRoute(addr.IPv4());
+  }
+
+  runtime::FireAndForget
+  Router::OnSessionEstablished(std::shared_ptr<ILinkSession> session, bool inbound)
+  {
+    co_await m_LogicActor.schedule();
+    if (_stopping or not session)
+      co_return;
+    if (not ConnectionEstablished(session.get(), inbound))
+    {
+      if (auto* link = session->GetLinkLayer())
+        link->CloseSessionTo(RouterID{session->GetPubKey()});
+    }
+  }
+
+  runtime::FireAndForget
+  Router::OnSessionRenegotiate(RouterContact newrc, RouterContact oldrc)
+  {
+    co_await m_LogicActor.schedule();
+    if (_stopping)
+      co_return;
+    if (CheckRenegotiateValid(newrc, oldrc))
+      co_return;
+    const RouterID rid{newrc.pubkey};
+    _linkManager.ForEachInboundLink([rid](const auto& link) { link->CloseSessionTo(rid); });
+    _linkManager.ForEachOutboundLink([rid](const auto& link) { link->CloseSessionTo(rid); });
+  }
+
+  runtime::FireAndForget
+  Router::OnConnectionTimedOut(std::shared_ptr<ILinkSession> session)
+  {
+    co_await m_LogicActor.schedule();
+    if (_stopping or not session)
+      co_return;
+    ConnectionTimedOut(session.get());
+  }
+
+  runtime::FireAndForget
+  Router::OnSessionClosed(RouterID remote)
+  {
+    co_await m_LogicActor.schedule();
+    if (_stopping)
+      co_return;
+    SessionClosed(remote);
+  }
+
+  runtime::FireAndForget
+  Router::TestReachability(RouterID router, int previous_fails)
+  {
+    const auto result = co_await _outboundSessionMaker.CreateSessionTo(router);
+    co_await m_LogicActor.schedule();
+    if (_stopping)
+      co_return;
+    if (result != SessionResult::Establish)
+    {
+      // failed connection mark it as so
+      m_routerTesting.add_failing_node(router, previous_fails);
+      LogInfo(
+          "FAILED SN connection test to ",
+          router,
+          " (",
+          previous_fails + 1,
+          " consecutive failures) result=",
+          result);
+    }
+    else
+    {
+      m_routerTesting.remove_node_from_failing(router);
+      if (previous_fails > 0)
+      {
+        LogInfo(
+            "Successful SN connection test to ", router, " after ", previous_fails, " failures");
+      }
+      else
+      {
+        LogDebug("Successful SN connection test to ", router);
+      }
+    }
   }
 
   void
@@ -1436,25 +1550,7 @@ namespace llarp
       if (bind_addr.getPort() == 0)
         throw std::invalid_argument{"inbound link cannot use port 0"};
 
-      auto server = iwp::NewInboundLink(
-          m_keyManager,
-          loop(),
-          [this]() -> const RouterContact& { return rc(); },
-          [this](ILinkSession* from, std::span<const byte_t> msg) {
-            return HandleRecvLinkMessageBuffer(from, msg);
-          },
-          [this](Signature& sig, std::span<const byte_t> buf) { return Sign(sig, buf); },
-          nullptr,
-          [this](ILinkSession* session, bool inbound) {
-            return ConnectionEstablished(session, inbound);
-          },
-          [this](RouterContact newrc, RouterContact oldrc) {
-            return CheckRenegotiateValid(std::move(newrc), std::move(oldrc));
-          },
-          [this](ILinkSession* session) { ConnectionTimedOut(session); },
-          [this](RouterID remote) { SessionClosed(std::move(remote)); },
-          [this] { TriggerPump(); },
-          [this](std::function<void()> work) { QueueWork(std::move(work)); });
+      auto server = iwp::NewInboundLink(m_keyManager, loop(), *this, m_WorkerActor);
 
       server->Bind(this, bind_addr);
       _linkManager.AddLink(std::move(server), true);
@@ -1474,30 +1570,7 @@ namespace llarp
 
     for (auto& bind_addr : addrs)
     {
-      auto link = iwp::NewOutboundLink(
-          m_keyManager,
-          loop(),
-          [this]() -> const RouterContact& { return rc(); },
-          [this](ILinkSession* from, std::span<const byte_t> msg) {
-            return HandleRecvLinkMessageBuffer(from, msg);
-          },
-          [this](Signature& sig, std::span<const byte_t> buf) { return Sign(sig, buf); },
-          [this](llarp::RouterContact rc) {
-            if (IsServiceNode())
-              return;
-            for (const auto& addr : rc.addrs)
-              m_RoutePoker->AddRoute(addr.IPv4());
-          },
-          [this](ILinkSession* session, bool inbound) {
-            return ConnectionEstablished(session, inbound);
-          },
-          [this](RouterContact newrc, RouterContact oldrc) {
-            return CheckRenegotiateValid(std::move(newrc), std::move(oldrc));
-          },
-          [this](ILinkSession* session) { ConnectionTimedOut(session); },
-          [this](RouterID remote) { SessionClosed(std::move(remote)); },
-          [this] { TriggerPump(); },
-          [this](std::function<void()> work) { QueueWork(std::move(work)); });
+      auto link = iwp::NewOutboundLink(m_keyManager, loop(), *this, m_WorkerActor);
 
       const auto& net = Net();
 

@@ -1,15 +1,23 @@
 #pragma once
-#include <functional>
+#include "i_packet_sink.hpp"
 #include <llarp/net/ip_packet.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/types.hpp>
+
+#include <coroutine>
+#include <mutex>
+#include <vector>
 
 namespace llarp::vpn
 {
-  class I_Packet_IO
+  class I_Packet_IO : public IPacketSink
   {
+    std::mutex m_StopMutex;
+    bool m_Stopped{false};
+    std::vector<std::coroutine_handle<>> m_StopWaiters;
+
    public:
-    std::function<void()> on_stop;
-    virtual ~I_Packet_IO() = default;
+    ~I_Packet_IO() override;
 
     /// start any platform specific operations before running
     virtual void
@@ -19,6 +27,10 @@ namespace llarp::vpn
     virtual void
     Stop();
 
+    /// suspend until Stop() is called (or the interface is destroyed)
+    runtime::Task<void>
+    WaitStop();
+
     /// read next ip packet, return an empty packet if there are none ready.
     virtual net::IPPacket
     ReadNextPacket() = 0;
@@ -27,6 +39,19 @@ namespace llarp::vpn
     /// returns false if we dropped it
     virtual bool
     WritePacket(net::IPPacket pkt) = 0;
+
+    runtime::Task<bool>
+    WritePackets(std::span<const std::span<const byte_t>> packets) override
+    {
+      bool ok = true;
+      for (const auto& buf : packets)
+      {
+        net::IPPacket pkt;
+        if (not pkt.Load(buf) or not WritePacket(std::move(pkt)))
+          ok = false;
+      }
+      co_return ok;
+    }
 
     /// get pollable fd for reading
     virtual int

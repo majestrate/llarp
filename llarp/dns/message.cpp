@@ -432,14 +432,16 @@ namespace llarp::dns
   }
 
   std::optional<Message>
-  MaybeParseDNSMessage(std::span<byte_t> buf)
+  MaybeParseDNSMessage(std::span<const byte_t> buf)
   {
+    std::vector<byte_t> scratch(buf.begin(), buf.end());
+    std::span<byte_t> view{scratch};
     MessageHeader hdr{};
-    if (not hdr.Decode(buf))
+    if (not hdr.Decode(view))
       return std::nullopt;
 
     Message msg{hdr};
-    if (not msg.Decode(buf))
+    if (not msg.Decode(view))
       return std::nullopt;
     return msg;
   }

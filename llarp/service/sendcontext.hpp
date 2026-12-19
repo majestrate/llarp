@@ -58,7 +58,40 @@ namespace llarp::service
 
     thread::Queue<SendEvent_t> m_SendQueue;
 
-    std::function<void(AuthResult)> authResultListener;
+    struct AuthWaiter
+    {
+      SendContext* owner = nullptr;
+      std::span<const byte_t> authdata{};
+      AuthResult result{AuthResultCode::eAuthFailed, "unknown reason"};
+      std::coroutine_handle<> handle{};
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      void
+      await_suspend(std::coroutine_handle<> h);
+
+      AuthResult
+      await_resume() noexcept
+      {
+        return std::move(result);
+      }
+    };
+
+    AuthWaiter* m_AuthWaiter = nullptr;
+
+    void
+    ResolveAuth(AuthResult result)
+    {
+      if (auto* w = std::exchange(m_AuthWaiter, nullptr))
+      {
+        w->result = std::move(result);
+        w->handle.resume();
+      }
+    }
 
     virtual bool
     ShiftIntroduction(bool rebuild = true)
@@ -76,10 +109,18 @@ namespace llarp::service
     virtual void
     MarkCurrentIntroBad(llarp_time_t now) = 0;
 
-    void
-    AsyncSendAuth(std::function<void(AuthResult)> replyHandler);
+    runtime::Task<AuthResult>
+    AsyncSendAuth();
 
    private:
+    runtime::FireAndForget
+    EncryptAndSendAsync(
+        Introduction introReply,
+        std::deque<ProtocolMessage> msgs,
+        SharedSecret shared,
+        path::Path_ptr path,
+        Identity ident);
+
     virtual bool
     IntroGenerated() const = 0;
     virtual bool

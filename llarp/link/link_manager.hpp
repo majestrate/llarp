@@ -27,20 +27,16 @@ namespace llarp
     IOutboundSessionMaker*
     GetSessionMaker() const override;
 
-    bool
-    SendTo(
-        const RouterID& remote,
-        std::span<const byte_t> buf,
-        ILinkSession::CompletionHandler completed,
-        uint16_t priority) override;
+    runtime::Task<ILinkSession::DeliveryStatus>
+    SendTo(RouterID remote, ILinkSession::Message_t buf, uint16_t priority) override;
 
-    bool
-    HasSessionTo(const RouterID& remote) const override;
+    runtime::Task<bool>
+    HasSessionTo(RouterID remote) const override;
 
-    bool
-    HasOutboundSessionTo(const RouterID& remote) const override;
+    runtime::Task<bool>
+    HasOutboundSessionTo(RouterID remote) const override;
 
-    std::optional<bool>
+    runtime::Task<std::optional<bool>>
     SessionIsClient(RouterID remote) const override;
 
     void
@@ -58,15 +54,11 @@ namespace llarp
     void
     Stop() override;
 
-    void
-    PersistSessionUntil(const RouterID& remote, llarp_time_t until) override;
+    runtime::FireAndForget
+    PersistSessionUntil(RouterID remote, llarp_time_t until) override;
 
-    void
-    ForEachPeer(std::function<void(const ILinkSession*, bool)> visit, bool randomize = false)
-        const override;
-
-    void
-    ForEachPeer(std::function<void(ILinkSession*)> visit) override;
+    runtime::Task<std::vector<PeerInfo>>
+    GetPeers(bool randomize = false) const override;
 
     void
     ForEachInboundLink(std::function<void(LinkLayer_ptr)> visit) const override;
@@ -74,29 +66,43 @@ namespace llarp
     void
     ForEachOutboundLink(std::function<void(LinkLayer_ptr)> visit) const override;
 
-    size_t
+    runtime::Task<size_t>
     NumberOfConnectedRouters() const override;
 
-    size_t
+    runtime::Task<size_t>
     NumberOfConnectedClients() const override;
 
     size_t
+    CachedConnectedRouters() const override
+    {
+      return m_CachedConnectedRouters.load(std::memory_order_relaxed);
+    }
+
+    size_t
+    CachedConnectedClients() const override
+    {
+      return m_CachedConnectedClients.load(std::memory_order_relaxed);
+    }
+
+    runtime::Task<size_t>
     NumberOfPendingConnections() const override;
 
-    bool
-    GetRandomConnectedRouter(RouterContact& router) const override;
+    runtime::Task<std::optional<RouterContact>>
+    GetRandomConnectedRouter() const override;
 
-    void
+    runtime::FireAndForget
     CheckPersistingSessions(llarp_time_t now) override;
 
     void
     Init(IOutboundSessionMaker* sessionMaker);
 
    private:
-    LinkLayer_ptr
-    GetLinkWithSessionTo(const RouterID& remote) const;
+    runtime::Task<LinkLayer_ptr>
+    GetLinkWithSessionTo(RouterID remote) const;
 
     std::atomic<bool> stopping;
+    mutable std::atomic<size_t> m_CachedConnectedRouters{0};
+    mutable std::atomic<size_t> m_CachedConnectedClients{0};
     mutable util::Mutex _mutex;  // protects m_PersistingSessions
 
     using LinkSet = std::set<LinkLayer_ptr, ComparePtr<LinkLayer_ptr>>;

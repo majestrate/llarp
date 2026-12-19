@@ -102,7 +102,7 @@ namespace llarp
         std::shared_ptr<LR_StatusMessage> msg,
         std::shared_ptr<path::TransitHop> hop);
 
-    static void
+    static runtime::FireAndForget
     SendMessage(
         AbstractRouter* router,
         const RouterID nextHop,

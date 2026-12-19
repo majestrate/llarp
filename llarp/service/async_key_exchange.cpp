@@ -3,6 +3,7 @@
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/crypto/types.hpp>
+#include <llarp/router/abstractrouter.hpp>
 #include <utility>
 #include <algorithm>
 
@@ -28,29 +29,19 @@ namespace llarp::service
     msg.proto = proto;
   }
 
-  void
-  AsyncKeyExchange::Result(
-      std::shared_ptr<AsyncKeyExchange> self, std::shared_ptr<ProtocolFrame> frame)
+  runtime::Task<std::shared_ptr<ProtocolFrame>>
+  AsyncKeyExchange::EncryptAsync(AbstractRouter* router, std::shared_ptr<ProtocolFrame> frame)
   {
-    // put values
-    self->handler->PutSenderFor(self->msg.tag, self->m_remote, false);
-    self->handler->PutCachedSessionKeyFor(self->msg.tag, self->sharedKey);
-    self->handler->PutIntroFor(self->msg.tag, self->remoteIntro);
-    self->handler->PutReplyIntroFor(self->msg.tag, self->msg.introReply);
-    self->hook(frame);
-  }
+    auto self = shared_from_this();
+    co_await router->ScheduleWork();
 
-  void
-  AsyncKeyExchange::Encrypt(
-      std::shared_ptr<AsyncKeyExchange> self, std::shared_ptr<ProtocolFrame> frame)
-  {
     // derive ntru session key component
     SharedSecret K;
     auto crypto = CryptoManager::instance();
     crypto->pqe_encrypt(frame->C, K, self->introPubKey);
     // randomize Nonce
     Randomize(frame->N);
-    // compure post handshake session key
+    // compute post handshake session key
     // PKE (A, B, N)
     SharedSecret sharedSecret;
     path_dh_func dh_client = [crypto](
@@ -83,11 +74,18 @@ namespace llarp::service
     // set version
     self->msg.version = llarp::constants::proto_version;
     // encrypt and sign
-    if (frame->EncryptAndSign(self->msg, K, self->m_LocalIdentity))
-      self->loop->call([self, frame] { AsyncKeyExchange::Result(self, frame); });
-    else
+    if (not frame->EncryptAndSign(self->msg, K, self->m_LocalIdentity))
     {
       LogError("failed to encrypt and sign");
+      co_return nullptr;
     }
+
+    co_await self->loop->schedule();
+    // put values
+    self->handler->PutSenderFor(self->msg.tag, self->m_remote, false);
+    self->handler->PutCachedSessionKeyFor(self->msg.tag, self->sharedKey);
+    self->handler->PutIntroFor(self->msg.tag, self->remoteIntro);
+    self->handler->PutReplyIntroFor(self->msg.tag, self->msg.introReply);
+    co_return frame;
   }
 }  // namespace llarp::service

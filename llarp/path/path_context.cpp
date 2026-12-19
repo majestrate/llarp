@@ -69,23 +69,14 @@ namespace llarp::path
     return found;
   }
 
-  bool
-  PathContext::ForwardLRCM(
-      const RouterID& nextHop,
-      const std::array<EncryptedFrame, 8>& frames,
-      SendStatusHandler handler)
+  runtime::Task<SendStatus>
+  PathContext::ForwardLRCM(const RouterID& nextHop, const std::array<EncryptedFrame, 8>& frames)
   {
-    if (handler == nullptr)
-    {
-      LogError("Calling ForwardLRCM without passing result handler");
-      return false;
-    }
-
     const LR_CommitMessage msg{frames};
 
     LogDebug("forwarding LRCM to ", nextHop);
 
-    return m_Router->SendToOrQueue(nextHop, msg, handler);
+    return m_Router->SendToOrQueue(nextHop, msg);
   }
 
   template <
@@ -347,7 +338,10 @@ namespace llarp::path
         }
         else
         {
-          itr->second->DecayFilters(now);
+          [](HopHandler_ptr hop, llarp_time_t ts) -> runtime::FireAndForget {
+            co_await hop->owningActor().schedule();
+            hop->DecayFilters(ts);
+          }(itr->second, now);
           ++itr;
         }
       }
@@ -364,7 +358,10 @@ namespace llarp::path
         }
         else
         {
-          itr->second->DecayFilters(now);
+          [](HopHandler_ptr hop, llarp_time_t ts) -> runtime::FireAndForget {
+            co_await hop->owningActor().schedule();
+            hop->DecayFilters(ts);
+          }(itr->second, now);
           ++itr;
         }
       }

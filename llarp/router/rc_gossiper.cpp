@@ -67,18 +67,20 @@ namespace llarp
     return DateClock_t::time_point{m_LastGossipedOurRC};
   }
 
-  bool
-  RCGossiper::GossipRC(const RouterContact& rc)
+  runtime::FireAndForget
+  RCGossiper::GossipRC(RouterContact rc)
   {
+    if (m_router)
+      co_await m_router->logicActor().schedule();
     // only distribute public routers
     if (not rc.IsPublicRouter())
-      return false;
+      co_return;
     if (m_LinkManager == nullptr)
-      return false;
+      co_return;
     const RouterID pubkey(rc.pubkey);
     // filter check
     if (m_Filter.Contains(pubkey))
-      return false;
+      co_return;
 
     const auto now = time_now_ms();
     // is this our rc?
@@ -88,31 +90,32 @@ namespace llarp
       if (not ShouldGossipOurRC(now))
       {
         // nah drop it
-        return false;
+        co_return;
       }
     }
 
-    std::vector<RouterID> gossipTo;
+    auto peers = co_await m_LinkManager->GetPeers(true);
+    if (m_router)
+      co_await m_router->logicActor().schedule();
 
-    // select peers to gossip to
-    m_LinkManager->ForEachPeer(
-        [&](const ILinkSession* peerSession, bool) {
-          // ensure connected session
-          if (not(peerSession && peerSession->IsEstablished()))
-            return;
-          // check if public router
-          const auto other_rc = peerSession->GetRemoteRC();
-          if (not other_rc.IsPublicRouter())
-            return;
-          // don't gossip a router's RC back to itself
-          if (other_rc.pubkey == pubkey)
-            return;
-          gossipTo.emplace_back(other_rc.pubkey);
-        },
-        true);
+    if (m_Filter.Contains(pubkey))
+      co_return;
+
+    std::vector<RouterID> gossipTo;
+    gossipTo.reserve(peers.size());
+    for (const auto& peer : peers)
+    {
+      if (not peer.established)
+        continue;
+      if (not peer.rc.IsPublicRouter())
+        continue;
+      if (peer.rc.pubkey == pubkey)
+        continue;
+      gossipTo.emplace_back(peer.rc.pubkey);
+    }
 
     if (gossipTo.empty())
-      return false;
+      co_return;
 
     m_Filter.Insert(pubkey);
     if (IsOurRC(rc))
@@ -122,32 +125,25 @@ namespace llarp
     DHTImmediateMessage gossip;
     gossip.msgs.emplace_back(new dht::GotRouterMessage(dht::Key_t{}, 0, {rc}, false));
 
+    // encode message once
+    ILinkSession::Message_t encoded{};
+    encoded.resize(MAX_LINK_MSG_SIZE / 2);
+    auto storage = std::span<byte_t>(encoded);
+    auto buf = storage;
+    if (not gossip.BEncode(buf))
+      co_return;
+    encoded.resize(llarp::span_consumed(storage, buf).size());
+
     std::unordered_set<RouterID> keys;
     // grab the keys we want to use
     std::sample(
         gossipTo.begin(), gossipTo.end(), std::inserter(keys, keys.end()), MaxGossipPeers, CSRNG{});
 
-    m_LinkManager->ForEachPeer([&](ILinkSession* peerSession) {
-      if (not(peerSession && peerSession->IsEstablished()))
-        return;
-
-      // exclude from gossip as we have not selected to use it
-      if (keys.count(peerSession->GetPubKey()) == 0)
-        return;
-
-      // encode message
-      ILinkSession::Message_t msg{};
-      msg.resize(MAX_LINK_MSG_SIZE / 2);
-      auto storage = std::span<byte_t>(msg);
-      auto buf = storage;
-      if (not gossip.BEncode(buf))
-        return;
-      msg.resize(llarp::span_consumed(storage, buf).size());
-
-      // send message
-      peerSession->SendMessageBuffer(std::move(msg), nullptr, gossip.Priority());
-    });
-    return true;
+    const auto priority = gossip.Priority();
+    for (const auto& peer : keys)
+    {
+      runtime::detach(m_LinkManager->SendTo(peer, encoded, priority));
+    }
   }
 
 }  // namespace llarp

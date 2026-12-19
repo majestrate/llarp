@@ -56,7 +56,8 @@ namespace llarp
     auto path = r->pathContext().GetByDownstream(session->GetPubKey(), pathid);
     if (path)
     {
-      path->HandleUpstream(std::span<const byte_t>{X.data(), X.size()}, Y, r);
+      std::vector<byte_t> payload(X.data(), X.data() + X.size());
+      runtime::detach(path->HandleUpstream(std::move(payload), Y, r));
     }
     return true;
   }
@@ -110,7 +111,8 @@ namespace llarp
     auto path = r->pathContext().GetByUpstream(session->GetPubKey(), pathid);
     if (path)
     {
-      path->HandleDownstream(std::span<const byte_t>{X.data(), X.size()}, Y, r);
+      std::vector<byte_t> payload(X.data(), X.data() + X.size());
+      runtime::detach(path->HandleDownstream(std::move(payload), Y, r));
     }
     return true;
   }

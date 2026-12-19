@@ -1,6 +1,7 @@
 #pragma once
 
 #include <llarp/link/session.hpp>
+#include <llarp/runtime/task.hpp>
 
 #include <openssl/ssl.h>
 
@@ -59,8 +60,8 @@ namespace llarp::dtls
     void
     Tick(llarp_time_t now) override;
 
-    bool
-    SendMessageBuffer(Message_t msg, CompletionHandler handler, uint16_t priority) override;
+    runtime::Task<DeliveryStatus>
+    SendMessageBuffer(Message_t msg, uint16_t priority = 0) override;
 
     void
     Start() override;
@@ -68,7 +69,7 @@ namespace llarp::dtls
     void
     Close() override;
 
-    bool
+    runtime::Task<bool>
     Recv_LL(Packet_t pkt) override;
 
     bool
@@ -129,7 +130,7 @@ namespace llarp::dtls
     struct PendingSend
     {
       Message_t msg;
-      CompletionHandler handler;
+      DeliveryWaiter* waiter;
       uint16_t priority;
     };
 
@@ -142,11 +143,14 @@ namespace llarp::dtls
     bool
     DrainApplicationData();
 
+    runtime::FireAndForget
+    DeliverMessage(ILinkSession::Message_t data);
+
     bool
     FlushCiphertext();
 
     bool
-    SendAppData(const Message_t& msg, CompletionHandler handler, uint16_t priority);
+    SendAppData(const Message_t& msg, DeliveryWaiter* waiter, uint16_t priority);
 
     LinkLayer* const m_Parent;
     const bool m_Inbound;

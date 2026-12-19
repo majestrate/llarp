@@ -11,15 +11,10 @@ namespace llarp::dht
   struct ServiceAddressLookup : public TX<TXOwner, service::EncryptedIntroSet>
   {
     Key_t location{};
-    service::EncryptedIntroSetLookupHandler handleResult;
     uint32_t relayOrder;
 
     ServiceAddressLookup(
-        const TXOwner& asker,
-        const Key_t& addr,
-        AbstractContext* ctx,
-        uint32_t relayOrder,
-        service::EncryptedIntroSetLookupHandler handler);
+        const TXOwner& asker, const Key_t& addr, AbstractContext* ctx, uint32_t relayOrder);
 
     bool
     Validate(const service::EncryptedIntroSet& value) const override;
@@ -27,7 +22,7 @@ namespace llarp::dht
     void
     Start(const TXOwner& peer) override;
 
-    void
+    runtime::Task<void>
     SendReply() override;
   };
 }  // namespace llarp::dht

@@ -6,6 +6,11 @@
 #include <atomic>
 #include <set>
 
+namespace llarp::runtime
+{
+  class Actor;
+}
+
 namespace llarp::path
 {
   // milliseconds waiting between builds on a path per router
@@ -52,6 +57,9 @@ namespace llarp::path
    private:
     void
     DoPathBuildBackoff();
+
+    runtime::FireAndForget
+    RefreshTimedOutRouter(RouterID router);
 
    public:
     AbstractRouter* const m_router;
@@ -104,26 +112,30 @@ namespace llarp::path
     llarp_time_t
     Now() const override;
 
-    virtual void
+    /// actor that owns this path builder's state
+    virtual runtime::Actor*
+    BuilderActor() const;
+
+    virtual runtime::FireAndForget
     Tick(llarp_time_t now) override;
 
-    void
+    runtime::FireAndForget
     BuildOne(PathRole roles = ePathRoleAny) override;
 
-    bool
-    BuildOneAlignedTo(const RouterID endpoint) override;
+    runtime::FireAndForget
+    BuildOneAlignedTo(RouterID endpoint) override;
 
-    std::optional<std::vector<RouterContact>>
-    GetHopsAlignedToForBuild(RouterID endpoint, const std::set<RouterID>& exclude = {});
+    runtime::Task<std::optional<std::vector<RouterContact>>>
+    GetHopsAlignedToForBuild(RouterID endpoint, std::set<RouterID> exclude = {});
 
     void
     Build(std::vector<RouterContact> hops, PathRole roles = ePathRoleAny) override;
 
     /// pick a first hop
-    std::optional<RouterContact>
-    SelectFirstHop(const std::set<RouterID>& exclude = {}) const;
+    runtime::Task<std::optional<RouterContact>>
+    SelectFirstHop(std::set<RouterID> exclude = {}) const;
 
-    virtual std::optional<std::vector<RouterContact>>
+    virtual runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;
 
     void

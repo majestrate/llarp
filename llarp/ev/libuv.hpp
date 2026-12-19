@@ -7,6 +7,7 @@
 #include <uvw/async.h>
 #include <uvw/poll.h>
 
+#include <coroutine>
 #include <functional>
 #include <map>
 #include <vector>
@@ -16,6 +17,7 @@ namespace llarp::uv
 {
   class UVWakeup;
   class UVRepeater;
+  class UVTicker;
   class UDPHandle;
 
   class TCPConnectionPoolImpl;
@@ -25,9 +27,9 @@ namespace llarp::uv
   {
    public:
     friend UDPHandle;
+    friend UVTicker;
     friend TCPConnectionPoolImpl;
     friend TCPAcceptorImpl;
-    using Callback = std::function<void()>;
 
     Loop(size_t queue_size, size_t worker_num_threads);
     ~Loop() override;
@@ -44,8 +46,11 @@ namespace llarp::uv
       return llarp::time_now_ms();
     }
 
-    void
-    call_later(llarp_time_t delay_ms, std::function<void(void)> callback) override;
+    runtime::Task<void>
+    sleep(llarp_time_t delay_ms, runtime::Actor& resume_on) override;
+
+    runtime::Task<void>
+    sleep_on_loop(llarp_time_t delay_ms);
 
     void
     tick_event_loop();
@@ -53,28 +58,26 @@ namespace llarp::uv
     void
     stop() override;
 
-    bool
-    add_ticker(std::function<void(void)> ticker) override;
+    std::shared_ptr<EventLoopTicker>
+    make_ticker() override;
 
-    bool
-    add_network_interface(
-        std::shared_ptr<llarp::vpn::NetworkInterface> netif,
-        std::function<void(llarp::net::IPPacket)> handler) override;
+    runtime::AsyncGenerator<net::IPPacket>
+    add_network_interface(std::shared_ptr<llarp::vpn::NetworkInterface> netif) override;
 
-    void
-    call_soon(std::function<void(void)> f) override;
+    runtime::Task<void>
+    schedule_soon() override;
 
     std::shared_ptr<llarp::EventLoopWakeup>
-    make_waker(std::function<void()> callback) override;
+    make_waker() override;
 
     std::shared_ptr<EventLoopRepeater>
     make_repeater() override;
 
     virtual std::shared_ptr<llarp::UDPHandle>
-    make_udp(UDPReceiveFunc on_recv) override;
+    make_udp() override;
 
     std::shared_ptr<EventLoopPoller>
-    add_poller(int fd, std::function<void()> callback) override;
+    add_poller(int fd) override;
 
     void
     FlushLogic();
@@ -85,16 +88,17 @@ namespace llarp::uv
     bool
     inEventLoop() const override;
 
-    void
-    queue_work(std::unique_ptr<EventLoopWork> work) override;
-    void
-    queue_slow_work(std::unique_ptr<EventLoopWork> work) override;
+    runtime::Task<void>
+    schedule_work() override;
+
+    runtime::Task<void>
+    schedule_slow_work() override;
 
     size_t
     num_worker_threads() const override;
 
     void
-    add_closer(std::function<void(void)> f);
+    track_udp(std::weak_ptr<llarp::UDPHandle> udp);
 
     TCPConnectionPool&
     connection_pool() override;
@@ -107,16 +111,21 @@ namespace llarp::uv
     io_cycle_complete();
 
    private:
+    void
+    close_tracked_handles();
+
     std::shared_ptr<uvw::AsyncHandle> m_WakeUp;
     std::atomic<bool> m_Run;
-    using AtomicQueue_t = llarp::thread::Queue<std::function<void(void)>>;
+    using CoroQueue_t = llarp::thread::Queue<std::coroutine_handle<>>;
 
-    AtomicQueue_t m_LogicCalls;
-    AtomicQueue_t m_DiskCalls;
-    AtomicQueue_t m_WorkCalls;
+    CoroQueue_t m_LogicCalls;
+    CoroQueue_t m_DiskCalls;
+    CoroQueue_t m_WorkCalls;
     std::unique_ptr<std::thread> m_DiskThread;
     std::vector<std::thread> m_WorkThreads;
-    std::vector<std::function<void()>> m_closers, m_tickers;
+    std::vector<std::weak_ptr<llarp::UDPHandle>> m_UDPHandles;
+    std::vector<std::weak_ptr<EventLoopPoller>> m_Pollers;
+    std::vector<std::weak_ptr<UVTicker>> m_tickers;
     std::shared_ptr<TCPConnectionPool> m_ConnectionPool;
 
 #ifdef LOKINET_DEBUG
@@ -124,8 +133,6 @@ namespace llarp::uv
     uint64_t loop_run_count;
 #endif
     std::atomic<uint32_t> m_nextID;
-
-    std::map<uint32_t, Callback> m_pendingCalls;
 
     std::unordered_map<int, std::shared_ptr<uvw::PollHandle>> m_Polls;
 

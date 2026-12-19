@@ -23,14 +23,40 @@ namespace llarp
 
   }  // namespace service
 
+  namespace runtime
+  {
+    class Actor;
+  }
+
   struct ILinkManager;
 
   struct RCLookupHandler final : public I_RCLookupHandler
   {
    public:
-    using Work_t = std::function<void(void)>;
-    using WorkerFunc_t = std::function<void(Work_t)>;
-    using CallbacksQueue = std::list<RCRequestCallback>;
+    struct LookupWaiter
+    {
+      RCLookupHandler* owner = nullptr;
+      RouterID router{};
+      RCRequestOutcome outcome{};
+      std::coroutine_handle<> handle{};
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      void
+      await_suspend(std::coroutine_handle<> h);
+
+      RCRequestOutcome
+      await_resume() noexcept
+      {
+        return std::move(outcome);
+      }
+    };
+
+    using WaitersQueue = std::list<LookupWaiter*>;
 
     ~RCLookupHandler() override = default;
 
@@ -51,9 +77,8 @@ namespace llarp
     bool
     HaveReceivedWhitelist() const override;
 
-    void
-    GetRC(const RouterID& router, RCRequestCallback callback, bool forceLookup = false) override
-        EXCLUDES(_mutex);
+    runtime::Task<RCRequestOutcome>
+    GetRC(RouterID router, bool forceLookup = false) override EXCLUDES(_mutex);
 
     bool
     PathIsAllowed(const RouterID& remote) const override EXCLUDES(_mutex);
@@ -86,7 +111,7 @@ namespace llarp
     void
     PeriodicUpdate(llarp_time_t now) override;
 
-    void
+    runtime::FireAndForget
     ExploreNetwork() override;
 
     size_t
@@ -97,13 +122,14 @@ namespace llarp
         llarp_dht_context* dht,
         std::shared_ptr<NodeDB> nodedb,
         std::shared_ptr<EventLoop> loop,
-        WorkerFunc_t dowork,
+        runtime::Actor& worker,
         ILinkManager* linkManager,
         service::Context* hiddenServiceContext,
         const std::unordered_set<RouterID>& strictConnectPubkeys,
         const std::set<RouterContact>& bootstrapRCList,
         bool useWhitelist_arg,
-        bool isServiceNode_arg);
+        bool isServiceNode_arg,
+        runtime::Actor* logicActor = nullptr);
 
     std::unordered_set<RouterID>
     Whitelist() const
@@ -113,6 +139,9 @@ namespace llarp
     }
 
    private:
+    runtime::FireAndForget
+    DoLookup(RouterID router);
+
     void
     HandleDHTLookupResult(RouterID remote, const std::vector<RouterContact>& results);
 
@@ -126,14 +155,18 @@ namespace llarp
     FinalizeRequest(const RouterID& router, const RouterContact* const rc, RCRequestResult result)
         EXCLUDES(_mutex);
 
+    runtime::FireAndForget
+    CheckRCAsync(RouterContact rc);
+
     mutable util::Mutex _mutex;  // protects pendingCallbacks, whitelistRouters
 
     llarp_dht_context* _dht = nullptr;
     std::shared_ptr<NodeDB> _nodedb;
     std::shared_ptr<EventLoop> _loop;
-    WorkerFunc_t _work = nullptr;
+    runtime::Actor* _worker = nullptr;
     service::Context* _hiddenServiceContext = nullptr;
     ILinkManager* _linkManager = nullptr;
+    runtime::Actor* _logicActor = nullptr;
 
     /// explicit whitelist of routers we will connect to directly (not for
     /// service nodes)
@@ -142,7 +175,7 @@ namespace llarp
     std::set<RouterContact> _bootstrapRCList;
     std::unordered_set<RouterID> _bootstrapRouterIDList;
 
-    std::unordered_map<RouterID, CallbacksQueue> pendingCallbacks GUARDED_BY(_mutex);
+    std::unordered_map<RouterID, WaitersQueue> pendingWaiters GUARDED_BY(_mutex);
 
     bool useWhitelist = false;
     bool isServiceNode = false;

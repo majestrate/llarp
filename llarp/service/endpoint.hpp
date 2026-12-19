@@ -30,6 +30,7 @@
 
 #include <llarp/vpn/egres_packet_router.hpp>
 #include <llarp/dns/server.hpp>
+#include <llarp/runtime/actor.hpp>
 
 // minimum time between introset shifts
 #ifndef MIN_SHIFT_INTERVAL
@@ -94,7 +95,7 @@ namespace llarp::service
     virtual bool
     Configure(const NetworkConfig& conf, const DnsConfig& dnsConf);
 
-    void
+    runtime::FireAndForget
     Tick(llarp_time_t now) override;
 
     /// return true if we have a resolvable ip address
@@ -202,8 +203,11 @@ namespace llarp::service
     bool
     HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage> msg) override;
 
+    runtime::FireAndForget
+    HandleHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame msg);
+
     bool
-    HandleHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& msg);
+    HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& msg) override;
 
     void
     SetEndpointAuth(std::shared_ptr<IAuthPolicy> policy);
@@ -247,22 +251,17 @@ namespace llarp::service
     EnsureRouterIsKnown(const RouterID& router);
 
     /// lookup a router via closest path
-    bool
-    LookupRouterAnon(RouterID router, RouterLookupHandler handler);
+    runtime::Task<std::optional<std::vector<RouterContact>>>
+    LookupRouterAnon(RouterID router);
 
-    void
-    LookupNameAsync(
-        std::string name,
-        std::function<void(std::optional<std::variant<Address, RouterID>>)> resultHandler) override;
+    runtime::Task<std::optional<std::variant<Address, RouterID>>>
+    LookupNameAsync(std::string name) override;
 
-    void
-    LookupServiceAsync(
-        std::string name,
-        std::string service,
-        std::function<void(std::vector<dns::SRVData>)> resultHandler) override;
+    runtime::Task<std::vector<dns::SRVData>>
+    LookupServiceAsync(std::string name, std::string service) override;
 
     /// called on event loop pump
-    virtual void
+    virtual runtime::FireAndForget
     Pump(llarp_time_t now);
 
     /// stop this endpoint
@@ -284,12 +283,8 @@ namespace llarp::service
     void
     UnmapRangeByExit(IPRange range, std::string exit);
 
-    void
-    map_exit(
-        std::string name,
-        std::string token,
-        std::vector<IPRange> ranges,
-        std::function<void(bool, std::string)> result);
+    runtime::Task<std::pair<bool, std::string>>
+    map_exit(std::string name, std::string token, std::vector<IPRange> ranges);
 
     void
     PutLookup(IServiceLookup* lookup, uint64_t txid) override;
@@ -298,10 +293,7 @@ namespace llarp::service
     HandlePathBuilt(path::Path_ptr path) override;
 
     bool
-    HandleDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s);
-
-    bool
-    CheckPathIsDead(path::Path_ptr p, llarp_time_t latency);
+    HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s) override;
 
     using PendingBufferQueue = std::deque<PendingBuffer>;
 
@@ -340,32 +332,20 @@ namespace llarp::service
       return DefaultPathAlignmentTimeout;
     }
 
-    bool
-    EnsurePathTo(
-        std::variant<Address, RouterID> addr,
-        std::function<void(std::optional<ConvoTag>)> hook,
-        llarp_time_t timeout) override;
-
-    // passed a sendto context when we have a path established otherwise
-    // nullptr if the path was not made before the timeout
-    using PathEnsureHook = std::function<void(Address, OutboundContext*)>;
+    runtime::Task<std::optional<ConvoTag>>
+    EnsurePathTo(std::variant<Address, RouterID> addr, llarp_time_t timeout) override;
 
     static constexpr auto DefaultPathEnsureTimeout = 2s;
 
-    /// return false if we have already called this function before for this
-    /// address
-    bool
-    EnsurePathToService(
-        const Address remote, PathEnsureHook h, llarp_time_t timeoutMS = DefaultPathEnsureTimeout);
-
-    using SNodeEnsureHook = std::function<void(const RouterID, exit::BaseSession_ptr, ConvoTag)>;
+    runtime::Task<OutboundContext*>
+    EnsurePathToService(Address remote, llarp_time_t timeoutMS = DefaultPathEnsureTimeout);
 
     void
     InformPathToService(const Address remote, OutboundContext* ctx);
 
     /// ensure a path to a service node by public key
-    bool
-    EnsurePathToSNode(const RouterID remote, SNodeEnsureHook h);
+    runtime::Task<std::pair<exit::BaseSession_ptr, ConvoTag>>
+    EnsurePathToSNode(RouterID remote);
 
     /// return true if this endpoint is trying to lookup this router right now
     bool
@@ -431,10 +411,10 @@ namespace llarp::service
     bool
     HasExit() const;
 
-    std::optional<std::vector<RouterContact>>
+    runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;
 
-    std::optional<std::vector<RouterContact>>
+    runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuildWithEndpoint(RouterID endpoint);
 
     virtual void
@@ -445,9 +425,8 @@ namespace llarp::service
     virtual void
     IntroSetPublished();
 
-    void
-    AsyncProcessAuthMessage(
-        std::shared_ptr<ProtocolMessage> msg, std::function<void(AuthResult)> hook);
+    runtime::Task<std::optional<AuthResult>>
+    AsyncProcessAuthMessage(std::shared_ptr<ProtocolMessage> msg);
 
     void
     SendAuthResult(path::Path_ptr path, PathID_t replyPath, ConvoTag tag, AuthResult st);
@@ -501,7 +480,18 @@ namespace llarp::service
     PrefetchServicesByTag(const Tag& tag);
 
    private:
-    void
+    runtime::FireAndForget
+    VerifyGotRouterAsync(RouterContact rc, dht::GotRouterMessage_constptr msg);
+
+    runtime::FireAndForget
+    FlushPendingTrafficBatchAsync(
+        std::deque<ProtocolMessage> msgs,
+        path::Path_ptr p,
+        SharedSecret K,
+        Introduction replyIntro,
+        ConvoTag tag);
+
+    runtime::FireAndForget
     HandleVerifyGotRouter(dht::GotRouterMessage_constptr msg, RouterID id, bool valid);
 
     bool
@@ -582,11 +572,50 @@ namespace llarp::service
     void
     FlushPendingTraffic();
 
+    bool
+    StopLocal();
+
+    runtime::FireAndForget
+    StopOnActor(std::shared_ptr<bool> ok);
+
+    runtime::FireAndForget
+    ResolveStartupLNSMapping(
+        std::string name, std::pair<std::optional<IPRange>, std::optional<AuthInfo>> info);
+
+    runtime::FireAndForget
+    SendToSNodeAsync(RouterID addr, std::shared_ptr<net::IPPacket> pkt, ProtocolType t);
+
+    runtime::FireAndForget
+    FlushPendingTrafficForService(Address remote);
+
+    runtime::FireAndForget
+    RunRecvQueueFlusher();
+
+    runtime::FireAndForget
+    RunTrafficFlusher();
+
+    runtime::FireAndForget
+    RunPumpFlusher();
+
     std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
 
    protected:
     std::shared_ptr<EventLoopWakeup> m_RecvQueueFlusher, m_TrafficFlusher, m_PumpFlusher;
     OverheadStats m_Overhead{};
+    mutable runtime::Actor m_Actor;
+
+   public:
+    runtime::Actor&
+    actor()
+    {
+      return m_Actor;
+    }
+
+    runtime::Actor*
+    BuilderActor() const override
+    {
+      return &m_Actor;
+    }
   };
 
   using Endpoint_ptr = std::shared_ptr<Endpoint>;

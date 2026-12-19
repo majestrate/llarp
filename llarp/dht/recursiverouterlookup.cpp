@@ -13,12 +13,8 @@
 namespace llarp::dht
 {
   RecursiveRouterLookup::RecursiveRouterLookup(
-      const TXOwner& _whoasked,
-      const RouterID& _target,
-      AbstractContext* ctx,
-      RouterLookupHandler result)
-      : TX<RouterID, RouterContact>(_whoasked, _target, ctx), resultHandler(std::move(result))
-
+      const TXOwner& _whoasked, const RouterID& _target, AbstractContext* ctx)
+      : TX<RouterID, RouterContact>(_whoasked, _target, ctx)
   {
     peersAsked.insert(ctx->OurKey());
   }
@@ -40,7 +36,7 @@ namespace llarp::dht
     parent->DHTSendTo(peer.node.Router(), new FindRouterMessage(peer.txid, target));
   }
 
-  void
+  runtime::Task<void>
   RecursiveRouterLookup::SendReply()
   {
     if (valuesFound.size())
@@ -54,10 +50,6 @@ namespace llarp::dht
       valuesFound.clear();
       valuesFound.emplace_back(found);
     }
-    if (resultHandler)
-    {
-      resultHandler(valuesFound);
-    }
     if (whoasked.node != parent->OurKey())
     {
       parent->DHTSendTo(
@@ -65,5 +57,6 @@ namespace llarp::dht
           new GotRouterMessage({}, whoasked.txid, valuesFound, false),
           false);
     }
+    co_return;
   }
 }  // namespace llarp::dht

@@ -2,6 +2,7 @@
 
 #include <llarp/util/types.hpp>
 #include <llarp/util/formattable.hpp>
+#include <llarp/runtime/task.hpp>
 
 #include <fmt/format.h>
 
@@ -37,8 +38,6 @@ namespace llarp
   template <>
   constexpr inline bool IsToStringFormattable<SessionResult> = true;
 
-  using RouterCallback = std::function<void(const RouterID&, const SessionResult)>;
-
   struct IOutboundSessionMaker
   {
     virtual ~IOutboundSessionMaker() = default;
@@ -49,20 +48,20 @@ namespace llarp
     virtual void
     OnConnectTimeout(ILinkSession* session) = 0;
 
-    virtual void
-    CreateSessionTo(const RouterID& router, RouterCallback on_result) = 0;
+    virtual runtime::Task<SessionResult>
+    CreateSessionTo(RouterID router) = 0;
 
-    virtual void
-    CreateSessionTo(const RouterContact& rc, RouterCallback on_result) = 0;
+    virtual runtime::Task<SessionResult>
+    CreateSessionTo(RouterContact rc) = 0;
 
     virtual bool
     HavePendingSessionTo(const RouterID& router) const = 0;
 
-    virtual void
+    virtual runtime::FireAndForget
     ConnectToRandomRouters(int numDesired) = 0;
 
-    virtual bool
-    ShouldConnectTo(const RouterID& router) const = 0;
+    virtual runtime::Task<bool>
+    ShouldConnectTo(RouterID router) const = 0;
   };
 
 }  // namespace llarp

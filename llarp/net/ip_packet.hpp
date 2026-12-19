@@ -13,6 +13,11 @@
 #include <stdexcept>
 #include <utility>
 
+namespace llarp::vpn
+{
+  class IPacketSink;
+}  // namespace llarp::vpn
+
 namespace llarp::net
 {
   struct ip_header_le
@@ -156,17 +161,12 @@ namespace llarp::net
         net::port_t srcport,
         net::ipaddr_t dstaddr,
         net::port_t dstport,
-        std::vector<byte_t> udp_body);
+        std::span<const byte_t> udp_body);
 
     static inline IPPacket
-    make_udp(SockAddr src, SockAddr dst, std::variant<OwnedBuffer, std::vector<byte_t>> udp_body)
+    make_udp(SockAddr src, SockAddr dst, std::span<const byte_t> udp_body)
     {
-      if (auto* vec = std::get_if<std::vector<byte_t>>(&udp_body))
-        return make_udp(src.getIP(), src.port(), dst.getIP(), dst.port(), std::move(*vec));
-      else if (auto* buf = std::get_if<OwnedBuffer>(&udp_body))
-        return make_udp(src, dst, buf->copy());
-      else
-        return net::IPPacket{size_t{}};
+      return make_udp(src.getIP(), src.port(), dst.getIP(), dst.port(), udp_body);
     }
 
     static IPPacket
@@ -480,6 +480,14 @@ namespace llarp::net
     std::optional<std::pair<const char*, size_t>>
     L4Data() const;
 
+    inline std::optional<std::span<const byte_t>>
+    L4Buffer() const
+    {
+      if (auto data = L4Data())
+        return std::span<const byte_t>{reinterpret_cast<const byte_t*>(data->first), data->second};
+      return std::nullopt;
+    }
+
     inline std::optional<OwnedBuffer>
     L4OwnedBuffer() const
     {
@@ -509,7 +517,7 @@ namespace llarp::net
     std::optional<IPPacket>
     MakeICMPUnreachable() const;
 
-    std::function<void(net::IPPacket)> reply;
+    std::shared_ptr<vpn::IPacketSink> reply_sink;
   };
 
   /// generate ip checksum

@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace llarp
 {
@@ -23,26 +24,22 @@ namespace llarp
     virtual IOutboundSessionMaker*
     GetSessionMaker() const = 0;
 
-    virtual bool
-    SendTo(
-        const RouterID& remote,
-        std::span<const byte_t> buf,
-        ILinkSession::CompletionHandler completed,
-        uint16_t priority = 0) = 0;
+    virtual runtime::Task<ILinkSession::DeliveryStatus>
+    SendTo(RouterID remote, ILinkSession::Message_t buf, uint16_t priority = 0) = 0;
 
-    virtual bool
-    HasSessionTo(const RouterID& remote) const = 0;
+    virtual runtime::Task<bool>
+    HasSessionTo(RouterID remote) const = 0;
 
     // it is fine to have both an inbound and outbound session with
     // another relay, and is useful for network testing.  This test
     // is more specific for use with "should we connect outbound?"
-    virtual bool
-    HasOutboundSessionTo(const RouterID& remote) const = 0;
+    virtual runtime::Task<bool>
+    HasOutboundSessionTo(RouterID remote) const = 0;
 
     /// return true if the session with this pubkey is a client
     /// return false if the session with this pubkey is a router
     /// return std::nullopt we have no session with this pubkey
-    virtual std::optional<bool>
+    virtual runtime::Task<std::optional<bool>>
     SessionIsClient(RouterID remote) const = 0;
 
     virtual void
@@ -57,15 +54,11 @@ namespace llarp
     virtual void
     Stop() = 0;
 
-    virtual void
-    PersistSessionUntil(const RouterID& remote, llarp_time_t until) = 0;
+    virtual runtime::FireAndForget
+    PersistSessionUntil(RouterID remote, llarp_time_t until) = 0;
 
-    virtual void
-    ForEachPeer(
-        std::function<void(const ILinkSession*, bool)> visit, bool randomize = false) const = 0;
-
-    virtual void
-    ForEachPeer(std::function<void(ILinkSession*)> visit) = 0;
+    virtual runtime::Task<std::vector<PeerInfo>>
+    GetPeers(bool randomize = false) const = 0;
 
     virtual void
     ForEachInboundLink(std::function<void(LinkLayer_ptr)> visit) const = 0;
@@ -78,19 +71,25 @@ namespace llarp
     virtual void
     DeregisterPeer(RouterID remote) = 0;
 
-    virtual size_t
+    virtual runtime::Task<size_t>
     NumberOfConnectedRouters() const = 0;
 
-    virtual size_t
+    virtual runtime::Task<size_t>
     NumberOfConnectedClients() const = 0;
 
     virtual size_t
+    CachedConnectedRouters() const = 0;
+
+    virtual size_t
+    CachedConnectedClients() const = 0;
+
+    virtual runtime::Task<size_t>
     NumberOfPendingConnections() const = 0;
 
-    virtual bool
-    GetRandomConnectedRouter(RouterContact& router) const = 0;
+    virtual runtime::Task<std::optional<RouterContact>>
+    GetRandomConnectedRouter() const = 0;
 
-    virtual void
+    virtual runtime::FireAndForget
     CheckPersistingSessions(llarp_time_t now) = 0;
   };
 

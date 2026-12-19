@@ -12,29 +12,13 @@ namespace llarp::dtls
   NewInboundLink(
       std::shared_ptr<KeyManager> keyManager,
       std::shared_ptr<EventLoop> loop,
-      GetRCFunc getrc,
-      LinkMessageHandler h,
-      SignBufferFunc sign,
-      BeforeConnectFunc_t before,
-      SessionEstablishedHandler est,
-      SessionRenegotiateHandler reneg,
-      TimeoutHandler timeout,
-      SessionClosedHandler closed,
-      PumpDoneHandler pumpDone,
-      WorkerFunc_t work);
+      ILinkEventHandler& events,
+      runtime::Actor& worker);
 
   LinkLayer_ptr
   NewOutboundLink(
       std::shared_ptr<KeyManager> keyManager,
       std::shared_ptr<EventLoop> loop,
-      GetRCFunc getrc,
-      LinkMessageHandler h,
-      SignBufferFunc sign,
-      BeforeConnectFunc_t before,
-      SessionEstablishedHandler est,
-      SessionRenegotiateHandler reneg,
-      TimeoutHandler timeout,
-      SessionClosedHandler closed,
-      PumpDoneHandler pumpDone,
-      WorkerFunc_t work);
+      ILinkEventHandler& events,
+      runtime::Actor& worker);
 }  // namespace llarp::dtls

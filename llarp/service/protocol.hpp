@@ -129,13 +129,12 @@ namespace llarp
       bool
       Sign(const Identity& localIdent);
 
-      bool
+      runtime::Task<std::optional<std::vector<std::shared_ptr<ProtocolMessage>>>>
       AsyncDecryptAndVerify(
           EventLoop_ptr loop,
           path::Path_ptr fromPath,
           const Identity& localIdent,
-          Endpoint* handler,
-          std::function<void(std::shared_ptr<ProtocolMessage>)> hook = nullptr) const;
+          Endpoint* handler) const;
 
       bool
       DecryptPayloadInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into) const;

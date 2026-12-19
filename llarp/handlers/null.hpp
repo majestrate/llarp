@@ -24,8 +24,25 @@ namespace llarp::handlers
               from);
         }}}
     {
-      r->loop()->add_ticker([this] { Pump(Now()); });
+      m_Ticker = r->loop()->make_ticker();
+      RunTickerLoop();
     }
+
+    ~NullEndpoint() override
+    {
+      if (m_Ticker)
+        m_Ticker->stop();
+    }
+
+    runtime::FireAndForget
+    RunTickerLoop()
+    {
+      auto ticker = m_Ticker;
+      while (ticker && co_await ticker->Wait())
+        Pump(Now());
+    }
+
+    std::shared_ptr<EventLoopTicker> m_Ticker;
 
     virtual bool
     HandleInboundPacket(

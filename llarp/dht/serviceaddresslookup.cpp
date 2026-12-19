@@ -9,14 +9,9 @@
 namespace llarp::dht
 {
   ServiceAddressLookup::ServiceAddressLookup(
-      const TXOwner& asker,
-      const Key_t& addr,
-      AbstractContext* ctx,
-      uint32_t order,
-      service::EncryptedIntroSetLookupHandler handler)
+      const TXOwner& asker, const Key_t& addr, AbstractContext* ctx, uint32_t order)
       : TX<TXOwner, service::EncryptedIntroSet>(asker, asker, ctx)
       , location(addr)
-      , handleResult(std::move(handler))
       , relayOrder(order)
   {
     peersAsked.insert(ctx->OurKey());
@@ -44,7 +39,7 @@ namespace llarp::dht
     parent->DHTSendTo(peer.node.Router(), new FindIntroMessage(peer.txid, location, relayOrder));
   }
 
-  void
+  runtime::Task<void>
   ServiceAddressLookup::SendReply()
   {
     // get newest introset
@@ -59,10 +54,7 @@ namespace llarp::dht
       valuesFound.clear();
       valuesFound.emplace_back(found);
     }
-    if (handleResult)
-    {
-      handleResult(valuesFound);
-    }
     parent->DHTSendTo(whoasked.node.Router(), new GotIntroMessage(valuesFound, whoasked.txid));
+    co_return;
   }
 }  // namespace llarp::dht

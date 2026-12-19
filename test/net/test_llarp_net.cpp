@@ -230,8 +230,7 @@ TEST_CASE("EventLoop UDPHandle lifecycle does not throw or deadlock", "[ev]")
   auto loop = llarp::EventLoop::create(1, 64);
   REQUIRE(loop != nullptr);
   std::shared_ptr<llarp::UDPHandle> udp;
-  REQUIRE_NOTHROW(
-      udp = loop->make_udp([](llarp::UDPHandle&, llarp::SockAddr, llarp::OwnedBuffer) {}));
+  REQUIRE_NOTHROW(udp = loop->make_udp());
   REQUIRE(udp != nullptr);
   // Destroying UDPHandle without explicit close() must not deadlock.
   udp.reset();

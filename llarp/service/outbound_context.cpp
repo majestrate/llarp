@@ -35,7 +35,7 @@ namespace llarp::service
   }
 
   bool
-  OutboundContext::HandleDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t seq)
+  OutboundContext::HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t seq)
   {
     // pick another intro
     if (dst == remoteIntro.pathID && remoteIntro.router == p->Endpoint())
@@ -77,10 +77,24 @@ namespace llarp::service
     sendTimeout += parent->PathAlignmentTimeout();
     connectTimeout += parent->PathAlignmentTimeout();
 
-    m_Wakeup = m_Endpoint->Router()->loop()->make_waker([this]() { SendPacketsToRemote(); });
+    m_Wakeup = m_Endpoint->Router()->loop()->make_waker();
+    RunWakeupLoop();
   }
 
-  OutboundContext::~OutboundContext() = default;
+  runtime::FireAndForget
+  OutboundContext::RunWakeupLoop()
+  {
+    auto waker = m_Wakeup;
+    while (waker && co_await waker->Wait())
+      SendPacketsToRemote();
+  }
+
+  OutboundContext::~OutboundContext()
+  {
+    ResolveReadyWaiters(nullptr);
+    if (m_Wakeup)
+      m_Wakeup->Stop();
+  }
 
   /// actually swap intros
   void
@@ -193,20 +207,18 @@ namespace llarp::service
     path::Builder::HandlePathBuildFailedAt(p, hop);
   }
 
+  bool
+  OutboundContext::HandlePathHiddenServiceFrame(
+      path::Path_ptr p, const service::ProtocolFrame& frame)
+  {
+    HandleHiddenServiceFrame(std::move(p), frame);
+    return true;
+  }
+
   void
   OutboundContext::HandlePathBuilt(path::Path_ptr p)
   {
     path::Builder::HandlePathBuilt(p);
-    p->SetDataHandler([self = weak_from_this()](auto path, auto frame) {
-      if (auto ptr = self.lock())
-        return ptr->HandleHiddenServiceFrame(path, frame);
-      return false;
-    });
-    p->SetDropHandler([self = weak_from_this()](auto path, auto id, auto seqno) {
-      if (auto ptr = self.lock())
-        return ptr->HandleDataDrop(path, id, seqno);
-      return false;
-    });
     if (markedBad)
     {
       // ignore new path if we are marked dead
@@ -252,13 +264,6 @@ namespace llarp::service
         currentConvoTag,
         t);
 
-    ex->hook = [self = shared_from_this(), path](auto frame) {
-      if (not self->Send(std::move(frame), path))
-        return;
-      self->m_Endpoint->Loop()->call_later(
-          self->remoteIntro.latency, [self]() { self->sentIntro = true; });
-    };
-
     ex->msg.PutBuffer(payload);
     ex->msg.introReply = path->intro;
     frame->F = ex->msg.introReply.pathID;
@@ -267,7 +272,19 @@ namespace llarp::service
     // ensure we have a sender put for this convo tag
     m_DataHandler->PutSenderFor(currentConvoTag, currentIntroSet.addressKeys, false);
     // encrypt frame async
-    m_Endpoint->Router()->QueueWork([ex, frame] { return AsyncKeyExchange::Encrypt(ex, frame); });
+    [](std::shared_ptr<OutboundContext> self,
+       path::Path_ptr p,
+       std::shared_ptr<AsyncKeyExchange> keyex,
+       std::shared_ptr<ProtocolFrame> f) -> runtime::FireAndForget {
+      auto encrypted = co_await keyex->EncryptAsync(self->m_Endpoint->Router(), std::move(f));
+      if (not encrypted)
+        co_return;
+      if (not self->Send(std::move(encrypted), p))
+        co_return;
+      co_await self->m_Endpoint->Loop()->sleep(
+          self->remoteIntro.latency, self->m_Endpoint->actor());
+      self->sentIntro = true;
+    }(shared_from_this(), std::move(path), std::move(ex), std::move(frame));
 
     LogInfo(Name(), " send intro frame T=", currentConvoTag);
   }
@@ -293,16 +310,8 @@ namespace llarp::service
     uint64_t relayOrder = 0;
     for (const auto& path : paths)
     {
-      HiddenServiceAddressLookup* job = new HiddenServiceAddressLookup(
+      auto* job = new HiddenServiceAddressLookup(
           m_Endpoint,
-          [self = shared_from_this()](
-              const Address& addr,
-              std::optional<IntroSet> introset,
-              const RouterID& endpoint,
-              llarp_time_t timeLeft,
-              uint64_t order) {
-            return self->OnIntroSetUpdate(addr, std::move(introset), endpoint, timeLeft, order);
-          },
           location,
           PubKey{addr.as_array()},
           path->Endpoint(),
@@ -310,8 +319,16 @@ namespace llarp::service
           m_Endpoint->GenTXID(),
           (IntrosetUpdateInterval / 2) + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
       relayOrder++;
-      if (job->SendRequestViaPath(path, m_Endpoint->Router()))
-        updatingIntroSet = true;
+      updatingIntroSet = true;
+      [](std::shared_ptr<OutboundContext> self,
+         HiddenServiceAddressLookup* lookup,
+         path::Path_ptr p) -> runtime::FireAndForget {
+        auto res = co_await lookup->Run(std::move(p), self->m_Endpoint->Router());
+        if (not res)
+          co_return;
+        self->OnIntroSetUpdate(
+            res->remote, std::move(res->introset), res->endpoint, res->timeLeft, res->relayOrder);
+      }(shared_from_this(), job, path);
     }
   }
 
@@ -387,7 +404,7 @@ namespace llarp::service
     if (not m_NextIntro.router.IsZero())
       m_Endpoint->EnsureRouterIsKnown(m_NextIntro.router);
 
-    if (ReadyToSend() and not m_ReadyHooks.empty())
+    if (ReadyToSend() and not m_ReadyWaiters.empty())
     {
       const auto path = GetPathByRouter(remoteIntro.router);
       if (not path)
@@ -395,9 +412,7 @@ namespace llarp::service
         LogWarn(Name(), " ready but no path to ", remoteIntro.router, " ???");
         return true;
       }
-      for (const auto& hook : m_ReadyHooks)
-        hook(this);
-      m_ReadyHooks.clear();
+      ResolveReadyWaiters(this);
     }
 
     const auto timeout = std::max(lastGoodSend, m_LastInboundTraffic);
@@ -430,29 +445,83 @@ namespace llarp::service
   }
 
   void
-  OutboundContext::AddReadyHook(std::function<void(OutboundContext*)> hook, llarp_time_t timeout)
+  OutboundContext::ResolveReadyWaiters(OutboundContext* result)
   {
-    if (ReadyToSend())
+    auto waiters = std::move(m_ReadyWaiters);
+    m_ReadyWaiters.clear();
+    for (auto* w : waiters)
     {
-      hook(this);
-      return;
+      if (w and not w->resolved)
+      {
+        w->resolved = true;
+        w->result = result;
+        if (w->handle)
+          w->handle.resume();
+      }
     }
-    if (m_ReadyHooks.empty())
-    {
-      m_router->loop()->call_later(timeout, [weak = weak_from_this()]() {
-        auto self = weak.lock();
-        if (not self)
-          return;
-        LogWarn(self->Name(), " did not obtain session in time");
-        for (const auto& hook : self->m_ReadyHooks)
-          hook(nullptr);
-        self->m_ReadyHooks.clear();
-      });
-    }
-    m_ReadyHooks.push_back(hook);
   }
 
-  std::optional<std::vector<RouterContact>>
+  runtime::Task<OutboundContext*>
+  OutboundContext::WaitUntilReady(llarp_time_t timeout)
+  {
+    if (ReadyToSend())
+      co_return this;
+
+    struct Awaiter
+    {
+      OutboundContext* self;
+      llarp_time_t delay;
+      ReadyWaiter waiter;
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      void
+      await_suspend(std::coroutine_handle<> h)
+      {
+        waiter.handle = h;
+        const bool first = self->m_ReadyWaiters.empty();
+        self->m_ReadyWaiters.push_back(&waiter);
+        if (first)
+        {
+          auto epRef = self->m_Endpoint ? self->m_Endpoint->GetSelf() : nullptr;
+          auto* actor = self->BuilderActor();
+          [](EventLoop_ptr loop,
+             std::shared_ptr<path::PathSet> epKeepAlive,
+             runtime::Actor* resumeOn,
+             std::weak_ptr<OutboundContext> weak,
+             llarp_time_t sleep_for) -> runtime::FireAndForget {
+            co_await loop->sleep(sleep_for, *resumeOn);
+            auto ctx = weak.lock();
+            if (not ctx or ctx->m_ReadyWaiters.empty())
+              co_return;
+            LogWarn(ctx->Name(), " did not obtain session in time");
+            ctx->ResolveReadyWaiters(nullptr);
+            (void)epKeepAlive;
+          }(self->m_router->loop(), std::move(epRef), actor, self->weak_from_this(), delay);
+        }
+      }
+
+      OutboundContext*
+      await_resume() const noexcept
+      {
+        return waiter.result;
+      }
+    };
+
+    co_return co_await Awaiter{this, timeout, {}};
+  }
+
+  runtime::Actor*
+  OutboundContext::BuilderActor() const
+  {
+    return m_Endpoint ? &m_Endpoint->actor() : path::Builder::BuilderActor();
+  }
+
+  runtime::Task<std::optional<std::vector<RouterContact>>>
   OutboundContext::GetHopsForBuild()
   {
     if (m_NextIntro.router.IsZero())
@@ -460,8 +529,8 @@ namespace llarp::service
       ShiftIntroduction(false);
     }
     if (m_NextIntro.router.IsZero())
-      return std::nullopt;
-    return GetHopsAlignedToForBuild(m_NextIntro.router, m_Endpoint->SnodeBlacklist());
+      co_return std::nullopt;
+    co_return co_await GetHopsAlignedToForBuild(m_NextIntro.router, m_Endpoint->SnodeBlacklist());
   }
 
   bool
@@ -607,17 +676,20 @@ namespace llarp::service
     return (now - m_LastKeepAliveAt) >= SendKeepAliveInterval;
   }
 
-  void
+  runtime::FireAndForget
   OutboundContext::Tick(llarp_time_t now)
   {
     path::Builder::Tick(now);
     if (ShouldKeepAlive(now))
       KeepAlive();
+    return {};
   }
 
-  bool
-  OutboundContext::HandleHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame)
+  runtime::FireAndForget
+  OutboundContext::HandleHiddenServiceFrame(path::Path_ptr p, ProtocolFrame frame)
   {
+    auto self = shared_from_this();
+    co_await m_Endpoint->actor().schedule();
     m_LastInboundTraffic = m_Endpoint->Now();
     m_GotInboundTraffic = true;
     if (frame.R)
@@ -627,13 +699,13 @@ namespace llarp::service
       if (!m_Endpoint->GetSenderFor(frame.T, si))
       {
         LogWarn("no sender for T=", frame.T);
-        return false;
+        co_return;
       }
       // verify source
       if (!frame.Verify(si))
       {
         LogWarn("signature verification failed, T=", frame.T);
-        return false;
+        co_return;
       }
       // remove convotag it doesn't exist
       LogWarn("remove convotag T=", frame.T, " R=", frame.R);
@@ -660,30 +732,12 @@ namespace llarp::service
       }
 
       m_Endpoint->RemoveConvoTag(frame.T);
-      if (authResultListener)
-      {
-        authResultListener(result);
-        authResultListener = nullptr;
-      }
-      return true;
-    }
-    std::function<void(std::shared_ptr<ProtocolMessage>)> hook = nullptr;
-    if (authResultListener)
-    {
-      std::function<void(AuthResult)> handler = authResultListener;
-      authResultListener = nullptr;
-      hook = [handler](std::shared_ptr<ProtocolMessage> msg) {
-        AuthResult result{AuthResultCode::eAuthAccepted, "OK"};
-        if (msg->proto == ProtocolType::Auth and not msg->payload.empty())
-        {
-          result.reason =
-              std::string{reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()};
-        }
-        handler(result);
-      };
+      ResolveAuth(std::move(result));
+      co_return;
     }
     const auto& ident = m_Endpoint->GetIdentity();
-    if (not frame.AsyncDecryptAndVerify(m_Endpoint->Loop(), p, ident, m_Endpoint, hook))
+    auto msgs = co_await frame.AsyncDecryptAndVerify(m_Endpoint->Loop(), p, ident, m_Endpoint);
+    if (not msgs)
     {
       // send reset convo tag message
       LogError("failed to decrypt and verify frame");
@@ -700,7 +754,19 @@ namespace llarp::service
             SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, frame.F), p});
       }
     }
-    return true;
+    else if (m_AuthWaiter)
+    {
+      for (const auto& msg : *msgs)
+      {
+        AuthResult result{.code = AuthResultCode::eAuthAccepted, .reason = "OK"};
+        if (msg->proto == ProtocolType::Auth and not msg->payload.empty())
+        {
+          result.reason =
+              std::string{reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()};
+        }
+        ResolveAuth(std::move(result));
+      }
+    }
   }
 
   void

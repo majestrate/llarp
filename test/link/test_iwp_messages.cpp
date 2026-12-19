@@ -46,12 +46,58 @@ TEST_CASE("IWP OutboundMessage ACK bitmask is monotonic after first ACK", "[iwp]
   REQUIRE(msg.IsTransmitted());
 }
 
+namespace
+{
+  struct DirectWaiterAwaiter
+  {
+    ILinkSession::DeliveryWaiter* waiter;
+
+    bool
+    await_ready() const noexcept
+    {
+      return false;
+    }
+
+    void
+    await_suspend(std::coroutine_handle<> h) const noexcept
+    {
+      waiter->handle = h;
+    }
+
+    ILinkSession::DeliveryStatus
+    await_resume() const noexcept
+    {
+      return waiter->status;
+    }
+  };
+
+  runtime::FireAndForget
+  AwaitDelivery(
+      ILinkSession::DeliveryWaiter* waiter,
+      std::function<void(ILinkSession::DeliveryStatus)> on_done)
+  {
+    const auto st = co_await DirectWaiterAwaiter{waiter};
+    on_done(st);
+  }
+
+  runtime::FireAndForget
+  SendAndTrack(
+      std::shared_ptr<iwp::Session> session,
+      ILinkSession::Message_t msg,
+      std::function<void(ILinkSession::DeliveryStatus)> on_done)
+  {
+    const auto st = co_await session->SendMessageBuffer(std::move(msg), 0);
+    on_done(st);
+  }
+}  // namespace
+
 TEST_CASE("IWP OutboundMessage InformTimeout delivers eDeliveryTimeout", "[iwp]")
 {
   ILinkSession::DeliveryStatus got = ILinkSession::DeliveryStatus::eDeliverySuccess;
+  ILinkSession::DeliveryWaiter waiter{};
+  AwaitDelivery(&waiter, [&](ILinkSession::DeliveryStatus st) { got = st; });
   ILinkSession::Message_t data(64, byte_t{0x11});
-  OutboundMessage msg{
-      2, std::move(data), time_now_ms(), [&](ILinkSession::DeliveryStatus st) { got = st; }, 0};
+  OutboundMessage msg{2, std::move(data), time_now_ms(), &waiter, 0};
 
   msg.InformTimeout();
   REQUIRE(got == ILinkSession::DeliveryStatus::eDeliveryTimeout);
@@ -111,8 +157,7 @@ namespace
     std::optional<llarp::SockAddr> m_Addr;
 
    public:
-    explicit NoopUDPHandle(ReceiveFunc recv) : llarp::UDPHandle{std::move(recv)}
-    {}
+    NoopUDPHandle() = default;
 
     bool
     listen(const llarp::SockAddr& addr) override
@@ -127,10 +172,16 @@ namespace
       return m_Addr;
     }
 
-    bool
+    llarp::runtime::Task<bool>
     send(const llarp::SockAddr&, std::span<const byte_t>) override
     {
-      return true;
+      co_return true;
+    }
+
+    llarp::runtime::Task<std::vector<llarp::UDPPacket>>
+    recv() override
+    {
+      co_return std::vector<llarp::UDPPacket>{};
     }
 
     void
@@ -143,6 +194,48 @@ namespace
    public:
     void
     Trigger() override
+    {}
+
+    void
+    Stop() override
+    {}
+
+    llarp::runtime::Task<bool>
+    Wait() override
+    {
+      co_return false;
+    }
+  };
+
+  class NoopRepeater final : public llarp::EventLoopRepeater
+  {
+   public:
+    void
+    start(llarp_time_t) override
+    {}
+
+    llarp::runtime::Task<bool>
+    Wait() override
+    {
+      co_return false;
+    }
+
+    void
+    stop() override
+    {}
+  };
+
+  class NoopTicker final : public llarp::EventLoopTicker
+  {
+   public:
+    llarp::runtime::Task<bool>
+    Wait() override
+    {
+      co_return false;
+    }
+
+    void
+    stop() override
     {}
   };
 
@@ -165,31 +258,34 @@ namespace
       return llarp::time_now_ms();
     }
 
-    void
-    call_soon(std::function<void()>) override
-    {}
+    llarp::runtime::Task<void>
+    schedule_soon() override
+    {
+      co_return;
+    }
 
-    void
-    call_later(llarp_time_t, std::function<void()>) override
-    {}
+    llarp::runtime::Task<void>
+    sleep(llarp_time_t, llarp::runtime::Actor&) override
+    {
+      co_return;
+    }
 
     std::shared_ptr<EventLoopPoller>
-    add_poller(int, std::function<void()>) override
+    add_poller(int) override
     {
       return nullptr;
     }
 
-    bool
-    add_network_interface(
-        std::shared_ptr<vpn::NetworkInterface>, std::function<void(net::IPPacket)>) override
+    llarp::runtime::AsyncGenerator<net::IPPacket>
+    add_network_interface(std::shared_ptr<vpn::NetworkInterface>) override
     {
-      return false;
+      co_return;
     }
 
-    bool
-    add_ticker(std::function<void()>) override
+    std::shared_ptr<EventLoopTicker>
+    make_ticker() override
     {
-      return false;
+      return std::make_shared<NoopTicker>();
     }
 
     void
@@ -197,13 +293,13 @@ namespace
     {}
 
     std::shared_ptr<UDPHandle>
-    make_udp(UDPReceiveFunc on_recv) override
+    make_udp() override
     {
-      return std::make_shared<NoopUDPHandle>(std::move(on_recv));
+      return std::make_shared<NoopUDPHandle>();
     }
 
     std::shared_ptr<EventLoopWakeup>
-    make_waker(std::function<void()>) override
+    make_waker() override
     {
       return std::make_shared<NoopWakeup>();
     }
@@ -211,7 +307,7 @@ namespace
     std::shared_ptr<EventLoopRepeater>
     make_repeater() override
     {
-      return nullptr;
+      return std::make_shared<NoopRepeater>();
     }
 
     bool
@@ -224,13 +320,17 @@ namespace
     wakeup() override
     {}
 
-    void
-    queue_work(std::unique_ptr<EventLoopWork>) override
-    {}
+    llarp::runtime::Task<void>
+    schedule_work() override
+    {
+      co_return;
+    }
 
-    void
-    queue_slow_work(std::unique_ptr<EventLoopWork>) override
-    {}
+    llarp::runtime::Task<void>
+    schedule_slow_work() override
+    {
+      co_return;
+    }
 
     size_t
     num_worker_threads() const override
@@ -251,9 +351,65 @@ namespace
     CryptoManager cryptoManager{&crypto};
     EventLoop_ptr loop;
     std::unique_ptr<Router> router;
+    struct StubLinkEventHandler final : ILinkEventHandler
+    {
+      const RouterContact& rc;
+
+      explicit StubLinkEventHandler(const RouterContact& r) : rc{r}
+      {}
+
+      const RouterContact&
+      GetOurRC() const override
+      {
+        return rc;
+      }
+
+      runtime::Task<bool>
+      HandleLinkMessage(std::shared_ptr<ILinkSession>, std::span<const byte_t>) override
+      {
+        co_return true;
+      }
+
+      runtime::Task<bool>
+      SignLinkBuffer(Signature&, std::span<const byte_t>) override
+      {
+        co_return true;
+      }
+
+      runtime::FireAndForget
+      OnSessionEstablished(std::shared_ptr<ILinkSession>, bool) override
+      {
+        return {};
+      }
+
+      runtime::FireAndForget
+      OnSessionRenegotiate(RouterContact, RouterContact) override
+      {
+        return {};
+      }
+
+      runtime::FireAndForget
+      OnConnectionTimedOut(std::shared_ptr<ILinkSession>) override
+      {
+        return {};
+      }
+
+      runtime::FireAndForget
+      OnSessionClosed(RouterID) override
+      {
+        return {};
+      }
+
+      void
+      OnPumpDone() override
+      {}
+    };
+
     RouterContact localRC;
     RouterContact remoteRC;
     AddressInfo remoteAI;
+    StubLinkEventHandler linkEvents{localRC};
+    runtime::Actor workerActor;
     std::shared_ptr<iwp::LinkLayer> linkLayer;
     std::shared_ptr<iwp::Session> session;
 
@@ -285,19 +441,7 @@ namespace
       remoteAI.rank = 2;
 
       linkLayer = std::make_shared<iwp::LinkLayer>(
-          keyManager,
-          router->loop(),
-          [this]() -> const RouterContact& { return localRC; },
-          [](ILinkSession*, std::span<const byte_t>) { return true; },
-          [](Signature&, std::span<const byte_t>) { return true; },
-          [](RouterContact) {},
-          [](ILinkSession*, bool) { return true; },
-          [](RouterContact, RouterContact) { return true; },
-          [](ILinkSession*) {},
-          [](RouterID) {},
-          []() {},
-          [](Work_t) {},
-          false);
+          keyManager, router->loop(), linkEvents, workerActor, false);
 
       linkLayer->Bind(router.get(), SockAddr{10, 0, 0, 1, huint16_t{1090}});
       session = std::make_shared<iwp::Session>(linkLayer.get(), remoteRC, remoteAI);
@@ -315,21 +459,19 @@ TEST_CASE(
   {
     int calls = 0;
     std::unique_ptr<OutboundMessage> msg;
+    ILinkSession::DeliveryWaiter waiter{};
+    AwaitDelivery(&waiter, [&](ILinkSession::DeliveryStatus st) {
+      REQUIRE(st == ILinkSession::DeliveryStatus::eDeliveryTimeout);
+      ++calls;
+      if (msg)
+      {
+        msg->InformTimeout();
+        msg->Completed();
+        msg.reset();
+      }
+    });
     msg = std::make_unique<OutboundMessage>(
-        1,
-        ILinkSession::Message_t(32, byte_t{0xaa}),
-        now,
-        [&](ILinkSession::DeliveryStatus st) {
-          REQUIRE(st == ILinkSession::DeliveryStatus::eDeliveryTimeout);
-          ++calls;
-          if (msg)
-          {
-            msg->InformTimeout();
-            msg->Completed();
-            msg.reset();
-          }
-        },
-        0);
+        1, ILinkSession::Message_t(32, byte_t{0xaa}), now, &waiter, 0);
 
     msg->InformTimeout();
     REQUIRE(calls == 1);
@@ -340,21 +482,19 @@ TEST_CASE(
   {
     int calls = 0;
     std::unique_ptr<OutboundMessage> msg;
+    ILinkSession::DeliveryWaiter waiter{};
+    AwaitDelivery(&waiter, [&](ILinkSession::DeliveryStatus st) {
+      REQUIRE(st == ILinkSession::DeliveryStatus::eDeliverySuccess);
+      ++calls;
+      if (msg)
+      {
+        msg->Completed();
+        msg->InformTimeout();
+        msg.reset();
+      }
+    });
     msg = std::make_unique<OutboundMessage>(
-        2,
-        ILinkSession::Message_t(32, byte_t{0xbb}),
-        now,
-        [&](ILinkSession::DeliveryStatus st) {
-          REQUIRE(st == ILinkSession::DeliveryStatus::eDeliverySuccess);
-          ++calls;
-          if (msg)
-          {
-            msg->Completed();
-            msg->InformTimeout();
-            msg.reset();
-          }
-        },
-        0);
+        2, ILinkSession::Message_t(32, byte_t{0xbb}), now, &waiter, 0);
 
     msg->Completed();
     REQUIRE(calls == 1);
@@ -397,17 +537,17 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
     ILinkSession::DeliveryStatus first_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
     ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
-    REQUIRE(f.session->SendMessageBuffer(
-        ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
+    SendAndTrack(
+        f.session, ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
           ++first_calls;
           first_status = st;
           f.session->Close();
-        }));
-    REQUIRE(f.session->SendMessageBuffer(
-        ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
+        });
+    SendAndTrack(
+        f.session, ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
           ++second_calls;
           second_status = st;
-        }));
+        });
 
     const auto future = f.linkLayer->Now() + DeliveryTimeout + 10ms;
     f.session->Tick(future);
@@ -428,17 +568,17 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
     ILinkSession::DeliveryStatus first_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
     ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
-    REQUIRE(f.session->SendMessageBuffer(
-        ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
+    SendAndTrack(
+        f.session, ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
           ++first_calls;
           first_status = st;
           f.session->Close();
-        }));
-    REQUIRE(f.session->SendMessageBuffer(
-        ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
+        });
+    SendAndTrack(
+        f.session, ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
           ++second_calls;
           second_status = st;
-        }));
+        });
 
     const auto now = f.linkLayer->Now();
     SessionTestPeer::SetStartedAt(*f.session, 1, now + DeliveryTimeout);
@@ -465,17 +605,17 @@ TEST_CASE(
   ILinkSession::DeliveryStatus first_status = ILinkSession::DeliveryStatus::eDeliveryTimeout;
   ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
-  REQUIRE(f.session->SendMessageBuffer(
-      ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
+  SendAndTrack(
+      f.session, ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
         ++first_calls;
         first_status = st;
         f.session->Close();
-      }));
-  REQUIRE(f.session->SendMessageBuffer(
-      ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
+      });
+  SendAndTrack(
+      f.session, ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
         ++second_calls;
         second_status = st;
-      }));
+      });
 
   auto ack = CreatePacket(Command::eACKS, 9, 0, 0);
   oxenc::write_host_as_big(uint64_t{0}, ack.data() + CommandOverhead + PacketOverhead);
@@ -504,22 +644,22 @@ TEST_CASE(
       ILinkSession::DeliveryStatus::eDeliveryDropped,
       ILinkSession::DeliveryStatus::eDeliveryDropped};
 
-  REQUIRE(f.session->SendMessageBuffer(
-      ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
+  SendAndTrack(
+      f.session, ILinkSession::Message_t(64, byte_t{0x01}), [&](ILinkSession::DeliveryStatus st) {
         ++calls[0];
         status[0] = st;
         f.session->Close();
-      }));
-  REQUIRE(f.session->SendMessageBuffer(
-      ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
+      });
+  SendAndTrack(
+      f.session, ILinkSession::Message_t(64, byte_t{0x02}), [&](ILinkSession::DeliveryStatus st) {
         ++calls[1];
         status[1] = st;
-      }));
-  REQUIRE(f.session->SendMessageBuffer(
-      ILinkSession::Message_t(64, byte_t{0x03}), [&](ILinkSession::DeliveryStatus st) {
+      });
+  SendAndTrack(
+      f.session, ILinkSession::Message_t(64, byte_t{0x03}), [&](ILinkSession::DeliveryStatus st) {
         ++calls[2];
         status[2] = st;
-      }));
+      });
 
   auto mack = CreatePacket(Command::eMACK, 1 + (2 * sizeof(uint64_t)), 0, 0);
   mack[PacketOverhead + CommandOverhead] = byte_t{2};

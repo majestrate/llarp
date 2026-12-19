@@ -25,6 +25,7 @@ add_library(lokinet-util
   util/thread/queue_manager.cpp
   util/thread/threading.cpp
   util/time.cpp
+  runtime/actor.cpp
 )
 
 

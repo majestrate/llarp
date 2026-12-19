@@ -13,16 +13,8 @@ namespace llarp::dtls
     LinkLayer(
         std::shared_ptr<KeyManager> keyManager,
         std::shared_ptr<EventLoop> loop,
-        GetRCFunc getrc,
-        LinkMessageHandler h,
-        SignBufferFunc sign,
-        BeforeConnectFunc_t before,
-        SessionEstablishedHandler est,
-        SessionRenegotiateHandler reneg,
-        TimeoutHandler timeout,
-        SessionClosedHandler closed,
-        PumpDoneHandler pumpDone,
-        WorkerFunc_t work,
+        ILinkEventHandler& events,
+        runtime::Actor& worker,
         bool permitInbound);
 
     std::shared_ptr<ILinkSession>
@@ -34,8 +26,8 @@ namespace llarp::dtls
     uint16_t
     Rank() const override;
 
-    void
-    RecvFrom(const SockAddr& from, ILinkSession::Packet_t pkt) override;
+    runtime::FireAndForget
+    RunRecvLoop() override;
 
    private:
     bool m_Inbound;

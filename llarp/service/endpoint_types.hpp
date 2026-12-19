@@ -6,6 +6,7 @@
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/thread/queue.hpp>
 
+#include <coroutine>
 #include <deque>
 #include <memory>
 #include <queue>
@@ -52,7 +53,12 @@ namespace llarp
     /// set of outbound addresses to maintain to
     using OutboundSessions_t = std::unordered_set<Address>;
 
-    using PathEnsureHook = std::function<void(Address, OutboundContext*)>;
+    /// intrusive waiter for EnsurePathToService
+    struct ServiceLookupWaiter
+    {
+      std::coroutine_handle<> handle{};
+      OutboundContext* ctx = nullptr;
+    };
 
     using LNSNameCache = std::unordered_map<std::string, std::pair<Address, llarp_time_t>>;
 

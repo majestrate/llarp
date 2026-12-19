@@ -43,7 +43,7 @@ namespace llarp::handlers
       return "lokinet";
     }
 
-    bool
+    runtime::Task<bool>
     MaybeHookDNS(
         std::shared_ptr<dns::PacketSource_Base> source,
         const dns::Message& query,
@@ -77,7 +77,7 @@ namespace llarp::handlers
     std::string
     GetIfName() const override;
 
-    void
+    runtime::FireAndForget
     Tick(llarp_time_t now) override;
 
     std::unordered_map<std::string, std::string>
@@ -89,8 +89,8 @@ namespace llarp::handlers
     bool
     ShouldHookDNSMessage(const dns::Message& msg) const;
 
-    bool
-    HandleHookedDNSMessage(dns::Message query, std::function<void(dns::Message)> sendreply);
+    runtime::Task<std::optional<dns::Message>>
+    HandleHookedDNSMessage(dns::Message query);
 
     void
     TickTun(llarp_time_t now);
@@ -213,7 +213,7 @@ namespace llarp::handlers
     /// queue for sending packets to user from network
     util::descending_priority_queue<WritePacket> m_NetworkToUserPktQueue;
 
-    void
+    runtime::FireAndForget
     Pump(llarp_time_t now) override;
 
     /// return true if we have a remote loki address for this ip address
@@ -257,23 +257,45 @@ namespace llarp::handlers
 
     template <typename Addr_t, typename Endpoint_t>
     void
-    SendDNSReply(
-        Addr_t addr,
-        Endpoint_t ctx,
-        std::shared_ptr<dns::Message> query,
-        std::function<void(dns::Message)> reply,
-        bool sendIPv6)
+    PopulateDNSReply(Addr_t addr, Endpoint_t ctx, dns::Message& query, bool sendIPv6)
     {
       if (ctx)
       {
         auto ip = ObtainIPForAddr(addr);
-        query->answers.clear();
-        query->AddINReply(net::ToHost(ip), sendIPv6);
+        query.answers.clear();
+        query.AddINReply(net::ToHost(ip), sendIPv6);
       }
       else
-        query->AddNXReply();
-      reply(*query);
+        query.AddNXReply();
     }
+
+    struct PendingExitSend
+    {
+      std::deque<net::IPPacket> packets;
+      bool bringRoutePokerUp = false;
+    };
+
+    struct PendingEnsureSend
+    {
+      net::IPPacket pkt;
+      service::ProtocolType type;
+      net::ipv6addr_t dst;
+    };
+
+    static constexpr size_t MaxPendingPacketsPerDest = 256;
+
+    runtime::FireAndForget
+    DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query);
+
+    runtime::FireAndForget
+    SendPacketToExitAsync(service::Address addr);
+
+    runtime::FireAndForget
+    EnsureAndSendPacketAsync(std::variant<service::Address, RouterID> to);
+
+    std::unordered_map<service::Address, PendingExitSend> m_PendingExitSends;
+    std::unordered_map<std::variant<service::Address, RouterID>, std::deque<PendingEnsureSend>>
+        m_PendingEnsureSends;
 
     /// dns subsystem for this endpoint
     std::shared_ptr<dns::Server> m_DNS;
@@ -304,6 +326,15 @@ namespace llarp::handlers
     std::shared_ptr<vpn::NetworkInterface> m_NetIf;
 
     std::shared_ptr<vpn::PacketRouter> m_PacketRouter;
+
+    thread::Queue<net::IPPacket> m_PendingUserPackets{1024};
+    std::atomic<bool> m_UserPacketDrainScheduled{false};
+
+    void
+    QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt);
+
+    runtime::FireAndForget
+    DrainUserPacketsAsync(std::shared_ptr<vpn::PacketRouter> pkt_router);
 
     std::optional<net::TrafficPolicy> m_TrafficPolicy;
     /// ranges we advetise as reachable

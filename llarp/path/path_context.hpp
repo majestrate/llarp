@@ -114,11 +114,8 @@ namespace llarp
       EndpointPathPtrSet
       FindOwnedPathsWithEndpoint(const RouterID& r);
 
-      bool
-      ForwardLRCM(
-          const RouterID& nextHop,
-          const std::array<EncryptedFrame, 8>& frames,
-          SendStatusHandler handler);
+      runtime::Task<SendStatus>
+      ForwardLRCM(const RouterID& nextHop, const std::array<EncryptedFrame, 8>& frames);
 
       bool
       HopIsUs(const RouterID& k) const;

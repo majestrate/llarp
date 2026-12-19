@@ -34,6 +34,7 @@
 #include <llarp/tooling/dht_event.hpp>
 #include <llarp/util/priority_queue.hpp>
 
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -56,9 +57,36 @@ namespace llarp::service
     m_state->m_Router = r;
     m_state->m_Name = "endpoint";
     m_RecvQueue.enable();
-    m_RecvQueueFlusher = r->loop()->make_waker([this]() { FlushRecvData(); });
-    m_TrafficFlusher = r->loop()->make_waker([this]() { FlushPendingTraffic(); });
-    m_PumpFlusher = r->loop()->make_waker([this]() { Pump(Router()->Now()); });
+    m_RecvQueueFlusher = r->loop()->make_waker();
+    m_TrafficFlusher = r->loop()->make_waker();
+    m_PumpFlusher = r->loop()->make_waker();
+    RunRecvQueueFlusher();
+    RunTrafficFlusher();
+    RunPumpFlusher();
+  }
+
+  runtime::FireAndForget
+  Endpoint::RunRecvQueueFlusher()
+  {
+    auto waker = m_RecvQueueFlusher;
+    while (waker && co_await waker->Wait())
+      FlushRecvData();
+  }
+
+  runtime::FireAndForget
+  Endpoint::RunTrafficFlusher()
+  {
+    auto waker = m_TrafficFlusher;
+    while (waker && co_await waker->Wait())
+      FlushPendingTraffic();
+  }
+
+  runtime::FireAndForget
+  Endpoint::RunPumpFlusher()
+  {
+    auto waker = m_PumpFlusher;
+    while (waker && co_await waker->Wait())
+      Pump(Router()->Now());
   }
 
   bool
@@ -208,156 +236,80 @@ namespace llarp::service
     return std::nullopt;
   }
 
-  void
-  Endpoint::map_exit(
-      std::string name,
-      std::string token,
-      std::vector<IPRange> ranges,
-      std::function<void(bool, std::string)> result_handler)
+  runtime::Task<std::pair<bool, std::string>>
+  Endpoint::map_exit(std::string name, std::string token, std::vector<IPRange> ranges)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
+
     if (ranges.empty())
+      co_return {false, "no ranges provided"};
+
+    auto maybe_addr = co_await LookupNameAsync(name);
+    co_await m_Actor.schedule();
+
+    if (not maybe_addr)
+      co_return {false, fmt::format("exit not found: {}", name)};
+
+    if (auto* addr_ptr = std::get_if<Address>(&*maybe_addr))
     {
-      result_handler(false, "no ranges provided");
-      return;
+      Address addr{*addr_ptr};
+
+      SetAuthInfoForEndpoint(addr, AuthInfo{token});
+      MarkAddressOutbound(addr);
+      auto* ctx = co_await EnsurePathToService(addr, PathAlignmentTimeout());
+      co_await m_Actor.schedule();
+
+      if (ctx == nullptr)
+        co_return {false, fmt::format("could not establish flow to {}", name)};
+
+      auto result = co_await ctx->AsyncSendAuth();
+      co_await m_Actor.schedule();
+
+      if (result.code != AuthResultCode::eAuthAccepted)
+        co_return {false, std::move(result.reason)};
+
+      for (const auto& range : ranges)
+        MapExitRange(range, addr);
+
+      if (auto poker = m_router->routePoker())
+        poker->Up();
+      co_return {true, std::move(result.reason)};
     }
 
-    LookupNameAsync(
-        name,
-        [ptr = std::static_pointer_cast<Endpoint>(GetSelf()),
-         name,
-         auth = AuthInfo{token},
-         ranges,
-         result_handler,
-         poker = m_router->routePoker()](auto maybe_addr) {
-          if (not maybe_addr)
-          {
-            result_handler(false, fmt::format("exit not found: {}", name));
-            return;
-          }
-          if (auto* addr_ptr = std::get_if<Address>(&*maybe_addr))
-          {
-            Address addr{*addr_ptr};
-
-            ptr->SetAuthInfoForEndpoint(addr, auth);
-            ptr->MarkAddressOutbound(addr);
-            auto result = ptr->EnsurePathToService(
-                addr,
-                [ptr, name, ranges, result_handler, poker](auto addr, auto* ctx) {
-                  if (ctx == nullptr)
-                  {
-                    result_handler(false, fmt::format("could not establish flow to {}", name));
-                    return;
-                  }
-
-                  // make a lambda that sends the reply after doing auth
-                  auto apply_result =
-                      [ptr, poker, addr, result_handler, ranges](AuthResult result) {
-                        if (result.code != AuthResultCode::eAuthAccepted)
-                        {
-                          result_handler(false, result.reason);
-                          return;
-                        }
-                        for (const auto& range : ranges)
-                          ptr->MapExitRange(range, addr);
-
-                        if (poker)
-                          poker->Up();
-                        result_handler(true, result.reason);
-                      };
-
-                  ctx->AsyncSendAuth(apply_result);
-                },
-                ptr->PathAlignmentTimeout());
-
-            if (not result)
-              result_handler(false, fmt::format("did not build path to {}", name));
-          }
-          else
-            result_handler(false, "exit via snode not supported");
-        });
+    co_return {false, "exit via snode not supported"};
   }
 
-  void
-  Endpoint::LookupServiceAsync(
-      std::string name,
-      std::string service,
-      std::function<void(std::vector<dns::SRVData>)> resultHandler)
+  runtime::Task<std::vector<dns::SRVData>>
+  Endpoint::LookupServiceAsync(std::string name, std::string service)
   {
-    // handles when we aligned to a loki address
-    auto handleGotPathToService = [resultHandler, service, this](auto addr) {
-      // we can probably get this info before we have a path to them but we do this after we
-      // have a path so when we send the response back they can send shit to them immediately
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
+
+    auto maybe_addr = co_await LookupNameAsync(name);
+    co_await m_Actor.schedule();
+    if (not maybe_addr)
+      co_return {};
+
+    auto maybe_tag = co_await EnsurePathTo(*maybe_addr, PathAlignmentTimeout());
+    co_await m_Actor.schedule();
+    if (not maybe_tag)
+      co_return {};
+
+    if (auto* addr = std::get_if<Address>(&*maybe_addr))
+    {
       const auto& container = m_state->m_RemoteSessions;
-      if (auto itr = container.find(addr); itr != container.end())
-      {
-        // parse the stuff we need from this guy
-        resultHandler(itr->second->GetCurrentIntroSet().GetMatchingSRVRecords(service));
-        return;
-      }
-      resultHandler({});
-    };
-
-    // handles when we resolved a .snode
-    auto handleResolvedSNodeName = [resultHandler, nodedb = Router()->nodedb()](auto router_id) {
-      std::vector<dns::SRVData> result{};
-      if (auto maybe_rc = nodedb->Get(router_id))
-      {
-        result = maybe_rc->srvRecords;
-      }
-      resultHandler(std::move(result));
-    };
-
-    // handles when we got a path to a remote thing
-    auto handleGotPathTo = [handleGotPathToService, handleResolvedSNodeName, resultHandler](
-                               auto maybe_tag, auto address) {
-      if (not maybe_tag)
-      {
-        resultHandler({});
-        return;
-      }
-
-      if (auto* addr = std::get_if<Address>(&address))
-      {
-        // .loki case
-        handleGotPathToService(*addr);
-      }
-      else if (auto* router_id = std::get_if<RouterID>(&address))
-      {
-        // .snode case
-        handleResolvedSNodeName(*router_id);
-      }
-      else
-      {
-        // fallback case
-        // XXX: never should happen but we'll handle it anyways
-        resultHandler({});
-      }
-    };
-
-    // handles when we know a long address of a remote resource
-    auto handleGotAddress = [resultHandler, handleGotPathTo, this](auto address) {
-      // we will attempt a build to whatever we looked up
-      const auto result = EnsurePathTo(
-          address,
-          [address, handleGotPathTo](auto maybe_tag) { handleGotPathTo(maybe_tag, address); },
-          PathAlignmentTimeout());
-
-      // on path build start fail short circuit
-      if (not result)
-        resultHandler({});
-    };
-
-    // look up this name async and start the entire chain of events
-    LookupNameAsync(name, [handleGotAddress, resultHandler](auto maybe_addr) {
-      if (maybe_addr)
-      {
-        handleGotAddress(*maybe_addr);
-      }
-      else
-      {
-        resultHandler({});
-      }
-    });
+      if (auto itr = container.find(*addr); itr != container.end())
+        co_return itr->second->GetCurrentIntroSet().GetMatchingSRVRecords(service);
+      co_return {};
+    }
+    if (auto* router_id = std::get_if<RouterID>(&*maybe_addr))
+    {
+      if (auto maybe_rc = Router()->nodedb()->Get(*router_id))
+        co_return maybe_rc->srvRecords;
+      co_return {};
+    }
+    co_return {};
   }
 
   bool
@@ -366,9 +318,34 @@ namespace llarp::service
     return introSet().HasExpiredIntros(Now());
   }
 
-  void
+  runtime::FireAndForget
+  Endpoint::ResolveStartupLNSMapping(
+      std::string name, std::pair<std::optional<IPRange>, std::optional<AuthInfo>> info)
+  {
+    auto self = GetSelf();
+    auto maybe_addr = co_await LookupNameAsync(name);
+    co_await m_Actor.schedule();
+    if (maybe_addr.has_value())
+    {
+      const auto& maybe_range = info.first;
+      const auto& maybe_auth = info.second;
+
+      m_StartupLNSMappings.erase(name);
+      if (auto* addr = std::get_if<service::Address>(&*maybe_addr))
+      {
+        if (maybe_range.has_value())
+          m_ExitMap.Insert(*maybe_range, *addr);
+        if (maybe_auth.has_value())
+          SetAuthInfoForEndpoint(*addr, *maybe_auth);
+      }
+    }
+  }
+
+  runtime::FireAndForget
   Endpoint::Tick(llarp_time_t)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
     const auto now = Now();
     path::Builder::Tick(now);
     // publish descriptors
@@ -398,24 +375,7 @@ namespace llarp::service
     if (NumInStatus(path::ePathEstablished) > 1)
     {
       for (const auto& item : m_StartupLNSMappings)
-      {
-        LookupNameAsync(item.first, [name = item.first, info = item.second, this](auto maybe_addr) {
-          if (maybe_addr.has_value())
-          {
-            const auto maybe_range = info.first;
-            const auto maybe_auth = info.second;
-
-            m_StartupLNSMappings.erase(name);
-            if (auto* addr = std::get_if<service::Address>(&*maybe_addr))
-            {
-              if (maybe_range.has_value())
-                m_ExitMap.Insert(*maybe_range, *addr);
-              if (maybe_auth.has_value())
-                SetAuthInfoForEndpoint(*addr, *maybe_auth);
-            }
-          }
-        });
-      }
+        ResolveStartupLNSMapping(item.first, item.second);
     }
     if (m_Overhead.ShouldReport())
     {
@@ -438,8 +398,15 @@ namespace llarp::service
     return last_report + ReportInterval <= llarp::time_now_ms();
   }
 
+  runtime::FireAndForget
+  Endpoint::StopOnActor(std::shared_ptr<bool> ok)
+  {
+    co_await m_Actor.schedule();
+    *ok = StopLocal();
+  }
+
   bool
-  Endpoint::Stop()
+  Endpoint::StopLocal()
   {
     // stop remote sessions
     log::debug(logcat, "Endpoint stopping remote sessions.");
@@ -449,6 +416,16 @@ namespace llarp::service
     EndpointUtil::StopSnodeSessions(m_state->m_SNodeSessions);
     log::debug(logcat, "Endpoint stopping its path builder.");
     return path::Builder::Stop();
+  }
+
+  bool
+  Endpoint::Stop()
+  {
+    auto ok = std::make_shared<bool>(false);
+    StopOnActor(ok);
+    if (not m_Actor.on_actor())
+      m_Actor.stop();
+    return *ok;
   }
 
   uint64_t
@@ -675,21 +652,11 @@ namespace llarp::service
   bool
   Endpoint::Start()
   {
+    m_Actor.start("llarp-endpoint");
     // how can I tell if a m_Identity isn't loaded?
     if (!m_DataHandler)
     {
       m_DataHandler = this;
-    }
-    // this does network isolation
-    while (m_state->m_OnInit.size())
-    {
-      if (m_state->m_OnInit.front()())
-        m_state->m_OnInit.pop_front();
-      else
-      {
-        LogWarn("Can't call init of network isolation");
-        return false;
-      }
     }
     return true;
   }
@@ -699,6 +666,12 @@ namespace llarp::service
   Endpoint::~Endpoint()
   {
     m_Alive.reset();
+    if (m_RecvQueueFlusher)
+      m_RecvQueueFlusher->Stop();
+    if (m_TrafficFlusher)
+      m_TrafficFlusher->Stop();
+    if (m_PumpFlusher)
+      m_PumpFlusher->Stop();
   }
 
   bool
@@ -742,7 +715,6 @@ namespace llarp::service
   struct PublishIntroSetJob : public IServiceLookup
   {
     EncryptedIntroSet m_IntroSet;
-    Endpoint* m_Endpoint;
     uint64_t m_relayOrder;
     PublishIntroSetJob(
         Endpoint* parent,
@@ -750,9 +722,8 @@ namespace llarp::service
         EncryptedIntroSet introset,
         uint64_t relayOrder,
         llarp_time_t timeout)
-        : IServiceLookup(parent, id, "PublishIntroSet", timeout)
+        : IServiceLookup(parent, parent->actor(), id, "PublishIntroSet", timeout)
         , m_IntroSet(std::move(introset))
-        , m_Endpoint(parent)
         , m_relayOrder(relayOrder)
     {}
 
@@ -765,15 +736,14 @@ namespace llarp::service
       return msg;
     }
 
-    bool
-    HandleIntrosetResponse(const std::set<EncryptedIntroSet>& response) override
+    runtime::Task<bool>
+    Run(path::Path_ptr path, AbstractRouter* r)
     {
-      if (not response.empty())
-        m_Endpoint->IntroSetPublished();
-      else
-        m_Endpoint->IntroSetPublishFail();
-
-      return true;
+      auto wait = WaitForResponse();
+      if (not co_await SendRequestViaPath(std::move(path), r))
+        co_return false;
+      auto resp = co_await std::move(wait);
+      co_return not std::get<std::set<EncryptedIntroSet>>(resp).empty();
     }
   };
 
@@ -807,15 +777,25 @@ namespace llarp::service
       path::Path_ptr path,
       uint64_t relayOrder)
   {
-    auto job =
+    auto* job =
         new PublishIntroSetJob(this, GenTXID(), introset, relayOrder, PublishIntrosetTimeout);
-    if (job->SendRequestViaPath(path, r))
-    {
-      log::info(logcat, "Publish Introset for {} via endpoint {}", Name(), path->Endpoint());
-      m_state->m_LastPublishAttempt = Now();
-      return true;
-    }
-    return false;
+    log::info(logcat, "Publish Introset for {} via endpoint {}", Name(), path->Endpoint());
+    m_state->m_LastPublishAttempt = Now();
+    [](std::weak_ptr<path::PathSet> weak_self,
+       Endpoint* self,
+       PublishIntroSetJob* lookup,
+       path::Path_ptr p,
+       AbstractRouter* router) -> runtime::FireAndForget {
+      const bool ok = co_await lookup->Run(std::move(p), router);
+      auto keepalive = weak_self.lock();
+      if (not keepalive)
+        co_return;
+      if (ok)
+        self->IntroSetPublished();
+      else
+        self->IntroSetPublishFail();
+    }(GetWeak(), this, job, std::move(path), r);
+    return true;
   }
 
   void
@@ -864,7 +844,7 @@ namespace llarp::service
     m_state->m_LastPublish = now;
   }
 
-  std::optional<std::vector<RouterContact>>
+  runtime::Task<std::optional<std::vector<RouterContact>>>
   Endpoint::GetHopsForBuild()
   {
     std::unordered_set<RouterID> exclude;
@@ -876,17 +856,17 @@ namespace llarp::service
 
     if (maybe)
     {
-      if (auto hops = GetHopsForBuildWithEndpoint(maybe->pubkey))
-        return hops;
+      if (auto hops = co_await GetHopsForBuildWithEndpoint(maybe->pubkey))
+        co_return hops;
     }
     // fallback for small number of nodes.
-    return path::Builder::GetHopsForBuild();
+    co_return co_await path::Builder::GetHopsForBuild();
   }
 
-  std::optional<std::vector<RouterContact>>
+  runtime::Task<std::optional<std::vector<RouterContact>>>
   Endpoint::GetHopsForBuildWithEndpoint(RouterID endpoint)
   {
-    return path::Builder::GetHopsAlignedToForBuild(endpoint, SnodeBlacklist());
+    co_return co_await path::Builder::GetHopsAlignedToForBuild(endpoint, SnodeBlacklist());
   }
 
   void
@@ -913,23 +893,46 @@ namespace llarp::service
     auto sessionRange = remoteSessions.equal_range(addr);
     for (auto itr = sessionRange.first; itr != sessionRange.second; ++itr)
     {
-      itr->second->AddReadyHook(
-          [addr, this](auto session) { InformPathToService(addr, session); }, left);
+      [](std::weak_ptr<path::PathSet> weak_self,
+         Endpoint* self,
+         std::shared_ptr<OutboundContext> ctx,
+         Address target,
+         llarp_time_t timeout) -> runtime::FireAndForget {
+        auto* session = co_await ctx->WaitUntilReady(timeout);
+        if (auto keepalive = weak_self.lock())
+          self->InformPathToService(target, session);
+      }(GetWeak(), this, itr->second, addr, left);
     }
   }
 
-  void
+  runtime::FireAndForget
   Endpoint::HandleVerifyGotRouter(dht::GotRouterMessage_constptr msg, RouterID id, bool valid)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
     auto& pendingRouters = m_state->m_PendingRouters;
     auto itr = pendingRouters.find(id);
     if (itr != pendingRouters.end())
     {
-      if (valid)
-        itr->second.InformResult(msg->foundRCs);
-      else
-        itr->second.InformResult({});
+      auto job = std::move(itr->second);
       pendingRouters.erase(itr);
+      if (valid)
+        job.InformResult(msg->foundRCs);
+      else
+        job.InformResult({});
+    }
+  }
+
+  runtime::FireAndForget
+  Endpoint::VerifyGotRouterAsync(RouterContact rc, dht::GotRouterMessage_constptr msg)
+  {
+    auto weak = GetWeak();
+    co_await Router()->ScheduleWork();
+    const bool valid = rc.Verify(llarp::time_now_ms());
+    if (auto self = weak.lock())
+    {
+      Router()->nodedb()->PutIfNewer(rc);
+      HandleVerifyGotRouter(std::move(msg), rc.pubkey, valid);
     }
   }
 
@@ -940,48 +943,39 @@ namespace llarp::service
     {
       for (auto& rc : msg->foundRCs)
       {
-        Router()->QueueWork([this, rc, msg]() mutable {
-          bool valid = rc.Verify(llarp::time_now_ms());
-          Router()->loop()->call([this, valid, rc = std::move(rc), msg] {
-            Router()->nodedb()->PutIfNewer(rc);
-            HandleVerifyGotRouter(msg, rc.pubkey, valid);
-          });
-        });
+        VerifyGotRouterAsync(rc, msg);
       }
     }
     else
     {
       auto& routers = m_state->m_PendingRouters;
-      auto itr = routers.begin();
-      while (itr != routers.end())
+      std::vector<RouterLookupJob> matched;
+      for (auto itr = routers.begin(); itr != routers.end();)
       {
         if (itr->second.txid == msg->txid)
         {
-          itr->second.InformResult({});
+          matched.push_back(std::move(itr->second));
           itr = routers.erase(itr);
         }
         else
           ++itr;
       }
+      for (auto& job : matched)
+        job.InformResult({});
     }
     return true;
   }
 
   struct LookupNameJob : public IServiceLookup
   {
-    std::function<void(std::optional<Address>)> handler;
     ShortHash namehash;
 
-    LookupNameJob(
-        Endpoint* parent,
-        uint64_t id,
-        std::string lnsName,
-        std::function<void(std::optional<Address>)> resultHandler)
-        : IServiceLookup(parent, id, lnsName), handler(resultHandler)
+    LookupNameJob(Endpoint* parent, uint64_t id, std::string lnsName)
+        : IServiceLookup(parent, parent->actor(), id, std::move(lnsName))
     {
       CryptoManager::instance()->shorthash(
           namehash,
-          std::span<const byte_t>{reinterpret_cast<const byte_t*>(lnsName.data()), lnsName.size()});
+          std::span<const byte_t>{reinterpret_cast<const byte_t*>(name.data()), name.size()});
     }
 
     std::shared_ptr<routing::IMessage>
@@ -994,17 +988,21 @@ namespace llarp::service
       return msg;
     }
 
-    bool
-    HandleNameResponse(std::optional<Address> addr) override
+    runtime::Task<std::optional<Address>>
+    Run(path::Path_ptr path, AbstractRouter* r)
     {
-      handler(addr);
-      return true;
+      auto wait = WaitForResponse();
+      if (not co_await SendRequestViaPath(std::move(path), r))
+        co_return std::nullopt;
+      auto resp = co_await std::move(wait);
+      co_return std::get<std::optional<Address>>(resp);
     }
 
-    void
-    HandleTimeout() override
+   protected:
+    LookupResponse_t
+    TimeoutResponse() const override
     {
-      HandleNameResponse(std::nullopt);
+      return std::optional<Address>{std::nullopt};
     }
   };
 
@@ -1044,22 +1042,19 @@ namespace llarp::service
     return num_paths >= MIN_ENDPOINTS_FOR_LNS_LOOKUP;
   }
 
-  void
-  Endpoint::LookupNameAsync(
-      std::string name, std::function<void(std::optional<std::variant<Address, RouterID>>)> handler)
+  runtime::Task<std::optional<std::variant<Address, RouterID>>>
+  Endpoint::LookupNameAsync(std::string name)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
+
     if (not NameIsValid(name))
-    {
-      handler(ParseAddress(name));
-      return;
-    }
+      co_return ParseAddress(name);
+
     auto& cache = m_state->nameCache;
-    const auto maybe = cache.Get(name);
-    if (maybe.has_value())
-    {
-      handler(maybe);
-      return;
-    }
+    if (const auto maybe = cache.Get(name); maybe.has_value())
+      co_return maybe;
+
     LogInfo(Name(), " looking up LNS name: ", name);
     auto paths = GetUniqueEndpointsForLookup();
     // not enough paths
@@ -1071,29 +1066,8 @@ namespace llarp::service
           paths.size(),
           " need ",
           MIN_ENDPOINTS_FOR_LNS_LOOKUP);
-      handler(std::nullopt);
-      return;
+      co_return std::nullopt;
     }
-
-    auto maybeInvalidateCache = [handler, &cache, name](auto result) {
-      if (result)
-      {
-        var::visit(
-            [&result, &cache, name](auto&& value) {
-              if (value.IsZero())
-              {
-                cache.Remove(name);
-                result = std::nullopt;
-              }
-            },
-            *result);
-      }
-      if (result)
-      {
-        cache.Put(name, *result);
-      }
-      handler(result);
-    };
 
     constexpr size_t max_lns_lookup_endpoints = 7;
     // pick up to max_unique_lns_endpoints random paths to do lookups from
@@ -1102,15 +1076,70 @@ namespace llarp::service
     std::shuffle(chosenpaths.begin(), chosenpaths.end(), CSRNG{});
     chosenpaths.resize(std::min(paths.size(), max_lns_lookup_endpoints));
 
-    auto resultHandler =
-        m_state->lnsTracker.MakeResultHandler(name, chosenpaths.size(), maybeInvalidateCache);
-
-    for (const auto& path : chosenpaths)
+    struct LNSAwaiter
     {
-      LogInfo(Name(), " lookup ", name, " from ", path->Endpoint());
-      auto job = new LookupNameJob{this, GenTXID(), name, resultHandler};
-      job->SendRequestViaPath(path, m_router);
+      Endpoint* ep;
+      std::string name;
+      std::vector<path::Path_ptr> paths;
+      NameLookupWaiter waiter{};
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      void
+      await_suspend(std::coroutine_handle<> h)
+      {
+        waiter.handle = h;
+        if (ep->m_state->lnsTracker.RegisterWaiter(name, paths.size(), &waiter))
+        {
+          for (const auto& path : paths)
+          {
+            LogInfo(ep->Name(), " lookup ", name, " from ", path->Endpoint());
+            auto* job = new LookupNameJob{ep, ep->GenTXID(), name};
+            [](std::weak_ptr<path::PathSet> weak_self,
+               Endpoint* endpoint,
+               LookupNameJob* lookup,
+               path::Path_ptr p,
+               std::string lns_name) -> runtime::FireAndForget {
+              auto found = co_await lookup->Run(std::move(p), endpoint->m_router);
+              auto keepalive = weak_self.lock();
+              if (not keepalive)
+                co_return;
+              endpoint->m_state->lnsTracker.ReportResult(lns_name, found);
+            }(ep->GetWeak(), ep, job, path, name);
+          }
+        }
+      }
+
+      std::optional<AddressVariant_t>
+      await_resume() noexcept
+      {
+        return std::move(waiter.result);
+      }
+    };
+
+    auto result = co_await LNSAwaiter{this, name, std::move(chosenpaths)};
+    co_await m_Actor.schedule();
+
+    if (result)
+    {
+      var::visit(
+          [&result, &cache, &name](auto&& value) {
+            if (value.IsZero())
+            {
+              cache.Remove(name);
+              result = std::nullopt;
+            }
+          },
+          *result);
     }
+    if (result)
+      cache.Put(name, *result);
+
+    co_return result;
   }
 
   bool
@@ -1123,9 +1152,10 @@ namespace llarp::service
 
     // decrypt entry
     const auto maybe = msg->result.Decrypt(itr->second->name);
-    // inform result
-    itr->second->HandleNameResponse(maybe);
+    // extract and erase before informing result so resumed coroutines see clean state
+    auto lookup = std::move(itr->second);
     lookups.erase(itr);
+    lookup->HandleNameResponse(maybe);
     return true;
   }
 
@@ -1136,61 +1166,83 @@ namespace llarp::service
       return;
     if (!Router()->nodedb()->Has(router))
     {
-      LookupRouterAnon(router, nullptr);
+      runtime::detach(LookupRouterAnon(router));
     }
   }
 
-  bool
-  Endpoint::LookupRouterAnon(RouterID router, RouterLookupHandler handler)
+  runtime::Task<std::optional<std::vector<RouterContact>>>
+  Endpoint::LookupRouterAnon(RouterID router)
   {
     using llarp::dht::FindRouterMessage;
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
 
     auto& routers = m_state->m_PendingRouters;
-    if (routers.find(router) == routers.end())
-    {
-      auto path = GetEstablishedPathClosestTo(router);
-      routing::DHTMessage msg;
-      auto txid = GenTXID();
-      msg.M.emplace_back(std::make_unique<FindRouterMessage>(txid, router));
-      if (path)
-        msg.S = path->NextSeqNo();
-      if (path && path->SendRoutingMessage(msg, Router()))
-      {
-        RouterLookupJob job{this, [handler, router, nodedb = m_router->nodedb()](auto results) {
-                              if (results.empty())
-                              {
-                                LogInfo("could not find ", router, ", remove it from nodedb");
-                                nodedb->Remove(router);
-                              }
-                              if (handler)
-                                handler(results);
-                            }};
+    if (routers.find(router) != routers.end())
+      co_return std::nullopt;
 
-        assert(msg.M.size() == 1);
-        routers.emplace(router, std::move(job));
-        return true;
+    auto path = GetEstablishedPathClosestTo(router);
+    if (not path)
+      co_return std::nullopt;
+
+    routing::DHTMessage msg;
+    const auto txid = GenTXID();
+    msg.M.emplace_back(std::make_unique<FindRouterMessage>(txid, router));
+    co_await path->owningActor().schedule();
+    msg.S = path->NextSeqNo();
+    const bool sent = co_await path->SendRoutingMessage(msg, Router());
+    co_await m_Actor.schedule();
+    if (not sent)
+      co_return std::nullopt;
+    if (m_state->m_PendingRouters.find(router) != m_state->m_PendingRouters.end())
+      co_return std::nullopt;
+
+    struct RouterLookupAwaiter
+    {
+      Endpoint* ep;
+      RouterID router;
+      uint64_t txid;
+      RouterLookupWaiter waiter{};
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
       }
-    }
-    return false;
+
+      void
+      await_suspend(std::coroutine_handle<> h)
+      {
+        waiter.handle = h;
+        ep->m_state->m_PendingRouters.emplace(
+            router, RouterLookupJob{txid, ep->Now(), router, ep->m_router->nodedb(), &waiter});
+      }
+
+      std::optional<std::vector<RouterContact>>
+      await_resume() noexcept
+      {
+        return std::move(waiter.results);
+      }
+    };
+
+    co_return co_await RouterLookupAwaiter{.ep = this, .router = router, .txid = txid};
   }
 
   void
   Endpoint::HandlePathBuilt(path::Path_ptr p)
   {
-    p->SetDataHandler([this](path::Path_ptr path, const service::ProtocolFrame& msg) {
-      return HandleHiddenServiceFrame(path, msg);
-    });
-    p->SetDropHandler([this](path::Path_ptr path, const PathID_t& dst, uint64_t seq) {
-      return HandleDataDrop(path, dst, seq);
-    });
-    p->SetDeadChecker([this](path::Path_ptr path, llarp_time_t latency) {
-      return CheckPathIsDead(path, latency);
-    });
     path::Builder::HandlePathBuilt(p);
   }
 
   bool
-  Endpoint::HandleDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t seq)
+  Endpoint::HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& msg)
+  {
+    HandleHiddenServiceFrame(std::move(p), msg);
+    return true;
+  }
+
+  bool
+  Endpoint::HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t seq)
   {
     LogWarn(Name(), " message ", seq, " dropped by endpoint ", p->Endpoint(), " via ", dst);
     return true;
@@ -1303,22 +1355,18 @@ namespace llarp::service
     return false;
   }
 
-  void
-  Endpoint::AsyncProcessAuthMessage(
-      std::shared_ptr<ProtocolMessage> msg, std::function<void(AuthResult)> hook)
+  runtime::Task<std::optional<AuthResult>>
+  Endpoint::AsyncProcessAuthMessage(std::shared_ptr<ProtocolMessage> msg)
   {
     if (m_AuthPolicy)
     {
-      if (not m_AuthPolicy->AsyncAuthPending(msg->tag))
-      {
-        // do 1 authentication attempt and drop everything else
-        m_AuthPolicy->AuthenticateAsync(std::move(msg), std::move(hook));
-      }
+      if (m_AuthPolicy->AsyncAuthPending(msg->tag))
+        co_return std::nullopt;
+      // do 1 authentication attempt and drop everything else
+      co_return co_await m_AuthPolicy->AuthenticateAsync(std::move(msg));
     }
-    else
-    {
-      Router()->loop()->call([h = std::move(hook)] { h({AuthResultCode::eAuthAccepted, "OK"}); });
-    }
+    co_await Router()->loop()->schedule();
+    co_return AuthResult{AuthResultCode::eAuthAccepted, "OK"};
   }
 
   void
@@ -1398,28 +1446,29 @@ namespace llarp::service
     }
   }
 
-  bool
-  Endpoint::HandleHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame)
+  runtime::FireAndForget
+  Endpoint::HandleHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame frame)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
     if (frame.R)
     {
       // handle discard
       ServiceInfo si;
       if (!GetSenderFor(frame.T, si))
-        return false;
+        co_return;
       // verify source
       if (!frame.Verify(si))
-        return false;
+        co_return;
       // remove convotag it doesn't exist
       LogWarn("remove convotag T=", frame.T, " R=", frame.R, " from ", si.Addr());
       RemoveConvoTag(frame.T);
-      return true;
+      co_return;
     }
-    if (not frame.AsyncDecryptAndVerify(Router()->loop(), p, m_Identity, this))
+    if (not co_await frame.AsyncDecryptAndVerify(Router()->loop(), p, m_Identity, this))
     {
       ResetConvoTag(frame.T, p, frame.F);
     }
-    return true;
   }
 
   void
@@ -1429,12 +1478,6 @@ namespace llarp::service
     ManualRebuild(1);
     path::Builder::HandlePathDied(p);
     RegenAndPublishIntroSet();
-  }
-
-  bool
-  Endpoint::CheckPathIsDead(path::Path_ptr, llarp_time_t dlt)
-  {
-    return dlt > path::alive_timeout;
   }
 
   bool
@@ -1448,7 +1491,6 @@ namespace llarp::service
     // tell all our existing remote sessions about this introset update
 
     const auto now = Router()->Now();
-    auto& lookups = m_state->m_PendingServiceLookups;
     if (introset)
     {
       auto& sessions = m_state->m_RemoteSessions;
@@ -1460,15 +1502,7 @@ namespace llarp::service
         // we got a successful lookup
         if (itr->second->ReadyToSend() and not introset->IsExpired(now))
         {
-          // inform all lookups
-          auto lookup_range = lookups.equal_range(addr);
-          auto i = lookup_range.first;
-          while (i != lookup_range.second)
-          {
-            i->second(addr, itr->second.get());
-            ++i;
-          }
-          lookups.erase(addr);
+          InformPathToService(addr, itr->second.get());
         }
         ++itr;
       }
@@ -1486,15 +1520,7 @@ namespace llarp::service
 
       // inform all if we have no more pending lookups for this address
       if (pendingForAddr == 0)
-      {
-        auto range = lookups.equal_range(addr);
-        auto itr = range.first;
-        while (itr != range.second)
-        {
-          itr->second(addr, nullptr);
-          itr = lookups.erase(itr);
-        }
-      }
+        InformPathToService(addr, nullptr);
       return false;
     }
     // check for established outbound context
@@ -1523,97 +1549,136 @@ namespace llarp::service
   Endpoint::InformPathToService(const Address remote, OutboundContext* ctx)
   {
     auto& serviceLookups = m_state->m_PendingServiceLookups;
-    auto range = serviceLookups.equal_range(remote);
-    auto itr = range.first;
-    while (itr != range.second)
-    {
-      itr->second(remote, ctx);
-      ++itr;
-    }
+    std::vector<ServiceLookupWaiter*> waiters;
+    auto [first, last] = serviceLookups.equal_range(remote);
+    for (auto itr = first; itr != last; ++itr)
+      waiters.push_back(itr->second);
     serviceLookups.erase(remote);
+    for (auto* w : waiters)
+    {
+      w->ctx = ctx;
+      w->handle.resume();
+    }
   }
 
-  bool
-  Endpoint::EnsurePathToService(const Address remote, PathEnsureHook hook, llarp_time_t timeout)
+  runtime::Task<OutboundContext*>
+  Endpoint::EnsurePathToService(Address remote, llarp_time_t timeout)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
+
     if (not WantsOutboundSession(remote))
-    {
-      // we don't want to ensure paths to addresses that are inbound
-      // inform fail right away in that case
-      hook(remote, nullptr);
-      return false;
-    }
-
-    /// how many routers to use for lookups
-    static constexpr size_t NumParallelLookups = 2;
-    /// how many requests per router
-    static constexpr size_t RequestsPerLookup = 2;
-
-    // add response hook to list for address.
-    m_state->m_PendingServiceLookups.emplace(remote, hook);
+      co_return nullptr;
 
     auto& sessions = m_state->m_RemoteSessions;
     {
-      auto range = sessions.equal_range(remote);
-      auto itr = range.first;
-      while (itr != range.second)
+      auto [first, last] = sessions.equal_range(remote);
+      for (auto itr = first; itr != last; ++itr)
       {
         if (itr->second->ReadyToSend())
         {
           InformPathToService(remote, itr->second.get());
+          co_return itr->second.get();
+        }
+      }
+    }
+
+    struct ServiceLookupAwaiter
+    {
+      Endpoint* ep;
+      Address remote;
+      llarp_time_t timeout;
+      ServiceLookupWaiter waiter{};
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      bool
+      await_suspend(std::coroutine_handle<> h)
+      {
+        /// how many routers to use for lookups
+        static constexpr size_t NumParallelLookups = 2;
+        /// how many requests per router
+        static constexpr size_t RequestsPerLookup = 2;
+
+        waiter.handle = h;
+        /// check replay filter
+        if (not ep->m_IntrosetLookupFilter.Insert(remote))
+        {
+          const bool hasPending = std::ranges::any_of(
+              ep->m_state->m_PendingLookups,
+              [r = remote](const auto& item) { return item.second->IsFor(r); });
+          const bool hasSession = ep->m_state->m_RemoteSessions.count(remote) > 0;
+          if (not hasPending and not hasSession)
+            return false;
+          ep->m_state->m_PendingServiceLookups.emplace(remote, &waiter);
           return true;
         }
-        ++itr;
-      }
-    }
-    /// check replay filter
-    if (not m_IntrosetLookupFilter.Insert(remote))
-      return true;
 
-    const auto paths = GetManyPathsWithUniqueEndpoints(this, NumParallelLookups);
+        const auto paths = GetManyPathsWithUniqueEndpoints(ep, NumParallelLookups);
+        const dht::Key_t location = remote.ToKey();
+        uint64_t order = 0;
+        bool sentAny = false;
 
-    using namespace std::placeholders;
-    const dht::Key_t location = remote.ToKey();
-    uint64_t order = 0;
-
-    // flag to only add callback to list of callbacks for
-    // address once.
-    bool hookAdded = false;
-
-    for (const auto& path : paths)
-    {
-      for (size_t count = 0; count < RequestsPerLookup; ++count)
-      {
-        HiddenServiceAddressLookup* job = new HiddenServiceAddressLookup(
-            this,
-            [this](auto addr, auto result, auto from, auto left, auto order) {
-              return OnLookup(addr, result, from, left, order);
-            },
-            location,
-            PubKey{remote.as_array()},
-            path->Endpoint(),
-            order,
-            GenTXID(),
-            timeout + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
-        LogInfo(
-            "doing lookup for ",
-            remote,
-            " via ",
-            path->Endpoint(),
-            " at ",
-            location,
-            " order=",
-            order);
-        order++;
-        if (job->SendRequestViaPath(path, Router()))
+        for (const auto& path : paths)
         {
-          hookAdded = true;
+          for (size_t count = 0; count < RequestsPerLookup; ++count)
+          {
+            auto* job = new HiddenServiceAddressLookup(
+                ep,
+                location,
+                PubKey{remote.as_array()},
+                path->Endpoint(),
+                order,
+                ep->GenTXID(),
+                timeout + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
+            LogInfo(
+                "doing lookup for ",
+                remote,
+                " via ",
+                path->Endpoint(),
+                " at ",
+                location,
+                " order=",
+                order);
+            order++;
+            sentAny = true;
+            [](std::weak_ptr<path::PathSet> weak_self,
+               Endpoint* endpoint,
+               HiddenServiceAddressLookup* lookup,
+               path::Path_ptr p) -> runtime::FireAndForget {
+              auto res = co_await lookup->Run(std::move(p), endpoint->Router());
+              if (not res)
+                co_return;
+              auto keepalive = weak_self.lock();
+              if (not keepalive)
+                co_return;
+              endpoint->OnLookup(
+                  res->remote,
+                  std::move(res->introset),
+                  res->endpoint,
+                  res->timeLeft,
+                  res->relayOrder);
+            }(ep->GetWeak(), ep, job, path);
+          }
         }
-        else
-          LogError(Name(), " send via path failed for lookup");
+        if (not sentAny)
+          return false;
+        ep->m_state->m_PendingServiceLookups.emplace(remote, &waiter);
+        return true;
       }
-    }
-    return hookAdded;
+
+      OutboundContext*
+      await_resume() const noexcept
+      {
+        return waiter.ctx;
+      }
+    };
+
+    co_return co_await ServiceLookupAwaiter{this, remote, timeout};
   }
 
   void
@@ -1627,41 +1692,72 @@ namespace llarp::service
     RegenAndPublishIntroSet();
   }
 
-  bool
-  Endpoint::EnsurePathToSNode(const RouterID snode, SNodeEnsureHook h)
+  runtime::Task<std::pair<exit::BaseSession_ptr, ConvoTag>>
+  Endpoint::EnsurePathToSNode(RouterID snode)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
+
     auto& nodeSessions = m_state->m_SNodeSessions;
 
-    using namespace std::placeholders;
     if (nodeSessions.count(snode) == 0)
     {
       const auto src = net::TruncateV6(GetIfAddr());
       const auto dst = net::TruncateV6(ObtainIPForAddr(snode));
 
-      auto session = std::make_shared<exit::SNodeSession>(
-          snode,
-          [this, snode, src, dst](std::span<const byte_t> buf) -> bool {
+      class SNodePacketSink final : public vpn::IPacketSink
+      {
+        Endpoint* m_Endpoint;
+        RouterID m_SNode;
+        net::ipv4addr_t m_Src;
+        net::ipv4addr_t m_Dst;
+
+       public:
+        SNodePacketSink(Endpoint* ep, RouterID snode, net::ipv4addr_t src, net::ipv4addr_t dst)
+            : m_Endpoint{ep}, m_SNode{snode}, m_Src{src}, m_Dst{dst}
+        {}
+
+        runtime::Task<bool>
+        WritePackets(std::span<const std::span<const byte_t>> packets) override
+        {
+          bool ok = true;
+          for (const auto& buf : packets)
+          {
             try
             {
               net::IPPacket pkt;
               if (not pkt.Load(buf))
-                return false;
-              pkt.UpdateIPv4Address(src, dst);
+              {
+                ok = false;
+                continue;
+              }
+              pkt.UpdateIPv4Address(m_Src, m_Dst);
               /// TODO: V6
-              auto itr = m_state->m_SNodeSessions.find(snode);
-              if (itr == m_state->m_SNodeSessions.end())
-                return false;
+              auto itr = m_Endpoint->m_state->m_SNodeSessions.find(m_SNode);
+              if (itr == m_Endpoint->m_state->m_SNodeSessions.end())
+                co_return false;
               if (const auto maybe = itr->second->CurrentPath())
-                return HandleInboundPacket(
-                    ConvoTag{maybe->as_array()}, pkt.ConstBuffer(), ProtocolType::TrafficV4, 0);
-              return false;
+              {
+                if (not m_Endpoint->HandleInboundPacket(
+                        ConvoTag{maybe->as_array()}, pkt.ConstBuffer(), ProtocolType::TrafficV4, 0))
+                  ok = false;
+              }
+              else
+                ok = false;
             }
             catch (std::exception& e)
             {
-              log::warning(logcat, "exit::SNodeSession writepkt(): {}", e.what());
-              return false;
+              log::warning(logcat, "exit::SNodeSession WritePackets(): {}", e.what());
+              ok = false;
             }
-          },
+          }
+          co_return ok;
+        }
+      };
+
+      auto session = std::make_shared<exit::SNodeSession>(
+          snode,
+          std::make_shared<SNodePacketSink>(this, snode, src, dst),
           Router(),
           1,
           numHops,
@@ -1670,30 +1766,22 @@ namespace llarp::service
       m_state->m_SNodeSessions[snode] = session;
     }
     EnsureRouterIsKnown(snode);
-    auto range = nodeSessions.equal_range(snode);
-    auto itr = range.first;
-    while (itr != range.second)
-    {
-      if (itr->second->IsReady())
-        h(snode, itr->second, ConvoTag{itr->second->CurrentPath()->as_array()});
-      else
-      {
-        itr->second->AddReadyHook([h, snode](auto session) {
-          if (session)
-          {
-            h(snode, session, ConvoTag{session->CurrentPath()->as_array()});
-          }
-          else
-          {
-            h(snode, nullptr, ConvoTag{});
-          }
-        });
-        if (not itr->second->BuildCooldownHit(Now()))
-          itr->second->BuildOne();
-      }
-      ++itr;
-    }
-    return true;
+    auto itr = nodeSessions.find(snode);
+    if (itr == nodeSessions.end() or not itr->second)
+      co_return {nullptr, ConvoTag{}};
+
+    auto session = itr->second;
+    if (session->IsReady())
+      co_return {session, ConvoTag{session->CurrentPath()->as_array()}};
+
+    if (not session->BuildCooldownHit(Now()))
+      session->BuildOne();
+
+    auto ready = co_await session->WaitReady();
+    co_await m_Actor.schedule();
+    if (ready)
+      co_return {ready, ConvoTag{ready->CurrentPath()->as_array()}};
+    co_return {nullptr, ConvoTag{}};
   }
 
   bool
@@ -1727,6 +1815,19 @@ namespace llarp::service
     return false;
   }
 
+  runtime::FireAndForget
+  Endpoint::SendToSNodeAsync(RouterID addr, std::shared_ptr<net::IPPacket> pkt, ProtocolType t)
+  {
+    auto self = GetSelf();
+    auto [s, tag] = co_await EnsurePathToSNode(addr);
+    co_await m_Actor.schedule();
+    if (s)
+    {
+      s->SendPacketToRemote(pkt->ConstBuffer(), t);
+      Router()->TriggerPump();
+    }
+  }
+
   bool
   Endpoint::SendToOrQueue(const RouterID& addr, std::span<const byte_t> buf, ProtocolType t)
   {
@@ -1734,14 +1835,7 @@ namespace llarp::service
     auto pkt = std::make_shared<net::IPPacket>();
     if (!pkt->Load(buf))
       return false;
-    EnsurePathToSNode(
-        addr, [this, t, pkt = std::move(pkt)](RouterID, exit::BaseSession_ptr s, ConvoTag) {
-          if (s)
-          {
-            s->SendPacketToRemote(pkt->ConstBuffer(), t);
-            Router()->TriggerPump();
-          }
-        });
+    SendToSNodeAsync(addr, std::move(pkt), t);
     return true;
   }
 
@@ -1751,9 +1845,11 @@ namespace llarp::service
     return lhs.first->S > rhs.first->S;
   }
 
-  void
+  runtime::FireAndForget
   Endpoint::Pump(llarp_time_t now)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
     // handle inbound traffic sorted
     util::descending_priority_queue<ProtocolMessage> queue;
     while (not m_InboundTrafficQueue.empty())
@@ -1817,17 +1913,25 @@ namespace llarp::service
     while (not m_SendQueue.empty())
     {
       SendEvent_t item = m_SendQueue.popFront();
-      item.first->S = item.second->NextSeqNo();
       m_Overhead.RecordOverhead(*item.first);
       sendq.emplace(std::move(item));
     }
     while (not sendq.empty())
     {
-      const auto& item = sendq.top();
-      if (item.second->SendRoutingMessage(*item.first, Router()))
-        ConvoTagTX(item.first->T.T);
-
+      auto item = sendq.top();
       sendq.pop();
+      []([[maybe_unused]] std::shared_ptr<path::PathSet> self,
+         Endpoint* ep,
+         std::shared_ptr<routing::PathTransferMessage> msg,
+         path::Path_ptr path) -> runtime::FireAndForget {
+        co_await path->owningActor().schedule();
+        msg->S = path->NextSeqNo();
+        if (co_await path->SendRoutingMessage(*msg, ep->Router()))
+        {
+          co_await ep->actor().schedule();
+          ep->ConvoTagTX(msg->T.T);
+        }
+      }(GetSelf(), this, std::move(item.first), std::move(item.second));
     }
   }
 
@@ -1902,12 +2006,12 @@ namespace llarp::service
     return std::nullopt;
   }
 
-  bool
-  Endpoint::EnsurePathTo(
-      std::variant<Address, RouterID> addr,
-      std::function<void(std::optional<ConvoTag>)> hook,
-      llarp_time_t timeout)
+  runtime::Task<std::optional<ConvoTag>>
+  Endpoint::EnsurePathTo(std::variant<Address, RouterID> addr, llarp_time_t timeout)
   {
+    auto self = GetSelf();
+    co_await m_Actor.schedule();
+
     if (auto ptr = std::get_if<Address>(&addr))
     {
       if (*ptr == m_Identity.pub.Addr())
@@ -1921,44 +2025,29 @@ namespace llarp::service
         PutSenderFor(tag, m_Identity.pub, true);
         ConvoTagTX(tag);
         Sessions()[tag].forever = true;
-        Loop()->call_soon([tag, hook]() { hook(tag); });
-        return true;
+        co_return tag;
       }
       if (not WantsOutboundSession(*ptr))
       {
         // we don't want to connect back to inbound sessions
-        hook(std::nullopt);
-        return true;
+        co_return std::nullopt;
       }
 
-      return EnsurePathToService(
-          *ptr,
-          [hook](auto, auto* ctx) {
-            if (ctx)
-            {
-              hook(ctx->currentConvoTag);
-            }
-            else
-            {
-              hook(std::nullopt);
-            }
-          },
-          timeout);
+      auto* ctx = co_await EnsurePathToService(*ptr, timeout);
+      co_await m_Actor.schedule();
+      if (ctx)
+        co_return ctx->currentConvoTag;
+      co_return std::nullopt;
     }
     if (auto ptr = std::get_if<RouterID>(&addr))
     {
-      return EnsurePathToSNode(*ptr, [hook](auto, auto session, auto tag) {
-        if (session)
-        {
-          hook(tag);
-        }
-        else
-        {
-          hook(std::nullopt);
-        }
-      });
+      auto [session, tag] = co_await EnsurePathToSNode(*ptr);
+      co_await m_Actor.schedule();
+      if (session)
+        co_return tag;
+      co_return std::nullopt;
     }
-    return false;
+    co_return std::nullopt;
   }
 
   void
@@ -2033,41 +2122,71 @@ namespace llarp::service
       if (fail)
         continue;
 
-      Router()->QueueWork(
-          [msgs = std::move(pending), p, K, replyIntro = replyIntro, tag = tag, this]() mutable {
-            size_t initial_sz = msgs.size();
-            size_t iters{};
-            while (not msgs.empty())
-            {
-              if (iters and msgs.size() == initial_sz)
-                return;
-              initial_sz = msgs.size();
-              ++iters;
-              auto transfer = std::make_shared<routing::PathTransferMessage>();
-              ProtocolFrame& f = transfer->T;
-              f.R = 0;
-
-              Randomize(f.N);
-              Zero(f.C);
-              f.R = 0;
-              Randomize(transfer->Y);
-              f.T = tag;
-              f.S = msgs[0].seqno;
-              f.F = p->intro.pathID;
-              transfer->P = replyIntro.pathID;
-              transfer->S = f.S;
-              if (not transfer->T.EncryptAndSign(msgs, K, m_Identity))
-              {
-                LogError("failed to encrypt and sign for session T=", transfer->T.T);
-              }
-              m_SendQueue.tryPushBack(SendEvent_t{transfer, p});
-              Router()->TriggerPump();
-            }
-          });
+      FlushPendingTrafficBatchAsync(std::move(pending), p, K, replyIntro, tag);
     }
 
     for (const auto& addr : sent)
       m_state->m_PendingTraffic.erase(addr);
+  }
+
+  runtime::FireAndForget
+  Endpoint::FlushPendingTrafficBatchAsync(
+      std::deque<ProtocolMessage> msgs,
+      path::Path_ptr p,
+      SharedSecret K,
+      Introduction replyIntro,
+      ConvoTag tag)
+  {
+    auto self = GetSelf();
+    co_await Router()->ScheduleWork();
+    size_t initial_sz = msgs.size();
+    size_t iters{};
+    while (not msgs.empty())
+    {
+      if (iters and msgs.size() == initial_sz)
+        co_return;
+      initial_sz = msgs.size();
+      ++iters;
+      auto transfer = std::make_shared<routing::PathTransferMessage>();
+      ProtocolFrame& f = transfer->T;
+      f.R = 0;
+
+      Randomize(f.N);
+      Zero(f.C);
+      f.R = 0;
+      Randomize(transfer->Y);
+      f.T = tag;
+      f.S = msgs[0].seqno;
+      f.F = p->intro.pathID;
+      transfer->P = replyIntro.pathID;
+      transfer->S = f.S;
+      if (not transfer->T.EncryptAndSign(msgs, K, m_Identity))
+      {
+        LogError("failed to encrypt and sign for session T=", transfer->T.T);
+      }
+      m_SendQueue.tryPushBack(SendEvent_t{transfer, p});
+      Router()->TriggerPump();
+    }
+  }
+
+  runtime::FireAndForget
+  Endpoint::FlushPendingTrafficForService(Address remote)
+  {
+    auto self = GetSelf();
+    auto* ctx = co_await EnsurePathToService(remote, PathAlignmentTimeout());
+    co_await m_Actor.schedule();
+    if (ctx)
+    {
+      for (auto& pending : m_state->m_PendingTraffic[remote])
+      {
+        ctx->SendPacketToRemote(pending.Buffer(), pending.protocol);
+      }
+    }
+    else
+    {
+      LogWarn("no path made to ", remote);
+    }
+    m_state->m_PendingTraffic.erase(remote);
   }
 
   bool
@@ -2115,23 +2234,7 @@ namespace llarp::service
     // add pending traffic
     auto& traffic = m_state->m_PendingTraffic;
     traffic[remote].emplace_back(data, t);
-    EnsurePathToService(
-        remote,
-        [this](Address addr, OutboundContext* ctx) {
-          if (ctx)
-          {
-            for (auto& pending : m_state->m_PendingTraffic[addr])
-            {
-              ctx->SendPacketToRemote(pending.Buffer(), pending.protocol);
-            }
-          }
-          else
-          {
-            LogWarn("no path made to ", addr);
-          }
-          m_state->m_PendingTraffic.erase(addr);
-        },
-        PathAlignmentTimeout());
+    FlushPendingTrafficForService(remote);
     return true;
   }
 

@@ -41,26 +41,41 @@ namespace llarp::service
   void
   SendContext::FlushUpstream()
   {
-    auto r = m_Endpoint->Router();
-    auto rttRMS = 0ms;
-    size_t num{};
+    std::vector<SendEvent_t> batch;
     while (auto maybe = m_SendQueue.tryPopFront())
-    {
-      auto& [msg, path] = *maybe;
-      msg->S = path->NextSeqNo();
-      if (path->SendRoutingMessage(*msg, r))
+      batch.emplace_back(std::move(*maybe));
+    if (batch.empty())
+      return;
+
+    [](std::shared_ptr<void> selfRef,
+       std::shared_ptr<path::PathSet> epRef,
+       SendContext* self,
+       std::vector<SendEvent_t> items) -> runtime::FireAndForget {
+      auto* r = self->m_Endpoint->Router();
+      auto rttRMS = 0ms;
+      size_t num{};
+      for (auto& [msg, path] : items)
       {
-        m_Endpoint->m_Overhead.RecordOverhead(*msg);
-        lastGoodSend = r->Now();
-        m_Endpoint->ConvoTagTX(msg->T.T);
-        const auto rtt = (path->intro.latency + remoteIntro.latency) * 2;
-        rttRMS += rtt * rtt.count();
-        ++num;
+        co_await path->owningActor().schedule();
+        msg->S = path->NextSeqNo();
+        const bool sent = co_await path->SendRoutingMessage(*msg, r);
+        co_await self->m_Endpoint->actor().schedule();
+        if (sent)
+        {
+          self->m_Endpoint->m_Overhead.RecordOverhead(*msg);
+          self->lastGoodSend = r->Now();
+          self->m_Endpoint->ConvoTagTX(msg->T.T);
+          const auto rtt = (path->intro.latency + self->remoteIntro.latency) * 2;
+          rttRMS += rtt * rtt.count();
+          ++num;
+        }
       }
-    }
-    if (num > 0)
-      estimatedRTT =
-          std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
+      if (num > 0)
+        self->estimatedRTT =
+            std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
+      (void)selfRef;
+      (void)epRef;
+    }(SelfRef(), m_Endpoint->GetSelf(), this, std::move(batch));
   }
 
   /// send on an established convo tag
@@ -106,44 +121,55 @@ namespace llarp::service
       introReply = path->intro;
     }
 
-    m_Endpoint->Router()->QueueWork([introReply = std::move(introReply),
-                                     msgs = std::move(msgs),
-                                     shared,
-                                     path,
-                                     ident = m_Endpoint->GetIdentity(),
-                                     self_ref = SelfRef(),
-                                     this]() mutable {
-      while (not msgs.empty())
+    EncryptAndSendAsync(
+        std::move(introReply), std::move(msgs), shared, std::move(path), m_Endpoint->GetIdentity());
+  }
+
+  runtime::FireAndForget
+  SendContext::EncryptAndSendAsync(
+      Introduction introReply,
+      std::deque<ProtocolMessage> msgs,
+      SharedSecret shared,
+      path::Path_ptr path,
+      Identity ident)
+  {
+    auto self_ref = SelfRef();
+    co_await m_Endpoint->Router()->ScheduleWork();
+    while (not msgs.empty())
+    {
+      auto f = std::make_shared<ProtocolFrame>();
+      f->R = 0;
+      Randomize(f->N);
+      f->T = currentConvoTag;
+      f->S = ++sequenceNo;
+      f->F = introReply.pathID;
+      if (not f->EncryptAndSign(msgs, shared, ident))
       {
-        auto f = std::make_shared<ProtocolFrame>();
-        f->R = 0;
-        Randomize(f->N);
-        f->T = currentConvoTag;
-        f->S = ++sequenceNo;
-        f->F = introReply.pathID;
-        if (not f->EncryptAndSign(msgs, shared, ident))
-        {
-          LogError(m_PathSet->Name(), " failed to sign message");
-          return;
-        }
-        Send(f, path);
+        LogError(m_PathSet->Name(), " failed to sign message");
+        co_return;
       }
-    });
+      Send(f, path);
+    }
   }
 
   void
-  SendContext::AsyncSendAuth(std::function<void(AuthResult)> resultHandler)
+  SendContext::AuthWaiter::await_suspend(std::coroutine_handle<> h)
+  {
+    handle = h;
+    owner->m_AuthWaiter = this;
+    owner->AsyncGenIntro(authdata, ProtocolType::Auth);
+  }
+
+  runtime::Task<AuthResult>
+  SendContext::AsyncSendAuth()
   {
     if (const auto maybe = m_Endpoint->MaybeGetAuthInfoForEndpoint(remoteIdent.Addr()))
     {
-      // send auth message
       const std::span<const byte_t> authdata{
           reinterpret_cast<const byte_t*>(maybe->token.data()), maybe->token.size()};
-      AsyncGenIntro(authdata, ProtocolType::Auth);
-      authResultListener = resultHandler;
+      co_return co_await AuthWaiter{this, authdata};
     }
-    else
-      resultHandler({AuthResultCode::eAuthAccepted, "no auth needed"});
+    co_return AuthResult{AuthResultCode::eAuthAccepted, "no auth needed"};
   }
 
   void

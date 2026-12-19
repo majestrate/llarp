@@ -1,32 +1,49 @@
 #pragma once
 
 #include <llarp/router_contact.hpp>
+#include <llarp/router_id.hpp>
 
-namespace llarp::service
+#include <coroutine>
+#include <memory>
+#include <vector>
+
+namespace llarp
 {
-  struct Endpoint;
+  class NodeDB;
 
-  struct RouterLookupJob
+  namespace service
   {
-    RouterLookupJob(Endpoint* p, RouterLookupHandler h);
-
-    RouterLookupHandler handler;
-    uint64_t txid;
-    llarp_time_t started;
-
-    bool
-    IsExpired(llarp_time_t now) const
+    struct RouterLookupWaiter
     {
-      if (now < started)
-        return false;
-      return now - started > 30s;
-    }
+      std::coroutine_handle<> handle{};
+      std::vector<RouterContact> results{};
+    };
 
-    void
-    InformResult(std::vector<RouterContact> result)
+    struct RouterLookupJob
     {
-      if (handler)
-        handler(result);
-    }
-  };
-}  // namespace llarp::service
+      RouterLookupJob(
+          uint64_t txid,
+          llarp_time_t started,
+          RouterID router,
+          std::shared_ptr<NodeDB> nodedb,
+          RouterLookupWaiter* waiter);
+
+      RouterID router;
+      std::shared_ptr<NodeDB> nodedb;
+      RouterLookupWaiter* waiter;
+      uint64_t txid;
+      llarp_time_t started;
+
+      bool
+      IsExpired(llarp_time_t now) const
+      {
+        if (now < started)
+          return false;
+        return now - started > 30s;
+      }
+
+      void
+      InformResult(std::vector<RouterContact> result);
+    };
+  }  // namespace service
+}  // namespace llarp

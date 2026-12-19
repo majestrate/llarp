@@ -12,14 +12,14 @@ namespace llarp::exit
 {
   BaseSession::BaseSession(
       const llarp::RouterID& routerId,
-      std::function<bool(std::span<const byte_t>)> writepkt,
+      std::shared_ptr<vpn::IPacketSink> sink,
       AbstractRouter* r,
       size_t numpaths,
       size_t hoplen,
       EndpointBase* parent)
       : llarp::path::Builder{r, numpaths, hoplen}
       , m_ExitRouter{routerId}
-      , m_WritePacket{std::move(writepkt)}
+      , m_PacketSink{std::move(sink)}
       , m_Counter{0}
       , m_LastUse{r->Now()}
       , m_BundleRC{false}
@@ -59,62 +59,64 @@ namespace llarp::exit
     m_SnodeBlacklist.insert(std::move(snode));
   }
 
-  std::optional<std::vector<RouterContact>>
+  runtime::Task<std::optional<std::vector<RouterContact>>>
   BaseSession::GetHopsForBuild()
   {
     if (numHops == 1)
     {
       if (auto maybe = m_router->nodedb()->Get(m_ExitRouter))
-        return std::vector<RouterContact>{*maybe};
-      return std::nullopt;
+        co_return std::vector<RouterContact>{*maybe};
+      co_return std::nullopt;
     }
     else
-      return GetHopsAlignedToForBuild(m_ExitRouter);
-  }
-
-  bool
-  BaseSession::CheckPathDead(path::Path_ptr, llarp_time_t dlt)
-  {
-    return dlt >= path::alive_timeout;
+      co_return co_await GetHopsAlignedToForBuild(m_ExitRouter);
   }
 
   void
   BaseSession::HandlePathBuilt(llarp::path::Path_ptr p)
   {
     path::Builder::HandlePathBuilt(p);
-    p->SetDropHandler([this](path::Path_ptr path, const PathID_t& id, uint64_t seq) {
-      return HandleTrafficDrop(path, id, seq);
-    });
-    p->SetDeadChecker(
-        [this](path::Path_ptr path, llarp_time_t dlt) { return CheckPathDead(path, dlt); });
-    p->SetExitTrafficHandler(
-        [this](
-            path::Path_ptr path,
-            std::span<const byte_t> buf,
-            uint64_t seqno,
-            service::ProtocolType protocol) { return HandleTraffic(path, buf, seqno, protocol); });
-    p->AddObtainExitHandler(
-        [this](path::Path_ptr path, llarp_time_t backoff) { return HandleGotExit(path, backoff); });
 
     routing::ObtainExitMessage obtain;
-    obtain.S = p->NextSeqNo();
     obtain.T = llarp::randint();
     PopulateRequest(obtain);
-    if (!obtain.Sign(m_ExitIdentity))
-    {
-      llarp::LogError("Failed to sign exit request");
-      return;
-    }
-    if (p->SendExitRequest(obtain, m_router))
-      llarp::LogInfo("asking ", m_ExitRouter, " for exit");
-    else
-      llarp::LogError("failed to send exit request");
+    auto self_ptr = shared_from_this();
+    [](path::Path_ptr path,
+       routing::ObtainExitMessage req,
+       BaseSession_ptr self) -> runtime::FireAndForget {
+      co_await path->owningActor().schedule();
+      req.S = path->NextSeqNo();
+      if (!req.Sign(self->m_ExitIdentity))
+      {
+        llarp::LogError("Failed to sign exit request");
+        co_return;
+      }
+      llarp::LogInfo("asking ", self->m_ExitRouter, " for exit");
+      auto backoff = co_await path->ObtainExit(std::move(req), self->m_router);
+      if (not backoff)
+      {
+        llarp::LogError("failed to send exit request");
+        co_return;
+      }
+      if (auto* actor = self->BuilderActor())
+        co_await actor->schedule();
+      self->HandleGotExit(path, *backoff);
+    }(p, std::move(obtain), self_ptr);
   }
 
   void
-  BaseSession::AddReadyHook(SessionReadyFunc func)
+  BaseSession::ReadyWaiter::await_suspend(std::coroutine_handle<> h)
   {
-    m_PendingCallbacks.emplace_back(func);
+    handle = h;
+    owner->m_PendingWaiters.push_back(this);
+  }
+
+  BaseSession_ptr
+  BaseSession::ReadyWaiter::await_resume()
+  {
+    if (not session and owner->IsReady())
+      return owner->shared_from_this();
+    return std::move(session);
   }
 
   bool
@@ -132,21 +134,16 @@ namespace llarp::exit
   void
   BaseSession::CallPendingCallbacks(bool success)
   {
-    if (m_PendingCallbacks.empty())
+    if (m_PendingWaiters.empty())
       return;
 
-    if (success)
+    auto waiters = std::exchange(m_PendingWaiters, {});
+    auto self = success ? shared_from_this() : nullptr;
+    for (auto* w : waiters)
     {
-      auto self = shared_from_this();
-      for (auto& f : m_PendingCallbacks)
-        f(self);
+      w->session = self;
+      w->handle.resume();
     }
-    else
-    {
-      for (auto& f : m_PendingCallbacks)
-        f(nullptr);
-    }
-    m_PendingCallbacks.clear();
   }
 
   void
@@ -158,9 +155,16 @@ namespace llarp::exit
       {
         llarp::LogInfo(p->Name(), " closing exit path");
         routing::CloseExitMessage msg;
-        if (msg.Sign(m_ExitIdentity) && p->SendExitClose(msg, m_router))
+        if (msg.Sign(m_ExitIdentity))
         {
-          p->ClearRoles(roles);
+          [](path::Path_ptr path,
+             runtime::Task<bool> sendTask,
+             llarp::path::PathRole clearRoles) -> runtime::FireAndForget {
+            if (co_await std::move(sendTask))
+              path->ClearRoles(clearRoles);
+            else
+              llarp::LogWarn(path->Name(), " failed to send exit close message");
+          }(p, p->SendExitClose(msg, m_router), roles);
         }
         else
           llarp::LogWarn(p->Name(), " failed to send exit close message");
@@ -179,7 +183,14 @@ namespace llarp::exit
       {
         LogInfo(p->Name(), " closing exit path");
         routing::CloseExitMessage msg;
-        if (!(msg.Sign(m_ExitIdentity) && p->SendExitClose(msg, m_router)))
+        if (msg.Sign(m_ExitIdentity))
+        {
+          [](path::Path_ptr path, runtime::Task<bool> sendTask) -> runtime::FireAndForget {
+            if (not co_await std::move(sendTask))
+              LogWarn(path->Name(), " failed to send exit close message");
+          }(p, p->SendExitClose(msg, m_router));
+        }
+        else
           LogWarn(p->Name(), " failed to send exit close message");
       }
     };
@@ -189,7 +200,7 @@ namespace llarp::exit
   }
 
   bool
-  BaseSession::HandleTraffic(
+  BaseSession::HandlePathExitTraffic(
       llarp::path::Path_ptr path,
       std::span<const byte_t> buf,
       uint64_t counter,
@@ -202,7 +213,7 @@ namespace llarp::exit
       return false;
     }
 
-    if (m_WritePacket)
+    if (m_PacketSink)
     {
       llarp::net::IPPacket pkt{buf};
       if (pkt.empty())
@@ -215,7 +226,7 @@ namespace llarp::exit
   }
 
   bool
-  BaseSession::HandleTrafficDrop(llarp::path::Path_ptr p, const PathID_t& path, uint64_t s)
+  BaseSession::HandlePathDataDrop(llarp::path::Path_ptr p, const PathID_t& path, uint64_t s)
   {
     llarp::LogError("dropped traffic on exit ", m_ExitRouter, " S=", s, " P=", path);
     p->EnterState(path::ePathIgnore, m_router->Now());
@@ -273,6 +284,16 @@ namespace llarp::exit
     return false;
   }
 
+  runtime::FireAndForget
+  BaseSession::LookupAndConnectExit()
+  {
+    auto self = shared_from_this();
+    auto results = co_await m_router->LookupRouter(m_ExitRouter);
+    co_await m_router->logicActor().schedule();
+    if (not results.empty())
+      m_router->TryConnectAsync(results[0], 5);
+  }
+
   bool
   BaseSession::FlushUpstream()
   {
@@ -280,15 +301,27 @@ namespace llarp::exit
     auto path = PickEstablishedPath(llarp::path::ePathRoleExit);
     if (path)
     {
+      std::vector<routing::TransferTrafficMessage> batch;
       for (auto& [i, queue] : m_Upstream)
       {
         while (queue.size())
         {
-          auto& msg = queue.front();
-          msg.S = path->NextSeqNo();
-          path->SendRoutingMessage(msg, m_router);
+          batch.emplace_back(std::move(queue.front()));
           queue.pop_front();
         }
+      }
+      if (not batch.empty())
+      {
+        [](path::Path_ptr p,
+           std::vector<routing::TransferTrafficMessage> msgs,
+           AbstractRouter* router) -> runtime::FireAndForget {
+          co_await p->owningActor().schedule();
+          for (auto& msg : msgs)
+          {
+            msg.S = p->NextSeqNo();
+            co_await p->SendRoutingMessage(msg, router);
+          }
+        }(std::move(path), std::move(batch), m_router);
       }
     }
     else
@@ -305,10 +338,7 @@ namespace llarp::exit
         if (const auto maybe = r->nodedb()->Get(m_ExitRouter); maybe.has_value())
           r->TryConnectAsync(*maybe, 5);
         else
-          r->LookupRouter(m_ExitRouter, [r](const std::vector<RouterContact>& results) {
-            if (results.size())
-              r->TryConnectAsync(results[0], 5);
-          });
+          LookupAndConnectExit();
       }
       else if (UrgentBuild(now))
         BuildOneAlignedTo(m_ExitRouter);
@@ -319,23 +349,34 @@ namespace llarp::exit
   void
   BaseSession::FlushDownstream()
   {
-    while (m_Downstream.size())
+    if (not m_PacketSink or m_Downstream.empty())
+      return;
+    std::vector<net::IPPacket> packets;
+    packets.reserve(m_Downstream.size());
+    while (not m_Downstream.empty())
     {
-      if (m_WritePacket)
-        m_WritePacket(const_cast<net::IPPacket&>(m_Downstream.top().second).steal());
+      packets.push_back(std::move(const_cast<net::IPPacket&>(m_Downstream.top().second)));
       m_Downstream.pop();
     }
+    [](std::shared_ptr<vpn::IPacketSink> sink,
+       std::vector<net::IPPacket> pkts) -> runtime::FireAndForget {
+      std::vector<std::span<const byte_t>> spans;
+      spans.reserve(pkts.size());
+      for (const auto& pkt : pkts)
+        spans.push_back(pkt.ConstBuffer());
+      co_await sink->WritePackets(spans);
+    }(m_PacketSink, std::move(packets));
   }
 
   SNodeSession::SNodeSession(
       const llarp::RouterID& snodeRouter,
-      std::function<bool(std::span<const byte_t>)> writepkt,
+      std::shared_ptr<vpn::IPacketSink> sink,
       AbstractRouter* r,
       size_t numpaths,
       size_t hoplen,
       bool useRouterSNodeKey,
       EndpointBase* parent)
-      : BaseSession{snodeRouter, writepkt, r, numpaths, hoplen, parent}
+      : BaseSession{snodeRouter, std::move(sink), r, numpaths, hoplen, parent}
   {
     if (useRouterSNodeKey)
     {

@@ -3,6 +3,8 @@
 #include "i_outbound_message_handler.hpp"
 
 #include <llarp/ev/ev.hpp>
+#include <llarp/link/session.hpp>
+#include <llarp/runtime/actor.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/util/decaying_hashset.hpp>
 #include <llarp/path/path_types.hpp>
@@ -38,13 +40,11 @@ namespace llarp
      * When this class' Pump() is called, that queue is emptied and the messages there
      * are placed in their paths' respective individual queues.
      *
-     * Returns false if encoding the message into a buffer fails, true otherwise.
-     * A return value of true merely means we successfully processed the queue request,
-     * so for example an invalid destination still yields a true return.
+     * Encodes the message synchronously before returning the coroutine task, and
+     * completes with the resulting SendStatus.
      */
-    bool
-    QueueMessage(const RouterID& remote, const ILinkMessage& msg, SendStatusHandler callback)
-        override EXCLUDES(_mutex);
+    runtime::Task<SendStatus>
+    QueueMessage(const RouterID& remote, const ILinkMessage& msg) override EXCLUDES(_mutex);
 
     /* Called when pumping output queues, typically scheduled via a call to Router::TriggerPump().
      *
@@ -57,19 +57,44 @@ namespace llarp
      * Sends all routing messages that have been queued, indicated by pathid 0 when queued.
      * Sends messages from path queues until all are empty or a set cap has been reached.
      */
-    void
+    runtime::FireAndForget
     Pump() override;
 
     /* Called from outside this class to inform it that a path has died / expired
      * and its queue should be discarded.
      */
-    void
-    RemovePath(const PathID_t& pathid) override;
+    runtime::FireAndForget
+    RemovePath(PathID_t pathid) override;
 
     void
     Init(AbstractRouter* router);
 
+    void
+    startActor();
+
+    void
+    stopActor();
+
+    runtime::Actor&
+    actor()
+    {
+      return m_Actor;
+    }
+
    private:
+    struct SendWaiter
+    {
+      std::coroutine_handle<> handle{};
+      SendStatus status = SendStatus::Congestion;
+      AbstractRouter* router = nullptr;
+
+      void
+      Resolve(SendStatus s);
+
+      void
+      ResolveDirect(SendStatus s);
+    };
+
     /* A message that has been queued for sending, but not yet
      * processed into an individual path's message queue.
      */
@@ -78,7 +103,7 @@ namespace llarp
       uint16_t priority;
       uint64_t seqno = 0;
       std::vector<byte_t> message;
-      SendStatusHandler inform;
+      SendWaiter* waiter = nullptr;
       PathID_t pathid;
       RouterID router;
 
@@ -104,50 +129,43 @@ namespace llarp
 
     using MessageQueue = util::descending_priority_queue<MessageQueueEntry>;
 
+    static runtime::Task<SendStatus>
+    ImmediateStatus(SendStatus status);
+
     /* If a session is not yet created with the destination router for a message,
      * a special queue is created for that router and an attempt is made to
      * establish a session.  When this establish attempt concludes, either
      * the messages are then sent to that router immediately, on success, or
-     * the messages are dropped and their send status callbacks are invoked with
+     * the messages are dropped and their send waiters are resolved with
      * the appropriate send status.
      */
-    void
-    OnSessionResult(const RouterID& router, const SessionResult result);
-
-    /* queues a message's send result callback onto the event loop */
-    void
-    DoCallback(SendStatusHandler callback, SendStatus status);
-
-    void
-    QueueSessionCreation(const RouterID& remote);
+    runtime::FireAndForget
+    QueueSessionCreation(RouterID remote);
 
     bool
     EncodeBuffer(const ILinkMessage& msg, std::span<byte_t>& buf);
 
-    /* sends the message along to the link layer, and hopefully out to the network
-     *
-     * returns the result of the call to LinkManager::SendTo()
-     */
-    bool
-    Send(const MessageQueueEntry& ent);
+    /* sends the message along to the link layer, and hopefully out to the network */
+    runtime::FireAndForget
+    Send(MessageQueueEntry ent);
 
-    /* Sends the message along to the link layer if we have a session to the remote
-     *
-     * returns the result of the Send() call, or false if no session.
-     */
-    bool
-    SendIfSession(const MessageQueueEntry& ent);
+    runtime::Task<SendStatus>
+    SendAsync(RouterID router, ILinkSession::Message_t message, uint16_t priority);
 
     /* queues a message to the shared outbound message queue.
      *
      * If the queue is full, the message is dropped and the message's status
-     * callback is invoked with a congestion status.
+     * waiter is resolved with a congestion status.
      *
      * When this class' Pump() is called, that queue is emptied and the messages there
      * are placed in their paths' respective individual queues.
      */
     bool
     QueueOutboundMessage(MessageQueueEntry entry);
+
+    /// Finish queueing a message that has already been encoded.
+    runtime::Task<SendStatus>
+    QueueEncodedMessage(MessageQueueEntry ent);
 
     /* Processes messages on the shared message queue into their paths' respective
      * individual queues.
@@ -193,6 +211,7 @@ namespace llarp
     std::queue<PathID_t> roundRobinOrder;
 
     AbstractRouter* _router;
+    runtime::Actor m_Actor;
 
     util::ContentionKiller m_Killer;
 
