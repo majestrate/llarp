@@ -22,6 +22,7 @@
 #include <new>
 #include <queue>
 #include <stdexcept>
+#include <algorithm>
 
 namespace llarp::io_uring
 {
@@ -235,9 +236,10 @@ namespace llarp::io_uring
       sockaddr_storage addr{};
       explicit buffer_inner(const SockAddr& dst, byte_t* ptr, size_t sz)
       {
-        std::copy_n(
-            reinterpret_cast<const byte_t*>(dst.operator const sockaddr*()),
-            dst.sockaddr_len(),
+        std::ranges::copy(
+            std::span{
+                reinterpret_cast<const byte_t*>(dst.operator const sockaddr*()),
+                dst.sockaddr_len()},
             reinterpret_cast<byte_t*>(&addr));
         hdr.msg_name = &addr;
         hdr.msg_namelen = dst.sockaddr_len();
@@ -276,7 +278,7 @@ namespace llarp::io_uring
         if (sz > size())
           throw std::range_error{
               fmt::format("send_buffer_t() buffer too big: {} > {}", sz, _buf.size())};
-        std::copy_n(ptr, sz, data());
+        std::ranges::copy(std::span{ptr, sz}, data());
       }
 
       explicit send_buffer_t(const SockAddr& addr) : inner{addr, _buf.data(), 0}
@@ -302,9 +304,10 @@ namespace llarp::io_uring
       void
       set_addr(const SockAddr& dst)
       {
-        std::copy_n(
-            reinterpret_cast<const byte_t*>(dst.operator const sockaddr*()),
-            dst.sockaddr_len(),
+        std::ranges::copy(
+            std::span{
+                reinterpret_cast<const byte_t*>(dst.operator const sockaddr*()),
+                dst.sockaddr_len()},
             reinterpret_cast<byte_t*>(&inner.addr));
         inner.hdr.msg_namelen = dst.sockaddr_len();
       }
@@ -316,7 +319,7 @@ namespace llarp::io_uring
           throw std::range_error{
               fmt::format("udp buffer too large: {} > {}", buf.size(), _buf.size())};
         inner.vec.iov_len = buf.size();
-        std::copy_n(buf.data(), buf.size(), data());
+        std::ranges::copy(buf, data());
       }
     };
 

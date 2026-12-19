@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform.hpp"
+#include <algorithm>
 #include "common.hpp"
 #include <llarp/util/bits.hpp>
 #include <llarp/util/fd.hpp>
@@ -169,7 +170,7 @@ namespace llarp::vpn
 
       ctl_info cinfo{};
       const std::string apple_utun = "com.apple.net.utun_control";
-      std::copy_n(apple_utun.c_str(), apple_utun.size(), cinfo.ctl_name);
+      std::ranges::copy(apple_utun, cinfo.ctl_name);
 
       {
         vpn::IOCTL ioc{*m_FD};
@@ -285,7 +286,8 @@ namespace llarp::vpn
           {
             const auto ip = net::TruncateV6(ifaddr.range.addr).ToString();
             Exec({"/sbin/route", "-n", "delete", "-host", ip, "-interface", "lo0"}, false);
-            routes.erase(std::remove(routes.begin(), routes.end(), ip), routes.end());
+            const auto removed = std::ranges::remove(routes, ip);
+            routes.erase(removed.begin(), removed.end());
           }
         }
       });

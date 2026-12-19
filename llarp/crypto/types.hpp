@@ -1,6 +1,7 @@
 #pragma once
 
 #include "constants.hpp"
+#include <algorithm>
 #include <llarp/router_id.hpp>
 #include <llarp/util/aligned.hpp>
 #include <llarp/util/types.hpp>
@@ -242,7 +243,7 @@ namespace llarp
     {
       if (buf.size() != size())
         return false;
-      std::copy_n(buf.data(), size(), data());
+      std::ranges::copy(buf, data());
       return true;
     }
   };
@@ -314,7 +315,8 @@ namespace llarp
   constexpr auto&
   operator^=(std::array<uint8_t, 32>& lhs, const std::array<uint8_t, 32>& rhs)
   {
-    transform(lhs.begin(), lhs.end(), rhs.begin(), lhs.begin(), std::bit_xor<>{});
+    for (std::size_t i = 0; i < lhs.size(); ++i)
+      lhs[i] ^= rhs[i];
     return lhs;
   }
 
@@ -322,7 +324,8 @@ namespace llarp
   operator^(const std::array<uint8_t, 32>& lhs, const std::array<uint8_t, 32>& rhs)
   {
     std::array<uint8_t, 32> result{};
-    std::transform(lhs.begin(), lhs.end(), rhs.begin(), result.begin(), std::bit_xor<>{});
+    for (std::size_t i = 0; i < lhs.size(); ++i)
+      result[i] = lhs[i] ^ rhs[i];
     return result;
   }
 

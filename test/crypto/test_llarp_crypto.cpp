@@ -3,6 +3,7 @@
 #include <iostream>
 
 #include <catch2/catch.hpp>
+#include <algorithm>
 
 using namespace llarp;
 
@@ -44,7 +45,7 @@ TEST_CASE("PQ crypto")
 
   REQUIRE(keys.size() == PQ_KEYPAIRSIZE);
   PQPubKey pk{};
-  std::copy_n(pq_keypair_to_public(keys), pk.size(), pk.begin());
+  std::ranges::copy(std::span{pq_keypair_to_public(keys), pk.size()}, pk.begin());
   REQUIRE(c->pqe_encrypt(block, shared, pk));
   REQUIRE(c->pqe_decrypt(block, otherShared, pq_keypair_to_secret(keys)));
   REQUIRE(otherShared == shared);

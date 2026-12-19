@@ -1,40 +1,37 @@
 #include <llarp/util/alloc.h>
 #include "policy.hpp"
 
-namespace llarp
+namespace llarp::exit
 {
-  namespace exit
+  bool
+  Policy::BEncode(std::span<byte_t>& buf) const
   {
-    bool
-    Policy::BEncode(std::span<byte_t>& buf) const
-    {
-      if (!bencode_start_dict(buf))
-        return false;
-      if (!BEncodeWriteDictInt("a", proto, buf))
-        return false;
-      if (!BEncodeWriteDictInt("b", port, buf))
-        return false;
-      if (!BEncodeWriteDictInt("d", drop, buf))
-        return false;
-      if (!BEncodeWriteDictInt("v", version, buf))
-        return false;
-      return bencode_end(buf);
-    }
+    if (!bencode_start_dict(buf))
+      return false;
+    if (!BEncodeWriteDictInt("a", proto, buf))
+      return false;
+    if (!BEncodeWriteDictInt("b", port, buf))
+      return false;
+    if (!BEncodeWriteDictInt("d", drop, buf))
+      return false;
+    if (!BEncodeWriteDictInt("v", version, buf))
+      return false;
+    return bencode_end(buf);
+  }
 
-    bool
-    Policy::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
-    {
-      bool read = false;
-      if (!BEncodeMaybeReadDictInt("a", proto, read, k, buf))
-        return false;
-      if (!BEncodeMaybeReadDictInt("b", port, read, k, buf))
-        return false;
-      if (!BEncodeMaybeReadDictInt("d", drop, read, k, buf))
-        return false;
-      if (!BEncodeMaybeReadDictInt("v", version, read, k, buf))
-        return false;
-      return read;
-    }
+  bool
+  Policy::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
+  {
+    bool read = false;
+    if (!BEncodeMaybeReadDictInt("a", proto, read, k, buf))
+      return false;
+    if (!BEncodeMaybeReadDictInt("b", port, read, k, buf))
+      return false;
+    if (!BEncodeMaybeReadDictInt("d", drop, read, k, buf))
+      return false;
+    if (!BEncodeMaybeReadDictInt("v", version, read, k, buf))
+      return false;
+    return read;
+  }
 
-  }  // namespace exit
-}  // namespace llarp
+}  // namespace llarp::exit

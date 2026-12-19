@@ -6,186 +6,183 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace llarp
+namespace llarp::service
 {
-  namespace service
+  struct AsyncKeyExchange;
+  struct Endpoint;
+
+  /// context needed to initiate an outbound hidden service session
+  struct OutboundContext : public path::Builder,
+                           public SendContext,
+                           public std::enable_shared_from_this<OutboundContext>
   {
-    struct AsyncKeyExchange;
-    struct Endpoint;
+    OutboundContext(const IntroSet& introSet, Endpoint* parent);
 
-    /// context needed to initiate an outbound hidden service session
-    struct OutboundContext : public path::Builder,
-                             public SendContext,
-                             public std::enable_shared_from_this<OutboundContext>
+    ~OutboundContext() override;
+
+    void
+    Tick(llarp_time_t now) override;
+
+    void
+    BlacklistSNode(const RouterID) override {};
+
+    bool
+    ShouldBundleRC() const override;
+
+    path::PathSet_ptr
+    GetSelf() override
     {
-      OutboundContext(const IntroSet& introSet, Endpoint* parent);
+      return shared_from_this();
+    }
 
-      ~OutboundContext() override;
+    std::shared_ptr<void>
+    SelfRef() override
+    {
+      return shared_from_this();
+    }
 
-      void
-      Tick(llarp_time_t now) override;
+    std::weak_ptr<path::PathSet>
+    GetWeak() override
+    {
+      return weak_from_this();
+    }
 
-      void
-      BlacklistSNode(const RouterID) override {};
+    Address
+    Addr() const;
 
-      bool
-      ShouldBundleRC() const override;
+    bool
+    Stop() override;
 
-      path::PathSet_ptr
-      GetSelf() override
-      {
-        return shared_from_this();
-      }
+    bool
+    HandleDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s);
 
-      std::shared_ptr<void>
-      SelfRef() override
-      {
-        return shared_from_this();
-      }
+    void
+    HandlePathDied(path::Path_ptr p) override;
 
-      std::weak_ptr<path::PathSet>
-      GetWeak() override
-      {
-        return weak_from_this();
-      }
+    /// set to true if we are updating the remote introset right now
+    bool updatingIntroSet;
 
-      Address
-      Addr() const;
+    /// update the current selected intro to be a new best introduction
+    /// return true if we have changed intros
+    bool
+    ShiftIntroduction(bool rebuild = true) override;
 
-      bool
-      Stop() override;
+    /// shift the intro off the current router it is using
+    void
+    ShiftIntroRouter(const RouterID remote) override;
 
-      bool
-      HandleDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s);
+    /// mark the current remote intro as bad
+    void
+    MarkCurrentIntroBad(llarp_time_t now) override;
 
-      void
-      HandlePathDied(path::Path_ptr p) override;
+    void
+    MarkIntroBad(const Introduction& marked, llarp_time_t now);
 
-      /// set to true if we are updating the remote introset right now
-      bool updatingIntroSet;
+    /// return true if we are ready to send
+    bool
+    ReadyToSend() const;
 
-      /// update the current selected intro to be a new best introduction
-      /// return true if we have changed intros
-      bool
-      ShiftIntroduction(bool rebuild = true) override;
+    void
+    AddReadyHook(std::function<void(OutboundContext*)> readyHook, llarp_time_t timeout);
 
-      /// shift the intro off the current router it is using
-      void
-      ShiftIntroRouter(const RouterID remote) override;
+    /// for exits
+    void
+    SendPacketToRemote(std::span<const byte_t>, ProtocolType t) override;
 
-      /// mark the current remote intro as bad
-      void
-      MarkCurrentIntroBad(llarp_time_t now) override;
+    bool
+    ShouldBuildMore(llarp_time_t now) const override;
 
-      void
-      MarkIntroBad(const Introduction& marked, llarp_time_t now);
+    /// pump internal state
+    /// return true to mark as dead
+    bool
+    Pump(llarp_time_t now);
 
-      /// return true if we are ready to send
-      bool
-      ReadyToSend() const;
+    /// return true if it's safe to remove ourselves
+    bool
+    IsDone(llarp_time_t now) const;
 
-      void
-      AddReadyHook(std::function<void(OutboundContext*)> readyHook, llarp_time_t timeout);
+    bool
+    CheckPathIsDead(path::Path_ptr p, llarp_time_t dlt);
 
-      /// for exits
-      void
-      SendPacketToRemote(std::span<const byte_t>, ProtocolType t) override;
+    void
+    AsyncGenIntro(std::span<const byte_t>, ProtocolType t) override;
 
-      bool
-      ShouldBuildMore(llarp_time_t now) const override;
+    /// issues a lookup to find the current intro set of the remote service
+    void
+    UpdateIntroSet() override;
 
-      /// pump internal state
-      /// return true to mark as dead
-      bool
-      Pump(llarp_time_t now);
+    void
+    HandlePathBuilt(path::Path_ptr path) override;
 
-      /// return true if it's safe to remove ourselves
-      bool
-      IsDone(llarp_time_t now) const;
+    void
+    HandlePathBuildTimeout(path::Path_ptr path) override;
 
-      bool
-      CheckPathIsDead(path::Path_ptr p, llarp_time_t dlt);
+    void
+    HandlePathBuildFailedAt(path::Path_ptr path, RouterID hop) override;
 
-      void
-      AsyncGenIntro(std::span<const byte_t>, ProtocolType t) override;
+    std::optional<std::vector<RouterContact>>
+    GetHopsForBuild() override;
 
-      /// issues a lookup to find the current intro set of the remote service
-      void
-      UpdateIntroSet() override;
+    bool
+    HandleHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame);
 
-      void
-      HandlePathBuilt(path::Path_ptr path) override;
+    std::string
+    Name() const override;
 
-      void
-      HandlePathBuildTimeout(path::Path_ptr path) override;
+    void
+    KeepAlive();
 
-      void
-      HandlePathBuildFailedAt(path::Path_ptr path, RouterID hop) override;
+    bool
+    ShouldKeepAlive(llarp_time_t now) const;
 
-      std::optional<std::vector<RouterContact>>
-      GetHopsForBuild() override;
+    const IntroSet&
+    GetCurrentIntroSet() const
+    {
+      return currentIntroSet;
+    }
 
-      bool
-      HandleHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame);
+    llarp_time_t
+    RTT() const;
 
-      std::string
-      Name() const override;
+    bool
+    OnIntroSetUpdate(
+        const Address& addr,
+        std::optional<IntroSet> i,
+        const RouterID& endpoint,
+        llarp_time_t,
+        uint64_t relayOrder);
 
-      void
-      KeepAlive();
+   private:
+    /// swap remoteIntro with next intro
+    void
+    SwapIntros();
 
-      bool
-      ShouldKeepAlive(llarp_time_t now) const;
+    bool
+    IntroGenerated() const override;
+    bool
+    IntroSent() const override;
 
-      const IntroSet&
-      GetCurrentIntroSet() const
-      {
-        return currentIntroSet;
-      }
+    void
+    SendPacketsToRemote();
 
-      llarp_time_t
-      RTT() const;
+    const dht::Key_t location;
+    const Address addr;
+    uint64_t m_UpdateIntrosetTX = 0;
+    IntroSet currentIntroSet;
+    Introduction m_NextIntro;
+    llarp_time_t lastShift = 0s;
+    uint16_t m_LookupFails = 0;
+    uint16_t m_BuildFails = 0;
+    llarp_time_t m_LastInboundTraffic = 0s;
+    bool m_GotInboundTraffic = false;
+    bool generatedIntro = false;
+    bool sentIntro = false;
+    std::vector<std::function<void(OutboundContext*)>> m_ReadyHooks;
+    llarp_time_t m_LastIntrosetUpdateAt = 0s;
+    llarp_time_t m_LastKeepAliveAt = 0s;
 
-      bool
-      OnIntroSetUpdate(
-          const Address& addr,
-          std::optional<IntroSet> i,
-          const RouterID& endpoint,
-          llarp_time_t,
-          uint64_t relayOrder);
+    std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
+    std::shared_ptr<EventLoopWakeup> m_Wakeup;
+  };
 
-     private:
-      /// swap remoteIntro with next intro
-      void
-      SwapIntros();
-
-      bool
-      IntroGenerated() const override;
-      bool
-      IntroSent() const override;
-
-      void
-      SendPacketsToRemote();
-
-      const dht::Key_t location;
-      const Address addr;
-      uint64_t m_UpdateIntrosetTX = 0;
-      IntroSet currentIntroSet;
-      Introduction m_NextIntro;
-      llarp_time_t lastShift = 0s;
-      uint16_t m_LookupFails = 0;
-      uint16_t m_BuildFails = 0;
-      llarp_time_t m_LastInboundTraffic = 0s;
-      bool m_GotInboundTraffic = false;
-      bool generatedIntro = false;
-      bool sentIntro = false;
-      std::vector<std::function<void(OutboundContext*)>> m_ReadyHooks;
-      llarp_time_t m_LastIntrosetUpdateAt = 0s;
-      llarp_time_t m_LastKeepAliveAt = 0s;
-
-      std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
-      std::shared_ptr<EventLoopWakeup> m_Wakeup;
-    };
-  }  // namespace service
-
-}  // namespace llarp
+}  // namespace llarp::service

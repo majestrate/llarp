@@ -302,10 +302,9 @@ namespace llarp
     }
 
     auto it_mid = numRouters < all.size() ? all.begin() + numRouters : all.end();
-    std::partial_sort(
-        all.begin(), it_mid, all.end(), [compare = dht::XorMetric{location}](auto* a, auto* b) {
-          return compare(*a, *b);
-        });
+    std::ranges::partial_sort(all, it_mid, [compare = dht::XorMetric{location}](auto* a, auto* b) {
+      return compare(*a, *b);
+    });
 
     std::vector<RouterContact> closest;
     closest.reserve(numRouters);

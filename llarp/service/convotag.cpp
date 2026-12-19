@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include "convotag.hpp"
+#include <algorithm>
 #include <llarp/net/ip.hpp>
 
 namespace llarp::service
@@ -10,7 +11,7 @@ namespace llarp::service
   {
     sockaddr_in6 saddr{};
     saddr.sin6_family = AF_INET6;
-    std::copy_n(data(), size(), saddr.sin6_addr.s6_addr);
+    std::ranges::copy(*this, saddr.sin6_addr.s6_addr);
     saddr.sin6_addr.s6_addr[0] = 0xfc;
     return saddr;
   }
@@ -18,7 +19,7 @@ namespace llarp::service
   void
   ConvoTag::FromV6(sockaddr_in6 saddr)
   {
-    std::copy_n(saddr.sin6_addr.s6_addr, size(), data());
+    std::ranges::copy(saddr.sin6_addr.s6_addr, data());
   }
 
 }  // namespace llarp::service

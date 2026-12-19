@@ -10,63 +10,60 @@
 
 #include <utility>
 
-namespace llarp
+namespace llarp::dht
 {
-  namespace dht
+  RecursiveRouterLookup::RecursiveRouterLookup(
+      const TXOwner& _whoasked,
+      const RouterID& _target,
+      AbstractContext* ctx,
+      RouterLookupHandler result)
+      : TX<RouterID, RouterContact>(_whoasked, _target, ctx), resultHandler(std::move(result))
+
   {
-    RecursiveRouterLookup::RecursiveRouterLookup(
-        const TXOwner& _whoasked,
-        const RouterID& _target,
-        AbstractContext* ctx,
-        RouterLookupHandler result)
-        : TX<RouterID, RouterContact>(_whoasked, _target, ctx), resultHandler(std::move(result))
+    peersAsked.insert(ctx->OurKey());
+  }
 
+  bool
+  RecursiveRouterLookup::Validate(const RouterContact& rc) const
+  {
+    if (!rc.Verify(parent->Now()))
     {
-      peersAsked.insert(ctx->OurKey());
+      llarp::LogWarn("rc from lookup result is invalid");
+      return false;
     }
+    return true;
+  }
 
-    bool
-    RecursiveRouterLookup::Validate(const RouterContact& rc) const
-    {
-      if (!rc.Verify(parent->Now()))
-      {
-        llarp::LogWarn("rc from lookup result is invalid");
-        return false;
-      }
-      return true;
-    }
+  void
+  RecursiveRouterLookup::Start(const TXOwner& peer)
+  {
+    parent->DHTSendTo(peer.node.Router(), new FindRouterMessage(peer.txid, target));
+  }
 
-    void
-    RecursiveRouterLookup::Start(const TXOwner& peer)
+  void
+  RecursiveRouterLookup::SendReply()
+  {
+    if (valuesFound.size())
     {
-      parent->DHTSendTo(peer.node.Router(), new FindRouterMessage(peer.txid, target));
+      RouterContact found;
+      for (const auto& rc : valuesFound)
+      {
+        if (found.OtherIsNewer(rc) && parent->GetRouter()->rcLookupHandler().CheckRC(rc))
+          found = rc;
+      }
+      valuesFound.clear();
+      valuesFound.emplace_back(found);
     }
-
-    void
-    RecursiveRouterLookup::SendReply()
+    if (resultHandler)
     {
-      if (valuesFound.size())
-      {
-        RouterContact found;
-        for (const auto& rc : valuesFound)
-        {
-          if (found.OtherIsNewer(rc) && parent->GetRouter()->rcLookupHandler().CheckRC(rc))
-            found = rc;
-        }
-        valuesFound.clear();
-        valuesFound.emplace_back(found);
-      }
-      if (resultHandler)
-      {
-        resultHandler(valuesFound);
-      }
-      if (whoasked.node != parent->OurKey())
-      {
-        parent->DHTSendTo(
-            whoasked.node.Router(),
-            new GotRouterMessage({}, whoasked.txid, valuesFound, false),
-            false);
-      }
+      resultHandler(valuesFound);
     }
-  }  // namespace dht
-}  // namespace llarp
+    if (whoasked.node != parent->OurKey())
+    {
+      parent->DHTSendTo(
+          whoasked.node.Router(),
+          new GotRouterMessage({}, whoasked.txid, valuesFound, false),
+          false);
+    }
+  }
+}  // namespace llarp::dht

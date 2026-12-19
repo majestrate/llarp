@@ -4,218 +4,214 @@
 #include <llarp/crypto/crypto.hpp>
 
 #include <utility>
+#include <algorithm>
 
-namespace llarp
+namespace llarp::iwp
 {
-  namespace iwp
+  OutboundMessage::OutboundMessage(
+      uint64_t msgid,
+      ILinkSession::Message_t msg,
+      llarp_time_t now,
+      ILinkSession::CompletionHandler handler,
+      uint16_t priority)
+      : m_Data{std::move(msg)}
+      , m_MsgID{msgid}
+      , m_Completed{handler}
+      , m_LastFlush{now}
+      , m_StartedAt{now}
+      , m_ResendPriority{priority}
   {
-    OutboundMessage::OutboundMessage(
-        uint64_t msgid,
-        ILinkSession::Message_t msg,
-        llarp_time_t now,
-        ILinkSession::CompletionHandler handler,
-        uint16_t priority)
-        : m_Data{std::move(msg)}
-        , m_MsgID{msgid}
-        , m_Completed{handler}
-        , m_LastFlush{now}
-        , m_StartedAt{now}
-        , m_ResendPriority{priority}
-    {
-      m_Acks.set(0);
-      m_Digest.fill(0);
-    }
+    m_Acks.set(0);
+    m_Digest.fill(0);
+  }
 
-    ILinkSession::Packet_t
-    OutboundMessage::XMIT() const
-    {
-      size_t extra = std::min(m_Data.size(), FragmentSize);
-      auto xmit = CreatePacket(Command::eXMIT, 10 + 32 + extra, 0, 0);
-      oxenc::write_host_as_big(
-          static_cast<uint16_t>(m_Data.size()), xmit.data() + CommandOverhead + PacketOverhead);
-      oxenc::write_host_as_big(m_MsgID, xmit.data() + 2 + CommandOverhead + PacketOverhead);
-      std::copy_n(
-          m_Digest.begin(), m_Digest.size(), xmit.data() + 10 + CommandOverhead + PacketOverhead);
-      std::copy_n(m_Data.data(), extra, xmit.data() + 10 + CommandOverhead + PacketOverhead + 32);
-      return xmit;
-    }
+  ILinkSession::Packet_t
+  OutboundMessage::XMIT() const
+  {
+    size_t extra = std::min(m_Data.size(), FragmentSize);
+    auto xmit = CreatePacket(Command::eXMIT, 10 + 32 + extra, 0, 0);
+    oxenc::write_host_as_big(
+        static_cast<uint16_t>(m_Data.size()), xmit.data() + CommandOverhead + PacketOverhead);
+    oxenc::write_host_as_big(m_MsgID, xmit.data() + 2 + CommandOverhead + PacketOverhead);
+    std::ranges::copy(m_Digest, xmit.data() + 10 + CommandOverhead + PacketOverhead);
+    std::ranges::copy(
+        std::span{m_Data.data(), extra}, xmit.data() + 10 + CommandOverhead + PacketOverhead + 32);
+    return xmit;
+  }
 
-    void
-    OutboundMessage::Completed()
+  void
+  OutboundMessage::Completed()
+  {
+    if (auto completed = std::exchange(m_Completed, nullptr))
     {
-      if (auto completed = std::exchange(m_Completed, nullptr))
+      completed(ILinkSession::DeliveryStatus::eDeliverySuccess);
+    }
+  }
+
+  bool
+  OutboundMessage::ShouldFlush(llarp_time_t now) const
+  {
+    if (IsZero(m_Digest))
+      return false;
+    return now - m_LastFlush >= TXFlushInterval;
+  }
+
+  bool
+  OutboundMessage::ShouldRespondToNACK(llarp_time_t now) const
+  {
+    if (IsZero(m_Digest))
+      return false;
+    return m_LastNACK == 0s || now - m_LastNACK >= TXFlushInterval;
+  }
+
+  void
+  OutboundMessage::Ack(byte_t bitmask)
+  {
+    if (not m_ReceivedACK)
+    {
+      m_Acks = std::bitset<8>(bitmask);
+      m_ReceivedACK = true;
+    }
+    else
+    {
+      m_Acks |= std::bitset<8>(bitmask);
+    }
+  }
+
+  void
+  OutboundMessage::FlushUnAcked(
+      std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now, bool resend_xmit)
+  {
+    if (resend_xmit && (not m_ReceivedACK || not m_Acks.test(0)))
+      sendpkt(XMIT());
+    /// overhead for a data packet in plaintext
+    static constexpr size_t Overhead = 10;
+    const auto datasz = m_Data.size();
+    for (size_t idx = 0; idx < datasz; idx += FragmentSize)
+    {
+      const size_t frag_idx = idx / FragmentSize;
+      if (frag_idx >= m_Acks.size())
+        break;
+      if (not m_Acks.test(frag_idx))
       {
-        completed(ILinkSession::DeliveryStatus::eDeliverySuccess);
+        const size_t fragsz = idx + FragmentSize < datasz ? FragmentSize : datasz - idx;
+        auto frag = CreatePacket(Command::eDATA, fragsz + Overhead, 0, 0);
+        oxenc::write_host_as_big(static_cast<uint16_t>(idx), frag.data() + 2 + PacketOverhead);
+        oxenc::write_host_as_big(m_MsgID, frag.data() + 4 + PacketOverhead);
+        std::ranges::copy(
+            std::span{m_Data}.subspan(idx, fragsz), frag.data() + PacketOverhead + Overhead + 2);
+        sendpkt(std::move(frag));
       }
     }
+    m_LastFlush = now;
+  }
 
-    bool
-    OutboundMessage::ShouldFlush(llarp_time_t now) const
+  bool
+  OutboundMessage::IsTransmitted() const
+  {
+    const auto sz = m_Data.size();
+    for (size_t idx = 0; idx < sz; idx += FragmentSize)
     {
-      if (IsZero(m_Digest))
+      const size_t frag_idx = idx / FragmentSize;
+      if (frag_idx >= m_Acks.size() || not m_Acks.test(frag_idx))
         return false;
-      return now - m_LastFlush >= TXFlushInterval;
     }
+    return true;
+  }
 
-    bool
-    OutboundMessage::ShouldRespondToNACK(llarp_time_t now) const
+  bool
+  OutboundMessage::IsTimedOut(const llarp_time_t now) const
+  {
+    // TODO: make configurable by outbound message deliverer
+    return now > m_StartedAt && now - m_StartedAt > DeliveryTimeout;
+  }
+
+  void
+  OutboundMessage::InformTimeout()
+  {
+    if (auto completed = std::exchange(m_Completed, nullptr))
     {
-      if (IsZero(m_Digest))
+      completed(ILinkSession::DeliveryStatus::eDeliveryTimeout);
+    }
+  }
+
+  InboundMessage::InboundMessage(uint64_t msgid, uint16_t sz, ShortHash h, llarp_time_t now)
+      : m_Data(size_t{sz})
+      , m_Digset{std::move(h)}
+      , m_MsgID(msgid)
+      , m_LastACKSent{now}
+      , m_LastActiveAt{now}
+  {}
+
+  void
+  InboundMessage::HandleData(uint16_t idx, std::span<const byte_t> buf, llarp_time_t now)
+  {
+    const size_t frag_idx = size_t{idx} / FragmentSize;
+    if (frag_idx >= m_Acks.size() || size_t{idx} + buf.size() > m_Data.size())
+    {
+      LogWarn("invalid fragment offset ", idx);
+      return;
+    }
+    byte_t* dst = m_Data.data() + idx;
+    std::ranges::copy(buf, dst);
+    m_Acks.set(frag_idx);
+    LogTrace("got fragment ", frag_idx);
+    m_LastActiveAt = now;
+  }
+
+  ILinkSession::Packet_t
+  InboundMessage::ACKS() const
+  {
+    auto acks = CreatePacket(Command::eACKS, 9);
+    oxenc::write_host_as_big(m_MsgID, acks.data() + CommandOverhead + PacketOverhead);
+    acks[PacketOverhead + 10] = AcksBitmask();
+    return acks;
+  }
+
+  byte_t
+  InboundMessage::AcksBitmask() const
+  {
+    return byte_t{(byte_t)m_Acks.to_ulong()};
+  }
+
+  bool
+  InboundMessage::IsCompleted() const
+  {
+    const auto sz = m_Data.size();
+    for (size_t idx = 0; idx < sz; idx += FragmentSize)
+    {
+      const size_t frag_idx = idx / FragmentSize;
+      if (frag_idx >= m_Acks.size() || not m_Acks.test(frag_idx))
         return false;
-      return m_LastNACK == 0s || now - m_LastNACK >= TXFlushInterval;
     }
+    return true;
+  }
 
-    void
-    OutboundMessage::Ack(byte_t bitmask)
-    {
-      if (not m_ReceivedACK)
-      {
-        m_Acks = std::bitset<8>(bitmask);
-        m_ReceivedACK = true;
-      }
-      else
-      {
-        m_Acks |= std::bitset<8>(bitmask);
-      }
-    }
+  bool
+  InboundMessage::ShouldSendACKS(llarp_time_t now) const
+  {
+    return now > m_LastACKSent + ACKResendInterval;
+  }
 
-    void
-    OutboundMessage::FlushUnAcked(
-        std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now, bool resend_xmit)
-    {
-      if (resend_xmit && (not m_ReceivedACK || not m_Acks.test(0)))
-        sendpkt(XMIT());
-      /// overhead for a data packet in plaintext
-      static constexpr size_t Overhead = 10;
-      const auto datasz = m_Data.size();
-      for (size_t idx = 0; idx < datasz; idx += FragmentSize)
-      {
-        const size_t frag_idx = idx / FragmentSize;
-        if (frag_idx >= m_Acks.size())
-          break;
-        if (not m_Acks.test(frag_idx))
-        {
-          const size_t fragsz = idx + FragmentSize < datasz ? FragmentSize : datasz - idx;
-          auto frag = CreatePacket(Command::eDATA, fragsz + Overhead, 0, 0);
-          oxenc::write_host_as_big(static_cast<uint16_t>(idx), frag.data() + 2 + PacketOverhead);
-          oxenc::write_host_as_big(m_MsgID, frag.data() + 4 + PacketOverhead);
-          std::copy(
-              m_Data.begin() + idx,
-              m_Data.begin() + idx + fragsz,
-              frag.data() + PacketOverhead + Overhead + 2);
-          sendpkt(std::move(frag));
-        }
-      }
-      m_LastFlush = now;
-    }
+  bool
+  InboundMessage::IsTimedOut(const llarp_time_t now) const
+  {
+    return now > m_LastActiveAt && now - m_LastActiveAt > ReceivalTimeout;
+  }
 
-    bool
-    OutboundMessage::IsTransmitted() const
-    {
-      const auto sz = m_Data.size();
-      for (size_t idx = 0; idx < sz; idx += FragmentSize)
-      {
-        const size_t frag_idx = idx / FragmentSize;
-        if (frag_idx >= m_Acks.size() || not m_Acks.test(frag_idx))
-          return false;
-      }
-      return true;
-    }
+  void
+  InboundMessage::SendACKS(std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now)
+  {
+    sendpkt(ACKS());
+    m_LastACKSent = now;
+  }
 
-    bool
-    OutboundMessage::IsTimedOut(const llarp_time_t now) const
-    {
-      // TODO: make configurable by outbound message deliverer
-      return now > m_StartedAt && now - m_StartedAt > DeliveryTimeout;
-    }
-
-    void
-    OutboundMessage::InformTimeout()
-    {
-      if (auto completed = std::exchange(m_Completed, nullptr))
-      {
-        completed(ILinkSession::DeliveryStatus::eDeliveryTimeout);
-      }
-    }
-
-    InboundMessage::InboundMessage(uint64_t msgid, uint16_t sz, ShortHash h, llarp_time_t now)
-        : m_Data(size_t{sz})
-        , m_Digset{std::move(h)}
-        , m_MsgID(msgid)
-        , m_LastACKSent{now}
-        , m_LastActiveAt{now}
-    {}
-
-    void
-    InboundMessage::HandleData(uint16_t idx, std::span<const byte_t> buf, llarp_time_t now)
-    {
-      const size_t frag_idx = size_t{idx} / FragmentSize;
-      if (frag_idx >= m_Acks.size() || size_t{idx} + buf.size() > m_Data.size())
-      {
-        LogWarn("invalid fragment offset ", idx);
-        return;
-      }
-      byte_t* dst = m_Data.data() + idx;
-      std::copy_n(buf.data(), buf.size(), dst);
-      m_Acks.set(frag_idx);
-      LogTrace("got fragment ", frag_idx);
-      m_LastActiveAt = now;
-    }
-
-    ILinkSession::Packet_t
-    InboundMessage::ACKS() const
-    {
-      auto acks = CreatePacket(Command::eACKS, 9);
-      oxenc::write_host_as_big(m_MsgID, acks.data() + CommandOverhead + PacketOverhead);
-      acks[PacketOverhead + 10] = AcksBitmask();
-      return acks;
-    }
-
-    byte_t
-    InboundMessage::AcksBitmask() const
-    {
-      return byte_t{(byte_t)m_Acks.to_ulong()};
-    }
-
-    bool
-    InboundMessage::IsCompleted() const
-    {
-      const auto sz = m_Data.size();
-      for (size_t idx = 0; idx < sz; idx += FragmentSize)
-      {
-        const size_t frag_idx = idx / FragmentSize;
-        if (frag_idx >= m_Acks.size() || not m_Acks.test(frag_idx))
-          return false;
-      }
-      return true;
-    }
-
-    bool
-    InboundMessage::ShouldSendACKS(llarp_time_t now) const
-    {
-      return now > m_LastACKSent + ACKResendInterval;
-    }
-
-    bool
-    InboundMessage::IsTimedOut(const llarp_time_t now) const
-    {
-      return now > m_LastActiveAt && now - m_LastActiveAt > ReceivalTimeout;
-    }
-
-    void
-    InboundMessage::SendACKS(std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now)
-    {
-      sendpkt(ACKS());
-      m_LastACKSent = now;
-    }
-
-    bool
-    InboundMessage::Verify() const
-    {
-      ShortHash gotten;
-      const std::span<const byte_t> buf(m_Data);
-      CryptoManager::instance()->shorthash(gotten, buf);
-      return gotten == m_Digset;
-    }
-  }  // namespace iwp
-}  // namespace llarp
+  bool
+  InboundMessage::Verify() const
+  {
+    ShortHash gotten;
+    const std::span<const byte_t> buf(m_Data);
+    CryptoManager::instance()->shorthash(gotten, buf);
+    return gotten == m_Digset;
+  }
+}  // namespace llarp::iwp

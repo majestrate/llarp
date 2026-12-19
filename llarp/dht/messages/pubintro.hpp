@@ -5,39 +5,36 @@
 #include <utility>
 #include <vector>
 
-namespace llarp
+namespace llarp::dht
 {
-  namespace dht
+  struct PublishIntroMessage final : public IMessage
   {
-    struct PublishIntroMessage final : public IMessage
-    {
-      static const uint64_t MaxPropagationDepth;
-      llarp::service::EncryptedIntroSet introset;
-      bool relayed = false;
-      uint64_t relayOrder = 0;
-      uint64_t txID = 0;
-      PublishIntroMessage(const Key_t& from, bool relayed_) : IMessage(from), relayed(relayed_)
-      {}
+    static const uint64_t MaxPropagationDepth;
+    llarp::service::EncryptedIntroSet introset;
+    bool relayed = false;
+    uint64_t relayOrder = 0;
+    uint64_t txID = 0;
+    PublishIntroMessage(const Key_t& from, bool relayed_) : IMessage(from), relayed(relayed_)
+    {}
 
-      PublishIntroMessage(
-          const llarp::service::EncryptedIntroSet& introset_,
-          uint64_t tx,
-          bool relayed_,
-          uint64_t relayOrder_)
-          : IMessage({}), introset(introset_), relayed(relayed_), relayOrder(relayOrder_), txID(tx)
-      {}
+    PublishIntroMessage(
+        const llarp::service::EncryptedIntroSet& introset_,
+        uint64_t tx,
+        bool relayed_,
+        uint64_t relayOrder_)
+        : IMessage({}), introset(introset_), relayed(relayed_), relayOrder(relayOrder_), txID(tx)
+    {}
 
-      ~PublishIntroMessage() override;
+    ~PublishIntroMessage() override;
 
-      bool
-      BEncode(std::span<byte_t>& buf) const override;
+    bool
+    BEncode(std::span<byte_t>& buf) const override;
 
-      bool
-      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
+    bool
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
-      bool
-      HandleMessage(
-          llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const override;
-    };
-  }  // namespace dht
-}  // namespace llarp
+    bool
+    HandleMessage(
+        llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const override;
+  };
+}  // namespace llarp::dht

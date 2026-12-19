@@ -12,7 +12,7 @@ namespace llarp::service
   Address::PermitTLD(const char* tld)
   {
     std::string gtld(tld);
-    std::transform(gtld.begin(), gtld.end(), gtld.begin(), ::tolower);
+    std::ranges::transform(gtld, gtld.begin(), ::tolower);
     return AllowedTLDs.count(gtld) != 0;
   }
 

@@ -8,7 +8,6 @@
 #include <llarp/nodedb.hpp>
 #include "i_rc_lookup_handler.hpp"
 #include <llarp/link/i_link_manager.hpp>
-#include <llarp/util/meta/memfn.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <utility>
@@ -91,7 +90,10 @@ namespace llarp
 
     LogDebug("Creating session establish attempt to ", router, " .");
 
-    auto fn = util::memFn(&OutboundSessionMaker::OnRouterContactResult, this);
+    auto fn = [this](
+                  const RouterID& id, const RouterContact* const rc, const RCRequestResult result) {
+      OnRouterContactResult(id, rc, result);
+    };
 
     _rcLookup->GetRC(router, fn);
   }

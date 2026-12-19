@@ -11,6 +11,7 @@
 #include <iostream>
 #include <cassert>
 #include <stdexcept>
+#include <algorithm>
 
 namespace llarp
 {
@@ -36,7 +37,7 @@ namespace llarp
   ConfigParser::LoadNewFromStr(std::string_view str)
   {
     m_Data.resize(str.size());
-    std::copy(str.begin(), str.end(), m_Data.begin());
+    std::ranges::copy(str, m_Data.begin());
     return ParseAll();
   }
 
@@ -44,7 +45,7 @@ namespace llarp
   ConfigParser::LoadFromStr(std::string_view str)
   {
     m_Data.resize(str.size());
-    std::copy(str.begin(), str.end(), m_Data.begin());
+    std::ranges::copy(str, m_Data.begin());
     return Parse();
   }
 

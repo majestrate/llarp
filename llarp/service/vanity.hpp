@@ -4,13 +4,10 @@
 
 #include <llarp/util/aligned.hpp>
 
-namespace llarp
+namespace llarp::service
 {
-  namespace service
-  {
-    /// hidden service address
+  /// hidden service address
 
-    using VanityNonce = AlignedBuffer<16>;
-  }  // namespace service
-}  // namespace llarp
+  using VanityNonce = AlignedBuffer<16>;
+}  // namespace llarp::service
 #endif

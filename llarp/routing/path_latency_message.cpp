@@ -4,52 +4,49 @@
 #include "handler.hpp"
 #include <llarp/util/bencode.hpp>
 
-namespace llarp
+namespace llarp::routing
 {
-  namespace routing
+  PathLatencyMessage::PathLatencyMessage() = default;
+
+  bool
+  PathLatencyMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
   {
-    PathLatencyMessage::PathLatencyMessage() = default;
+    bool read = false;
+    if (!BEncodeMaybeReadDictInt("L", L, read, key, val))
+      return false;
+    if (!BEncodeMaybeReadDictInt("S", S, read, key, val))
+      return false;
+    if (!BEncodeMaybeReadDictInt("T", T, read, key, val))
+      return false;
+    return read;
+  }
 
-    bool
-    PathLatencyMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
+  bool
+  PathLatencyMessage::BEncode(std::span<byte_t>& buf) const
+  {
+    if (!bencode_start_dict(buf))
+      return false;
+    if (!BEncodeWriteDictMsgType(buf, "A", "L"))
+      return false;
+    if (L)
     {
-      bool read = false;
-      if (!BEncodeMaybeReadDictInt("L", L, read, key, val))
+      if (!BEncodeWriteDictInt("L", L, buf))
         return false;
-      if (!BEncodeMaybeReadDictInt("S", S, read, key, val))
-        return false;
-      if (!BEncodeMaybeReadDictInt("T", T, read, key, val))
-        return false;
-      return read;
     }
-
-    bool
-    PathLatencyMessage::BEncode(std::span<byte_t>& buf) const
+    if (T)
     {
-      if (!bencode_start_dict(buf))
+      if (!BEncodeWriteDictInt("T", T, buf))
         return false;
-      if (!BEncodeWriteDictMsgType(buf, "A", "L"))
-        return false;
-      if (L)
-      {
-        if (!BEncodeWriteDictInt("L", L, buf))
-          return false;
-      }
-      if (T)
-      {
-        if (!BEncodeWriteDictInt("T", T, buf))
-          return false;
-      }
-      if (!BEncodeWriteDictInt("S", S, buf))
-        return false;
-      return bencode_end(buf);
     }
+    if (!BEncodeWriteDictInt("S", S, buf))
+      return false;
+    return bencode_end(buf);
+  }
 
-    bool
-    PathLatencyMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
-    {
-      return h && h->HandlePathLatencyMessage(*this, r);
-    }
+  bool
+  PathLatencyMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  {
+    return h && h->HandlePathLatencyMessage(*this, r);
+  }
 
-  }  // namespace routing
-}  // namespace llarp
+}  // namespace llarp::routing

@@ -6,6 +6,7 @@
 
 #include <oxenc/hex.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -227,33 +228,34 @@ namespace std
  private:                                                                              \
   Data m_data{};
 
-#define ALIGNED_BUFFER_MEMBERS_NO_CTOR(_Kind_t, _sz)                              \
-  ALIGNED_BUFFER_MEMBERS_NO_OPERS(_Kind_t, _sz)                                   \
- public:                                                                          \
-  constexpr bool operator==(const _Kind_t& other) const noexcept                  \
-  {                                                                               \
-    return as_array() == other.as_array();                                        \
-  }                                                                               \
-  constexpr bool operator!=(const _Kind_t& other) const noexcept                  \
-  {                                                                               \
-    return not(*this == other);                                                   \
-  }                                                                               \
-  constexpr bool operator<(const _Kind_t& other) const noexcept                   \
-  {                                                                               \
-    return as_array() < other.as_array();                                         \
-  }                                                                               \
-  _Kind_t& operator=(const byte_t* ptr) noexcept                                  \
-  {                                                                               \
-    return AssignPtr{*this} = ptr;                                                \
-  }                                                                               \
-  template <typename Other_t>                                                     \
-    requires llarp::is_aligned_buffer<Other_t>                                    \
-  constexpr _Kind_t operator^(const Other_t& other) const noexcept                \
-  {                                                                               \
-    static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);                 \
-    _Kind_t ret{};                                                                \
-    std::transform(begin(), end(), other.begin(), ret.begin(), std::bit_xor<>{}); \
-    return ret;                                                                   \
+#define ALIGNED_BUFFER_MEMBERS_NO_CTOR(_Kind_t, _sz)               \
+  ALIGNED_BUFFER_MEMBERS_NO_OPERS(_Kind_t, _sz)                    \
+ public:                                                           \
+  constexpr bool operator==(const _Kind_t& other) const noexcept   \
+  {                                                                \
+    return as_array() == other.as_array();                         \
+  }                                                                \
+  constexpr bool operator!=(const _Kind_t& other) const noexcept   \
+  {                                                                \
+    return not(*this == other);                                    \
+  }                                                                \
+  constexpr bool operator<(const _Kind_t& other) const noexcept    \
+  {                                                                \
+    return as_array() < other.as_array();                          \
+  }                                                                \
+  _Kind_t& operator=(const byte_t* ptr) noexcept                   \
+  {                                                                \
+    return AssignPtr{*this} = ptr;                                 \
+  }                                                                \
+  template <typename Other_t>                                      \
+    requires llarp::is_aligned_buffer<Other_t>                     \
+  constexpr _Kind_t operator^(const Other_t& other) const noexcept \
+  {                                                                \
+    static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);  \
+    _Kind_t ret{};                                                 \
+    for (size_t i = 0; i < SIZE; ++i)                              \
+      ret.data()[i] = data()[i] ^ other.data()[i];                 \
+    return ret;                                                    \
   }
 
 #define ALIGNED_BUFFER_MEMBERS_NO_SERIALIZE(_Kind_t, _sz)        \
@@ -269,7 +271,7 @@ namespace std
   explicit _Kind_t(const Kind_t& data)                           \
   {                                                              \
     static_assert(llarp::aligned_buffer_size_v<Kind_t> == SIZE); \
-    std::copy_n(data.begin(), size(), m_data.begin());           \
+    std::ranges::copy(data, m_data.begin());                     \
   }
 
 #define ALIGNED_BUFFER_MEMBERS(_kind_t, _sz)              \
@@ -290,7 +292,7 @@ namespace std
       return false;                                       \
     if (str.size() != size())                             \
       return false;                                       \
-    std::copy_n(str.data(), size(), begin());             \
+    std::ranges::copy(str, begin());                      \
     return true;                                          \
   }                                                       \
   inline void Zero()                                      \

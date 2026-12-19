@@ -8,51 +8,47 @@
 #include <set>
 #include <vector>
 
-namespace llarp
+namespace llarp::dht
 {
-  namespace dht
+  struct AbstractContext;
+
+  template <typename K, typename V>
+  struct TX
   {
-    struct AbstractContext;
+    K target{};
+    AbstractContext* parent;
+    std::set<Key_t> peersAsked;
+    std::vector<V> valuesFound;
+    TXOwner whoasked{};
 
-    template <typename K, typename V>
-    struct TX
+    TX(const TXOwner& asker, const K& k, AbstractContext* p) : target(k), parent(p), whoasked(asker)
+    {}
+
+    virtual ~TX() = default;
+
+    void
+    OnFound(const Key_t& askedPeer, const V& value);
+
+    virtual bool
+    Validate(const V& value) const = 0;
+
+    virtual void
+    Start(const TXOwner& peer) = 0;
+
+    virtual void
+    SendReply() = 0;
+  };
+
+  template <typename K, typename V>
+  inline void
+  TX<K, V>::OnFound(const Key_t& askedPeer, const V& value)
+  {
+    peersAsked.insert(askedPeer);
+    if (Validate(value))
     {
-      K target{};
-      AbstractContext* parent;
-      std::set<Key_t> peersAsked;
-      std::vector<V> valuesFound;
-      TXOwner whoasked{};
-
-      TX(const TXOwner& asker, const K& k, AbstractContext* p)
-          : target(k), parent(p), whoasked(asker)
-      {}
-
-      virtual ~TX() = default;
-
-      void
-      OnFound(const Key_t& askedPeer, const V& value);
-
-      virtual bool
-      Validate(const V& value) const = 0;
-
-      virtual void
-      Start(const TXOwner& peer) = 0;
-
-      virtual void
-      SendReply() = 0;
-    };
-
-    template <typename K, typename V>
-    inline void
-    TX<K, V>::OnFound(const Key_t& askedPeer, const V& value)
-    {
-      peersAsked.insert(askedPeer);
-      if (Validate(value))
-      {
-        valuesFound.push_back(value);
-      }
+      valuesFound.push_back(value);
     }
-  }  // namespace dht
-}  // namespace llarp
+  }
+}  // namespace llarp::dht
 
 #endif

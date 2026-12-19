@@ -1,14 +1,11 @@
 #include <llarp/util/alloc.h>
 #include "tag.hpp"
 
-namespace llarp
+namespace llarp::service
 {
-  namespace service
+  std::string
+  Tag::ToString() const
   {
-    std::string
-    Tag::ToString() const
-    {
-      return std::string(begin(), end());
-    }
-  }  // namespace service
-}  // namespace llarp
+    return std::string(begin(), end());
+  }
+}  // namespace llarp::service

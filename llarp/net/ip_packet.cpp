@@ -77,7 +77,7 @@ namespace llarp::net
     if (IsV6())
     {
       net::ipv6addr_t x{};
-      std::copy_n(HeaderV6()->srcaddr.s6_addr, 16, reinterpret_cast<uint8_t*>(&x.n));
+      std::ranges::copy(HeaderV6()->srcaddr.s6_addr, reinterpret_cast<uint8_t*>(&x.n));
       return x;
     }
 
@@ -90,7 +90,7 @@ namespace llarp::net
     if (IsV6())
     {
       net::ipv6addr_t x{};
-      std::copy_n(HeaderV6()->dstaddr.s6_addr, 16, reinterpret_cast<uint8_t*>(&x.n));
+      std::ranges::copy(HeaderV6()->dstaddr.s6_addr, reinterpret_cast<uint8_t*>(&x.n));
       return x;
     }
 
@@ -509,8 +509,10 @@ namespace llarp::net
     const uint32_t* oDstIP = in6_uint32_ptr(oldDstIP);
 
     // IPv6 address
-    std::copy_n(reinterpret_cast<const uint8_t*>(&src.n), 16, hdr->srcaddr.s6_addr);
-    std::copy_n(reinterpret_cast<const uint8_t*>(&dst.n), 16, hdr->dstaddr.s6_addr);
+    std::ranges::copy(
+        std::span{reinterpret_cast<const uint8_t*>(&src.n), 16}, hdr->srcaddr.s6_addr);
+    std::ranges::copy(
+        std::span{reinterpret_cast<const uint8_t*>(&dst.n), 16}, hdr->dstaddr.s6_addr);
 
     const uint32_t* nSrcIP = in6_uint32_ptr(hdr->srcaddr);
     const uint32_t* nDstIP = in6_uint32_ptr(hdr->dstaddr);
@@ -650,7 +652,7 @@ namespace llarp::net
       itr += 2;
 
       // copy ip header and first 8 bytes of datagram for icmp reject
-      std::copy_n(data(), inner_copy_size, itr);
+      std::ranges::copy(std::span{data(), inner_copy_size}, itr);
       itr += inner_copy_size;
       // calculate checksum of ip header
       pkt_Header->check = ipchksum(pkt.data(), outer_ip_header_size);
@@ -721,7 +723,7 @@ namespace llarp::net
       ptr += 2;
       oxenc::write_host_as_big(uint16_t{0}, ptr);  // checksum
       ptr += 2;
-      std::copy_n(udp_data.data(), udp_data.size(), ptr);
+      std::ranges::copy(udp_data, ptr);
 
       hdr->check = 0;
       hdr->check = net::ipchksum(pkt.data(), 20);
@@ -764,7 +766,7 @@ namespace llarp::net
   IPPacket::make_icmp_reply(const net::IPPacket& pkt)
   {
     net::IPPacket reply_pkt{pkt.size()};
-    std::copy_n(pkt.data(), pkt.size(), reply_pkt.data());
+    std::ranges::copy(std::span{pkt.data(), pkt.size()}, reply_pkt.data());
     if (pkt.IsV4())
     {
       reply_pkt.icmp_type() = 0;
@@ -793,13 +795,13 @@ namespace llarp::net
       std::array<uint8_t, 40> psuedo_hdr{};
       auto* hdr = reply_pkt.HeaderV6();
       auto* ptr = psuedo_hdr.data();
-      std::copy_n(hdr->srcaddr.s6_addr, sizeof(in6_addr), ptr);
+      std::ranges::copy(hdr->srcaddr.s6_addr, ptr);
       ptr += sizeof(in6_addr);
-      std::copy_n(hdr->dstaddr.s6_addr, sizeof(in6_addr), ptr);
+      std::ranges::copy(hdr->dstaddr.s6_addr, ptr);
       ptr += sizeof(in6_addr);
       const auto len =
           ToNet(huint32_t{static_cast<uint32_t>(reply_pkt.size() - reply_pkt.payload_offset())});
-      std::copy_n(reinterpret_cast<const byte_t*>(&len.n), sizeof(len.n), ptr);
+      std::ranges::copy(std::span{reinterpret_cast<const byte_t*>(&len.n), sizeof(len.n)}, ptr);
       psuedo_hdr[39] = hdr->protocol;
       const auto psuedo_check = ipchksum(psuedo_hdr.data(), psuedo_hdr.size());
 

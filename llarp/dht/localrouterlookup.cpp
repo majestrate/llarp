@@ -9,63 +9,59 @@
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/util/logging.hpp>
 
-namespace llarp
+namespace llarp::dht
 {
-  namespace dht
+  namespace
   {
-    namespace
+    auto logcat = log::Cat("dht");
+  }
+
+  LocalRouterLookup::LocalRouterLookup(
+      const PathID_t& path, uint64_t txid, const RouterID& _target, AbstractContext* ctx)
+      : RecursiveRouterLookup(TXOwner{ctx->OurKey(), txid}, _target, ctx, nullptr), localPath(path)
+  {}
+
+  void
+  LocalRouterLookup::SendReply()
+  {
+    auto path =
+        parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
+    if (!path)
     {
-      auto logcat = log::Cat("dht");
+      log::warning(
+          logcat,
+          "did not send reply for relayed dht request, no such local path "
+          "for pathid={}",
+          localPath.ToHex());
+      return;
     }
-
-    LocalRouterLookup::LocalRouterLookup(
-        const PathID_t& path, uint64_t txid, const RouterID& _target, AbstractContext* ctx)
-        : RecursiveRouterLookup(TXOwner{ctx->OurKey(), txid}, _target, ctx, nullptr)
-        , localPath(path)
-    {}
-
-    void
-    LocalRouterLookup::SendReply()
+    if (valuesFound.size())
     {
-      auto path =
-          parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
-      if (!path)
+      RouterContact found;
+      for (const auto& rc : valuesFound)
       {
-        log::warning(
-            logcat,
-            "did not send reply for relayed dht request, no such local path "
-            "for pathid={}",
-            localPath.ToHex());
-        return;
+        if (rc.OtherIsNewer(found))
+          found = rc;
       }
-      if (valuesFound.size())
+      valuesFound.clear();
+      if (not found.pubkey.IsZero())
       {
-        RouterContact found;
-        for (const auto& rc : valuesFound)
-        {
-          if (rc.OtherIsNewer(found))
-            found = rc;
-        }
-        valuesFound.clear();
-        if (not found.pubkey.IsZero())
-        {
-          valuesFound.resize(1);
-          valuesFound[0] = found;
-        }
-        else
-        {
-          llarp::LogWarn("We found a null RC for dht request, dropping it");
-        }
+        valuesFound.resize(1);
+        valuesFound[0] = found;
       }
-      routing::DHTMessage msg;
-      msg.M.emplace_back(new GotRouterMessage(parent->OurKey(), whoasked.txid, valuesFound, true));
-      if (!path->SendRoutingMessage(msg, parent->GetRouter()))
+      else
       {
-        llarp::LogWarn(
-            "failed to send routing message when informing result of dht "
-            "request, pathid=",
-            localPath.ToHex());
+        llarp::LogWarn("We found a null RC for dht request, dropping it");
       }
     }
-  }  // namespace dht
-}  // namespace llarp
+    routing::DHTMessage msg;
+    msg.M.emplace_back(new GotRouterMessage(parent->OurKey(), whoasked.txid, valuesFound, true));
+    if (!path->SendRoutingMessage(msg, parent->GetRouter()))
+    {
+      llarp::LogWarn(
+          "failed to send routing message when informing result of dht "
+          "request, pathid=",
+          localPath.ToHex());
+    }
+  }
+}  // namespace llarp::dht

@@ -5,44 +5,41 @@
 #include <llarp/service/address.hpp>
 #include <llarp/service/tag.hpp>
 
-namespace llarp
+namespace llarp::dht
 {
-  namespace dht
+  struct FindIntroMessage final : public IMessage
   {
-    struct FindIntroMessage final : public IMessage
+    Key_t location;
+    llarp::service::Tag tagName;
+    uint64_t txID = 0;
+    bool relayed = false;
+    uint64_t relayOrder = 0;
+
+    FindIntroMessage(const Key_t& from, bool relay, uint64_t order) : IMessage(from)
     {
-      Key_t location;
-      llarp::service::Tag tagName;
-      uint64_t txID = 0;
-      bool relayed = false;
-      uint64_t relayOrder = 0;
+      relayed = relay;
+      relayOrder = order;
+    }
 
-      FindIntroMessage(const Key_t& from, bool relay, uint64_t order) : IMessage(from)
-      {
-        relayed = relay;
-        relayOrder = order;
-      }
+    FindIntroMessage(const llarp::service::Tag& tag, uint64_t txid)
+        : IMessage({}), tagName(tag), txID(txid)
+    {}
 
-      FindIntroMessage(const llarp::service::Tag& tag, uint64_t txid)
-          : IMessage({}), tagName(tag), txID(txid)
-      {}
+    explicit FindIntroMessage(uint64_t txid, const Key_t& addr, uint64_t order)
+        : IMessage({}), location(addr), txID(txid), relayOrder(order)
+    {
+      tagName.Zero();
+    }
 
-      explicit FindIntroMessage(uint64_t txid, const Key_t& addr, uint64_t order)
-          : IMessage({}), location(addr), txID(txid), relayOrder(order)
-      {
-        tagName.Zero();
-      }
+    ~FindIntroMessage() override;
 
-      ~FindIntroMessage() override;
+    bool
+    BEncode(std::span<byte_t>& buf) const override;
 
-      bool
-      BEncode(std::span<byte_t>& buf) const override;
+    bool
+    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
-      bool
-      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
-
-      bool
-      HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;
-    };
-  }  // namespace dht
-}  // namespace llarp
+    bool
+    HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;
+  };
+}  // namespace llarp::dht

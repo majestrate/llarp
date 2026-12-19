@@ -6,109 +6,106 @@
 #include <bitset>
 #include <vector>
 
-namespace llarp
+namespace llarp::test
 {
-  namespace test
+  std::string
+  randFilename();
+
+  template < typename Buf >
+  Buf
+  makeBuf(byte_t val)
   {
-    std::string
-    randFilename();
+    Buf b;
+    b.Fill(val);
+    return b;
+  }
 
-    template < typename Buf >
-    Buf
-    makeBuf(byte_t val)
+  struct FileGuard
+  {
+    const fs::path p;
+
+    FileGuard(const fs::path &_p) : p(_p)
     {
-      Buf b;
-      b.Fill(val);
-      return b;
     }
 
-    struct FileGuard
+    ~FileGuard()
     {
-      const fs::path p;
-
-      FileGuard(const fs::path &_p) : p(_p)
+      if(fs::exists(fs::status(p)))
       {
+        fs::remove_all(p);
       }
+    }
+  };
 
-      ~FileGuard()
+  inline void
+  randbytes_impl(byte_t *ptr, size_t sz)
+  {
+    std::fill_n(ptr, sz, 0xAA);
+  }
+
+  template < typename T >
+  inline void
+  keygen_val(T &val, byte_t x)
+  {
+    val.Fill(x);
+  }
+
+  template < typename T >
+  inline void
+  keygen(T &val)
+  {
+    keygen_val(val, 0xAA);
+  }
+
+  template < typename T >
+  struct CombinationIterator
+  {
+    std::vector< T > toCombine;
+    std::vector< T > currentCombo;
+
+    int bits;
+    int maxBits;
+
+    void
+    createCombo()
+    {
+      currentCombo.clear();
+      for(size_t i = 0; i < toCombine.size(); ++i)
       {
-        if(fs::exists(fs::status(p)))
+        if(bits & (1 << i))
         {
-          fs::remove_all(p);
+          currentCombo.push_back(toCombine[i]);
         }
       }
-    };
-
-    inline void
-    randbytes_impl(byte_t *ptr, size_t sz)
-    {
-      std::fill_n(ptr, sz, 0xAA);
     }
 
-    template < typename T >
-    inline void
-    keygen_val(T &val, byte_t x)
+    CombinationIterator(const std::vector< T > &values)
+        : toCombine(values), bits(0), maxBits((1 << values.size()) - 1)
     {
-      val.Fill(x);
+      currentCombo.reserve(values.size());
+      createCombo();
     }
 
-    template < typename T >
-    inline void
-    keygen(T &val)
+    bool
+    next()
     {
-      keygen_val(val, 0xAA);
+      if(bits >= maxBits)
+      {
+        return false;
+      }
+
+      ++bits;
+      createCombo();
+      return true;
     }
 
-    template < typename T >
-    struct CombinationIterator
+    bool
+    includesElement(size_t index)
     {
-      std::vector< T > toCombine;
-      std::vector< T > currentCombo;
+      return bits & (1 << index);
+    }
+  };
 
-      int bits;
-      int maxBits;
-
-      void
-      createCombo()
-      {
-        currentCombo.clear();
-        for(size_t i = 0; i < toCombine.size(); ++i)
-        {
-          if(bits & (1 << i))
-          {
-            currentCombo.push_back(toCombine[i]);
-          }
-        }
-      }
-
-      CombinationIterator(const std::vector< T > &values)
-          : toCombine(values), bits(0), maxBits((1 << values.size()) - 1)
-      {
-        currentCombo.reserve(values.size());
-        createCombo();
-      }
-
-      bool
-      next()
-      {
-        if(bits >= maxBits)
-        {
-          return false;
-        }
-
-        ++bits;
-        createCombo();
-        return true;
-      }
-
-      bool
-      includesElement(size_t index)
-      {
-        return bits & (1 << index);
-      }
-    };
-
-  }  // namespace test
-}  // namespace llarp
+}  // namespace llarp::test
 
 #endif

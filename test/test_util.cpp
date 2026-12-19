@@ -2,32 +2,29 @@
 
 #include <random>
 
-namespace llarp
+namespace llarp::test
 {
-  namespace test
+  std::string
+  randFilename()
   {
-    std::string
-    randFilename()
+    static const char alphabet[] = "abcdefghijklmnopqrstuvwxyz";
+
+    std::random_device rd;
+    std::uniform_int_distribution< size_t > dist{0, sizeof(alphabet) - 2};
+
+    std::string filename;
+    for(size_t i = 0; i < 5; ++i)
     {
-      static const char alphabet[] = "abcdefghijklmnopqrstuvwxyz";
-
-      std::random_device rd;
-      std::uniform_int_distribution< size_t > dist{0, sizeof(alphabet) - 2};
-
-      std::string filename;
-      for(size_t i = 0; i < 5; ++i)
-      {
-        filename.push_back(alphabet[dist(rd)]);
-      }
-
-      filename.push_back('.');
-
-      for(size_t i = 0; i < 5; ++i)
-      {
-        filename.push_back(alphabet[dist(rd)]);
-      }
-
-      return filename;
+      filename.push_back(alphabet[dist(rd)]);
     }
-  }  // namespace test
-}  // namespace llarp
+
+    filename.push_back('.');
+
+    for(size_t i = 0; i < 5; ++i)
+    {
+      filename.push_back(alphabet[dist(rd)]);
+    }
+
+    return filename;
+  }
+}  // namespace llarp::test

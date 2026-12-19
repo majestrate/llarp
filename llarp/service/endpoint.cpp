@@ -30,7 +30,6 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/util/str.hpp>
 #include <llarp/util/buffer.hpp>
-#include <llarp/util/meta/memfn.hpp>
 #include <llarp/link/link_manager.hpp>
 #include <llarp/tooling/dht_event.hpp>
 #include <llarp/util/priority_queue.hpp>
@@ -39,6 +38,7 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <algorithm>
 
 namespace llarp::service
 {
@@ -823,9 +823,8 @@ namespace llarp::service
   {
     path::Builder::ResetInternalState();
     static auto resetState = [](auto& container, auto getter) {
-      std::for_each(container.begin(), container.end(), [getter](auto& item) {
+      for (auto& item : container)
         getter(item)->ResetInternalState();
-      });
     };
     resetState(m_state->m_RemoteSessions, [](const auto& item) { return item.second; });
     resetState(m_state->m_SNodeSessions, [](const auto& item) { return item.second; });
@@ -1178,9 +1177,15 @@ namespace llarp::service
   void
   Endpoint::HandlePathBuilt(path::Path_ptr p)
   {
-    p->SetDataHandler(util::memFn(&Endpoint::HandleHiddenServiceFrame, this));
-    p->SetDropHandler(util::memFn(&Endpoint::HandleDataDrop, this));
-    p->SetDeadChecker(util::memFn(&Endpoint::CheckPathIsDead, this));
+    p->SetDataHandler([this](path::Path_ptr path, const service::ProtocolFrame& msg) {
+      return HandleHiddenServiceFrame(path, msg);
+    });
+    p->SetDropHandler([this](path::Path_ptr path, const PathID_t& dst, uint64_t seq) {
+      return HandleDataDrop(path, dst, seq);
+    });
+    p->SetDeadChecker([this](path::Path_ptr path, llarp_time_t latency) {
+      return CheckPathIsDead(path, latency);
+    });
     path::Builder::HandlePathBuilt(p);
   }
 
@@ -1333,7 +1338,7 @@ namespace llarp::service
 
       std::vector<byte_t> reason{};
       reason.resize(result.reason.size());
-      std::copy_n(result.reason.c_str(), reason.size(), reason.data());
+      std::ranges::copy(result.reason, reason.data());
       msg.PutBuffer(reason);
       if (m_AuthPolicy)
         msg.proto = ProtocolType::Auth;
@@ -1475,9 +1480,8 @@ namespace llarp::service
           Name(), " failed to lookup ", addr.ToString(), " from ", endpoint, " order=", relayOrder);
       fails[endpoint] = fails[endpoint] + 1;
 
-      const auto pendingForAddr = std::count_if(
-          m_state->m_PendingLookups.begin(),
-          m_state->m_PendingLookups.end(),
+      const auto pendingForAddr = std::ranges::count_if(
+          m_state->m_PendingLookups,
           [addr](const auto& item) -> bool { return item.second->IsFor(addr); });
 
       // inform all if we have no more pending lookups for this address

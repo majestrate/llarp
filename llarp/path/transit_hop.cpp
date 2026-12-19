@@ -17,6 +17,7 @@
 #include <llarp/util/buffer.hpp>
 
 #include <oxenc/endian.h>
+#include <algorithm>
 
 namespace llarp::path
 {
@@ -176,7 +177,7 @@ namespace llarp::path
   {
     TrafficEvent_t pkt{};
     pkt.first.resize(X.size());
-    std::copy_n(X.data(), X.size(), pkt.first.begin());
+    std::ranges::copy(X, pkt.first.begin());
     pkt.second = Y;
     r->transitWorker().SubmitUpstream(weak_from_this(), pkt);
     return true;
@@ -188,7 +189,7 @@ namespace llarp::path
   {
     TrafficEvent_t pkt{};
     pkt.first.resize(X.size());
-    std::copy_n(X.data(), X.size(), pkt.first.begin());
+    std::ranges::copy(X, pkt.first.begin());
     pkt.second = Y;
     pkt.second = Y;
     r->transitWorker().SubmitDownstream(weak_from_this(), pkt);

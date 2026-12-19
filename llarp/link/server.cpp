@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <llarp/router/abstractrouter.hpp>
 #include <oxenc/variant.h>
+#include <algorithm>
 
 static constexpr auto LINK_LAYER_TICK_INTERVAL = 100ms;
 
@@ -159,7 +160,7 @@ namespace llarp
         [this]([[maybe_unused]] UDPHandle& udp, const SockAddr& from, std::span<byte_t> buf) {
           ILinkSession::Packet_t pkt;
           pkt.resize(buf.size());
-          std::copy_n(buf.data(), buf.size(), pkt.data());
+          std::ranges::copy(buf, pkt.data());
           RecvFrom(from, std::move(pkt));
         });
 
@@ -481,7 +482,7 @@ namespace llarp
       return false;
     }
     ILinkSession::Message_t pkt(buf.size());
-    std::copy_n(buf.data(), buf.size(), pkt.begin());
+    std::ranges::copy(buf, pkt.begin());
     return s->SendMessageBuffer(std::move(pkt), completed, priority);
   }
 

@@ -3,6 +3,7 @@
 #include <llarp/dht/context.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/path/path_context.hpp>
+#include <algorithm>
 
 namespace llarp::dht
 {
@@ -35,7 +36,7 @@ namespace llarp::dht
       if (str.size() > NameSizeLimit)
         return false;
       result.ciphertext.resize(str.size());
-      std::copy_n(str.data(), str.size(), result.ciphertext.data());
+      std::ranges::copy(str, result.ciphertext.data());
       return true;
     }
     if (llarp::span_starts_with(key, "N"))

@@ -1,5 +1,6 @@
 #pragma once
 #ifdef WITH_IO_URING
+#include <algorithm>
 #include <memory>
 #include "ev.hpp"
 #include <llarp/util/thread/queue.hpp>
@@ -47,7 +48,8 @@ namespace llarp::io_uring
     void
     remove_handles_where(Visit v)
     {
-      m_Handles.erase(std::remove_if(m_Handles.begin(), m_Handles.end(), v), m_Handles.end());
+      const auto removed = std::ranges::remove_if(m_Handles, v);
+      m_Handles.erase(removed.begin(), removed.end());
     }
 
     void

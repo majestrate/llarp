@@ -5,120 +5,117 @@
 #include <llarp/util/str.hpp>
 #include "dns.hpp"
 
-namespace llarp
+namespace llarp::dns
 {
-  namespace dns
+  static auto logcat = log::Cat("dns");
+
+  Question::Question(Question&& other)
+      : qname(std::move(other.qname))
+      , qtype(std::move(other.qtype))
+      , qclass(std::move(other.qclass))
+  {}
+  Question::Question(const Question& other)
+      : qname(other.qname), qtype(other.qtype), qclass(other.qclass)
+  {}
+
+  Question::Question(std::string name, QType_t type)
+      : qname{std::move(name)}, qtype{type}, qclass{qClassIN}
   {
-    static auto logcat = log::Cat("dns");
+    if (qname.empty())
+      throw std::invalid_argument{"qname cannot be empty"};
+  }
 
-    Question::Question(Question&& other)
-        : qname(std::move(other.qname))
-        , qtype(std::move(other.qtype))
-        , qclass(std::move(other.qclass))
-    {}
-    Question::Question(const Question& other)
-        : qname(other.qname), qtype(other.qtype), qclass(other.qclass)
-    {}
+  bool
+  Question::Encode(std::span<byte_t>& buf) const
+  {
+    if (!EncodeNameTo(buf, qname))
+      return false;
+    if (!llarp::span_put_uint16(buf, qtype))
+      return false;
+    return llarp::span_put_uint16(buf, qclass);
+  }
 
-    Question::Question(std::string name, QType_t type)
-        : qname{std::move(name)}, qtype{type}, qclass{qClassIN}
+  bool
+  Question::Decode(std::span<byte_t>& buf)
+  {
+    if (auto name = DecodeName(buf))
+      qname = *std::move(name);
+    else
     {
-      if (qname.empty())
-        throw std::invalid_argument{"qname cannot be empty"};
+      log::error(logcat, "failed to decode name");
+      return false;
     }
-
-    bool
-    Question::Encode(std::span<byte_t>& buf) const
+    if (!llarp::span_read_uint16(buf, qtype))
     {
-      if (!EncodeNameTo(buf, qname))
-        return false;
-      if (!llarp::span_put_uint16(buf, qtype))
-        return false;
-      return llarp::span_put_uint16(buf, qclass);
+      log::error(logcat, "failed to decode type");
+      return false;
     }
-
-    bool
-    Question::Decode(std::span<byte_t>& buf)
+    if (!llarp::span_read_uint16(buf, qclass))
     {
-      if (auto name = DecodeName(buf))
-        qname = *std::move(name);
-      else
-      {
-        log::error(logcat, "failed to decode name");
-        return false;
-      }
-      if (!llarp::span_read_uint16(buf, qtype))
-      {
-        log::error(logcat, "failed to decode type");
-        return false;
-      }
-      if (!llarp::span_read_uint16(buf, qclass))
-      {
-        log::error(logcat, "failed to decode class");
-        return false;
-      }
-      return true;
+      log::error(logcat, "failed to decode class");
+      return false;
     }
+    return true;
+  }
 
-    bool
-    Question::IsName(const std::string& other) const
-    {
-      // does other have a . at the end?
-      if (other.find_last_of('.') == (other.size() - 1))
-        return other == qname;
-      // no, add it and retry
-      return IsName(other + ".");
-    }
+  bool
+  Question::IsName(const std::string& other) const
+  {
+    // does other have a . at the end?
+    if (other.find_last_of('.') == (other.size() - 1))
+      return other == qname;
+    // no, add it and retry
+    return IsName(other + ".");
+  }
 
-    bool
-    Question::IsLocalhost() const
-    {
-      return (qname == "localhost.loki." or llarp::ends_with(qname, ".localhost.loki."));
-    }
+  bool
+  Question::IsLocalhost() const
+  {
+    return (qname == "localhost.loki." or llarp::ends_with(qname, ".localhost.loki."));
+  }
 
-    bool
-    Question::HasSubdomains() const
-    {
-      const auto parts = split(qname, ".", true);
-      return parts.size() >= 3;
-    }
+  bool
+  Question::HasSubdomains() const
+  {
+    const auto parts = split(qname, ".", true);
+    return parts.size() >= 3;
+  }
 
-    std::string
-    Question::Subdomains() const
-    {
-      if (qname.size() < 2)
-        return "";
+  std::string
+  Question::Subdomains() const
+  {
+    if (qname.size() < 2)
+      return "";
 
-      size_t pos;
+    size_t pos;
 
-      pos = qname.rfind('.', qname.size() - 2);
-      if (pos == std::string::npos or pos == 0)
-        return "";
+    pos = qname.rfind('.', qname.size() - 2);
+    if (pos == std::string::npos or pos == 0)
+      return "";
 
-      pos = qname.rfind('.', pos - 1);
-      if (pos == std::string::npos or pos == 0)
-        return "";
+    pos = qname.rfind('.', pos - 1);
+    if (pos == std::string::npos or pos == 0)
+      return "";
 
-      return qname.substr(0, pos);
-    }
+    return qname.substr(0, pos);
+  }
 
-    std::string
-    Question::Name() const
-    {
-      return qname.substr(0, qname.find_last_of('.'));
-    }
+  std::string
+  Question::Name() const
+  {
+    return qname.substr(0, qname.find_last_of('.'));
+  }
 
-    bool
-    Question::HasTLD(const std::string& tld) const
-    {
-      return qname.find(tld) != std::string::npos
-          && qname.rfind(tld) == (qname.size() - tld.size()) - 1;
-    }
+  bool
+  Question::HasTLD(const std::string& tld) const
+  {
+    return qname.find(tld) != std::string::npos
+        && qname.rfind(tld) == (qname.size() - tld.size()) - 1;
+  }
 
-    std::string
-    Question::ToString() const
-    {
-      return fmt::format("[DNSQuestion qname={} qtype={:x} qclass={:x}]", qname, qtype, qclass);
-    }
-  }  // namespace dns
-}  // namespace llarp
+  std::string
+  Question::ToString() const
+  {
+    return fmt::format("[DNSQuestion qname={} qtype={:x} qclass={:x}]", qname, qtype, qclass);
+  }
+}  // namespace llarp::dns

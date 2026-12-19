@@ -44,7 +44,7 @@ namespace llarp::dtls
     std::span<const byte_t> strbuf;
     if (!bencode_read_string(buf, strbuf) || strbuf.size() != challenge.size())
       return false;
-    std::copy_n(strbuf.data(), challenge.size(), challenge.data());
+    std::ranges::copy(strbuf, challenge.data());
     m_DecodedChallenge = true;
     return true;
   }

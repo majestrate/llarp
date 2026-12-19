@@ -1,10 +1,10 @@
 #include <llarp/util/alloc.h>
 #include "session.hpp"
+#include <algorithm>
 #include "linklayer.hpp"
 #include "worker.hpp"
 #include <llarp/messages/link_intro.hpp>
 
-#include <llarp/util/meta/memfn.hpp>
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/crypto/crypto.hpp>
@@ -49,10 +49,10 @@ namespace llarp::iwp
   {
     Zero(token);
     m_PlaintextEmpty.test_and_set();
-    GotLIM = util::memFn(&Session::GotOutboundLIM, this);
+    GotLIM = [this](const LinkIntroMessage* msg) { return GotOutboundLIM(msg); };
     {
       ShortHash h{};
-      MemWipe{&h};
+      MemWipe wipe{&h};
       CryptoManager::instance()->shorthash(h, std::span<const byte_t>{rc.pubkey});
       m_SessionKey = h.data();
     }
@@ -69,11 +69,11 @@ namespace llarp::iwp
   {
     Randomize(token);
     m_PlaintextEmpty.test_and_set();
-    GotLIM = util::memFn(&Session::GotInboundLIM, this);
+    GotLIM = [this](const LinkIntroMessage* msg) { return GotInboundLIM(msg); };
     const PubKey pk = m_Parent->GetOurRC().pubkey;
     {
       ShortHash h{};
-      MemWipe{&h};
+      MemWipe wipe{&h};
       CryptoManager::instance()->shorthash(h, std::span<const byte_t>{pk});
       m_SessionKey = h.data();
     }
@@ -105,7 +105,7 @@ namespace llarp::iwp
       return false;
     }
     m_State = State::Ready;
-    GotLIM = util::memFn(&Session::GotRenegLIM, this);
+    GotLIM = [this](const LinkIntroMessage* lim) { return GotRenegLIM(lim); };
     m_RemoteRC = msg->rc;
     if (not m_Parent->MapAddr(m_RemoteRC.pubkey, this))
       return false;
@@ -127,7 +127,7 @@ namespace llarp::iwp
     }
 
     m_RemoteRC = msg->rc;
-    GotLIM = util::memFn(&Session::GotRenegLIM, this);
+    GotLIM = [this](const LinkIntroMessage* lim) { return GotRenegLIM(lim); };
     assert(shared_from_this().use_count() > 1);
     SendOurLIM([self = shared_from_this()](ILinkSession::DeliveryStatus st) {
       if (st == ILinkSession::DeliveryStatus::eDeliverySuccess)
@@ -285,7 +285,7 @@ namespace llarp::iwp
     EncryptAndSend(msg.XMIT());
     if (bufsz > FragmentSize)
     {
-      msg.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+      msg.FlushUnAcked([this](ILinkSession::Packet_t pkt) { EncryptAndSend(std::move(pkt)); }, now);
     }
     else
     {
@@ -358,7 +358,7 @@ namespace llarp::iwp
       {
         if (msg.ShouldSendACKS(now))
         {
-          msg.SendACKS(util::memFn(&Session::EncryptAndSend, this), now);
+          msg.SendACKS([this](ILinkSession::Packet_t pkt) { EncryptAndSend(std::move(pkt)); }, now);
         }
       }
     }
@@ -376,7 +376,8 @@ namespace llarp::iwp
     {
       auto* msg = to_resend.top();
       to_resend.pop();
-      msg->FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
+      msg->FlushUnAcked(
+          [this](ILinkSession::Packet_t pkt) { EncryptAndSend(std::move(pkt)); }, now, true);
     }
 
     if (not m_EncryptNext.empty())
@@ -573,15 +574,15 @@ namespace llarp::iwp
       const auto pk = m_Parent->GetOurRC().pubkey;
       const auto e_pk = m_Parent->RouterEncryptionSecret().toPublic();
       auto itr = req.data() + PacketOverhead;
-      std::copy_n(pk.data(), pk.size(), itr);
+      std::ranges::copy(pk, itr);
       itr += pk.size();
-      std::copy_n(e_pk.data(), e_pk.size(), itr);
+      std::ranges::copy(e_pk, itr);
       itr += e_pk.size();
-      std::copy_n(N.data(), N.size(), itr);
+      std::ranges::copy(N, itr);
       Signature Z;
       std::span<byte_t> signbuf(req.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
       m_Parent->Sign(Z, signbuf);
-      std::copy_n(Z.data(), Z.size(), req.data() + PacketOverhead + (INTROSIZE - Signature::SIZE));
+      std::ranges::copy(Z, req.data() + PacketOverhead + (INTROSIZE - Signature::SIZE));
       CryptoManager::instance()->randbytes(req.data() + HMACSIZE, TUNNONCESIZE);
       EncryptAndSend(std::move(req));
     }
@@ -616,7 +617,7 @@ namespace llarp::iwp
       return;
     }
     const auto begin = pkt.data() + PacketOverhead;
-    if (not std::equal(begin, begin + token.size(), token.data()))
+    if (not std::ranges::equal(std::span{begin, token.size()}, token))
     {
       LogError(m_Parent->PrintableName(), " token mismatch from ", m_RemoteAddr);
       return;
@@ -636,14 +637,14 @@ namespace llarp::iwp
     }
     byte_t* ptr = pkt.data() + PacketOverhead;
     TunnelNonce N;
-    std::copy_n(ptr, PubKey::SIZE, m_ExpectedIdent.data());
+    std::ranges::copy(std::span{ptr, PubKey::SIZE}, m_ExpectedIdent.data());
     ptr += PubKey::SIZE;
-    std::copy_n(ptr, PubKey::SIZE, m_RemoteOnionKey.data());
+    std::ranges::copy(std::span{ptr, PubKey::SIZE}, m_RemoteOnionKey.data());
     ptr += PubKey::SIZE;
-    std::copy_n(ptr, TUNNONCESIZE, N.data());
+    std::ranges::copy(std::span{ptr, TUNNONCESIZE}, N.data());
     ptr += TUNNONCESIZE;
     Signature Z;
-    std::copy_n(ptr, Z.size(), Z.data());
+    std::ranges::copy(std::span{ptr, Z.size()}, Z.data());
     const std::span<const byte_t> verifybuf(
         pkt.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
     if (!CryptoManager::instance()->verify(m_ExpectedIdent, verifybuf, Z))
@@ -663,7 +664,7 @@ namespace llarp::iwp
     // random nonce
     CryptoManager::instance()->randbytes(reply.data() + HMACSIZE, TUNNONCESIZE);
     // set token
-    std::copy_n(token.data(), token.size(), reply.data() + PacketOverhead);
+    std::ranges::copy(token, reply.data() + PacketOverhead);
     m_LastRX = m_Parent->Now();
     EncryptAndSend(std::move(reply));
     LogDebug("sent intro ack to ", m_RemoteAddr);
@@ -692,8 +693,8 @@ namespace llarp::iwp
       return;
     }
     m_LastRX = m_Parent->Now();
-    std::copy_n(pkt.data() + PacketOverhead, token.size(), token.data());
-    std::copy_n(token.data(), token.size(), reply.data() + PacketOverhead);
+    std::ranges::copy(std::span{pkt.data() + PacketOverhead, token.size()}, token.data());
+    std::ranges::copy(token, reply.data() + PacketOverhead);
     // random nounce
     CryptoManager::instance()->randbytes(reply.data() + HMACSIZE, TUNNONCESIZE);
     EncryptAndSend(std::move(reply));
@@ -718,7 +719,7 @@ namespace llarp::iwp
       return false;
     }
     ShortHash expected{};
-    std::copy_n(buf.data(), expected.size(), expected.begin());
+    std::ranges::copy(buf.first(expected.size()), expected.begin());
     if (H != expected)
     {
       LogDebug(
@@ -736,7 +737,7 @@ namespace llarp::iwp
       return false;
     }
     TunnelNonce N{};
-    std::copy_n(curbuf.data(), N.size(), N.begin());
+    std::ranges::copy(curbuf.first(N.size()), N.begin());
     curbuf = curbuf.subspan(32);
     LogTrace("decrypt: ", curbuf.size(), " bytes from ", m_RemoteAddr);
     return CryptoManager::instance()->xchacha20(curbuf, m_SessionKey, N);
@@ -884,7 +885,8 @@ namespace llarp::iwp
       itr->second.m_LastNACK = now;
       EncryptAndSend(itr->second.XMIT());
       if (itr->second.size() > FragmentSize)
-        itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now);
+        itr->second.FlushUnAcked(
+            [this](ILinkSession::Packet_t pkt) { EncryptAndSend(std::move(pkt)); }, now);
       else
         itr->second.m_LastFlush = now;
     }
@@ -934,7 +936,7 @@ namespace llarp::iwp
           return;
         }
         ShortHash h{};
-        std::copy_n(pos, h.size(), h.begin());
+        std::ranges::copy(std::span{pos, h.size()}, h.begin());
         itr = m_RXMsgs.emplace(rxid, InboundMessage{rxid, sz, std::move(h), m_Parent->Now()}).first;
         TriggerPump();
 
@@ -1033,7 +1035,8 @@ namespace llarp::iwp
     }
     else if (first_ack || itr->second.ShouldFlush(now))
     {
-      itr->second.FlushUnAcked(util::memFn(&Session::EncryptAndSend, this), now, true);
+      itr->second.FlushUnAcked(
+          [this](ILinkSession::Packet_t pkt) { EncryptAndSend(std::move(pkt)); }, now, true);
     }
   }
 

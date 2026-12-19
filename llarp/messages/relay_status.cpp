@@ -9,7 +9,6 @@
 #include <llarp/util/bencode.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
-#include <llarp/util/meta/memfn.hpp>
 #include <llarp/tooling/path_event.hpp>
 
 #include <functional>
@@ -92,7 +91,8 @@ namespace llarp
   void
   LR_StatusMessage::Clear()
   {
-    std::for_each(frames.begin(), frames.end(), [](auto& f) { f.Clear(); });
+    for (auto& f : frames)
+      f.Clear();
     version = 0;
     status = 0;
   }
@@ -299,7 +299,11 @@ namespace llarp
   bool
   LR_StatusRecord::BDecode(std::span<const byte_t>& buf)
   {
-    return bencode_read_dict(util::memFn(&LR_StatusRecord::OnKey, this), buf);
+    return bencode_read_dict(
+        [this](std::span<const byte_t>& buffer, const std::span<const byte_t>* key) {
+          return OnKey(buffer, key);
+        },
+        buf);
   }
 
   bool

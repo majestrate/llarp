@@ -90,7 +90,10 @@ namespace std
     size_t
     operator()(const llarp::service::Address& addr) const
     {
-      return std::accumulate(addr.begin(), addr.end(), 0, std::bit_xor{});
+      size_t h = 0;
+      for (const auto b : addr)
+        h ^= b;
+      return h;
     }
   };
 }  // namespace std

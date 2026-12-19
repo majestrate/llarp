@@ -4,66 +4,63 @@
 #include "name.hpp"
 #include <llarp/net/net_int.hpp>
 
-namespace llarp
+namespace llarp::dns
 {
-  namespace dns
+  using QType_t = uint16_t;
+  using QClass_t = uint16_t;
+
+  struct Question : public Serialize
   {
-    using QType_t = uint16_t;
-    using QClass_t = uint16_t;
+    Question() = default;
 
-    struct Question : public Serialize
+    explicit Question(std::string name, QType_t type);
+
+    Question(Question&& other);
+    Question(const Question& other);
+    bool
+    Encode(std::span<byte_t>& buf) const override;
+
+    bool
+    Decode(std::span<byte_t>& buf) override;
+
+    std::string
+    ToString() const;
+
+    bool
+    operator==(const Question& other) const
     {
-      Question() = default;
+      return qname == other.qname && qtype == other.qtype && qclass == other.qclass;
+    }
 
-      explicit Question(std::string name, QType_t type);
+    std::string qname;
+    QType_t qtype;
+    QClass_t qclass;
 
-      Question(Question&& other);
-      Question(const Question& other);
-      bool
-      Encode(std::span<byte_t>& buf) const override;
+    /// determine if we match a name
+    bool
+    IsName(const std::string& other) const;
 
-      bool
-      Decode(std::span<byte_t>& buf) override;
+    /// is the name [something.]localhost.loki. ?
+    bool
+    IsLocalhost() const;
 
-      std::string
-      ToString() const;
+    /// return true if we have subdomains in ths question
+    bool
+    HasSubdomains() const;
 
-      bool
-      operator==(const Question& other) const
-      {
-        return qname == other.qname && qtype == other.qtype && qclass == other.qclass;
-      }
+    /// get subdomain(s), if any, from qname
+    std::string
+    Subdomains() const;
 
-      std::string qname;
-      QType_t qtype;
-      QClass_t qclass;
+    /// return qname with no trailing .
+    std::string
+    Name() const;
 
-      /// determine if we match a name
-      bool
-      IsName(const std::string& other) const;
-
-      /// is the name [something.]localhost.loki. ?
-      bool
-      IsLocalhost() const;
-
-      /// return true if we have subdomains in ths question
-      bool
-      HasSubdomains() const;
-
-      /// get subdomain(s), if any, from qname
-      std::string
-      Subdomains() const;
-
-      /// return qname with no trailing .
-      std::string
-      Name() const;
-
-      /// determine if we are using this TLD
-      bool
-      HasTLD(const std::string& tld) const;
-    };
-  }  // namespace dns
-}  // namespace llarp
+    /// determine if we are using this TLD
+    bool
+    HasTLD(const std::string& tld) const;
+  };
+}  // namespace llarp::dns
 
 template <>
 constexpr inline bool llarp::IsToStringFormattable<llarp::dns::Question> = true;

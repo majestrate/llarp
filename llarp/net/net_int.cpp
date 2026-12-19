@@ -5,6 +5,7 @@
 #include <variant>
 
 #include <oxenc/endian.h>
+#include <algorithm>
 
 namespace llarp
 {
@@ -52,7 +53,7 @@ namespace llarp
   huint32_t::ToV6(V6Container& c)
   {
     c.resize(16);
-    std::fill(c.begin(), c.end(), 0);
+    std::ranges::fill(c, 0);
     oxenc::write_host_as_big(h, c.data() + 12);
     c[11] = 0xff;
     c[10] = 0xff;
@@ -64,7 +65,7 @@ namespace llarp
   {
     c.resize(16);
     const in6_addr addr = net::HUIntToIn6(*this);
-    std::copy_n(addr.s6_addr, 16, c.begin());
+    std::ranges::copy(addr.s6_addr, c.begin());
   }
 
   template <>

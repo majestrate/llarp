@@ -4,6 +4,7 @@
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/util/fs.hpp>
 #include <sodium/crypto_sign_ed25519.h>
+#include <algorithm>
 
 namespace llarp::service
 {
@@ -168,7 +169,7 @@ namespace llarp::service
     // set service info
     i.addressKeys = pub;
     // set public encryption key
-    std::copy_n(pq_keypair_to_public(pq), i.sntrupKey.size(), i.sntrupKey.begin());
+    std::ranges::copy(std::span{pq_keypair_to_public(pq), i.sntrupKey.size()}, i.sntrupKey.begin());
     std::array<byte_t, MAX_INTROSET_SIZE> tmp{};
     auto buf_storage = std::span<byte_t>{tmp};
     auto buf = buf_storage;

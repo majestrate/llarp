@@ -1,5 +1,7 @@
 #include <llarp/util/alloc.h>
 #include "crypto_libsodium.hpp"
+#include <algorithm>
+#include <span>
 #include <sodium/crypto_generichash.h>
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_scalarmult.h>
@@ -316,8 +318,8 @@ namespace llarp::sodium
   {
     // b = BLIND-STRING || k || i
     std::array<byte_t, 160 + K::SIZE + sizeof(uint64_t)> buf;
-    std::copy(derived_key_hash_str, derived_key_hash_str + 160, buf.begin());
-    std::copy(k.begin(), k.end(), buf.begin() + 160);
+    std::ranges::copy(std::span{derived_key_hash_str, 160}, buf.begin());
+    std::ranges::copy(k, buf.begin() + 160);
     oxenc::write_host_as_little(i, buf.data() + 160 + K::SIZE);
     // n = H(b)
     // h = make_point(n)
@@ -402,8 +404,8 @@ namespace llarp::sodium
 
     // s' = H(h || s)
     std::array<byte_t, 64> buf;
-    std::copy(h.begin(), h.end(), buf.begin());
-    std::copy(a.signingHash(), a.signingHash() + 32, buf.begin() + 32);
+    std::ranges::copy(h, buf.begin());
+    std::ranges::copy(std::span{a.signingHash(), 32}, buf.begin() + 32);
     return -1
         != crypto_generichash_blake2b(
             out_key.signingHash(), 32, buf.data(), buf.size(), nullptr, 0);

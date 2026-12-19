@@ -15,10 +15,11 @@
 #include <cstring>
 #include <utility>
 #include <algorithm>
+#include <ranges>
+#include <string_view>
 #include <memory>
 #include <span>
 #include <vector>
-#include <string_view>
 
 namespace llarp
 {
@@ -76,7 +77,8 @@ namespace llarp
   {
     if (data.size() < prefix.size())
       return false;
-    return std::equal(prefix.begin(), prefix.end(), reinterpret_cast<const char*>(data.data()));
+    return std::ranges::equal(
+        prefix, std::string_view{reinterpret_cast<const char*>(data.data()), prefix.size()});
   }
 
   template <typename OutputIt>
@@ -86,7 +88,7 @@ namespace llarp
     auto dist = std::distance(begin, end);
     if (dist < 0 || static_cast<size_t>(dist) > buf.size())
       return false;
-    std::copy_n(buf.data(), dist, begin);
+    std::ranges::copy(buf.first(static_cast<size_t>(dist)), begin);
     buf = buf.subspan(static_cast<size_t>(dist));
     return true;
   }
@@ -98,7 +100,7 @@ namespace llarp
     auto dist = std::distance(begin, end);
     if (dist < 0 || static_cast<size_t>(dist) > buf.size())
       return false;
-    std::copy(begin, end, buf.data());
+    std::ranges::copy(std::ranges::subrange(begin, end), buf.data());
     buf = buf.subspan(static_cast<size_t>(dist));
     return true;
   }
@@ -136,7 +138,7 @@ namespace llarp
 
     explicit OwnedBuffer(const byte_t* ptr, size_t sz) : OwnedBuffer{sz}
     {
-      std::copy_n(ptr, sz, buf.get());
+      std::ranges::copy(std::span{ptr, sz}, buf.get());
     }
 
     explicit OwnedBuffer(std::span<const byte_t> s) : OwnedBuffer{s.data(), s.size()}

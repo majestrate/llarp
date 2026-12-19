@@ -4,6 +4,7 @@
 #include <llarp/path/path.hpp>
 
 #include <oxenc/bt_serialize.h>
+#include <algorithm>
 
 namespace llarp::service
 {
@@ -40,7 +41,7 @@ namespace llarp::service
       if (strbuf.size() > MAX_INTROSET_SIZE)
         return false;
       introsetPayload.resize(strbuf.size());
-      std::copy_n(strbuf.data(), strbuf.size(), introsetPayload.data());
+      std::ranges::copy(strbuf, introsetPayload.data());
       return true;
     }
     if (not BEncodeMaybeReadDictEntry("d", derivedSigningKey, read, key, buf))

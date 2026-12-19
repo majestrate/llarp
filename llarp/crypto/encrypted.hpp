@@ -6,6 +6,8 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/mem.hpp>
 
+#include <algorithm>
+#include <span>
 #include <vector>
 #include <stdexcept>
 
@@ -92,7 +94,7 @@ namespace llarp
     void
     Fill(byte_t fill)
     {
-      std::fill(_buf.begin(), _buf.begin() + _sz, fill);
+      std::ranges::fill(std::span{_buf.data(), _sz}, fill);
     }
 
     void

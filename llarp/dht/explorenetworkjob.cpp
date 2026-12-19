@@ -9,31 +9,28 @@
 
 #include <llarp/tooling/dht_event.hpp>
 
-namespace llarp
+namespace llarp::dht
 {
-  namespace dht
+  void
+  ExploreNetworkJob::Start(const TXOwner& peer)
   {
-    void
-    ExploreNetworkJob::Start(const TXOwner& peer)
-    {
-      auto msg = new FindRouterMessage(peer.txid);
-      parent->DHTSendTo(peer.node.Router(), msg);
-    }
+    auto msg = new FindRouterMessage(peer.txid);
+    parent->DHTSendTo(peer.node.Router(), msg);
+  }
 
-    void
-    ExploreNetworkJob::SendReply()
-    {
-      llarp::LogDebug("got ", valuesFound.size(), " routers from exploration");
+  void
+  ExploreNetworkJob::SendReply()
+  {
+    llarp::LogDebug("got ", valuesFound.size(), " routers from exploration");
 
-      auto router = parent->GetRouter();
-      for (const auto& pk : valuesFound)
-      {
-        // lookup router
-        if (router and router->nodedb()->Has(pk))
-          continue;
-        parent->LookupRouter(
-            pk, [router, pk](const auto& res) { router->HandleDHTLookupForExplore(pk, res); });
-      }
+    auto router = parent->GetRouter();
+    for (const auto& pk : valuesFound)
+    {
+      // lookup router
+      if (router and router->nodedb()->Has(pk))
+        continue;
+      parent->LookupRouter(
+          pk, [router, pk](const auto& res) { router->HandleDHTLookupForExplore(pk, res); });
     }
-  }  // namespace dht
-}  // namespace llarp
+  }
+}  // namespace llarp::dht

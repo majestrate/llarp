@@ -138,14 +138,13 @@ namespace llarp
         operator()(const Path& p) const
         {
           const auto& tx = p.hops[0].txID;
-          const auto& rx = p.hops[0].rxID;
           const auto& r = p.hops[0].upstream;
-          const size_t rhash = std::accumulate(r.begin(), r.end(), 0, std::bit_xor{});
-          return std::accumulate(
-              rx.begin(),
-              rx.begin(),
-              std::accumulate(tx.begin(), tx.end(), rhash, std::bit_xor{}),
-              std::bit_xor{});
+          size_t h = 0;
+          for (const auto b : r)
+            h ^= b;
+          for (const auto b : tx)
+            h ^= b;
+          return h;
         }
       };
 

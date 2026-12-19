@@ -2,6 +2,7 @@
 #include <llarp/crypto/crypto_libsodium.hpp>
 #include <llarp/service/name.hpp>
 #include <oxenc/hex.h>
+#include <algorithm>
 
 using namespace std::literals;
 
@@ -14,8 +15,8 @@ TEST_CASE("Test LNS name decrypt", "[lns]")
   llarp::SymmNonce n{};
   std::vector<byte_t> ciphertext{};
   const auto len = recordbin.size() - n.size();
-  std::copy_n(recordbin.cbegin() + len, n.size(), n.data());
-  std::copy_n(recordbin.cbegin(), len, std::back_inserter(ciphertext));
+  std::ranges::copy(std::span{recordbin.data() + len, n.size()}, n.data());
+  std::ranges::copy(std::span{recordbin.data(), len}, std::back_inserter(ciphertext));
   const auto maybe = crypto.maybe_decrypt_name(std::string_view{reinterpret_cast<const char *>(ciphertext.data()), ciphertext.size()}, n, "jason.loki");
   CHECK(maybe.has_value());
   const llarp::service::Address addr{*maybe};

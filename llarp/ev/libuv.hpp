@@ -3,7 +3,6 @@
 #include "ev.hpp"
 #include "udp_handle.hpp"
 #include <llarp/util/thread/queue.hpp>
-#include <llarp/util/meta/memfn.hpp>
 #include <uvw/loop.h>
 #include <uvw/async.h>
 #include <uvw/poll.h>

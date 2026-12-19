@@ -6,6 +6,7 @@
 #include <llarp/util/logging.hpp>
 #include "mem.hpp"
 
+#include <algorithm>
 #include <type_traits>
 
 namespace llarp
@@ -96,7 +97,7 @@ namespace llarp
           return false;
         if (str.size() != item.size())
           return false;
-        std::copy_n(str.data(), item.size(), item.begin());
+        std::ranges::copy(str, item.begin());
       }
       else
       {

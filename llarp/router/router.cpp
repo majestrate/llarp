@@ -15,7 +15,6 @@
 #include <stdexcept>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
-#include <llarp/util/meta/memfn.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/util/service_manager.hpp>
 #include <llarp/tooling/peer_stats_event.hpp>
@@ -25,6 +24,7 @@
 #include <iterator>
 #include <unordered_map>
 #include <utility>
+#include <algorithm>
 #if defined(ANDROID)
 #include <unistd.h>
 #endif
@@ -585,13 +585,13 @@ namespace llarp
         &_rcLookupHandler,
         &_routerProfiling,
         _loop,
-        util::memFn(&Router::QueueWork, this));
+        [this](std::function<void()> work) { QueueWork(std::move(work)); });
     _linkManager.Init(&_outboundSessionMaker);
     _rcLookupHandler.Init(
         _dht,
         _nodedb,
         _loop,
-        util::memFn(&Router::QueueWork, this),
+        [this](std::function<void()> work) { QueueWork(std::move(work)); },
         &_linkManager,
         &_hiddenServiceContext,
         strictConnectPubkeys,
@@ -645,10 +645,8 @@ namespace llarp
   bool
   Router::IsBootstrapNode(const RouterID r) const
   {
-    return std::count_if(
-               bootstrapRCList.begin(),
-               bootstrapRCList.end(),
-               [r](const RouterContact& rc) -> bool { return rc.pubkey == r; })
+    return std::ranges::count_if(
+               bootstrapRCList, [r](const RouterContact& rc) -> bool { return rc.pubkey == r; })
         > 0;
   }
 
@@ -1441,16 +1439,22 @@ namespace llarp
       auto server = iwp::NewInboundLink(
           m_keyManager,
           loop(),
-          util::memFn(&AbstractRouter::rc, this),
-          util::memFn(&AbstractRouter::HandleRecvLinkMessageBuffer, this),
-          util::memFn(&AbstractRouter::Sign, this),
+          [this]() -> const RouterContact& { return rc(); },
+          [this](ILinkSession* from, std::span<const byte_t> msg) {
+            return HandleRecvLinkMessageBuffer(from, msg);
+          },
+          [this](Signature& sig, std::span<const byte_t> buf) { return Sign(sig, buf); },
           nullptr,
-          util::memFn(&Router::ConnectionEstablished, this),
-          util::memFn(&AbstractRouter::CheckRenegotiateValid, this),
-          util::memFn(&Router::ConnectionTimedOut, this),
-          util::memFn(&AbstractRouter::SessionClosed, this),
-          util::memFn(&AbstractRouter::TriggerPump, this),
-          util::memFn(&AbstractRouter::QueueWork, this));
+          [this](ILinkSession* session, bool inbound) {
+            return ConnectionEstablished(session, inbound);
+          },
+          [this](RouterContact newrc, RouterContact oldrc) {
+            return CheckRenegotiateValid(std::move(newrc), std::move(oldrc));
+          },
+          [this](ILinkSession* session) { ConnectionTimedOut(session); },
+          [this](RouterID remote) { SessionClosed(std::move(remote)); },
+          [this] { TriggerPump(); },
+          [this](std::function<void()> work) { QueueWork(std::move(work)); });
 
       server->Bind(this, bind_addr);
       _linkManager.AddLink(std::move(server), true);
@@ -1473,21 +1477,27 @@ namespace llarp
       auto link = iwp::NewOutboundLink(
           m_keyManager,
           loop(),
-          util::memFn(&AbstractRouter::rc, this),
-          util::memFn(&AbstractRouter::HandleRecvLinkMessageBuffer, this),
-          util::memFn(&AbstractRouter::Sign, this),
+          [this]() -> const RouterContact& { return rc(); },
+          [this](ILinkSession* from, std::span<const byte_t> msg) {
+            return HandleRecvLinkMessageBuffer(from, msg);
+          },
+          [this](Signature& sig, std::span<const byte_t> buf) { return Sign(sig, buf); },
           [this](llarp::RouterContact rc) {
             if (IsServiceNode())
               return;
             for (const auto& addr : rc.addrs)
               m_RoutePoker->AddRoute(addr.IPv4());
           },
-          util::memFn(&Router::ConnectionEstablished, this),
-          util::memFn(&AbstractRouter::CheckRenegotiateValid, this),
-          util::memFn(&Router::ConnectionTimedOut, this),
-          util::memFn(&AbstractRouter::SessionClosed, this),
-          util::memFn(&Router::TriggerPump, this),
-          util::memFn(&Router::QueueWork, this));
+          [this](ILinkSession* session, bool inbound) {
+            return ConnectionEstablished(session, inbound);
+          },
+          [this](RouterContact newrc, RouterContact oldrc) {
+            return CheckRenegotiateValid(std::move(newrc), std::move(oldrc));
+          },
+          [this](ILinkSession* session) { ConnectionTimedOut(session); },
+          [this](RouterID remote) { SessionClosed(std::move(remote)); },
+          [this] { TriggerPump(); },
+          [this](std::function<void()> work) { QueueWork(std::move(work)); });
 
       const auto& net = Net();
 

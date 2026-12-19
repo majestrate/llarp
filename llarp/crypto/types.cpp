@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include "types.hpp"
+#include <algorithm>
 #include <llarp/util/logging.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/file.hpp>
@@ -45,11 +46,11 @@ namespace llarp
 
   SecretKey::SecretKey(const std::array<byte_t, SECKEYSIZE>& buf) : SecretKey{}
   {
-    std::copy_n(buf.begin(), size(), begin());
+    std::ranges::copy(buf, begin());
   }
   SecretKey::SecretKey(const std::array<byte_t, SEEDSIZE>& seed) : SecretKey{}
   {
-    std::copy_n(seed.begin(), SEEDSIZE, begin());
+    std::ranges::copy(seed, begin());
     Recalculate();
   }
 
@@ -76,7 +77,7 @@ namespace llarp
     if (sz == size())
     {
       // is raw buffer
-      std::copy_n(tmp.begin(), sz, begin());
+      std::ranges::copy(std::span{tmp.data(), sz}, begin());
       return true;
     }
 
@@ -86,7 +87,7 @@ namespace llarp
       return false;
     if (str.size() != size())
       return false;
-    std::copy_n(str.begin(), str.size(), begin());
+    std::ranges::copy(str, begin());
     return true;
   }
 
@@ -171,7 +172,7 @@ namespace llarp
       log::error(logcat, "service node seed size invalid: {} != {}", sz, SIZE);
       return false;
     }
-    std::copy(buf.begin(), buf.end(), begin());
+    std::ranges::copy(buf, begin());
     return true;
   }
 

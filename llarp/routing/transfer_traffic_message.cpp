@@ -6,63 +6,60 @@
 
 #include <oxenc/endian.h>
 
-namespace llarp
+namespace llarp::routing
 {
-  namespace routing
+  bool
+  TransferTrafficMessage::PutBuffer(std::span<const byte_t> buf, uint64_t counter)
   {
-    bool
-    TransferTrafficMessage::PutBuffer(std::span<const byte_t> buf, uint64_t counter)
-    {
-      if (buf.size() > MaxExitMTU)
-        return false;
-      X.emplace_back(buf.size() + 8);
-      byte_t* ptr = X.back().data();
-      oxenc::write_host_as_big(counter, ptr);
-      ptr += 8;
-      memcpy(ptr, buf.data(), buf.size());
-      // 8 bytes encoding overhead and 8 bytes counter
-      _size += buf.size() + 16;
-      return true;
-    }
+    if (buf.size() > MaxExitMTU)
+      return false;
+    X.emplace_back(buf.size() + 8);
+    byte_t* ptr = X.back().data();
+    oxenc::write_host_as_big(counter, ptr);
+    ptr += 8;
+    memcpy(ptr, buf.data(), buf.size());
+    // 8 bytes encoding overhead and 8 bytes counter
+    _size += buf.size() + 16;
+    return true;
+  }
 
-    bool
-    TransferTrafficMessage::BEncode(std::span<byte_t>& buf) const
-    {
-      if (!bencode_start_dict(buf))
-        return false;
-      if (!BEncodeWriteDictMsgType(buf, "A", "I"))
-        return false;
-      if (!BEncodeWriteDictInt("P", protocol, buf))
-        return false;
-      if (!BEncodeWriteDictInt("S", S, buf))
-        return false;
-      if (!BEncodeWriteDictInt("V", version, buf))
-        return false;
-      if (!BEncodeWriteDictList("X", X, buf))
-        return false;
-      return bencode_end(buf);
-    }
+  bool
+  TransferTrafficMessage::BEncode(std::span<byte_t>& buf) const
+  {
+    if (!bencode_start_dict(buf))
+      return false;
+    if (!BEncodeWriteDictMsgType(buf, "A", "I"))
+      return false;
+    if (!BEncodeWriteDictInt("P", protocol, buf))
+      return false;
+    if (!BEncodeWriteDictInt("S", S, buf))
+      return false;
+    if (!BEncodeWriteDictInt("V", version, buf))
+      return false;
+    if (!BEncodeWriteDictList("X", X, buf))
+      return false;
+    return bencode_end(buf);
+  }
 
-    bool
-    TransferTrafficMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
-    {
-      bool read = false;
-      if (!BEncodeMaybeReadDictInt("S", S, read, key, buf))
-        return false;
-      if (!BEncodeMaybeReadDictInt("P", protocol, read, key, buf))
-        return false;
-      if (!BEncodeMaybeReadDictInt("V", version, read, key, buf))
-        return false;
-      if (!BEncodeMaybeReadDictList("X", X, read, key, buf))
-        return false;
-      return read or bencode_discard(buf);
-    }
+  bool
+  TransferTrafficMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
+  {
+    bool read = false;
+    if (!BEncodeMaybeReadDictInt("S", S, read, key, buf))
+      return false;
+    if (!BEncodeMaybeReadDictInt("P", protocol, read, key, buf))
+      return false;
+    if (!BEncodeMaybeReadDictInt("V", version, read, key, buf))
+      return false;
+    if (!BEncodeMaybeReadDictList("X", X, read, key, buf))
+      return false;
+    return read or bencode_discard(buf);
+  }
 
-    bool
-    TransferTrafficMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
-    {
-      return h->HandleTransferTrafficMessage(*this, r);
-    }
+  bool
+  TransferTrafficMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  {
+    return h->HandleTransferTrafficMessage(*this, r);
+  }
 
-  }  // namespace routing
-}  // namespace llarp
+}  // namespace llarp::routing

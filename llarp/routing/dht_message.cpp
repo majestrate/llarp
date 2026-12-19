@@ -4,66 +4,63 @@
 #include <llarp/router/abstractrouter.hpp>
 #include "handler.hpp"
 
-namespace llarp
+namespace llarp::routing
 {
-  namespace routing
+  bool
+  DHTMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
   {
-    bool
-    DHTMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
+    if (llarp::span_starts_with(key, "M"))
     {
-      if (llarp::span_starts_with(key, "M"))
-      {
-        llarp::dht::Key_t fromKey;
-        fromKey.Zero();
-        return llarp::dht::DecodeMesssageList(fromKey, val, M, true);
-      }
-      if (llarp::span_starts_with(key, "S"))
-      {
-        return bencode_read_integer(val, &S);
-      }
-      if (llarp::span_starts_with(key, "V"))
-      {
-        return bencode_read_integer(val, &V);
-      }
+      llarp::dht::Key_t fromKey;
+      fromKey.Zero();
+      return llarp::dht::DecodeMesssageList(fromKey, val, M, true);
+    }
+    if (llarp::span_starts_with(key, "S"))
+    {
+      return bencode_read_integer(val, &S);
+    }
+    if (llarp::span_starts_with(key, "V"))
+    {
+      return bencode_read_integer(val, &V);
+    }
+    return false;
+  }
+
+  bool
+  DHTMessage::BEncode(std::span<byte_t>& buf) const
+  {
+    if (!bencode_start_dict(buf))
       return false;
-    }
 
-    bool
-    DHTMessage::BEncode(std::span<byte_t>& buf) const
+    if (!BEncodeWriteDictMsgType(buf, "A", "M"))
+      return false;
+    if (!BEncodeWriteDictBEncodeList("M", M, buf))
+      return false;
+    if (!BEncodeWriteDictInt("S", S, buf))
+      return false;
+    if (!BEncodeWriteDictInt("V", llarp::constants::proto_version, buf))
+      return false;
+
+    return bencode_end(buf);
+  }
+
+  /// 'h' here is either TransitHop or Path.
+  /// TransitHop chains to dht::Context::RelayRequestForPath and is where the
+  /// end of a path handles a client's DHT message Path handles the message
+  /// (e.g. dht::IMessage::HandleMessage()) in-place and is the case where a
+  /// client receives a DHT message
+  bool
+  DHTMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  {
+    // set source as us
+    const llarp::dht::Key_t us(r->pubkey());
+    for (const auto& msg : M)
     {
-      if (!bencode_start_dict(buf))
+      msg->From = us;
+      msg->pathID = from;
+      if (!h->HandleDHTMessage(*msg, r))
         return false;
-
-      if (!BEncodeWriteDictMsgType(buf, "A", "M"))
-        return false;
-      if (!BEncodeWriteDictBEncodeList("M", M, buf))
-        return false;
-      if (!BEncodeWriteDictInt("S", S, buf))
-        return false;
-      if (!BEncodeWriteDictInt("V", llarp::constants::proto_version, buf))
-        return false;
-
-      return bencode_end(buf);
     }
-
-    /// 'h' here is either TransitHop or Path.
-    /// TransitHop chains to dht::Context::RelayRequestForPath and is where the
-    /// end of a path handles a client's DHT message Path handles the message
-    /// (e.g. dht::IMessage::HandleMessage()) in-place and is the case where a
-    /// client receives a DHT message
-    bool
-    DHTMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
-    {
-      // set source as us
-      const llarp::dht::Key_t us(r->pubkey());
-      for (const auto& msg : M)
-      {
-        msg->From = us;
-        msg->pathID = from;
-        if (!h->HandleDHTMessage(*msg, r))
-          return false;
-      }
-      return true;
-    }
-  }  // namespace routing
-}  // namespace llarp
+    return true;
+  }
+}  // namespace llarp::routing

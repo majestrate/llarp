@@ -8,7 +8,10 @@
 #include <net/if.h>
 #include <linux/if_tun.h>
 
+#include <algorithm>
 #include <cstring>
+#include <span>
+#include <string_view>
 #include <arpa/inet.h>
 #include <linux/rtnetlink.h>
 #include <llarp/net/net.hpp>
@@ -49,9 +52,9 @@ namespace llarp::vpn
       in6_ifreq ifr6{};
       {
         ifr.ifr_flags = IFF_TUN | IFF_NO_PI;
-        std::copy_n(
-            m_Info.ifname.c_str(),
-            std::min(m_Info.ifname.size(), sizeof(ifr.ifr_name) - 1),
+        std::ranges::copy(
+            std::string_view{m_Info.ifname}.substr(
+                0, std::min(m_Info.ifname.size(), sizeof(ifr.ifr_name) - 1)),
             ifr.ifr_name);
         util::IOCTL ioc{*m_FD};
         ioc.ioctl(TUNSETIFF, &ifr);
@@ -79,8 +82,9 @@ namespace llarp::vpn
         }
         if (ifaddr.fam == AF_INET6)
         {
-          std::copy_n(
-              reinterpret_cast<const uint8_t*>(&ifaddr.range.addr.n), 16, ifr6.addr.s6_addr);
+          std::ranges::copy(
+              std::span{reinterpret_cast<const uint8_t*>(&ifaddr.range.addr.n), 16},
+              ifr6.addr.s6_addr);
           ifr6.prefixlen = llarp::bits::count_bits(ifaddr.range.netmask_bits);
           ifr6.ifindex = m_Info.index;
           try

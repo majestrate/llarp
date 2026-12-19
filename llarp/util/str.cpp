@@ -178,8 +178,7 @@ namespace llarp
     std::wstring buf;
     buf.resize(data.size());
     // this dumb but probably works (i guess?)
-    std::transform(
-        data.begin(), data.end(), buf.begin(), [](const auto& ch) -> wchar_t { return ch; });
+    std::ranges::transform(data, buf.begin(), [](const auto& ch) -> wchar_t { return ch; });
     return buf;
   }
 

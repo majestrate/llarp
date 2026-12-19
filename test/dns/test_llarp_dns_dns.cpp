@@ -189,7 +189,7 @@ TEST_CASE("Test Encode/Decode RData" , "[dns]")
 
   static constexpr size_t rdatasize = 32;
   llarp::dns::RR_RData_t rdata(rdatasize);
-  std::fill(rdata.begin(), rdata.end(), 'a');
+  std::ranges::fill(rdata, 'a');
   llarp::dns::RR_RData_t other_rdata;
 
   auto storage = buf;

@@ -3,6 +3,7 @@
 #include "crypto.hpp"
 #include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>
+#include <algorithm>
 
 namespace llarp
 {
@@ -28,7 +29,7 @@ namespace llarp
     }
 
     TunnelNonce nonce{};
-    std::copy_n(noncePtr, nonce.size(), nonce.begin());
+    std::ranges::copy(std::span{noncePtr, nonce.size()}, nonce.begin());
 
     auto buf = std::span<byte_t>{body, size() - EncryptedFrameOverheadSize};
 
@@ -77,7 +78,7 @@ namespace llarp
     crypto->randbytes(noncePtr, TUNNONCESIZE);
 
     KeyExchangeNonce nonce{};
-    std::copy_n(noncePtr, nonce.size(), nonce.begin());
+    std::ranges::copy(std::span{noncePtr, nonce.size()}, nonce.begin());
 
     // derive shared key
     if (!crypto->dh_client(shared, otherPubkey, ourSecretKey, nonce))
@@ -96,13 +97,13 @@ namespace llarp
       return false;
 
     ShortHash hash{};
-    std::copy_n(data(), hash.size(), hash.begin());
+    std::ranges::copy(std::span{data(), hash.size()}, hash.begin());
 
     byte_t* noncePtr = data() + SHORTHASHSIZE;
     byte_t* body = data() + EncryptedFrameOverheadSize;
 
     TunnelNonce nonce{};
-    std::copy_n(noncePtr, nonce.size(), nonce.begin());
+    std::ranges::copy(std::span{noncePtr, nonce.size()}, nonce.begin());
 
     auto crypto = CryptoManager::instance();
 
@@ -116,7 +117,7 @@ namespace llarp
       return false;
     }
 
-    if (!std::equal(digest.begin(), digest.end(), hash.begin()))
+    if (!std::ranges::equal(digest, hash))
     {
       llarp::LogError("message authentication failed");
       return false;
@@ -148,7 +149,7 @@ namespace llarp
     byte_t* noncePtr = data() + SHORTHASHSIZE;
 
     KeyExchangeNonce nonce{};
-    std::copy_n(noncePtr, nonce.size(), nonce.begin());
+    std::ranges::copy(std::span{noncePtr, nonce.size()}, nonce.begin());
 
     PubKey otherPubkey(noncePtr + TUNNONCESIZE);
 

@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include "router_contact.hpp"
+#include <algorithm>
 
 #include "constants/version.hpp"
 #include "crypto/crypto.hpp"
@@ -50,7 +51,7 @@ namespace llarp
   NetID::NetID(const byte_t* val)
   {
     const size_t len = strnlen(reinterpret_cast<const char*>(val), size());
-    std::copy(val, val + len, begin());
+    std::ranges::copy(std::span{val, len}, begin());
   }
 
   NetID::NetID() : NetID(DefaultValue().data())
@@ -65,7 +66,7 @@ namespace llarp
   std::string
   NetID::ToString() const
   {
-    return {begin(), std::find(begin(), end(), '\0')};
+    return {begin(), std::ranges::find(*this, '\0')};
   }
 
   bool
@@ -79,14 +80,14 @@ namespace llarp
     if (strbuf.size() > size())
       return false;
 
-    std::copy(strbuf.data(), strbuf.data() + strbuf.size(), begin());
+    std::ranges::copy(strbuf, begin());
     return true;
   }
 
   bool
   NetID::BEncode(std::span<byte_t>& buf) const
   {
-    auto term = std::find(begin(), end(), '\0');
+    auto term = std::ranges::find(*this, '\0');
     return bencode_write_bytestring(buf, data(), std::distance(begin(), term));
   }
 
@@ -345,7 +346,7 @@ namespace llarp
         return false;
       }
       Zero(nickname.data(), nickname.size());
-      std::copy(strbuf.data(), strbuf.data() + strbuf.size(), nickname.begin());
+      std::ranges::copy(strbuf, nickname.begin());
       return true;
     }
 
@@ -390,8 +391,7 @@ namespace llarp
   RouterContact::SetNick(std::string_view nick)
   {
     Zero(nickname.data(), nickname.size());
-    std::copy(
-        nick.begin(), nick.begin() + std::min(nick.size(), nickname.size()), nickname.begin());
+    std::ranges::copy(nick.substr(0, std::min(nick.size(), nickname.size())), nickname.begin());
   }
 
   bool
@@ -422,7 +422,7 @@ namespace llarp
   std::string
   RouterContact::Nick() const
   {
-    auto term = std::find(nickname.begin(), nickname.end(), '\0');
+    auto term = std::ranges::find(nickname, '\0');
     return std::string(nickname.begin(), term);
   }
 

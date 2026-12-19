@@ -21,6 +21,7 @@
 #include "sd_platform.hpp"
 #include "nm_platform.hpp"
 #include "apple_platform.hpp"
+#include <algorithm>
 
 namespace llarp::dns
 {
@@ -180,7 +181,8 @@ namespace llarp::dns
         auto weak_self = weak_from_this();
         auto upstream = pending.upstream;
         auto query_bytes = std::make_shared<std::vector<byte_t>>(pending.raw_query.sz);
-        std::copy_n(pending.raw_query.buf.get(), pending.raw_query.sz, query_bytes->data());
+        std::ranges::copy(
+            std::span{pending.raw_query.buf.get(), pending.raw_query.sz}, query_bytes->data());
 
         auto work = std::make_unique<EventLoopWork>(
             [weak_self, weak_query, msg_id, upstream, response, error](bool cancelled) {
@@ -223,7 +225,7 @@ namespace llarp::dns
               }
 
               OwnedBuffer reply{response->size()};
-              std::copy_n(response->data(), response->size(), reply.buf.get());
+              std::ranges::copy(*response, reply.buf.get());
               self->ProcessUpstreamResponse(upstream, std::move(reply), true);
             });
 
@@ -265,7 +267,7 @@ namespace llarp::dns
           framed.resize(query_bytes->size() + 2);
           framed[0] = static_cast<byte_t>((query_bytes->size() >> 8) & 0xff);
           framed[1] = static_cast<byte_t>(query_bytes->size() & 0xff);
-          std::copy_n(query_bytes->data(), query_bytes->size(), framed.data() + 2);
+          std::ranges::copy(*query_bytes, framed.data() + 2);
 
           if (not send_exact(fd, framed.data(), framed.size()))
           {

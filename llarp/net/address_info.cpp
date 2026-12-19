@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 
 #include <cstring>
+#include <algorithm>
 
 namespace llarp
 {
@@ -63,7 +64,7 @@ namespace llarp
         return false;
       if (strbuf.size() >= tmp.size())
         return false;
-      std::copy_n(strbuf.data(), strbuf.size(), tmp.data());
+      std::ranges::copy(strbuf, tmp.data());
       tmp[strbuf.size()] = 0;
       dialect = std::string(tmp.data());
       return true;
@@ -82,7 +83,7 @@ namespace llarp
         return false;
       if (strbuf.size() >= tmp.size())
         return false;
-      std::copy_n(strbuf.data(), strbuf.size(), tmp.data());
+      std::ranges::copy(strbuf, tmp.data());
       tmp[strbuf.size()] = 0;
       return inet_pton(AF_INET6, tmp.data(), reinterpret_cast<uint8_t*>(&ip.n)) == 1;
     }
@@ -160,7 +161,7 @@ namespace llarp
   AddressInfo::fromSockAddr(const SockAddr& addr)
   {
     const auto* addr6 = static_cast<const sockaddr_in6*>(addr);
-    std::copy_n(addr6->sin6_addr.s6_addr, 16, reinterpret_cast<uint8_t*>(&ip.n));
+    std::ranges::copy(addr6->sin6_addr.s6_addr, reinterpret_cast<uint8_t*>(&ip.n));
     port = addr.getPort();
   }
 

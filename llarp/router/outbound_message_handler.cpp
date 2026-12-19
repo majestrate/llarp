@@ -4,8 +4,6 @@
 #include <llarp/messages/link_message.hpp>
 #include "router.hpp"
 #include <llarp/constants/link_layer.hpp>
-#include <llarp/util/meta/memfn.hpp>
-
 #include <algorithm>
 #include <cstdlib>
 
@@ -157,7 +155,9 @@ namespace llarp
   void
   OutboundMessageHandler::QueueSessionCreation(const RouterID& remote)
   {
-    auto fn = util::memFn(&OutboundMessageHandler::OnSessionResult, this);
+    auto fn = [this](const RouterID& router, const SessionResult result) {
+      OnSessionResult(router, result);
+    };
     _router->linkManager().GetSessionMaker()->CreateSessionTo(remote, fn);
   }
 

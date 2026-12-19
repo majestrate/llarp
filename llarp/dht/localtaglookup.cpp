@@ -7,37 +7,34 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/dht_message.hpp>
 
-namespace llarp
+namespace llarp::dht
 {
-  namespace dht
-  {
-    LocalTagLookup::LocalTagLookup(
-        const PathID_t& path, uint64_t txid, const service::Tag& _target, AbstractContext* ctx)
-        : TagLookup(TXOwner{ctx->OurKey(), txid}, _target, ctx, 0), localPath(path)
-    {}
+  LocalTagLookup::LocalTagLookup(
+      const PathID_t& path, uint64_t txid, const service::Tag& _target, AbstractContext* ctx)
+      : TagLookup(TXOwner{ctx->OurKey(), txid}, _target, ctx, 0), localPath(path)
+  {}
 
-    void
-    LocalTagLookup::SendReply()
+  void
+  LocalTagLookup::SendReply()
+  {
+    auto path =
+        parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
+    if (!path)
     {
-      auto path =
-          parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
-      if (!path)
-      {
-        llarp::LogWarn(
-            "did not send reply for relayed dht request, no such local path "
-            "for pathid=",
-            localPath.ToHex());
-        return;
-      }
-      routing::DHTMessage msg;
-      msg.M.emplace_back(new GotIntroMessage(valuesFound, whoasked.txid));
-      if (!path->SendRoutingMessage(msg, parent->GetRouter()))
-      {
-        llarp::LogWarn(
-            "failed to send routing message when informing result of dht "
-            "request, pathid=",
-            localPath.ToHex());
-      }
+      llarp::LogWarn(
+          "did not send reply for relayed dht request, no such local path "
+          "for pathid=",
+          localPath.ToHex());
+      return;
     }
-  }  // namespace dht
-}  // namespace llarp
+    routing::DHTMessage msg;
+    msg.M.emplace_back(new GotIntroMessage(valuesFound, whoasked.txid));
+    if (!path->SendRoutingMessage(msg, parent->GetRouter()))
+    {
+      llarp::LogWarn(
+          "failed to send routing message when informing result of dht "
+          "request, pathid=",
+          localPath.ToHex());
+    }
+  }
+}  // namespace llarp::dht

@@ -91,7 +91,7 @@ TEST_CASE("DTLS dialback rejects invalid action")
   const auto written = llarp::span_consumed(writeStorage, writeBuf);
   std::vector<byte_t> encoded{written.begin(), written.end()};
 
-  auto itr = std::find(encoded.begin(), encoded.end(), static_cast<byte_t>('#'));
+  auto itr = std::ranges::find(encoded, static_cast<byte_t>('#'));
   REQUIRE(itr != encoded.end());
   *itr = static_cast<byte_t>('X');
 

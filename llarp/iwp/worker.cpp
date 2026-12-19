@@ -2,6 +2,7 @@
 #include "session.hpp"
 #include "linklayer.hpp"
 #include <llarp/crypto/crypto.hpp>
+#include <algorithm>
 
 namespace llarp::iwp
 {
@@ -26,7 +27,7 @@ namespace llarp::iwp
   {
     byte_t* ptr = pkt.data() + HMACSIZE;
     TunnelNonce nonce_ptr{};
-    std::copy_n(ptr, nonce_ptr.size(), nonce_ptr.begin());
+    std::ranges::copy(std::span{ptr, nonce_ptr.size()}, nonce_ptr.begin());
     auto pktbuf = std::span<byte_t>{pkt}.subspan(PacketOverhead);
     CryptoManager::instance()->xchacha20(pktbuf, session->m_SessionKey, nonce_ptr);
     pktbuf = std::span<byte_t>{pkt.data() + HMACSIZE, pkt.size() - HMACSIZE};

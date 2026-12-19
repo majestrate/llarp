@@ -3,39 +3,36 @@
 #include "key.hpp"
 #include <cstdint>
 
-namespace llarp
+namespace llarp::dht
 {
-  namespace dht
+  struct TXOwner
   {
-    struct TXOwner
+    Key_t node{};
+    uint64_t txid = 0;
+
+    TXOwner() = default;
+    TXOwner(const TXOwner&) = default;
+    TXOwner(TXOwner&&) = default;
+
+    TXOwner&
+    operator=(const TXOwner&) = default;
+
+    TXOwner(const Key_t& k, uint64_t id) : node(k), txid(id)
+    {}
+
+    bool
+    operator==(const TXOwner& other) const
     {
-      Key_t node{};
-      uint64_t txid = 0;
+      return std::tie(txid, node) == std::tie(other.txid, other.node);
+    }
 
-      TXOwner() = default;
-      TXOwner(const TXOwner&) = default;
-      TXOwner(TXOwner&&) = default;
-
-      TXOwner&
-      operator=(const TXOwner&) = default;
-
-      TXOwner(const Key_t& k, uint64_t id) : node(k), txid(id)
-      {}
-
-      bool
-      operator==(const TXOwner& other) const
-      {
-        return std::tie(txid, node) == std::tie(other.txid, other.node);
-      }
-
-      bool
-      operator<(const TXOwner& other) const
-      {
-        return std::tie(txid, node) < std::tie(other.txid, other.node);
-      }
-    };
-  }  // namespace dht
-}  // namespace llarp
+    bool
+    operator<(const TXOwner& other) const
+    {
+      return std::tie(txid, node) < std::tie(other.txid, other.node);
+    }
+  };
+}  // namespace llarp::dht
 
 namespace std
 {

@@ -4,6 +4,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <algorithm>
 
 namespace llarp
 {
@@ -111,7 +112,7 @@ namespace llarp
     std::vector<byte_t> ret;
     ret.resize(sz);
     const auto* ptr = buf.get();
-    std::copy(ptr, ptr + sz, ret.data());
+    std::ranges::copy(std::span{ptr, sz}, ret.data());
     return ret;
   }
 
