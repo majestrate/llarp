@@ -64,9 +64,34 @@ namespace llarp
     FinalizeRequest(router, SessionResult::Timeout);
   }
 
-  void
+  OutboundSessionMaker::~OutboundSessionMaker()
+  {
+    std::unordered_map<RouterID, WaitersQueue> remaining;
+    {
+      util::Lock l(_mutex);
+      remaining = std::exchange(pendingWaiters, {});
+      pendingSessions.clear();
+    }
+    for (auto& [router, waiters] : remaining)
+    {
+      for (auto* waiter : waiters)
+      {
+        waiter->result = SessionResult::NoLink;
+        if (auto h = std::exchange(waiter->handle, {}))
+          h.resume();
+      }
+    }
+  }
+
+  bool
   OutboundSessionMaker::SessionWaiter::await_suspend(std::coroutine_handle<> h)
   {
+    if (not owner._router->logicActor().can_run_here()
+        and not owner._router->logicActor().running())
+    {
+      result = SessionResult::NoLink;
+      return false;
+    }
     handle = h;
     bool alreadyPending = false;
     {
@@ -82,16 +107,17 @@ namespace llarp
     {
       owner._router->logicActor().dispatch(
           [&o = owner, r = std::move(*rc)]() mutable { return o.StartSessionToRC(std::move(r)); });
-      return;
+      return true;
     }
 
     if (alreadyPending)
     {
       LogDebug("has pending session to", router);
-      return;
+      return true;
     }
 
     owner._router->logicActor().dispatch([&o = owner, r = router] { return o.StartSessionTo(r); });
+    return true;
   }
 
   runtime::Task<SessionResult>

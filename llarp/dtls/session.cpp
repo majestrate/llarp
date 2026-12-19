@@ -67,7 +67,14 @@ namespace llarp::dtls
   }
 
   Session::~Session()
-  {}
+  {
+    auto pending = std::exchange(m_SendQueue, {});
+    for (auto& item : pending)
+    {
+      if (item.waiter)
+        item.waiter->Resolve(DeliveryStatus::eDeliveryDropped);
+    }
+  }
 
   bool
   Session::InitTLS()
@@ -86,12 +93,14 @@ namespace llarp::dtls
     if (m_SSL == nullptr)
       return false;
 
-    m_ReadBIO.reset(BIO_new(BIO_s_mem()));
-    m_WriteBIO.reset(BIO_new(BIO_s_mem()));
-    if (m_ReadBIO == nullptr or m_WriteBIO == nullptr)
+    BIO_ptr read_bio{BIO_new(BIO_s_mem())};
+    BIO_ptr write_bio{BIO_new(BIO_s_mem())};
+    if (read_bio == nullptr or write_bio == nullptr)
       return false;
 
-    SSL_set_bio(m_SSL.get(), m_ReadBIO.get(), m_WriteBIO.get());
+    m_ReadBIO = read_bio.get();
+    m_WriteBIO = write_bio.get();
+    SSL_set_bio(m_SSL.get(), read_bio.release(), write_bio.release());
     if (m_Inbound)
       SSL_set_accept_state(m_SSL.get());
     else
@@ -113,9 +122,9 @@ namespace llarp::dtls
       co_return false;
 
     std::array<byte_t, 4096> buf{};
-    while (BIO_ctrl_pending(m_WriteBIO.get()) > 0)
+    while (BIO_ctrl_pending(m_WriteBIO) > 0)
     {
-      const auto n = BIO_read(m_WriteBIO.get(), buf.data(), buf.size());
+      const auto n = BIO_read(m_WriteBIO, buf.data(), buf.size());
       if (n <= 0)
         break;
       std::span<byte_t> pkt{buf.data(), static_cast<size_t>(n)};
@@ -329,7 +338,7 @@ namespace llarp::dtls
     if (m_Closed)
       co_return false;
 
-    const auto written = BIO_write(m_ReadBIO.get(), pkt.data(), pkt.size());
+    const auto written = BIO_write(m_ReadBIO, pkt.data(), pkt.size());
     if (written <= 0)
       co_return false;
 

@@ -33,10 +33,11 @@ namespace llarp::service
         return db->Remove(r);
       });
     }
-    if (waiter)
+    if (auto* w = std::exchange(waiter, nullptr))
     {
-      waiter->results = std::move(result);
-      waiter->handle.resume();
+      w->results = std::move(result);
+      if (auto h = std::exchange(w->handle, {}))
+        h.resume();
     }
   }
 

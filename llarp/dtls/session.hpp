@@ -159,8 +159,9 @@ namespace llarp::dtls
 
     SSL_CTX_ptr m_CTX = nullptr;
     SSL_ptr m_SSL = nullptr;
-    BIO_ptr m_ReadBIO = nullptr;
-    BIO_ptr m_WriteBIO = nullptr;
+    // Non-owning pointers; ownership transfers to m_SSL via SSL_set_bio().
+    BIO* m_ReadBIO = nullptr;
+    BIO* m_WriteBIO = nullptr;
 
     bool m_Started = false;
     bool m_Established = false;

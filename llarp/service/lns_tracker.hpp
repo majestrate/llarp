@@ -47,6 +47,11 @@ namespace llarp::service
     std::unordered_map<std::string, LookupInfo> m_PendingLookups;
 
    public:
+    ~LNSLookupTracker()
+    {
+      CancelAll();
+    }
+
     /// register a waiter for an lns name lookup.
     /// returns true if this caller should dispatch per-peer requests,
     /// or false if a lookup for `name` is already in flight.
@@ -56,5 +61,9 @@ namespace llarp::service
     /// report one per-peer result for `name` and resume all waiters when consensus completes.
     void
     ReportResult(const std::string& name, std::optional<Addr_t> found);
+
+    /// resolve and clear all pending waiters with std::nullopt.
+    void
+    CancelAll();
   };
 }  // namespace llarp::service

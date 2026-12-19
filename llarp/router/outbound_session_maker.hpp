@@ -35,7 +35,7 @@ namespace llarp
         return false;
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h);
 
       SessionResult
@@ -48,7 +48,7 @@ namespace llarp
     using WaitersQueue = std::list<SessionWaiter*>;
 
    public:
-    ~OutboundSessionMaker() override = default;
+    ~OutboundSessionMaker() override;
 
     bool
     OnSessionEstablished(ILinkSession* session) override;

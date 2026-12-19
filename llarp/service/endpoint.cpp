@@ -441,6 +441,22 @@ namespace llarp::service
     // stop snode sessions
     log::debug(logcat, "Endpoint stopping snode sessions.");
     EndpointUtil::StopSnodeSessions(m_state->m_SNodeSessions);
+    // cancel any pending lookup waiters so suspended coroutines do not leak
+    auto pendingServiceLookups = std::exchange(m_state->m_PendingServiceLookups, {});
+    for (auto& [addr, w] : pendingServiceLookups)
+    {
+      w->ctx = nullptr;
+      if (auto h = std::exchange(w->handle, {}))
+        h.resume();
+    }
+    auto pendingRouters = std::exchange(m_state->m_PendingRouters, {});
+    for (auto& [rid, job] : pendingRouters)
+    {
+      job.nodedb.reset();
+      job.InformResult({});
+    }
+    m_state->lnsTracker.CancelAll();
+    m_state->m_PendingLookups.clear();
     log::debug(logcat, "Endpoint stopping its path builder.");
     return path::Builder::Stop();
   }
@@ -701,6 +717,24 @@ namespace llarp::service
   Endpoint::~Endpoint()
   {
     m_Alive.reset();
+    if (m_state)
+    {
+      auto pendingServiceLookups = std::exchange(m_state->m_PendingServiceLookups, {});
+      for (auto& [addr, w] : pendingServiceLookups)
+      {
+        w->ctx = nullptr;
+        if (auto h = std::exchange(w->handle, {}))
+          h.resume();
+      }
+      auto pendingRouters = std::exchange(m_state->m_PendingRouters, {});
+      for (auto& [rid, job] : pendingRouters)
+      {
+        job.nodedb.reset();
+        job.InformResult({});
+      }
+      m_state->lnsTracker.CancelAll();
+      m_state->m_PendingLookups.clear();
+    }
   }
 
   bool
@@ -1936,10 +1970,12 @@ namespace llarp::service
     }
 
     // TODO: locking on this container
+    std::vector<Address> deadAddrs;
     for (auto itr = m_state->m_RemoteSessions.begin(); itr != m_state->m_RemoteSessions.end();)
     {
       if (itr->second->Pump(now))
       {
+        deadAddrs.push_back(itr->first);
         m_state->m_DeadSessions.emplace(itr->first, itr->second);
         itr = m_state->m_RemoteSessions.erase(itr);
       }
@@ -1947,6 +1983,17 @@ namespace llarp::service
       {
         itr->second->FlushUpstream();
         ++itr;
+      }
+    }
+    for (const auto& addr : deadAddrs)
+    {
+      if (m_state->m_RemoteSessions.count(addr) == 0)
+      {
+        const bool hasPending = std::ranges::any_of(
+            m_state->m_PendingLookups,
+            [addr](const auto& item) { return item.second->IsFor(addr); });
+        if (not hasPending)
+          InformPathToService(addr, nullptr);
       }
     }
     try

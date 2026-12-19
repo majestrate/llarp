@@ -1799,22 +1799,25 @@ namespace llarp::uv
         return not self->m_Run.load() || not self->m_WakeUp;
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h) const
       {
         if (not self->m_EventLoopThreadID.has_value())
         {
-          self->m_LogicCalls.tryPushBack(h);
+          if (self->m_LogicCalls.tryPushBack(h) != thread::QueueReturn::Success)
+            return false;
           self->m_WakeUp->send();
-          return;
+          return true;
         }
 
         if (self->inEventLoop() and self->m_LogicCalls.full())
         {
           self->FlushLogic();
         }
-        self->m_LogicCalls.pushBack(h);
+        if (self->m_LogicCalls.pushBack(h) != thread::QueueReturn::Success)
+          return false;
         self->m_WakeUp->send();
+        return true;
       }
 
       void
@@ -2005,10 +2008,10 @@ namespace llarp::uv
         return not self->m_WorkCalls.enabled();
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        self->m_WorkCalls.pushBack(h);
+        return self->m_WorkCalls.pushBack(h) == thread::QueueReturn::Success;
       }
 
       void
@@ -2052,10 +2055,10 @@ namespace llarp::uv
         return not self->m_DiskCalls.enabled();
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        self->m_DiskCalls.pushBack(h);
+        return self->m_DiskCalls.pushBack(h) == thread::QueueReturn::Success;
       }
 
       void

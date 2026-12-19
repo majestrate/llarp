@@ -20,6 +20,11 @@ namespace llarp::iwp
       if (maybe && *maybe)
         maybe->resume();
     }
+    while (auto maybe = work_q->tryPopFront())
+    {
+      if (*maybe)
+        maybe->resume();
+    }
     log::debug(logcat, "iwp work ended");
   }
 
@@ -77,10 +82,10 @@ namespace llarp::iwp
         return not self.is_running() or not self.m_WorkQueue.enabled();
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        self.m_WorkQueue.pushBack(h);
+        return self.m_WorkQueue.pushBack(h) == thread::QueueReturn::Success;
       }
 
       void
@@ -91,7 +96,7 @@ namespace llarp::iwp
   }
 
   runtime::Task<bool>
-  Hasher::async_verify_hash(InboundMessage msg)
+  Hasher::async_verify_hash(const InboundMessage& msg)
   {
     co_await schedule();
     co_return msg.Verify();

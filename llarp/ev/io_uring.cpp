@@ -1344,11 +1344,11 @@ namespace llarp::io_uring
         return not self->m_WorkCalls || not self->m_WorkCalls->enabled();
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h) const
       {
         log::debug(cat, "queue work");
-        self->m_WorkCalls->pushBack(h);
+        return self->m_WorkCalls->pushBack(h) == thread::QueueReturn::Success;
       }
 
       void
@@ -1371,10 +1371,10 @@ namespace llarp::io_uring
         return not self->m_DiskCalls || not self->m_DiskCalls->enabled();
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        self->m_DiskCalls->pushBack(h);
+        return self->m_DiskCalls->pushBack(h) == thread::QueueReturn::Success;
       }
 
       void
@@ -1408,12 +1408,14 @@ namespace llarp::io_uring
         return not self->m_LogicCalls || not self->m_LogicCalls->enabled();
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        self->m_LogicCalls->pushBack(h);
+        if (self->m_LogicCalls->pushBack(h) != thread::QueueReturn::Success)
+          return false;
         if (self->m_LogicWaker)
           self->m_LogicWaker->Trigger();
+        return true;
       }
 
       void
@@ -1431,6 +1433,7 @@ namespace llarp::io_uring
     m_Handles.emplace_back(h);
     h->start(delay_ms);
     (void)co_await h->Wait();
+    h->stop();
     co_await resume_on.schedule();
   }
 

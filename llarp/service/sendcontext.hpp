@@ -18,7 +18,10 @@ namespace llarp::service
   struct SendContext
   {
     SendContext(ServiceInfo ident, const Introduction& intro, path::PathSet* send, Endpoint* ep);
-    virtual ~SendContext() = default;
+    virtual ~SendContext()
+    {
+      ResolveAuth(AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "context destroyed"});
+    }
 
     virtual std::shared_ptr<void>
     SelfRef()

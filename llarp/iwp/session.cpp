@@ -369,7 +369,7 @@ namespace llarp::iwp
   {
     auto weak = weak_from_this();
     auto* link = m_Parent;
-    const bool ok = co_await link->hasher()->async_verify_hash(std::move(msg));
+    const bool ok = co_await link->hasher()->async_verify_hash(msg);
     if (not co_await link->actor().schedule())
       co_return;
     auto self = weak.lock();

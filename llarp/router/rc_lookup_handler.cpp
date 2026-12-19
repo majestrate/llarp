@@ -64,9 +64,33 @@ namespace llarp
     return not whitelistRouters.empty();
   }
 
-  void
+  RCLookupHandler::~RCLookupHandler()
+  {
+    std::unordered_map<RouterID, WaitersQueue> remaining;
+    {
+      util::Lock l(_mutex);
+      remaining = std::exchange(pendingWaiters, {});
+    }
+    const RCRequestOutcome outcome{.rc = std::nullopt, .result = RCRequestResult::RouterNotFound};
+    for (auto& [router, waiters] : remaining)
+    {
+      for (auto* waiter : waiters)
+      {
+        waiter->outcome = outcome;
+        if (auto h = std::exchange(waiter->handle, {}))
+          h.resume();
+      }
+    }
+  }
+
+  bool
   RCLookupHandler::LookupWaiter::await_suspend(std::coroutine_handle<> h)
   {
+    if (not owner._logicActor.can_run_here() and not owner._logicActor.running())
+    {
+      outcome = RCRequestOutcome{std::nullopt, RCRequestResult::RouterNotFound};
+      return false;
+    }
     handle = h;
     bool shouldDoLookup = false;
     {
@@ -77,6 +101,7 @@ namespace llarp
     }
     if (shouldDoLookup)
       owner._logicActor.dispatch([&o = owner, r = router] { return o.DoLookup(r); });
+    return true;
   }
 
   runtime::Task<RCRequestOutcome>

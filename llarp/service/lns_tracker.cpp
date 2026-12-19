@@ -37,6 +37,21 @@ namespace llarp::service
     }
   }
 
+  void
+  LNSLookupTracker::CancelAll()
+  {
+    auto pending = std::exchange(m_PendingLookups, {});
+    for (auto& [name, info] : pending)
+    {
+      for (auto* w : info.m_Waiters)
+      {
+        w->result = std::nullopt;
+        if (auto h = std::exchange(w->handle, {}))
+          h.resume();
+      }
+    }
+  }
+
   bool
   LNSLookupTracker::LookupInfo::IsDone() const
   {

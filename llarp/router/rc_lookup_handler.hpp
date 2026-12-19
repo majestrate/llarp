@@ -46,7 +46,7 @@ namespace llarp
         return false;
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h);
 
       RCRequestOutcome
@@ -62,7 +62,7 @@ namespace llarp
         : _worker{worker}, _linkManager{linkManager}, _logicActor{logicActor}
     {}
 
-    ~RCLookupHandler() override = default;
+    ~RCLookupHandler() override;
 
     void
     AddValidRouter(const RouterID& router) override EXCLUDES(_mutex);

@@ -107,7 +107,6 @@ namespace llarp::iwp
   struct InboundMessage
   {
     InboundMessage() = default;
-    InboundMessage(const InboundMessage&) = default;
     InboundMessage(uint64_t msgid, uint16_t sz, ShortHash h, llarp_time_t now);
 
     ILinkSession::Message_t m_Data;
