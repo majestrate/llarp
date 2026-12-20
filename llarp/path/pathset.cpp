@@ -186,7 +186,8 @@ namespace llarp::path
     {
       if (auto itr = m_PathCache.find(id); itr != m_PathCache.end())
       {
-        return itr->second.lock();
+        if (auto cached = itr->second.lock(); cached and cached->IsReady())
+          return cached;
       }
     }
     auto itr = m_Paths.begin();

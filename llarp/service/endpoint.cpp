@@ -1987,6 +1987,8 @@ namespace llarp::service
       if (itr->second->Pump(now))
       {
         deadAddrs.push_back(itr->first);
+        itr->second->Stop();
+        Sessions().erase(itr->second->currentConvoTag);
         m_state->m_DeadSessions.emplace(itr->first, itr->second);
         itr = m_state->m_RemoteSessions.erase(itr);
       }

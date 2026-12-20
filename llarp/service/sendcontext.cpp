@@ -97,10 +97,10 @@ namespace llarp::service
   {
     SharedSecret shared{};
     auto path = m_PathSet->GetPathByRouter(remoteIntro.router);
-    if (not path)
+    if (not path or not path->IsReady())
     {
       LogWarn(m_PathSet->Name(), " cannot encrypt and send: no path for intro ", remoteIntro);
-      markedBad = true;
+      ShiftIntroRouter(remoteIntro.router);
       return;
     }
     if (!m_DataHandler->GetCachedSessionKeyFor(currentConvoTag, shared))

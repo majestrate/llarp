@@ -92,7 +92,6 @@ namespace llarp::service
       remoteIntro = m_NextIntro;
       m_DataHandler->PutSenderFor(currentConvoTag, currentIntroSet.addressKeys, false);
       m_DataHandler->PutIntroFor(currentConvoTag, remoteIntro);
-      ShiftIntroRouter(m_NextIntro.router);
       // if we have not made a handshake to the remote endpoint do so
       if (not IntroGenerated())
       {
@@ -153,9 +152,10 @@ namespace llarp::service
   {
     if (markedBad)
       return false;
-    if (remoteIntro.router.IsZero())
+    if (remoteIntro.router.IsZero() or not IntroSent())
       return false;
-    return IntroSent() and GetPathByRouter(remoteIntro.router);
+    auto path = GetPathByRouter(remoteIntro.router);
+    return path and path->IsReady();
   }
 
   void
@@ -265,10 +265,11 @@ namespace llarp::service
          keyex = std::move(ex),
          f = std::move(frame)]() mutable -> runtime::Task<void> {
           auto encrypted = co_await keyex->EncryptAsync(self->m_Endpoint->Router(), std::move(f));
-          if (not encrypted)
+          if (not encrypted or not self->Send(std::move(encrypted), p))
+          {
+            self->generatedIntro = false;
             co_return;
-          if (not self->Send(std::move(encrypted), p))
-            co_return;
+          }
           co_await self->m_Endpoint->Loop()->sleep(
               self->remoteIntro.latency, self->m_Endpoint->actor());
           self->sentIntro = true;
@@ -312,7 +313,10 @@ namespace llarp::service
           [self = shared_from_this(), lookup = job, p = path]() mutable -> runtime::Task<void> {
             auto res = co_await lookup->Run(std::move(p), self->m_Endpoint->Router());
             if (not res)
+            {
+              self->updatingIntroSet = false;
               co_return;
+            }
             self->OnIntroSetUpdate(
                 res->remote,
                 std::move(res->introset),
@@ -339,10 +343,6 @@ namespace llarp::service
     if (markedBad)
       return true;
 
-    if (ReadyToSend() and remoteIntro.router.IsZero())
-    {
-      SwapIntros();
-    }
     if (ReadyToSend())
     {
       // if we dont have a cached session key after sending intro we are in a fugged state so
@@ -364,31 +364,36 @@ namespace llarp::service
     }
     // check for stale intros
     // update the introset if we think we need to
-    if (currentIntroSet.HasStaleIntros(now, path::intro_path_spread)
-        or remoteIntro.ExpiresSoon(now, path::intro_path_spread))
+    if (remoteIntro.ExpiresSoon(now, path::intro_path_spread)
+        or currentIntroSet.HasStaleIntros(now, path::intro_path_spread))
     {
       UpdateIntroSet();
       ShiftIntroduction(false);
     }
 
-    if (ReadyToSend())
+    if (IntroSent() and not remoteIntro.router.IsZero() and not GetPathByRouter(remoteIntro.router))
     {
-      if (not remoteIntro.router.IsZero() and not GetPathByRouter(remoteIntro.router))
-      {
-        // pick another good intro if we have no path on our current intro
-        std::vector<Introduction> otherIntros;
-        ForEachPath([now, router = remoteIntro.router, &otherIntros](auto path) {
-          if (path and path->IsReady() and path->Endpoint() != router
-              and not path->ExpiresSoon(now, path::intro_path_spread))
-          {
-            otherIntros.emplace_back(path->intro);
-          }
-        });
-        if (not otherIntros.empty())
+      // pick another published intro that we already have a ready path toward
+      Introduction chosen{};
+      ForEachPath([this, now, &chosen](auto path) {
+        if (not chosen.router.IsZero())
+          return;
+        if (not path or not path->IsReady() or path->ExpiresSoon(now, path::intro_path_spread))
+          return;
+        for (const auto& intro : currentIntroSet.intros)
         {
-          std::shuffle(otherIntros.begin(), otherIntros.end(), CSRNG{});
-          remoteIntro = otherIntros[0];
+          if (intro.router == path->Endpoint() and intro != remoteIntro
+              and not intro.ExpiresSoon(now))
+          {
+            chosen = intro;
+            return;
+          }
         }
+      });
+      if (not chosen.router.IsZero())
+      {
+        remoteIntro = chosen;
+        m_DataHandler->PutIntroFor(currentConvoTag, remoteIntro);
       }
     }
     // lookup router in intro if set and unknown
