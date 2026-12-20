@@ -705,7 +705,7 @@ namespace llarp::iwp
       {
         if (itr->second.IsTimedOut(now))
         {
-          m_ReplayFilter.emplace(itr->first, now);
+          m_ReplayFilter.Insert(itr->first);
           itr = m_RXMsgs.erase(itr);
         }
         else
@@ -718,19 +718,6 @@ namespace llarp::iwp
     }
     if (need_pump)
       TriggerPump();
-    {
-      // decay replay window
-      auto itr = m_ReplayFilter.begin();
-      while (itr != m_ReplayFilter.end())
-      {
-        if (itr->second + ReplayWindow <= now)
-        {
-          itr = m_ReplayFilter.erase(itr);
-        }
-        else
-          ++itr;
-      }
-    }
   }
 
   static constexpr size_t INTROSIZE = PubKey::SIZE + PubKey::SIZE + TUNNONCESIZE + Signature::SIZE;
@@ -1120,15 +1107,12 @@ namespace llarp::iwp
       return;
     }
     LogTrace("rxid=", rxid, " sz=", sz, " h=", oxenc::to_hex(pos, p2), " from ", m_RemoteAddr);
+    // check for replay
+    if (m_ReplayFilter.Contains(rxid))
     {
-      // check for replay
-      auto itr = m_ReplayFilter.find(rxid);
-      if (itr != m_ReplayFilter.end())
-      {
-        m_SendMACKs.emplace(rxid);
-        LogTrace("duplicate rxid=", rxid, " from ", m_RemoteAddr);
-        return;
-      }
+      m_SendMACKs.emplace(rxid);
+      LogTrace("duplicate rxid=", rxid, " from ", m_RemoteAddr);
+      return;
     }
     {
       const auto now = m_Parent->Now();
@@ -1172,7 +1156,7 @@ namespace llarp::iwp
     auto itr = m_RXMsgs.find(rxid);
     if (itr == m_RXMsgs.end())
     {
-      if (m_ReplayFilter.find(rxid) == m_ReplayFilter.end())
+      if (not m_ReplayFilter.Contains(rxid))
       {
         LogTrace("no rxid=", rxid, " for ", m_RemoteAddr);
         auto nack = CreatePacket(Command::eNACK, 8);
@@ -1207,7 +1191,7 @@ namespace llarp::iwp
   {
     const auto rxid = msg.m_MsgID;
     std::optional<ILinkSession::Message_t> toDeliver;
-    if (m_ReplayFilter.emplace(rxid, m_Parent->Now()).second)
+    if (m_ReplayFilter.Insert(rxid))
     {
       toDeliver = std::move(msg.m_Data);
       m_SendMACKs.emplace(rxid);

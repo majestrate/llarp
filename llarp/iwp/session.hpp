@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <llarp/link/session.hpp>
 #include "message_buffer.hpp"
+#include "replay_filter.hpp"
 
 #include <concepts>
 #include <map>
@@ -26,8 +27,6 @@ namespace llarp::iwp
   static constexpr std::chrono::milliseconds DeliveryTimeout = 2500ms;
   /// Time how long we wait to receive a message
   static constexpr auto ReceivalTimeout = DeliveryTimeout + 500ms;
-  /// How long to keep a replay window for
-  static constexpr auto ReplayWindow = ReceivalTimeout * 2;
   /// How often to ack RX messages
   static constexpr std::chrono::milliseconds ACKResendInterval = 200ms;
   /// How often to retransmit TX fragments
@@ -244,8 +243,8 @@ namespace llarp::iwp
     std::map<uint64_t, InboundMessage> m_RXMsgs;
     std::map<uint64_t, OutboundMessage> m_TXMsgs;
 
-    /// maps rxid to time recieved
-    std::unordered_map<uint64_t, llarp_time_t> m_ReplayFilter;
+    /// sliding-window replay filter for completed/timed-out rxids
+    ReplayFilter<> m_ReplayFilter;
     /// rx messages to send in next round of multiacks
     util::descending_priority_queue<uint64_t> m_SendMACKs;
 
