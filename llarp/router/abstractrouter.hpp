@@ -374,6 +374,15 @@ namespace llarp
     virtual path::BuildLimiter&
     pathBuildLimiter() = 0;
 
+    /// Record a path build failure attributed to this relay. Clients drop a
+    /// relay as invalid after repeated failures in a short window.
+    virtual runtime::Task<void>
+    RecordPathBuildFailure(RouterID relay) = 0;
+
+    /// Return true if a client currently treats this relay as invalid.
+    virtual runtime::Task<bool>
+    IsInvalidRelay(RouterID relay) const = 0;
+
     /// return true if we have at least 1 session to this router in either
     /// direction
     virtual runtime::Task<bool>

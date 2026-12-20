@@ -103,8 +103,8 @@ namespace llarp
     bool
     IsRegistered(const RouterID& remote) const override EXCLUDES(_mutex);
 
-    bool
-    CheckRC(const RouterContact& rc) const override;
+    runtime::Task<bool>
+    CheckRC(RouterContact rc) const override;
 
     bool
     GetRandomWhitelistRouter(RouterID& router) const override EXCLUDES(_mutex);
@@ -148,8 +148,8 @@ namespace llarp
     void
     LaunchLookup(RouterID router);
 
-    void
-    HandleDHTLookupResult(RouterID remote, const std::vector<RouterContact>& results);
+    runtime::Task<void>
+    HandleDHTLookupResult(RouterID remote, std::vector<RouterContact> results);
 
     bool
     HavePendingLookup(RouterID remote) const EXCLUDES(_mutex);

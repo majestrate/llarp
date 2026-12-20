@@ -922,9 +922,14 @@ namespace llarp::service
     std::unordered_set<RouterID> exclude;
     ForEachPath([&exclude](auto path) { exclude.insert(path->Endpoint()); });
     auto blacklist = SnodeBlacklist();
-    const auto maybe =
-        co_await m_router->nodedb()->GetRandom([exclude, r = m_router](const auto& rc) -> bool {
-          return exclude.count(rc.pubkey) == 0 and not r->routerProfiling().IsBadForPath(rc.pubkey);
+    const auto maybe = co_await m_router->nodedb()->GetRandom(
+        [exclude, r = m_router](const auto& rc) -> runtime::Task<bool> {
+          if (exclude.count(rc.pubkey) != 0 or r->routerProfiling().IsBadForPath(rc.pubkey))
+            co_return false;
+          const bool invalid = co_await r->IsInvalidRelay(rc.pubkey);
+          if (not co_await r->nodedb()->actor().schedule())
+            co_return false;
+          co_return not invalid;
         });
 
     if (maybe)
@@ -1747,8 +1752,7 @@ namespace llarp::service
         co_return;
       if (not res or not res->introset or res->introset->IsExpired(Now()))
         continue;
-      found.push_back(IntroSetLookup{
-          std::move(*res->introset), res->endpoint, res->relayOrder});
+      found.push_back(IntroSetLookup{std::move(*res->introset), res->endpoint, res->relayOrder});
     }
   }
 
@@ -1832,11 +1836,7 @@ namespace llarp::service
             co_return nullptr;
           for (auto& lookup : introsets)
             OnLookup(
-                remote,
-                std::move(lookup.introset),
-                lookup.endpoint,
-                remaining,
-                lookup.relayOrder);
+                remote, std::move(lookup.introset), lookup.endpoint, remaining, lookup.relayOrder);
         }
       }
 

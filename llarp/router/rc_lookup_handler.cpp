@@ -153,7 +153,7 @@ namespace llarp
         if (auto res = co_await ep->LookupRouterAnon(router))
         {
           co_await _logicActor.schedule();
-          HandleDHTLookupResult(router, *res);
+          co_await HandleDHTLookupResult(router, std::move(*res));
           co_return;
         }
       }
@@ -171,7 +171,7 @@ namespace llarp
     }
     else
     {
-      HandleDHTLookupResult(router, *res);
+      co_await HandleDHTLookupResult(router, std::move(*res));
     }
   }
 
@@ -241,19 +241,27 @@ namespace llarp
     return whitelistRouters.count(remote) or greylistRouters.count(remote);
   }
 
-  bool
-  RCLookupHandler::CheckRC(const RouterContact& rc) const
+  runtime::Task<bool>
+  RCLookupHandler::CheckRC(RouterContact rc) const
   {
     if (not SessionIsAllowed(rc.pubkey))
     {
       _dht->impl->DelRCNodeAsync(dht::Key_t{rc.pubkey});
-      return false;
+      co_return false;
     }
 
     if (not rc.Verify(_dht->impl->Now()))
     {
       LogWarn("RC for ", RouterID(rc.pubkey), " is invalid");
-      return false;
+      co_return false;
+    }
+
+    if (auto* router = _dht->impl->GetRouter();
+        router and co_await router->IsInvalidRelay(rc.pubkey))
+    {
+      LogWarn("RC for ", RouterID(rc.pubkey), " is invalid");
+      _dht->impl->DelRCNodeAsync(dht::Key_t{rc.pubkey});
+      co_return false;
     }
 
     // update nodedb if required
@@ -264,7 +272,7 @@ namespace llarp
       _dht->impl->PutRCNodeAsync(rc);
     }
 
-    return true;
+    co_return true;
   }
 
   size_t
@@ -298,7 +306,7 @@ namespace llarp
     if (!SessionIsAllowed(newrc.pubkey))
       return false;
 
-    _worker.dispatch([this, newrc] { CheckRC(newrc); });
+    _worker.dispatch([this, newrc] { return CheckRC(newrc); });
 
     // update dht if required
     if (_dht->impl->Nodes()->HasNode(dht::Key_t{newrc.pubkey}))
@@ -446,25 +454,25 @@ namespace llarp
     }
   }
 
-  void
-  RCLookupHandler::HandleDHTLookupResult(RouterID remote, const std::vector<RouterContact>& results)
+  runtime::Task<void>
+  RCLookupHandler::HandleDHTLookupResult(RouterID remote, std::vector<RouterContact> results)
   {
     if (not results.size())
     {
       FinalizeRequest(remote, nullptr, RCRequestResult::RouterNotFound);
-      return;
+      co_return;
     }
 
     if (not SessionIsAllowed(remote))
     {
       FinalizeRequest(remote, &results[0], RCRequestResult::InvalidRouter);
-      return;
+      co_return;
     }
 
-    if (not CheckRC(results[0]))
+    if (not co_await CheckRC(results[0]))
     {
       FinalizeRequest(remote, &results[0], RCRequestResult::BadRC);
-      return;
+      co_return;
     }
 
     FinalizeRequest(remote, &results[0], RCRequestResult::Success);

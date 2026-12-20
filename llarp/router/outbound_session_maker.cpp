@@ -48,12 +48,10 @@ namespace llarp
     if (isOutbound)
     {
       if (_worker)
-        _worker->dispatch([this, rc] { VerifyRC(rc); });
-      else
-        VerifyRC(rc);
+        _worker->dispatch([this, rc] { return VerifyRC(rc); });
       return true;
     }
-    return _rcLookup->CheckRC(rc);
+    return true;
   }
 
   void
@@ -378,13 +376,13 @@ namespace llarp
     }
   }
 
-  void
-  OutboundSessionMaker::VerifyRC(const RouterContact rc)
+  runtime::Task<void>
+  OutboundSessionMaker::VerifyRC(RouterContact rc)
   {
-    if (not _rcLookup->CheckRC(rc))
+    if (not co_await _rcLookup->CheckRC(rc))
     {
       FinalizeRequest(rc.pubkey, SessionResult::InvalidRouter);
-      return;
+      co_return;
     }
 
     FinalizeRequest(rc.pubkey, SessionResult::Establish);

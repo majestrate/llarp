@@ -119,8 +119,8 @@ namespace llarp
     runtime::Task<void>
     OnRouterContactResult(const RouterID& router, const RCRequestOutcome& outcome);
 
-    void
-    VerifyRC(const RouterContact rc);
+    runtime::Task<void>
+    VerifyRC(RouterContact rc);
 
     void
     CreatePendingSession(const RouterID& router) EXCLUDES(_mutex);

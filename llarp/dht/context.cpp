@@ -37,7 +37,8 @@ namespace llarp::dht
     void
     StoreRC(const RouterContact rc) const override
     {
-      GetRouter()->rcLookupHandler().CheckRC(rc);
+      auto* router = GetRouter();
+      router->logicActor().dispatch([router, rc] { return router->rcLookupHandler().CheckRC(rc); });
     }
 
     void

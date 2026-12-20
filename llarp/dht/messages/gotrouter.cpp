@@ -119,7 +119,7 @@ namespace llarp::dht
     // store if valid
     for (const auto& rc : foundRCs)
     {
-      if (not dht.GetRouter()->rcLookupHandler().CheckRC(rc))
+      if (not co_await dht.GetRouter()->rcLookupHandler().CheckRC(rc))
         co_return false;
       if (txid == 0)  // txid == 0 on gossip
       {

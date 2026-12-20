@@ -44,7 +44,7 @@ namespace llarp::dht
       RouterContact found;
       for (const auto& rc : valuesFound)
       {
-        if (found.OtherIsNewer(rc) && parent->GetRouter()->rcLookupHandler().CheckRC(rc))
+        if (found.OtherIsNewer(rc) && co_await parent->GetRouter()->rcLookupHandler().CheckRC(rc))
           found = rc;
       }
       valuesFound.clear();

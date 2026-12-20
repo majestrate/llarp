@@ -257,6 +257,15 @@ namespace llarp
           if (m_router->routerProfiling().IsBadForPath(rc.pubkey))
             continue;
 
+          if (co_await m_router->IsInvalidRelay(rc.pubkey))
+          {
+            if (not co_await BuilderActor().schedule())
+              co_return std::nullopt;
+            continue;
+          }
+          if (not co_await BuilderActor().schedule())
+            co_return std::nullopt;
+
           co_return rc;
         }
       }
@@ -266,8 +275,13 @@ namespace llarp
     runtime::Task<std::optional<std::vector<RouterContact>>>
     Builder::GetHopsForBuild()
     {
-      auto filter = [r = m_router](const auto& rc) -> bool {
-        return not r->routerProfiling().IsBadForPath(rc.pubkey);
+      auto filter = [r = m_router](const auto& rc) -> runtime::Task<bool> {
+        if (r->routerProfiling().IsBadForPath(rc.pubkey))
+          co_return false;
+        const bool invalid = co_await r->IsInvalidRelay(rc.pubkey);
+        if (not co_await r->nodedb()->actor().schedule())
+          co_return false;
+        co_return not invalid;
       };
       if (const auto maybe = co_await m_router->nodedb()->GetRandom(filter))
       {
@@ -373,6 +387,11 @@ namespace llarp
       else
         co_return std::nullopt;
 
+      if (co_await m_router->IsInvalidRelay(endpointRC.pubkey))
+        co_return std::nullopt;
+      if (not co_await BuilderActor().schedule())
+        co_return std::nullopt;
+
       for (size_t idx = hops.size(); idx < numHops; ++idx)
       {
         if (idx + 1 == numHops)
@@ -381,29 +400,37 @@ namespace llarp
         }
         else
         {
-          auto filter =
-              [&hops, r = m_router, endpointRC, pathConfig, exclude](const auto& rc) -> bool {
+          auto filter = [&hops, r = m_router, endpointRC, pathConfig, exclude](
+                            const auto& rc) -> runtime::Task<bool> {
             if (exclude.count(rc.pubkey))
-              return false;
+              co_return false;
 
             std::set<RouterContact> hopsSet;
             hopsSet.insert(endpointRC);
             hopsSet.insert(hops.begin(), hops.end());
 
             if (r->routerProfiling().IsBadForPath(rc.pubkey, 1))
-              return false;
+              co_return false;
+            if (co_await r->IsInvalidRelay(rc.pubkey))
+            {
+              if (not co_await r->nodedb()->actor().schedule())
+                co_return false;
+              co_return false;
+            }
+            if (not co_await r->nodedb()->actor().schedule())
+              co_return false;
             for (const auto& hop : hopsSet)
             {
               if (hop.pubkey == rc.pubkey)
-                return false;
+                co_return false;
             }
 
             hopsSet.insert(rc);
 #ifndef TESTNET
             if (not pathConfig.Acceptable(hopsSet))
-              return false;
+              co_return false;
 #endif
-            return rc.pubkey != endpointRC.pubkey;
+            co_return rc.pubkey != endpointRC.pubkey;
           };
 
           if (const auto maybe = co_await m_router->nodedb()->GetRandom(filter))

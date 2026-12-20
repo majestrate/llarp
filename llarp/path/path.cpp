@@ -216,6 +216,7 @@ namespace llarp::path
             " hops=",
             HopsString());
         r->routerProfiling().MarkHopFail(*failedAt);
+        co_await r->RecordPathBuildFailure(*failedAt);
       }
       else
         r->routerProfiling().MarkPathFail(this);

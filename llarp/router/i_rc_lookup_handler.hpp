@@ -62,8 +62,8 @@ namespace llarp
     virtual bool
     IsRegistered(const RouterID& remote) const = 0;
 
-    virtual bool
-    CheckRC(const RouterContact& rc) const = 0;
+    virtual runtime::Task<bool>
+    CheckRC(RouterContact rc) const = 0;
 
     virtual bool
     GetRandomWhitelistRouter(RouterID& router) const = 0;

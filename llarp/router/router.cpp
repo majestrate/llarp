@@ -44,6 +44,7 @@ namespace llarp
   Router::Router(EventLoop_ptr loop, std::shared_ptr<vpn::Platform> vpnPlatform)
       : _loop{std::move(loop)}
       , _vpnPlatform{std::move(vpnPlatform)}
+      , m_PathBuildFailures{m_LogicActor}
       , paths{this}
       , m_TransitWorker{paths, m_LogicActor}
       , m_PathWorker{paths, m_LogicActor}
@@ -178,7 +179,13 @@ namespace llarp
       co_return std::nullopt;
     }
 
-    if (const auto maybe = co_await nodedb()->GetRandom([](const auto&) -> bool { return true; }))
+    if (const auto maybe =
+            co_await nodedb()->GetRandom([this](const auto& rc) -> runtime::Task<bool> {
+              const bool invalid = co_await IsInvalidRelay(rc.pubkey);
+              if (not co_await nodedb()->actor().schedule())
+                co_return false;
+              co_return not invalid;
+            }))
       co_return maybe->pubkey;
     co_return std::nullopt;
   }
@@ -326,6 +333,33 @@ namespace llarp
   Router::IsServiceNode() const
   {
     return m_isServiceNode;
+  }
+
+  runtime::Task<void>
+  Router::RecordPathBuildFailure(RouterID relay)
+  {
+    if (IsServiceNode())
+      co_return;
+    if (not co_await m_PathBuildFailures.RecordFailure(relay, Now()))
+      co_return;
+
+    LogWarn(
+        "removing relay ",
+        relay,
+        " as invalid after ",
+        path::PathBuildFailureTracker::FailThreshold,
+        " path build failures in ",
+        ToString(path::PathBuildFailureTracker::Window));
+    auto db = nodedb();
+    db->actor().dispatch([db, relay] { return db->Remove(relay); });
+  }
+
+  runtime::Task<bool>
+  Router::IsInvalidRelay(RouterID relay) const
+  {
+    if (IsServiceNode())
+      co_return false;
+    co_return co_await m_PathBuildFailures.IsInvalid(relay, Now());
   }
 
   bool
@@ -775,6 +809,9 @@ namespace llarp
     llarp::sys::service_manager->report_periodic_stats();
 
     m_PathBuildLimiter.Decay(now);
+    co_await m_PathBuildFailures.Decay(now);
+    if (not co_await m_LogicActor.schedule())
+      co_return;
 
     routerProfiling().Tick();
 
@@ -1028,7 +1065,7 @@ namespace llarp
   {
     for (const auto& rc : results)
     {
-      _rcLookupHandler.CheckRC(rc);
+      m_LogicActor.dispatch([this, rc] { return _rcLookupHandler.CheckRC(rc); });
     }
   }
 
@@ -1534,6 +1571,14 @@ namespace llarp
   {
     co_await m_LogicActor.schedule();
     if (_stopping or not session)
+      co_return;
+    if (inbound and not co_await _rcLookupHandler.CheckRC(session->GetRemoteRC()))
+    {
+      if (auto* link = session->GetLinkLayer())
+        co_await link->CloseSessionTo(RouterID{session->GetPubKey()});
+      co_return;
+    }
+    if (not co_await m_LogicActor.schedule())
       co_return;
     if (not ConnectionEstablished(session.get(), inbound))
     {

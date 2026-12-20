@@ -14,6 +14,7 @@
 #include <llarp/messages/link_message_parser.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/path/path_context.hpp>
+#include <llarp/path/path_build_failures.hpp>
 #include <llarp/profiling.hpp>
 #include <llarp/router_contact.hpp>
 #include "outbound_message_handler.hpp"
@@ -76,6 +77,12 @@ namespace llarp
     {
       return m_PathBuildLimiter;
     }
+
+    runtime::Task<void>
+    RecordPathBuildFailure(RouterID relay) override;
+
+    runtime::Task<bool>
+    IsInvalidRelay(RouterID relay) const override;
 
     path::TransitWorker&
     transitWorker() override
@@ -241,6 +248,7 @@ namespace llarp
     runtime::Actor m_LogicActor;
     runtime::Actor m_WorkerActor;
     runtime::Actor m_DiskActor;
+    mutable path::PathBuildFailureTracker m_PathBuildFailures;
     path::PathContext paths;
     path::TransitWorker m_TransitWorker;
     path::PathWorker m_PathWorker;
