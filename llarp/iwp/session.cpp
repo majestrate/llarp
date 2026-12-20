@@ -130,6 +130,8 @@ namespace llarp::iwp
     const bool valid = co_await msg.Verify(m_Parent->Worker());
     if (not co_await m_Parent->actor().schedule())
       co_return;
+    if (m_State == State::Closed)
+      co_return;
     if (not valid)
     {
       LogError("Inbound LIM verify Error from ", m_RemoteAddr);
@@ -152,7 +154,7 @@ namespace llarp::iwp
       co_await Close();
       co_return;
     }
-    co_await m_Parent->Events().OnSessionEstablished(shared_from_this(), true);
+    co_await m_Parent->Events().OnSessionEstablished(self, true);
   }
 
   runtime::Task<void>
@@ -161,6 +163,8 @@ namespace llarp::iwp
     auto self = shared_from_this();
     const bool valid = co_await msg.Verify(m_Parent->Worker());
     if (not co_await m_Parent->actor().schedule())
+      co_return;
+    if (m_State == State::Closed)
       co_return;
     if (not valid)
     {
@@ -177,9 +181,10 @@ namespace llarp::iwp
 
     m_RemoteRC = msg.rc;
     m_LimState = LimState::Reneg;
-    assert(shared_from_this().use_count() > 1);
     const auto st = co_await SendOurLIM();
     if (not co_await m_Parent->actor().schedule())
+      co_return;
+    if (m_State == State::Closed)
       co_return;
     if (st == ILinkSession::DeliveryStatus::eDeliverySuccess)
     {
@@ -351,16 +356,14 @@ namespace llarp::iwp
     auto weak = weak_from_this();
     auto* link = m_Parent;
     auto hashed = co_await link->hasher()->async_hash_many(std::move(msgs));
-    if (not co_await link->actor().schedule())
-      co_return;
     auto self = weak.lock();
     if (not self)
       co_return;
     for (const auto& msg : hashed)
     {
-      co_await self->RecvHashed(msg);
       if (not co_await link->actor().schedule())
         co_return;
+      co_await self->RecvHashed(msg);
     }
     self->TriggerPump();
   }
