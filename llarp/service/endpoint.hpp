@@ -26,6 +26,7 @@
 #include <optional>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 #include <oxenc/variant.h>
 
 #include <llarp/vpn/egres_packet_router.hpp>
@@ -55,6 +56,13 @@ namespace llarp::service
 
   /// number of unique snodes we want to talk to do to ons lookups
   inline constexpr size_t MIN_ENDPOINTS_FOR_LNS_LOOKUP = 2;
+
+  struct IntroSetLookup
+  {
+    IntroSet introset;
+    RouterID endpoint;
+    uint64_t relayOrder = 0;
+  };
 
   struct Endpoint : public path::Builder,
                     public ILookupHolder,
@@ -584,6 +592,17 @@ namespace llarp::service
 
     runtime::Task<void>
     FlushPendingTrafficForService(Address remote);
+
+    runtime::Task<std::vector<IntroSetLookup>>
+    SendIntrosetLookups(Address remote, llarp_time_t timeout);
+
+    runtime::Task<void>
+    CollectIntrosetLookupsOnPath(
+        Address remote,
+        path::Path_ptr path,
+        uint64_t order,
+        llarp_time_t timeout,
+        std::vector<IntroSetLookup>& found);
 
     std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
 

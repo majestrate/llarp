@@ -1616,7 +1616,10 @@ namespace llarp::service
       // a sibling lookup may already have created a session; do not fail waiters
       // while that handshake is still in progress.
       if (pendingForAddr == 0 and m_state->m_RemoteSessions.count(addr) == 0)
+      {
+        m_IntrosetLookupFilter.Remove(addr);
         InformPathToService(addr, nullptr);
+      }
       return false;
     }
     // check for established outbound context
@@ -1657,123 +1660,206 @@ namespace llarp::service
     }
   }
 
+  namespace
+  {
+    struct IntrosetLookupJoin
+    {
+      size_t remaining = 0;
+      std::coroutine_handle<> handle{};
+
+      void
+      arrive()
+      {
+        if (remaining > 0)
+          --remaining;
+        if (remaining != 0)
+          return;
+        if (auto h = std::exchange(handle, {}))
+          h.resume();
+      }
+
+      struct Awaiter
+      {
+        IntrosetLookupJoin& join;
+
+        bool
+        await_ready() const noexcept
+        {
+          return join.remaining == 0;
+        }
+
+        bool
+        await_suspend(std::coroutine_handle<> h) noexcept
+        {
+          join.handle = h;
+          if (join.remaining != 0)
+            return true;
+          join.handle = {};
+          return false;
+        }
+
+        void
+        await_resume() const noexcept
+        {}
+      };
+
+      Awaiter
+      operator co_await() noexcept
+      {
+        return Awaiter{*this};
+      }
+    };
+  }  // namespace
+
+  runtime::Task<void>
+  Endpoint::CollectIntrosetLookupsOnPath(
+      Address remote,
+      path::Path_ptr path,
+      uint64_t order,
+      llarp_time_t timeout,
+      std::vector<IntroSetLookup>& found)
+  {
+    auto self = GetSelf();
+    static constexpr size_t RequestsPerLookup = 2;
+    const dht::Key_t location = remote.ToKey();
+    for (size_t count = 0; count < RequestsPerLookup; ++count)
+    {
+      const auto thisOrder = order + count;
+      auto* job = new HiddenServiceAddressLookup(
+          this,
+          location,
+          PubKey{remote.as_array()},
+          path->Endpoint(),
+          thisOrder,
+          GenTXID(),
+          timeout + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
+      LogInfo(
+          "doing lookup for ",
+          remote,
+          " via ",
+          path->Endpoint(),
+          " at ",
+          location,
+          " order=",
+          thisOrder);
+      auto res = co_await job->Run(path, Router());
+      if (not co_await m_Actor.schedule())
+        co_return;
+      if (not res or not res->introset or res->introset->IsExpired(Now()))
+        continue;
+      found.push_back(IntroSetLookup{
+          std::move(*res->introset), res->endpoint, res->relayOrder});
+    }
+  }
+
+  runtime::Task<std::vector<IntroSetLookup>>
+  Endpoint::SendIntrosetLookups(Address remote, llarp_time_t timeout)
+  {
+    auto self = GetSelf();
+    std::vector<IntroSetLookup> found;
+    if (not co_await m_Actor.schedule())
+      co_return found;
+
+    static constexpr size_t NumParallelLookups = 2;
+    static constexpr size_t RequestsPerLookup = 2;
+
+    const auto paths = GetManyPathsWithUniqueEndpoints(this, NumParallelLookups);
+    if (paths.empty())
+      co_return found;
+    if (not m_IntrosetLookupFilter.Insert(remote))
+      co_return found;
+
+    IntrosetLookupJoin join;
+    join.remaining = paths.size();
+    uint64_t order = 0;
+    for (const auto& path : paths)
+    {
+      const auto startOrder = order;
+      order += RequestsPerLookup;
+      m_Actor.dispatch(
+          [this, remote, path, startOrder, timeout, &found, &join]() -> runtime::Task<void> {
+            co_await CollectIntrosetLookupsOnPath(remote, path, startOrder, timeout, found);
+            join.arrive();
+          });
+    }
+    co_await join;
+    if (found.empty())
+      m_IntrosetLookupFilter.Remove(remote);
+    co_return found;
+  }
+
   runtime::Task<OutboundContext*>
   Endpoint::EnsurePathToService(Address remote, llarp_time_t timeout)
   {
     auto self = GetSelf();
-    co_await m_Actor.schedule();
+    if (not co_await m_Actor.schedule())
+      co_return nullptr;
 
     if (not WantsOutboundSession(remote))
       co_return nullptr;
 
-    auto& sessions = m_state->m_RemoteSessions;
-    {
-      auto [first, last] = sessions.equal_range(remote);
+    const auto deadline = Now() + timeout;
+
+    auto readySession = [this, remote]() -> OutboundContext* {
+      auto [first, last] = m_state->m_RemoteSessions.equal_range(remote);
       for (auto itr = first; itr != last; ++itr)
       {
         if (itr->second->ReadyToSend())
-        {
-          InformPathToService(remote, itr->second.get());
-          co_return itr->second.get();
-        }
+          return itr->second.get();
       }
-    }
-
-    struct ServiceLookupAwaiter
-    {
-      Endpoint* ep;
-      Address remote;
-      llarp_time_t timeout;
-      ServiceLookupWaiter waiter{};
-
-      bool
-      await_ready() const noexcept
-      {
-        return false;
-      }
-
-      bool
-      await_suspend(std::coroutine_handle<> h)
-      {
-        /// how many routers to use for lookups
-        static constexpr size_t NumParallelLookups = 2;
-        /// how many requests per router
-        static constexpr size_t RequestsPerLookup = 2;
-
-        waiter.handle = h;
-        /// check replay filter
-        if (not ep->m_IntrosetLookupFilter.Insert(remote))
-        {
-          const bool hasPending = std::ranges::any_of(
-              ep->m_state->m_PendingLookups,
-              [r = remote](const auto& item) { return item.second->IsFor(r); });
-          const bool hasSession = ep->m_state->m_RemoteSessions.count(remote) > 0;
-          if (not hasPending and not hasSession)
-            return false;
-          ep->m_state->m_PendingServiceLookups.emplace(remote, &waiter);
-          return true;
-        }
-
-        const auto paths = GetManyPathsWithUniqueEndpoints(ep, NumParallelLookups);
-        const dht::Key_t location = remote.ToKey();
-        uint64_t order = 0;
-        bool sentAny = false;
-
-        for (const auto& path : paths)
-        {
-          for (size_t count = 0; count < RequestsPerLookup; ++count)
-          {
-            auto* job = new HiddenServiceAddressLookup(
-                ep,
-                location,
-                PubKey{remote.as_array()},
-                path->Endpoint(),
-                order,
-                ep->GenTXID(),
-                timeout + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
-            LogInfo(
-                "doing lookup for ",
-                remote,
-                " via ",
-                path->Endpoint(),
-                " at ",
-                location,
-                " order=",
-                order);
-            order++;
-            sentAny = true;
-            ep->m_Actor.dispatch(
-                [weak_self = ep->GetWeak(), endpoint = ep, lookup = job, p = path]() mutable
-                    -> runtime::Task<void> {
-                  auto res = co_await lookup->Run(std::move(p), endpoint->Router());
-                  if (not res)
-                    co_return;
-                  auto keepalive = weak_self.lock();
-                  if (not keepalive)
-                    co_return;
-                  endpoint->OnLookup(
-                      res->remote,
-                      std::move(res->introset),
-                      res->endpoint,
-                      res->timeLeft,
-                      res->relayOrder);
-                });
-          }
-        }
-        if (not sentAny)
-          return false;
-        ep->m_state->m_PendingServiceLookups.emplace(remote, &waiter);
-        return true;
-      }
-
-      OutboundContext*
-      await_resume() const noexcept
-      {
-        return waiter.ctx;
-      }
+      return nullptr;
     };
 
-    co_return co_await ServiceLookupAwaiter{this, remote, timeout};
+    while (true)
+    {
+      if (auto* ctx = readySession())
+      {
+        InformPathToService(remote, ctx);
+        co_return ctx;
+      }
+
+      const bool hasPending = std::ranges::any_of(
+          m_state->m_PendingLookups,
+          [remote](const auto& item) { return item.second->IsFor(remote); });
+      const bool hasSession = m_state->m_RemoteSessions.count(remote) > 0;
+      if (not hasPending and not hasSession)
+      {
+        const auto remaining = deadline > Now() ? deadline - Now() : 0s;
+        if (remaining > 0s)
+        {
+          auto introsets = co_await SendIntrosetLookups(remote, remaining);
+          if (not co_await m_Actor.schedule())
+            co_return nullptr;
+          for (auto& lookup : introsets)
+            OnLookup(
+                remote,
+                std::move(lookup.introset),
+                lookup.endpoint,
+                remaining,
+                lookup.relayOrder);
+        }
+      }
+
+      if (Now() >= deadline)
+        break;
+
+      auto slice = deadline - Now();
+      if (slice > IntrosetLookupCooldown)
+        slice = IntrosetLookupCooldown;
+      if (slice <= 0s)
+        break;
+      co_await Loop()->sleep(slice, m_Actor);
+      if (not co_await m_Actor.schedule())
+        co_return nullptr;
+    }
+
+    if (auto* ctx = readySession())
+    {
+      InformPathToService(remote, ctx);
+      co_return ctx;
+    }
+    LogWarn(Name(), " timed out ensuring path to ", remote.ToString());
+    co_return nullptr;
   }
 
   void
