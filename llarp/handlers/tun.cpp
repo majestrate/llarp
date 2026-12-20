@@ -1268,6 +1268,8 @@ namespace llarp::handlers
     auto queue = std::move(itr->second);
     m_PendingEnsureSends.erase(itr);
     if (not maybe)
+      maybe = GetBestConvoTagFor(to);
+    if (not maybe)
     {
       var::visit(
           [this, count = queue.size()](auto&& addr) {

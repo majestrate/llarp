@@ -973,8 +973,13 @@ namespace llarp::service
            target = addr,
            timeout = std::max(left, PathAlignmentTimeout())]() -> runtime::Task<void> {
             auto* session = co_await ctx->WaitUntilReady(timeout);
-            if (auto keepalive = weak_self.lock())
-              self->InformPathToService(target, session);
+            // only publish success here; a timeout must not fail TUN waiters while
+            // handshake can still complete. Pump/death notify those waiters.
+            if (session)
+            {
+              if (auto keepalive = weak_self.lock())
+                self->InformPathToService(target, session);
+            }
           });
     }
   }
@@ -1608,8 +1613,9 @@ namespace llarp::service
           m_state->m_PendingLookups,
           [addr](const auto& item) -> bool { return item.second->IsFor(addr); });
 
-      // inform all if we have no more pending lookups for this address
-      if (pendingForAddr == 0)
+      // a sibling lookup may already have created a session; do not fail waiters
+      // while that handshake is still in progress.
+      if (pendingForAddr == 0 and m_state->m_RemoteSessions.count(addr) == 0)
         InformPathToService(addr, nullptr);
       return false;
     }

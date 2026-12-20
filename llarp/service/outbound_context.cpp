@@ -211,11 +211,26 @@ namespace llarp::service
       // ignore new path if we are marked dead
       LogInfo(Name(), " marked bad, ignoring new path");
       p->EnterState(path::ePathIgnore, Now());
+      return;
     }
-    else if (p->Endpoint() == m_NextIntro.router)
+    if (p->Endpoint() == m_NextIntro.router)
     {
-      // we now have a path to the next intro, swap intros
       SwapIntros();
+      return;
+    }
+    // introset updates can shift m_NextIntro while a path is still building; if
+    // we have no send intro yet, adopt whichever published intro this path hit.
+    if (remoteIntro.router.IsZero())
+    {
+      for (const auto& intro : currentIntroSet.intros)
+      {
+        if (intro.router == p->Endpoint())
+        {
+          m_NextIntro = intro;
+          SwapIntros();
+          return;
+        }
+      }
     }
   }
 
@@ -353,6 +368,7 @@ namespace llarp::service
         LogError(Name(), " no cached key after sending intro, we are in a fugged state, oh no");
         return true;
       }
+      m_Endpoint->InformPathToService(Addr(), this);
     }
 
     if (m_GotInboundTraffic and m_LastInboundTraffic + sendTimeout <= now)
@@ -469,6 +485,11 @@ namespace llarp::service
     auto ctx = weak.lock();
     if (not ctx or ctx->m_ReadyWaiters.empty())
       co_return;
+    if (ctx->ReadyToSend())
+    {
+      ctx->ResolveReadyWaiters(ctx.get());
+      co_return;
+    }
     LogWarn(ctx->Name(), " did not obtain session in time");
     ctx->ResolveReadyWaiters(nullptr);
     (void)epKeepAlive;
