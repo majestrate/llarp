@@ -483,6 +483,9 @@ namespace llarp
     runtime::Task<bool>
     QueueToOrQueue(const RouterID& remote, const ILinkMessage& msg) override;
 
+    runtime::Task<bool>
+    QueueManyToOrQueue(const RouterID& remote, std::span<const ILinkMessage* const> msgs) override;
+
     runtime::Task<std::vector<PeerInfo>>
     GetPeers(bool randomize = false) const override;
 

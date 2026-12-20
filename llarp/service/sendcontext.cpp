@@ -10,7 +10,7 @@
 
 namespace llarp::service
 {
-  static constexpr size_t SendContextQueueSize = 512;
+  static constexpr size_t SendContextQueueSize = 2048;
 
   SendContext::SendContext(
       ServiceInfo ident, const Introduction& intro, path::PathSet* send, Endpoint* ep)
@@ -29,7 +29,8 @@ namespace llarp::service
     if (path->IsReady()
         and m_SendQueue.tryPushBack(
                 std::make_pair(
-                    std::make_shared<routing::PathTransferMessage>(*msg, remoteIntro.pathID), path))
+                    std::make_shared<routing::PathTransferMessage>(*msg, remoteIntro.pathID),
+                    std::move(path)))
             == thread::QueueReturn::Success)
     {
       m_Endpoint->Router()->TriggerPump();
@@ -49,10 +50,13 @@ namespace llarp::service
     size_t num{};
     for (auto& [msg, path] : items)
     {
-      co_await path->owningActor().schedule();
+      auto& path_actor = path->owningActor();
+      if (&path_actor != &m_Endpoint->actor())
+        co_await path_actor.schedule();
       msg->S = path->NextSeqNo();
       const bool sent = co_await path->SendRoutingMessage(*msg, r);
-      co_await m_Endpoint->actor().schedule();
+      if (&path_actor != &m_Endpoint->actor())
+        co_await m_Endpoint->actor().schedule();
       if (sent)
       {
         m_Endpoint->m_Overhead.RecordOverhead(*msg);

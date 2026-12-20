@@ -68,7 +68,7 @@ namespace llarp
       using Hop_ptr = std::weak_ptr<TransitHop>;
       using Traffic_t = IHopHandler::TrafficEvent_t;
 
-      static constexpr size_t queue_length = 128;
+      static constexpr size_t queue_length = 2048;
 
       thread::Queue<std::pair<Hop_ptr, Traffic_t>> m_UpstreamSubmit;
       thread::Queue<std::pair<Hop_ptr, RelayUpstreamMessage>> m_UpstreamGather;

@@ -301,6 +301,9 @@ namespace llarp
     virtual runtime::Task<bool>
     QueueToOrQueue(const RouterID& remote, const ILinkMessage& msg) = 0;
 
+    virtual runtime::Task<bool>
+    QueueManyToOrQueue(const RouterID& remote, std::span<const ILinkMessage* const> msgs) = 0;
+
     virtual runtime::Task<void>
     PersistSessionUntil(const RouterID& remote, llarp_time_t until) = 0;
 

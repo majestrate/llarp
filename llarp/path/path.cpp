@@ -437,26 +437,25 @@ namespace llarp::path
     auto self = shared_from_this();
     if (not co_await owningActor().schedule())
       co_return;
+    std::vector<const ILinkMessage*> batch;
+    batch.reserve(msgs.size());
     for (const auto& msg : msgs)
     {
       m_TXRate += msg.X.size();
-      co_await r->QueueToOrQueue(Upstream(), msg);
+      batch.push_back(&msg);
     }
+    co_await r->QueueManyToOrQueue(Upstream(), batch);
     r->TriggerPump();
   }
 
   void
   PathWorker::UpstreamWork()
   {
-    while (m_UpstreamSubmit.enabled())
-    {
-      auto maybe = m_UpstreamSubmit.popFrontWithTimeout(1s);
-      if (not maybe)
-        continue;
-      auto& ev = maybe->second;
-      auto path = maybe->first.lock();
+    auto process = [this](auto& item) -> bool {
+      auto& ev = item.second;
+      auto path = item.first.lock();
       if (not path)
-        continue;
+        return false;
 
       const std::span<byte_t> buf(ev.first);
       TunnelNonce n = ev.second;
@@ -469,8 +468,19 @@ namespace llarp::path
       msg.X = buf;
       msg.Y = ev.second;
       msg.pathid = path->TXID();
-      if (m_UpstreamGather.tryPushBack(std::make_pair(maybe->first, msg))
-          == thread::QueueReturn::Success)
+      return m_UpstreamGather.tryPushBack(std::make_pair(std::move(item.first), std::move(msg)))
+          == thread::QueueReturn::Success;
+    };
+
+    while (m_UpstreamSubmit.enabled())
+    {
+      auto maybe = m_UpstreamSubmit.popFrontWithTimeout(1s);
+      if (not maybe)
+        continue;
+      bool pushed = process(*maybe);
+      while (auto next = m_UpstreamSubmit.tryPopFront())
+        pushed = process(*next) or pushed;
+      if (pushed)
         TriggerWakeup();
     }
   }
@@ -478,13 +488,13 @@ namespace llarp::path
   void
   PathWorker::SubmitUpstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev)
   {
-    m_UpstreamSubmit.tryPushBack(std::make_pair(path, ev));
+    m_UpstreamSubmit.tryPushBack(std::make_pair(std::move(path), std::move(ev)));
   }
 
   void
   PathWorker::SubmitDownstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev)
   {
-    m_DownstreamSubmit.tryPushBack(std::make_pair(path, ev));
+    m_DownstreamSubmit.tryPushBack(std::make_pair(std::move(path), std::move(ev)));
   }
 
   PathWorker::PathWorker(PathContext& ctx, runtime::Actor& actor)
@@ -508,8 +518,8 @@ namespace llarp::path
   {
     while (true)
     {
-      m_WakeupScheduled.store(false, std::memory_order_release);
       co_await Wakeup();
+      m_WakeupScheduled.store(false, std::memory_order_release);
       if (m_UpstreamGather.empty() and m_DownstreamGather.empty())
         co_return;
       if (m_WakeupScheduled.exchange(true, std::memory_order_acq_rel))
@@ -613,20 +623,15 @@ namespace llarp::path
   void
   PathWorker::DownstreamWork()
   {
-    while (m_DownstreamSubmit.enabled())
-    {
-      auto maybe = m_DownstreamSubmit.popFrontWithTimeout(1s);
-      if (not maybe)
-        continue;
-
-      auto& ev = maybe->second;
-      auto path = maybe->first.lock();
+    auto process = [this](auto& item) -> bool {
+      auto& ev = item.second;
+      auto path = item.first.lock();
       if (not path)
-        continue;
+        return false;
 
       const std::span<byte_t> buf(ev.first);
 
-      auto pair = std::make_pair(std::move(maybe->first), RelayDownstreamMessage{});
+      auto pair = std::make_pair(std::move(item.first), RelayDownstreamMessage{});
       auto& msg = pair.second;
       msg.Y = ev.second;
       for (const auto& hop : path->hops)
@@ -635,7 +640,18 @@ namespace llarp::path
         CryptoManager::instance()->xchacha20(buf, hop.shared, msg.Y);
       }
       msg.X = buf;
-      if (m_DownstreamGather.tryPushBack(pair) == thread::QueueReturn::Success)
+      return m_DownstreamGather.tryPushBack(std::move(pair)) == thread::QueueReturn::Success;
+    };
+
+    while (m_DownstreamSubmit.enabled())
+    {
+      auto maybe = m_DownstreamSubmit.popFrontWithTimeout(1s);
+      if (not maybe)
+        continue;
+      bool pushed = process(*maybe);
+      while (auto next = m_DownstreamSubmit.tryPopFront())
+        pushed = process(*next) or pushed;
+      if (pushed)
         TriggerWakeup();
     }
   }
@@ -863,7 +879,7 @@ namespace llarp::path
     if (not co_await r->logicActor().schedule())
       co_return false;
     if (reply.M.size())
-      co_await SendRoutingMessage(reply, r);
+      co_return co_await SendRoutingMessage(reply, r);
     co_return true;
   }
 

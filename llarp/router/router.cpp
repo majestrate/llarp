@@ -204,6 +204,12 @@ namespace llarp
     return _outboundMessageHandler.QueueMessageNoWait(remote, msg);
   }
 
+  runtime::Task<bool>
+  Router::QueueManyToOrQueue(const RouterID& remote, std::span<const ILinkMessage* const> msgs)
+  {
+    return _outboundMessageHandler.QueueMessagesNoWait(remote, msgs);
+  }
+
   runtime::Task<std::vector<PeerInfo>>
   Router::GetPeers(bool randomize) const
   {

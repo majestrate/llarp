@@ -49,6 +49,10 @@ namespace llarp
     runtime::Task<bool>
     QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg) override EXCLUDES(_mutex);
 
+    runtime::Task<bool>
+    QueueMessagesNoWait(const RouterID& remote, std::span<const ILinkMessage* const> msgs) override
+        EXCLUDES(_mutex);
+
     /* Called when pumping output queues, typically scheduled via a call to Router::TriggerPump().
      *
      * Processes messages on the shared message queue into their paths' respective
@@ -179,6 +183,10 @@ namespace llarp
     /// Finish queueing an already-encoded message without awaiting link delivery.
     runtime::Task<bool>
     QueueEncodedMessageNoWait(MessageQueueEntry ent);
+
+    /// Finish queueing a batch of already-encoded messages for the same remote router.
+    runtime::Task<bool>
+    QueueEncodedMessagesNoWait(RouterID remote, std::vector<MessageQueueEntry> entries);
 
     /* Processes messages on the shared message queue into their paths' respective
      * individual queues.

@@ -48,9 +48,9 @@ namespace llarp::service
   Endpoint::Endpoint(AbstractRouter* r, Context* parent)
       : path::Builder{r, 3, path::default_len, m_Actor}
       , context{parent}
-      , m_InboundTrafficQueue{512}
-      , m_SendQueue{512}
-      , m_RecvQueue{512}
+      , m_InboundTrafficQueue{2048}
+      , m_SendQueue{2048}
+      , m_RecvQueue{2048}
       , m_IntrosetLookupFilter{5s}
   {
     m_state = std::make_unique<EndpointState>();
@@ -96,6 +96,7 @@ namespace llarp::service
   void
   Endpoint::TriggerPumpFlush()
   {
+    m_PumpFlushDirty.store(true, std::memory_order_release);
     if (not m_PumpFlushScheduled.exchange(true, std::memory_order_acq_rel))
     {
       m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
@@ -103,9 +104,19 @@ namespace llarp::service
         if (not keepalive)
           co_return;
         if (not co_await self->m_Actor.defer())
+        {
+          self->m_PumpFlushScheduled.store(false, std::memory_order_release);
           co_return;
+        }
+        while (self->m_PumpFlushDirty.exchange(false, std::memory_order_acq_rel))
+        {
+          co_await self->Pump(self->Router()->Now());
+          if (not co_await self->m_Actor.schedule())
+            break;
+        }
         self->m_PumpFlushScheduled.store(false, std::memory_order_release);
-        co_await self->Pump(self->Router()->Now());
+        if (self->m_PumpFlushDirty.load(std::memory_order_acquire) and self->m_Actor.running())
+          self->TriggerPumpFlush();
       });
     }
   }
@@ -1503,7 +1514,7 @@ namespace llarp::service
       }
     }
     m_SendQueue.tryPushBack(
-        SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, replyPath), path});
+        SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, replyPath), std::move(path)});
   }
 
   void
@@ -1525,7 +1536,7 @@ namespace llarp::service
       LogWarn("invalidating convotag T=", tag);
       RemoveConvoTag(tag);
       m_SendQueue.tryPushBack(
-          SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, from), p});
+          SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, from), std::move(p)});
     }
   }
 
@@ -1942,10 +1953,10 @@ namespace llarp::service
       co_return;
     // handle inbound traffic sorted
     util::descending_priority_queue<ProtocolMessage> queue;
-    while (not m_InboundTrafficQueue.empty())
+    while (auto maybe = m_InboundTrafficQueue.tryPopFront())
     {
       // succ it out
-      queue.emplace(std::move(*m_InboundTrafficQueue.popFront()));
+      queue.emplace(std::move(**maybe));
     }
     while (not queue.empty())
     {
@@ -2013,30 +2024,29 @@ namespace llarp::service
     util::descending_priority_queue<SendEvent_t> sendq;
 
     // send queue flush
-    while (not m_SendQueue.empty())
+    while (auto item = m_SendQueue.tryPopFront())
     {
-      SendEvent_t item = m_SendQueue.popFront();
-      m_Overhead.RecordOverhead(*item.first);
-      sendq.emplace(std::move(item));
+      m_Overhead.RecordOverhead(*item->first);
+      sendq.emplace(std::move(*item));
     }
     while (not sendq.empty())
     {
       auto item = sendq.top();
       sendq.pop();
-      m_Actor.dispatch(
-          [self = GetSelf(),
-           ep = this,
-           msg = std::move(item.first),
-           path = std::move(item.second)]() mutable -> runtime::Task<void> {
-            co_await path->owningActor().schedule();
-            msg->S = path->NextSeqNo();
-            if (co_await path->SendRoutingMessage(*msg, ep->Router()))
-            {
-              co_await ep->actor().schedule();
-              ep->ConvoTagTX(msg->T.T);
-            }
-            (void)self;
-          });
+      auto& path = item.second;
+      auto& msg = item.first;
+      auto& path_actor = path->owningActor();
+      if (&path_actor != &m_Actor)
+        co_await path_actor.schedule();
+      msg->S = path->NextSeqNo();
+      const bool sent = co_await path->SendRoutingMessage(*msg, Router());
+      if (&path_actor != &m_Actor)
+      {
+        if (not co_await m_Actor.schedule())
+          co_return;
+      }
+      if (sent)
+        ConvoTagTX(msg->T.T);
     }
   }
 
@@ -2271,7 +2281,7 @@ namespace llarp::service
       {
         LogError("failed to encrypt and sign for session T=", transfer->T.T);
       }
-      m_SendQueue.tryPushBack(SendEvent_t{transfer, p});
+      m_SendQueue.tryPushBack(SendEvent_t{std::move(transfer), p});
       Router()->TriggerPump();
     }
   }

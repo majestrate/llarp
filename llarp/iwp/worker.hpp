@@ -4,13 +4,10 @@
 #include <llarp/runtime/task.hpp>
 
 #include <atomic>
-#include <concepts>
 #include <coroutine>
 #include <memory>
-#include <ranges>
 #include <span>
 #include <thread>
-#include <type_traits>
 
 namespace llarp
 {
@@ -29,8 +26,6 @@ namespace llarp::iwp
     void
     Work();
 
-    friend Session;
-
    public:
     using Packet_t = std::vector<byte_t>;
     EncryptWorker() = default;
@@ -40,7 +35,7 @@ namespace llarp::iwp
     Start(size_t threads);
 
     runtime::Task<void>
-    Submit(std::weak_ptr<Session>, Packet_t&);
+    Submit(std::weak_ptr<Session>, std::vector<Packet_t>&);
 
    private:
     struct ScheduleAwaiter
@@ -57,8 +52,11 @@ namespace llarp::iwp
       bool
       await_suspend(std::coroutine_handle<> h)
       {
-        scheduled = worker.m_SubmitQueue.tryPushBack(h) == thread::QueueReturn::Success;
-        return scheduled;
+        scheduled = true;
+        if (worker.m_SubmitQueue.tryPushBack(std::move(h)) == thread::QueueReturn::Success)
+          return true;
+        scheduled = false;
+        return false;
       }
 
       bool
@@ -77,25 +75,7 @@ namespace llarp::iwp
     thread::Queue<std::coroutine_handle<>> m_SubmitQueue{worker_queue_size};
 
     static runtime::Task<void>
-    EncryptPackets(Session*, std::span<Packet_t>);
-
-    template <std::ranges::input_range Range>
-      requires(
-          not std::same_as<std::remove_cvref_t<Range>, std::span<Packet_t>>
-          and std::same_as<std::ranges::range_reference_t<Range>, Packet_t&>)
-    static runtime::Task<void>
-    EncryptPackets(Session* session, Range&& pkts)
-    {
-      if constexpr (std::ranges::contiguous_range<Range>)
-      {
-        co_await EncryptPackets(session, std::span<Packet_t>{pkts});
-      }
-      else
-      {
-        for (auto& pkt : pkts)
-          co_await EncryptPackets(session, std::span<Packet_t>{&pkt, 1});
-      }
-    }
+    EncryptPackets(Session&, std::span<Packet_t>);
   };
 
   class DecryptWorker
@@ -114,7 +94,7 @@ namespace llarp::iwp
     Start(size_t threads);
 
     runtime::Task<void>
-    Submit(std::weak_ptr<Session>, Packet_t&);
+    Submit(std::weak_ptr<Session>, std::vector<Packet_t>&);
 
    private:
     struct ScheduleAwaiter
@@ -131,8 +111,11 @@ namespace llarp::iwp
       bool
       await_suspend(std::coroutine_handle<> h)
       {
-        scheduled = worker.m_SubmitQueue.tryPushBack(h) == thread::QueueReturn::Success;
-        return scheduled;
+        scheduled = true;
+        if (worker.m_SubmitQueue.tryPushBack(std::move(h)) == thread::QueueReturn::Success)
+          return true;
+        scheduled = false;
+        return false;
       }
 
       bool
@@ -166,10 +149,10 @@ namespace llarp::iwp
     Start(size_t threads);
 
     runtime::Task<void>
-    Encrypt(std::weak_ptr<Session>, EncryptWorker::Packet_t&);
+    Encrypt(std::weak_ptr<Session>, std::vector<EncryptWorker::Packet_t>&);
 
     runtime::Task<void>
-    Decrypt(std::weak_ptr<Session>, DecryptWorker::Packet_t&);
+    Decrypt(std::weak_ptr<Session>, std::vector<DecryptWorker::Packet_t>&);
   };
 
 }  // namespace llarp::iwp

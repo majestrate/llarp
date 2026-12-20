@@ -85,6 +85,7 @@ namespace llarp::iwp
 
     const std::shared_ptr<EventLoopWakeup> m_Wakeup, m_HashingWakeup;
     std::atomic<bool> m_PlaintextScheduled{false};
+    std::atomic<bool> m_PlaintextDirty{false};
     std::atomic<bool> m_HashingScheduled{false};
     std::unordered_set<std::shared_ptr<Session>, SessionAddrHash> m_CollectHash;
 

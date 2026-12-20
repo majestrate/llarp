@@ -600,6 +600,7 @@ namespace llarp::service
     std::atomic<bool> m_RecvFlushScheduled{false};
     std::atomic<bool> m_TrafficFlushScheduled{false};
     std::atomic<bool> m_PumpFlushScheduled{false};
+    std::atomic<bool> m_PumpFlushDirty{false};
     OverheadStats m_Overhead{};
     mutable runtime::Actor m_Actor;
 

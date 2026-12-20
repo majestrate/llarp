@@ -96,7 +96,7 @@ namespace llarp
       runtime::Task<void>
       Wakeup();
 
-      static constexpr size_t queue_size = 128;
+      static constexpr size_t queue_size = 2048;
 
      public:
       explicit PathWorker(PathContext&, runtime::Actor& actor);

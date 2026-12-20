@@ -2,6 +2,7 @@
 #include <llarp/path/path_types.hpp>
 #include <llarp/runtime/task.hpp>
 #include <functional>
+#include <span>
 #include <string_view>
 
 namespace llarp
@@ -40,9 +41,9 @@ namespace llarp
   struct ILinkMessage;
   struct RouterID;
 
-  static const size_t MAX_PATH_QUEUE_SIZE = 100;
-  static const size_t MAX_OUTBOUND_QUEUE_SIZE = 1000;
-  static const size_t MAX_OUTBOUND_MESSAGES_PER_TICK = 500;
+  static const size_t MAX_PATH_QUEUE_SIZE = 512;
+  static const size_t MAX_OUTBOUND_QUEUE_SIZE = 4096;
+  static const size_t MAX_OUTBOUND_MESSAGES_PER_TICK = 1024;
 
   struct IOutboundMessageHandler
   {
@@ -53,6 +54,9 @@ namespace llarp
 
     virtual runtime::Task<bool>
     QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg) = 0;
+
+    virtual runtime::Task<bool>
+    QueueMessagesNoWait(const RouterID& remote, std::span<const ILinkMessage* const> msgs) = 0;
 
     virtual runtime::Task<void>
     Pump() = 0;

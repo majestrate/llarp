@@ -176,6 +176,7 @@ namespace llarp::iwp
       }
       return;
     }
+    m_PlaintextDirty.store(true, std::memory_order_release);
     if (m_PlaintextScheduled.exchange(true, std::memory_order_acq_rel))
       return;
     actor().dispatch([this] { return RunScheduledWakeup(); });
@@ -189,8 +190,18 @@ namespace llarp::iwp
       m_PlaintextScheduled.store(false, std::memory_order_release);
       co_return;
     }
+    while (m_PlaintextDirty.exchange(false, std::memory_order_acq_rel))
+    {
+      co_await HandleWakeupPlaintext();
+      if (not co_await actor().schedule())
+        break;
+    }
     m_PlaintextScheduled.store(false, std::memory_order_release);
-    co_await HandleWakeupPlaintext();
+    if (m_PlaintextDirty.load(std::memory_order_acquire) and actor().running()
+        and not m_PlaintextScheduled.exchange(true, std::memory_order_acq_rel))
+    {
+      actor().dispatch([this] { return RunScheduledWakeup(); });
+    }
   }
 
   size_t
@@ -203,6 +214,20 @@ namespace llarp::iwp
   void
   LinkLayer::TriggerHashing(std::shared_ptr<Session> s)
   {
+    if (actor().can_run_here())
+    {
+      m_CollectHash.emplace(std::move(s));
+      if (actor().running())
+      {
+        if (not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
+          actor().dispatch([this] { return FlushHashing(); });
+      }
+      else if (not actor().started())
+      {
+        m_HashingWakeup->Trigger();
+      }
+      return;
+    }
     actor().dispatch([this, s = std::move(s)]() mutable { return EnqueueHashing(std::move(s)); });
   }
 
@@ -213,9 +238,14 @@ namespace llarp::iwp
       co_return;
     m_CollectHash.emplace(std::move(s));
     if (actor().running())
-      co_await FlushHashing();
+    {
+      if (not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
+        co_await FlushHashing();
+    }
     else if (not actor().started())
+    {
       m_HashingWakeup->Trigger();
+    }
     log::debug(logcat, "trigger hashing");
   }
 
@@ -224,26 +254,38 @@ namespace llarp::iwp
   {
     if (actor().running())
     {
-      if (m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
-        co_return;
       if (not co_await actor().defer())
       {
         m_HashingScheduled.store(false, std::memory_order_release);
         co_return;
       }
-      m_HashingScheduled.store(false, std::memory_order_release);
     }
     else
     {
       if (not co_await actor().schedule())
+      {
+        m_HashingScheduled.store(false, std::memory_order_release);
         co_return;
+      }
     }
-    auto sessions = std::exchange(m_CollectHash, {});
-    for (auto& session : sessions)
+    while (not m_CollectHash.empty())
     {
-      co_await session->TriggerHashGen();
-      if (not co_await actor().schedule())
-        co_return;
+      auto sessions = std::exchange(m_CollectHash, {});
+      for (auto& session : sessions)
+      {
+        co_await session->TriggerHashGen();
+        if (not co_await actor().schedule())
+        {
+          m_HashingScheduled.store(false, std::memory_order_release);
+          co_return;
+        }
+      }
+    }
+    m_HashingScheduled.store(false, std::memory_order_release);
+    if (not m_CollectHash.empty() and actor().running()
+        and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
+    {
+      actor().dispatch([this] { return FlushHashing(); });
     }
   }
 

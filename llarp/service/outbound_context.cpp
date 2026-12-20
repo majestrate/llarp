@@ -756,7 +756,7 @@ namespace llarp::service
         LogWarn("invalidating convotag T=", frame.T);
         m_Endpoint->RemoveConvoTag(frame.T);
         m_Endpoint->m_SendQueue.tryPushBack(
-            SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, frame.F), p});
+            SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, frame.F), std::move(p)});
       }
     }
     else if (m_AuthWaiter)

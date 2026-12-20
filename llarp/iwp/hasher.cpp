@@ -98,7 +98,7 @@ namespace llarp::iwp
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self.m_WorkQueue.tryPushBack(h) == thread::QueueReturn::Success;
+        return self.m_WorkQueue.tryPushBack(std::move(h)) == thread::QueueReturn::Success;
       }
 
       void

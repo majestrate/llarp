@@ -34,7 +34,7 @@ namespace llarp::iwp
     return pkt;
   }
 
-  constexpr size_t PlaintextQueueSize = 512;
+  constexpr size_t PlaintextQueueSize = 2048;
 
   Session::Session(LinkLayer* p, const RouterContact& rc, const AddressInfo& ai)
       : m_State{State::Initial}
@@ -241,7 +241,8 @@ namespace llarp::iwp
     if (not IsEstablished())
     {
       auto pending = std::exchange(m_EncryptNext, CryptoQueue_t{});
-      co_await EncryptWorker::EncryptPackets(this, pending);
+      if (auto* worker = m_Parent->Router()->linkWorker().get())
+        co_await worker->Encrypt(weak_from_this(), pending);
     }
     TriggerPump();
   }
@@ -361,7 +362,7 @@ namespace llarp::iwp
       if (not co_await link->actor().schedule())
         co_return;
     }
-    co_await self->Pump();
+    self->TriggerPump();
   }
 
   runtime::Task<void>
@@ -462,11 +463,11 @@ namespace llarp::iwp
       mack[PacketOverhead + CommandOverhead] = byte_t{static_cast<byte_t>(numAcks)};
       byte_t* ptr = mack.data() + 3 + PacketOverhead;
       log::debug(logcat, "Send {} macks to {}", numAcks, m_RemoteAddr);
-      const auto& itr = m_SendMACKs.top();
       while (numAcks > 0)
       {
-        oxenc::write_host_as_big(itr, ptr);
+        const auto rxid = m_SendMACKs.top();
         m_SendMACKs.pop();
+        oxenc::write_host_as_big(rxid, ptr);
         numAcks--;
         ptr += sizeof(uint64_t);
       }
@@ -536,13 +537,18 @@ namespace llarp::iwp
         co_return;
     }
 
+    if ((m_State == State::Ready || m_State == State::LinkIntro) && not m_SendMACKs.empty())
+    {
+      co_await SendMACK();
+      if (not co_await m_Parent->actor().schedule())
+        co_return;
+    }
+
     if (not m_EncryptNext.empty())
     {
       auto toEncrypt = std::exchange(m_EncryptNext, {});
-      auto self = weak_from_this();
       auto* worker = m_Parent->Router()->linkWorker().get();
-      for (auto& msg : toEncrypt)
-        co_await worker->Encrypt(self, msg);
+      co_await worker->Encrypt(weak_from_this(), toEncrypt);
       if (not co_await m_Parent->actor().schedule())
         co_return;
     }
@@ -550,10 +556,8 @@ namespace llarp::iwp
     if (not m_DecryptNext.empty())
     {
       auto toDecrypt = std::exchange(m_DecryptNext, {});
-      auto self = weak_from_this();
       auto* worker = m_Parent->Router()->linkWorker().get();
-      for (auto& msg : toDecrypt)
-        co_await worker->Decrypt(self, msg);
+      co_await worker->Decrypt(weak_from_this(), toDecrypt);
     }
   }
 
@@ -1007,8 +1011,11 @@ namespace llarp::iwp
       }
     }
     if (m_State != State::Closed)
+    {
       co_await SendMACK();
-    m_Parent->WakeupPlaintext();
+      if (not m_PlaintextRecv.empty())
+        m_Parent->WakeupPlaintext();
+    }
   }
 
   void
@@ -1205,10 +1212,8 @@ namespace llarp::iwp
     m_RXMsgs.erase(rxid);
     if (auto itr = m_PendingHash.find(rxid); itr != m_PendingHash.end())
       m_PendingHash.erase(itr);
-    co_await SendMACK();
-    if (not co_await m_Parent->actor().schedule())
-      co_return;
-    co_await Pump();
+    if (not m_SendMACKs.empty())
+      TriggerPump();
     if (toDeliver)
       co_await DeliverMessage(std::move(*toDeliver));
   }

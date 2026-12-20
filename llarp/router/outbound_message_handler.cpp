@@ -91,33 +91,61 @@ namespace llarp
   runtime::Task<bool>
   OutboundMessageHandler::QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg)
   {
-    MessageQueueEntry ent;
-    ent.router = remote;
-    ent.pathid = msg.pathid;
-    ent.priority = msg.Priority();
-    ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
+    const ILinkMessage* ptr = &msg;
+    return QueueMessagesNoWait(remote, std::span<const ILinkMessage* const>{&ptr, 1});
+  }
 
+  runtime::Task<bool>
+  OutboundMessageHandler::QueueMessagesNoWait(
+      const RouterID& remote, std::span<const ILinkMessage* const> msgs)
+  {
+    if (msgs.empty())
+      return ImmediateBool(true);
+
+    std::vector<MessageQueueEntry> entries;
+    entries.reserve(msgs.size());
     std::array<byte_t, MAX_LINK_MSG_SIZE> linkmsg_buffer;
-    auto buf_storage = std::span<byte_t>{linkmsg_buffer};
-    auto buf = buf_storage;
 
-    if (!EncodeBuffer(msg, buf))
+    for (const ILinkMessage* msg : msgs)
     {
-      return ImmediateBool(false);
+      if (not msg)
+        continue;
+      auto buf_storage = std::span<byte_t>{linkmsg_buffer};
+      auto buf = buf_storage;
+      if (!EncodeBuffer(*msg, buf))
+        continue;
+
+      MessageQueueEntry ent;
+      ent.router = remote;
+      ent.pathid = msg->pathid;
+      ent.priority = msg->Priority();
+      ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
+      auto written = llarp::span_consumed(buf_storage, buf);
+      ent.message.assign(written.begin(), written.end());
+      entries.emplace_back(std::move(ent));
     }
 
-    auto written = llarp::span_consumed(buf_storage, buf);
-    ent.message.assign(written.begin(), written.end());
+    if (entries.empty())
+      return ImmediateBool(false);
 
-    return QueueEncodedMessageNoWait(std::move(ent));
+    return QueueEncodedMessagesNoWait(remote, std::move(entries));
   }
 
   runtime::Task<bool>
   OutboundMessageHandler::QueueEncodedMessageNoWait(MessageQueueEntry ent)
   {
+    const auto remote = ent.router;
+    std::vector<MessageQueueEntry> entries;
+    entries.emplace_back(std::move(ent));
+    co_return co_await QueueEncodedMessagesNoWait(remote, std::move(entries));
+  }
+
+  runtime::Task<bool>
+  OutboundMessageHandler::QueueEncodedMessagesNoWait(
+      RouterID remote, std::vector<MessageQueueEntry> entries)
+  {
     if (not co_await m_Actor.schedule())
       co_return false;
-    const auto remote = ent.router;
     const auto is_client = co_await _router->linkManager().SessionIsClient(remote);
     if (not co_await m_Actor.schedule())
       co_return false;
@@ -129,13 +157,37 @@ namespace llarp
       co_return false;
 
     if (has_session)
-      co_return QueueOutboundMessage(std::move(ent));
+    {
+      bool queued_any = false;
+      bool all_queued = true;
+      for (auto& ent : entries)
+      {
+        if (outboundQueue.tryPushBack(std::move(ent)) != llarp::thread::QueueReturn::Success)
+        {
+          m_queueStats.dropped++;
+          all_queued = false;
+        }
+        else
+        {
+          m_queueStats.queued++;
+          queued_any = true;
+        }
+      }
+      if (queued_any)
+      {
+        uint32_t queueSize = outboundQueue.size();
+        m_queueStats.queueWatermark = std::max(queueSize, m_queueStats.queueWatermark);
+        _router->TriggerPump();
+      }
+      co_return all_queued;
+    }
 
     bool shouldCreateSession = false;
     {
       util::Lock l{_mutex};
       auto [queue_itr, is_new] = pendingSessionMessageQueues.emplace(remote, MessageQueue());
-      queue_itr->second.push(std::move(ent));
+      for (auto& ent : entries)
+        queue_itr->second.push(std::move(ent));
       shouldCreateSession = is_new;
     }
 
@@ -407,9 +459,9 @@ namespace llarp
   void
   OutboundMessageHandler::ProcessOutboundQueue()
   {
-    while (not outboundQueue.empty())
+    while (auto maybe = outboundQueue.tryPopFront())
     {
-      MessageQueueEntry entry = outboundQueue.popFront();
+      MessageQueueEntry entry = std::move(*maybe);
 
       // messages may still be queued for processing when a pathid is removed,
       // so check here if the pathid was recently removed.

@@ -110,21 +110,30 @@ namespace llarp::path
   TransitWorker::RunDownstream()
   {
     util::SetThreadName("llarp-down");
-    while (m_DownstreamSubmit.enabled())
-    {
-      auto maybe = m_DownstreamSubmit.popFrontWithTimeout(1s);
-      if (not maybe)
-        continue;
-      auto& ev = maybe->second;
-      auto transit_hop_ptr = maybe->first.lock();
+    auto process = [this](auto& item) -> bool {
+      auto& ev = item.second;
+      auto transit_hop_ptr = item.first.lock();
+      if (not transit_hop_ptr)
+        return false;
       RelayDownstreamMessage msg{};
       const std::span<byte_t> buf(ev.first);
       msg.pathid = PathID_t{transit_hop_ptr->info.rxID};
       msg.Y = ev.second ^ transit_hop_ptr->nonceXOR;
       CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
       msg.X = buf;
-      if (m_DownstreamGather.tryPushBack(std::make_pair(maybe->first, msg))
-          == thread::QueueReturn::Success)
+      return m_DownstreamGather.tryPushBack(std::make_pair(std::move(item.first), std::move(msg)))
+          == thread::QueueReturn::Success;
+    };
+
+    while (m_DownstreamSubmit.enabled())
+    {
+      auto maybe = m_DownstreamSubmit.popFrontWithTimeout(1s);
+      if (not maybe)
+        continue;
+      bool pushed = process(*maybe);
+      while (auto next = m_DownstreamSubmit.tryPopFront())
+        pushed = process(*next) or pushed;
+      if (pushed)
         TriggerGather();
     }
   }
@@ -133,21 +142,30 @@ namespace llarp::path
   TransitWorker::RunUpstream()
   {
     util::SetThreadName("llarp-up");
-    while (m_UpstreamSubmit.enabled())
-    {
-      auto maybe = m_UpstreamSubmit.popFrontWithTimeout(1s);
-      if (not maybe)
-        continue;
-      auto transit_hop_ptr = maybe->first.lock();
-      auto& ev = maybe->second;
+    auto process = [this](auto& item) -> bool {
+      auto transit_hop_ptr = item.first.lock();
+      if (not transit_hop_ptr)
+        return false;
+      auto& ev = item.second;
       const std::span<byte_t> buf(ev.first);
       RelayUpstreamMessage msg{};
       CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
       msg.pathid = PathID_t{transit_hop_ptr->info.txID};
       msg.Y = ev.second ^ TunnelNonce{transit_hop_ptr->nonceXOR};
       msg.X = buf;
-      if (m_UpstreamGather.tryPushBack(std::make_pair(maybe->first, msg))
-          == thread::QueueReturn::Success)
+      return m_UpstreamGather.tryPushBack(std::make_pair(std::move(item.first), std::move(msg)))
+          == thread::QueueReturn::Success;
+    };
+
+    while (m_UpstreamSubmit.enabled())
+    {
+      auto maybe = m_UpstreamSubmit.popFrontWithTimeout(1s);
+      if (not maybe)
+        continue;
+      bool pushed = process(*maybe);
+      while (auto next = m_UpstreamSubmit.tryPopFront())
+        pushed = process(*next) or pushed;
+      if (pushed)
         TriggerGather();
     }
   }
@@ -207,13 +225,13 @@ namespace llarp::path
   void
   TransitWorker::SubmitDownstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev)
   {
-    m_DownstreamSubmit.tryPushBack(std::make_pair(hop, ev));
+    m_DownstreamSubmit.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
   }
 
   void
   TransitWorker::SubmitUpstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev)
   {
-    m_UpstreamSubmit.tryPushBack(std::make_pair(hop, ev));
+    m_UpstreamSubmit.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
   }
 
   void
@@ -257,8 +275,8 @@ namespace llarp::path
   {
     while (true)
     {
-      m_GatherScheduled.store(false, std::memory_order_release);
       co_await Gather();
+      m_GatherScheduled.store(false, std::memory_order_release);
       if (m_UpstreamGather.empty() and m_DownstreamGather.empty())
         co_return;
       if (m_GatherScheduled.exchange(true, std::memory_order_acq_rel))
@@ -295,12 +313,15 @@ namespace llarp::path
       }
       co_return;
     }
+    std::vector<const ILinkMessage*> batch;
+    batch.reserve(msgs.size());
     for (const auto& msg : msgs)
     {
       llarp::LogDebug(
           "relay ", msg.X.size(), " bytes upstream from ", info.downstream, " to ", info.upstream);
-      co_await r->QueueToOrQueue(info.upstream, msg);
+      batch.push_back(&msg);
     }
+    co_await r->QueueManyToOrQueue(info.upstream, batch);
   }
 
   runtime::Task<void>
@@ -309,6 +330,8 @@ namespace llarp::path
     auto self = shared_from_this();
     if (not co_await owningActor().schedule())
       co_return;
+    std::vector<const ILinkMessage*> batch;
+    batch.reserve(msgs.size());
     for (const auto& msg : msgs)
     {
       llarp::LogDebug(
@@ -318,8 +341,9 @@ namespace llarp::path
           info.upstream,
           " to ",
           info.downstream);
-      co_await r->QueueToOrQueue(info.downstream, msg);
+      batch.push_back(&msg);
     }
+    co_await r->QueueManyToOrQueue(info.downstream, batch);
   }
 
   /// this is where a DHT message is handled at the end of a path, that is,
@@ -337,8 +361,7 @@ namespace llarp::path
     llarp::routing::PathLatencyMessage reply;
     reply.L = msg.T;
     reply.S = msg.S;
-    co_await SendRoutingMessage(reply, r);
-    co_return true;
+    co_return co_await SendRoutingMessage(reply, r);
   }
 
   runtime::Task<bool>
@@ -373,8 +396,7 @@ namespace llarp::path
         llarp::LogError("Failed to sign grant exit message");
         co_return false;
       }
-      co_await SendRoutingMessage(grant, r);
-      co_return true;
+      co_return co_await SendRoutingMessage(grant, r);
     }
     // TODO: exponential backoff
     // TODO: rejected policies
@@ -386,8 +408,7 @@ namespace llarp::path
       llarp::LogError("Failed to sign reject exit message");
       co_return false;
     }
-    co_await SendRoutingMessage(reject, r);
-    co_return true;
+    co_return co_await SendRoutingMessage(reject, r);
   }
 
   runtime::Task<bool>
@@ -408,12 +429,10 @@ namespace llarp::path
           ep->Close();
           co_return true;
         }
-        co_await SendRoutingMessage(discard, r);
-        co_return true;
+        co_return co_await SendRoutingMessage(discard, r);
       }
     }
-    co_await SendRoutingMessage(discard, r);
-    co_return true;
+    co_return co_await SendRoutingMessage(discard, r);
   }
 
   runtime::Task<bool>
@@ -441,14 +460,12 @@ namespace llarp::path
         llarp::routing::UpdateExitVerifyMessage reply;
         reply.T = msg.T;
         reply.S = NextSeqNo();
-        co_await SendRoutingMessage(reply, r);
-        co_return true;
+        co_return co_await SendRoutingMessage(reply, r);
       }
     }
     // on fail tell message was discarded
     llarp::routing::DataDiscardMessage discard(info.rxID, msg.S);
-    co_await SendRoutingMessage(discard, r);
-    co_return true;
+    co_return co_await SendRoutingMessage(discard, r);
   }
 
   runtime::Task<bool>
@@ -493,8 +510,7 @@ namespace llarp::path
     llarp::LogError("No exit endpoint on ", info);
     // discarded
     llarp::routing::DataDiscardMessage discard(info.rxID, msg.S);
-    co_await SendRoutingMessage(discard, r);
-    co_return true;
+    co_return co_await SendRoutingMessage(discard, r);
   }
 
   runtime::Task<bool>
@@ -505,11 +521,10 @@ namespace llarp::path
     llarp::routing::DataDiscardMessage discarded{msg.P, msg.S};
     if (path == nullptr || msg.T.F != info.txID)
     {
-      co_await SendRoutingMessage(discarded, r);
-      co_return true;
+      co_return co_await SendRoutingMessage(discarded, r);
     }
     if (not co_await path->SendRoutingMessage(msg.T, r))
-      co_await SendRoutingMessage(discarded, r);
+      co_return co_await SendRoutingMessage(discarded, r);
     co_return true;
   }
 

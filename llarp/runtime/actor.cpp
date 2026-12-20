@@ -65,7 +65,7 @@ namespace llarp::runtime
       return false;
     if (not running())
       return false;
-    return m_Queue.tryPushBack(handle) == thread::QueueReturn::Success;
+    return m_Queue.tryPushBack(std::move(handle)) == thread::QueueReturn::Success;
   }
 
   void
