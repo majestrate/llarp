@@ -34,6 +34,7 @@ add_executable(testAll
   routing/test_llarp_routing_obtainexitmessage.cpp
   service/test_llarp_service_address.cpp
   service/test_llarp_service_identity.cpp
+  service/test_llarp_service_lookup.cpp
   service/test_llarp_service_name.cpp
   util/thread/test_llarp_util_queue_manager.cpp
   util/thread/test_llarp_util_queue.cpp

@@ -509,14 +509,7 @@ namespace llarp::service
                     auto* h = frame_ctx->handler;
                     if (result.code == AuthResultCode::eAuthAccepted)
                     {
-                      if (h->WantsOutboundSession(m->sender.Addr()))
-                      {
-                        h->PutSenderFor(m->tag, m->sender, false);
-                      }
-                      else
-                      {
-                        h->PutSenderFor(m->tag, m->sender, true);
-                      }
+                      h->PutSenderFor(m->tag, m->sender, true);
                       h->PutReplyIntroFor(m->tag, m->introReply);
                       h->PutCachedSessionKeyFor(m->tag, sharedKey);
                       h->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);

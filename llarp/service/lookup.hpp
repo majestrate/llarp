@@ -97,9 +97,9 @@ namespace llarp
       static llarp_time_t
       ComputeTimeLeft(llarp_time_t created, llarp_time_t timeout, llarp_time_t now)
       {
-        if (now > (created + timeout))
+        if (now >= created + timeout)
           return 0s;
-        return now - (created + timeout);
+        return (created + timeout) - now;
       }
 
       /// build request message for service lookup

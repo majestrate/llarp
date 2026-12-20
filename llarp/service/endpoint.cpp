@@ -571,16 +571,6 @@ namespace llarp::service
     auto itr = Sessions().find(tag);
     if (itr == Sessions().end())
     {
-      if (WantsOutboundSession(info.Addr()) and inbound)
-      {
-        LogWarn(
-            Name(),
-            " not adding sender for ",
-            info.Addr(),
-            " session is inbound and we want outbound T=",
-            tag);
-        return;
-      }
       itr = Sessions().emplace(tag, Session{}).first;
       itr->second.inbound = inbound;
       itr->second.remote = info;
@@ -977,8 +967,11 @@ namespace llarp::service
     for (auto itr = sessionRange.first; itr != sessionRange.second; ++itr)
     {
       m_Actor.dispatch(
-          [weak_self = GetWeak(), self = this, ctx = itr->second, target = addr, timeout = left]()
-              -> runtime::Task<void> {
+          [weak_self = GetWeak(),
+           self = this,
+           ctx = itr->second,
+           target = addr,
+           timeout = std::max(left, PathAlignmentTimeout())]() -> runtime::Task<void> {
             auto* session = co_await ctx->WaitUntilReady(timeout);
             if (auto keepalive = weak_self.lock())
               self->InformPathToService(target, session);
@@ -2094,11 +2087,13 @@ namespace llarp::service
           else
           {
             auto range = m_state->m_RemoteSessions.equal_range(*ptr);
+            bool foundReady = false;
             auto itr = range.first;
             while (itr != range.second)
             {
               if (itr->second->ReadyToSend() and itr->second->estimatedRTT > 0s)
               {
+                foundReady = true;
                 if (itr->second->estimatedRTT < rtt)
                 {
                   ret = tag;
@@ -2107,6 +2102,10 @@ namespace llarp::service
               }
               itr++;
             }
+            // incoming handshake on a mapped outbound peer is stored as
+            // inbound=false with no OutboundContext; still a usable convo.
+            if (not foundReady and not ret)
+              ret = tag;
           }
         }
       }
@@ -2144,6 +2143,9 @@ namespace llarp::service
         Sessions()[tag].forever = true;
         co_return tag;
       }
+      if (auto maybe = GetBestConvoTagFor(*ptr))
+        co_return maybe;
+
       if (not WantsOutboundSession(*ptr))
       {
         // we don't want to connect back to inbound sessions
