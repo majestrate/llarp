@@ -50,6 +50,13 @@ namespace llarp::util
       if (now == 0s)
         now = llarp::time_now_ms();
       EraseIf([&](const auto& item) { return (m_CacheInterval + item.second) <= now; });
+      // unordered_map never shrinks its bucket array on erase; drop it once empty
+      // so a traffic burst does not pin the high-water mark for the object's life.
+      if (m_Values.empty() and m_Values.bucket_count() > 1)
+      {
+        std::unordered_map<Val_t, Time_t, Hash_t> empty;
+        m_Values.swap(empty);
+      }
     }
 
     Time_t

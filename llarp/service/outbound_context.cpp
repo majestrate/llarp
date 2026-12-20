@@ -541,14 +541,17 @@ namespace llarp::service
     ForEachPath([now, this, &havePathToNextIntro, &numValidPaths](path::Path_ptr path) {
       if (not path->IsReady())
         return;
-      if (not path->intro.ExpiresSoon(now, path::default_lifetime - path::intro_path_spread))
-      {
-        numValidPaths++;
-        if (path->intro.router == m_NextIntro.router)
-          havePathToNextIntro = true;
-      }
+      if (path->intro.ExpiresSoon(now, path::default_lifetime - path::intro_path_spread))
+        return;
+      ++numValidPaths;
+      if (path->intro.router == m_NextIntro.router)
+        havePathToNextIntro = true;
     });
-    return numValidPaths < numDesiredPaths or not havePathToNextIntro;
+    if (numValidPaths < numDesiredPaths)
+      return true;
+    // HandlePathBuilt -> SwapIntros immediately selects a new m_NextIntro, so a
+    // missing next-intro path with no cap would keep building for the session.
+    return not havePathToNextIntro and numValidPaths < numDesiredPaths + 1;
   }
 
   void
