@@ -29,7 +29,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: dev
           submodules: recursive
@@ -76,9 +76,9 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.ref || 'dev' }}
+          ref: dev
           submodules: recursive
       - name: Resolve checked-out commit
         id: git
@@ -124,9 +124,9 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.ref || 'dev' }}
+          ref: dev
           submodules: recursive
       - name: Build static musl binary
         run: |
