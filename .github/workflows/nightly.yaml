@@ -148,7 +148,12 @@ jobs:
                 perl \
                 pkgconf \
                 xz
-              git config --global --add safe.directory /src
+              git config --global --add safe.directory '/src/'
+              git config --global --add safe.directory '/src/external/CLI11/'
+              git config --global --add safe.directory '/src/external/fmt/'
+              git config --global --add safe.directory '/src/external/oxen-encoding/'
+              git config --global --add safe.directory '/src/external/spdlog/'
+              git config --global --add safe.directory '/src/external/uvw/'
               cmake -B build -S . \
                 -DCMAKE_BUILD_TYPE=RelWithDebInfo \
                 -DBUILD_STATIC_DEPS=ON \
