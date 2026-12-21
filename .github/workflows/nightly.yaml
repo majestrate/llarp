@@ -120,71 +120,64 @@ jobs:
 
   build-static-binary:
     runs-on: ubuntu-latest
+    container:
+      image: alpine:latest
     permissions:
       contents: read
     steps:
+      - name: Prepare Alpine for GitHub Actions
+        run: apk add --no-cache gcompat bash git
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
           ref: dev
           submodules: recursive
+      - name: Install build dependencies
+        run: |
+          apk add --no-cache \
+            autoconf \
+            automake \
+            binutils \
+            build-base \
+            cmake \
+            coreutils \
+            file \
+            libtool \
+            linux-headers \
+            perl \
+            pkgconf \
+            xz
       - name: Build static musl binary
         run: |
-          docker run --rm \
-            -v "$PWD:/src" \
-            -w /src \
-            alpine:3.25 \
-            sh -euxc '
-              apk add --no-cache \
-                autoconf \
-                automake \
-                binutils \
-                build-base \
-                cmake \
-                file \
-                git \
-                libtool \
-                linux-headers \
-                perl \
-                pkgconf \
-                xz
-              git config --global --add safe.directory '/src/'
-              git config --global --add safe.directory '/src/external/CLI11/'
-              git config --global --add safe.directory '/src/external/fmt/'
-              git config --global --add safe.directory '/src/external/oxen-encoding/'
-              git config --global --add safe.directory '/src/external/spdlog/'
-              git config --global --add safe.directory '/src/external/uvw/'
-              cmake -B build -S . \
-                -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-                -DBUILD_STATIC_DEPS=ON \
-                -DSTATIC_LINK=ON \
-                -DNATIVE_BUILD=OFF \
-                -DWITH_LTO=OFF \
-                -DWITH_SETCAP=OFF \
-                -DWITH_SYSTEMD=OFF \
-                -DWITH_TESTS=OFF \
-                -DSTRIP_SYMBOLS=ON
-              cmake --build build --parallel "$(nproc)"
-              file build/daemon/llarpd
-              if readelf -d build/daemon/llarpd | grep -q "NEEDED"; then
-                echo "Error: llarpd has dynamic library dependencies" >&2
-                readelf -d build/daemon/llarpd >&2
-                exit 1
-              fi
-              if ! strings build/daemon/llarpd | grep -q "MUSL_LOCPATH"; then
-                echo "Error: llarpd is not linked against musl libc" >&2
-                exit 1
-              fi
-              ./build/daemon/llarpd --help >/dev/null
-              mkdir -p dist
-              cp build/daemon/llarpd dist/llarpd
-              cp build/daemon/debug-symbols.tar.xz dist/debug-symbols.tar.xz
-              (cd dist && sha256sum llarpd debug-symbols.tar.xz > SHA256SUMS)
-            '
-          sudo chown -R "$(id -u):$(id -g)" build dist
+          cmake -B build -S . \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBUILD_STATIC_DEPS=ON \
+            -DSTATIC_LINK=ON \
+            -DNATIVE_BUILD=OFF \
+            -DWITH_LTO=OFF \
+            -DWITH_SETCAP=OFF \
+            -DWITH_SYSTEMD=OFF \
+            -DWITH_TESTS=OFF \
+            -DSTRIP_SYMBOLS=ON
+          cmake --build build --parallel "$(nproc)"
+          file build/daemon/llarpd
+          if readelf -d build/daemon/llarpd | grep -q "NEEDED"; then
+            echo "Error: llarpd has dynamic library dependencies" >&2
+            readelf -d build/daemon/llarpd >&2
+            exit 1
+          fi
+          if ! strings build/daemon/llarpd | grep -q "MUSL_LOCPATH"; then
+            echo "Error: llarpd is not linked against musl libc" >&2
+            exit 1
+          fi
+          ./build/daemon/llarpd --help >/dev/null
+          mkdir -p dist
+          cp build/daemon/llarpd dist/llarpd
+          cp build/daemon/debug-symbols.tar.xz dist/debug-symbols.tar.xz
+          (cd dist && sha256sum llarpd debug-symbols.tar.xz > SHA256SUMS)
       - name: Upload static binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: llarpd-linux-x86_64-musl-static
           path: dist/
-          retention-days: 14
+          retention-days: 7
