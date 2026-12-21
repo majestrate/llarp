@@ -35,7 +35,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/build_module.cmake)
 
 
 build_external(libuv
-  CONFIGURE_COMMAND ./autogen.sh && ./configure ${cross_host} ${cross_rc} --prefix=${DEPS_DESTDIR} --with-pic --disable-shared --enable-static "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}" "AR=${deps_ar}" "RANLIB=${deps_ranlib}"
+  CONFIGURE_COMMAND ./autogen.sh && ./configure ${cross_host} ${cross_rc} --prefix=${DEPS_DESTDIR} --with-pic --disable-shared --enable-static "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}" "LDFLAGS=${deps_LDFLAGS}" "AR=${deps_ar}" "RANLIB=${deps_ranlib}"
   BUILD_BYPRODUCTS
     ${DEPS_DESTDIR}/lib/libuv.a
     ${DEPS_DESTDIR}/include/uv.h
@@ -47,7 +47,7 @@ target_link_libraries(libuv INTERFACE ${CMAKE_DL_LIBS})
 set(openssl_system_env "")
 set(openssl_arch "")
 set(openssl_configure_command ./config)
-set(openssl_flags "CFLAGS=${deps_CFLAGS}")
+set(openssl_flags "CFLAGS=${deps_CFLAGS}" "LDFLAGS=${deps_LDFLAGS}")
 if(CMAKE_CROSSCOMPILING)
   if(ANDROID)
     set(openssl_arch android-${android_machine})
@@ -83,7 +83,7 @@ build_external(openssl
     --prefix=${DEPS_DESTDIR} --libdir=lib ${openssl_extra_opts}
     no-shared no-capieng no-dso no-ec_nistp_64_gcc_128 no-gost no-sctp
     no-md2 no-rc5 no-rdrand no-rfc3779 no-ssl-trace no-ssl3
-    no-static-engine no-tests no-weak-ssl-ciphers no-zlib no-zlib-dynamic ${openssl_flags}
+    no-apps no-static-engine no-tests no-weak-ssl-ciphers no-zlib no-zlib-dynamic ${openssl_flags}
     ${openssl_arch}
   BUILD_COMMAND ${CMAKE_COMMAND} -E env ${openssl_system_env} ${_make}
   INSTALL_COMMAND ${_make} install_sw
@@ -99,5 +99,5 @@ set(OPENSSL_CRYPTO_LIBRARY ${DEPS_DESTDIR}/lib/libcrypto.a ${DEPS_DESTDIR}/lib/l
 set(OPENSSL_ROOT_DIR ${DEPS_DESTDIR})
 
 build_external(sodium CONFIGURE_COMMAND ./configure ${cross_host} ${cross_rc} --prefix=${DEPS_DESTDIR} --disable-shared
-          --enable-static --with-pic "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}" "AR=${deps_ar}" "RANLIB=${deps_ranlib}")
+          --enable-static --with-pic "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}" "LDFLAGS=${deps_LDFLAGS}" "AR=${deps_ar}" "RANLIB=${deps_ranlib}")
 add_static_target(sodium sodium_external libsodium.a)
