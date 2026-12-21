@@ -156,7 +156,7 @@ jobs:
             -DBUILD_STATIC_DEPS=ON \
             -DSTATIC_LINK=ON \
             -DNATIVE_BUILD=OFF \
-            -DWITH_LTO=OFF \
+            -DWITH_LTO=ON \
             -DWITH_SETCAP=OFF \
             -DWITH_SYSTEMD=OFF \
             -DWITH_TESTS=OFF \
