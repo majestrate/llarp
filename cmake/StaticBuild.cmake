@@ -46,7 +46,7 @@ include(build_module.cmake)
 
 
 build_external(libuv
-  CONFIGURE_COMMAND ./autogen.sh && ./configure ${cross_host} ${cross_rc} --prefix=${DEPS_DESTDIR} --with-pic --disable-shared --enable-static "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}"
+  CONFIGURE_COMMAND ./autogen.sh && ./configure ${cross_host} ${cross_rc} --prefix=${DEPS_DESTDIR} --with-pic --disable-shared --enable-static "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}" "AR=${deps_ar}" "RANLIB=${deps_ranlib}"
   BUILD_BYPRODUCTS
     ${DEPS_DESTDIR}/lib/libuv.a
     ${DEPS_DESTDIR}/include/uv.h
@@ -56,7 +56,7 @@ target_link_libraries(libuv INTERFACE ${CMAKE_DL_LIBS})
 
 
 build_external(zlib
-  CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS} -fPIC" ${cross_extra} ./configure --prefix=${DEPS_DESTDIR} --static
+  CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS} -fPIC" "AR=${deps_ar}" "RANLIB=${deps_ranlib}" ${cross_extra} ./configure --prefix=${DEPS_DESTDIR} --static
   BUILD_BYPRODUCTS
     ${DEPS_DESTDIR}/lib/libz.a
     ${DEPS_DESTDIR}/include/zlib.h
@@ -99,7 +99,7 @@ endif()
 
 
 build_external(openssl
-  CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env CC=${deps_cc} ${openssl_system_env} ${openssl_configure_command}
+  CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env CC=${deps_cc} "AR=${deps_ar}" "RANLIB=${deps_ranlib}" ${openssl_system_env} ${openssl_configure_command}
     --prefix=${DEPS_DESTDIR} --libdir=lib ${openssl_extra_opts}
     no-shared no-capieng no-dso no-ec_nistp_64_gcc_128 no-gost no-sctp
     no-md2 no-rc5 no-rdrand no-rfc3779 no-ssl-trace no-ssl3
@@ -119,5 +119,5 @@ set(OPENSSL_CRYPTO_LIBRARY ${DEPS_DESTDIR}/lib/libcrypto.a ${DEPS_DESTDIR}/lib/l
 set(OPENSSL_ROOT_DIR ${DEPS_DESTDIR})
 
 build_external(sodium CONFIGURE_COMMAND ./configure ${cross_host} ${cross_rc} --prefix=${DEPS_DESTDIR} --disable-shared
-          --enable-static --with-pic "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}")
+          --enable-static --with-pic "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}" "AR=${deps_ar}" "RANLIB=${deps_ranlib}")
 add_static_target(sodium sodium_external libsodium.a)

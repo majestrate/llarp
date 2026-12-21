@@ -138,12 +138,20 @@ jobs:
             autoconf \
             automake \
             binutils \
-            build-base \
+            clang \
             cmake \
+            compiler-rt \
             coreutils \
             file \
+            libc++-dev \
+            libc++-static \
             libtool \
             linux-headers \
+            lld \
+            llvm \
+            llvm-libunwind-static \
+            make \
+            musl-dev \
             perl \
             pkgconf \
             xz
@@ -153,6 +161,8 @@ jobs:
           git submodule foreach --recursive 'git config --global --add safe.directory "$toplevel/$sm_path"'
           cmake -B build -S . \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
             -DBUILD_STATIC_DEPS=ON \
             -DSTATIC_LINK=ON \
             -DNATIVE_BUILD=OFF \
