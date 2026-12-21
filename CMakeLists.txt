@@ -20,12 +20,15 @@ if(CCACHE_PROGRAM)
   endforeach()
 endif()
 
-# Applied before project() so the compiler check does not link libgcc.
+# Applied before project() so compiler and LTO checks do not link libgcc.
+# check_ipo_supported only forwards CMAKE_<LANG>_FLAGS, not linker flag variables.
 if(STATIC_LINK AND NOT ANDROID AND NOT CMAKE_HOST_APPLE)
   if(CMAKE_C_COMPILER MATCHES "[Cc]lang" OR CMAKE_CXX_COMPILER MATCHES "[Cc]lang")
-    string(APPEND CMAKE_C_FLAGS " -rtlib=compiler-rt")
-    string(APPEND CMAKE_CXX_FLAGS " -stdlib=libc++")
-    string(APPEND CMAKE_EXE_LINKER_FLAGS " -fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind")
+    set(_llarp_clang_rt_flags "-fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind")
+    string(APPEND CMAKE_C_FLAGS " ${_llarp_clang_rt_flags}")
+    string(APPEND CMAKE_CXX_FLAGS " -stdlib=libc++ ${_llarp_clang_rt_flags}")
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " ${_llarp_clang_rt_flags}")
+    unset(_llarp_clang_rt_flags)
   endif()
 endif()
 

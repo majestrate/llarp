@@ -44,18 +44,6 @@ add_static_target(libuv libuv_external libuv.a)
 target_link_libraries(libuv INTERFACE ${CMAKE_DL_LIBS})
 
 
-<<<<<<< HEAD
-=======
-build_external(zlib
-  CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS} -fPIC" "AR=${deps_ar}" "RANLIB=${deps_ranlib}" ${cross_extra} ./configure --prefix=${DEPS_DESTDIR} --static
-  BUILD_BYPRODUCTS
-    ${DEPS_DESTDIR}/lib/libz.a
-    ${DEPS_DESTDIR}/include/zlib.h
-)
-add_static_target(zlib zlib_external libz.a)
-
-
->>>>>>> stable
 set(openssl_system_env "")
 set(openssl_arch "")
 set(openssl_configure_command ./config)
