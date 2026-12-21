@@ -14,7 +14,7 @@
 #include <llarp/messages/link_message_parser.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/path/path_context.hpp>
-#include <llarp/path/path_build_failures.hpp>
+#include <llarp/path/path_health_tracker.hpp>
 #include <llarp/profiling.hpp>
 #include <llarp/router_contact.hpp>
 #include "outbound_message_handler.hpp"

@@ -6,10 +6,12 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/router/router.hpp>
+#include "mocks/mock_hasher.hpp"
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/priority_queue.hpp>
 #include <llarp/util/time.hpp>
 
+#include "actor_test_util.hpp"
 #include <catch2/catch.hpp>
 
 #include <array>
@@ -104,13 +106,15 @@ namespace
 TEST_CASE("IWP OutboundMessage InformTimeout delivers eDeliveryTimeout", "[iwp]")
 {
   runtime::Actor actor;
+  actor.start("iwp-timeout");
   ILinkSession::DeliveryStatus got = ILinkSession::DeliveryStatus::eDeliverySuccess;
   ILinkSession::DeliveryWaiter waiter{};
   AwaitDelivery(actor, waiter, [&](ILinkSession::DeliveryStatus st) { got = st; });
+  llarp::test::wait_idle(actor);
   ILinkSession::Message_t data(64, byte_t{0x11});
   OutboundMessage msg{2, std::move(data), time_now_ms(), &waiter, 0};
 
-  msg.InformTimeout();
+  llarp::test::run_fn(actor, [&] { msg.InformTimeout(); });
   REQUIRE(got == ILinkSession::DeliveryStatus::eDeliveryTimeout);
 }
 
@@ -361,7 +365,7 @@ namespace
     sodium::CryptoLibSodium crypto;
     CryptoManager cryptoManager{&crypto};
     EventLoop_ptr loop;
-    std::unique_ptr<Router> router;
+    std::unique_ptr<mocks::HasherRouter> router;
     struct StubLinkEventHandler final : ILinkEventHandler
     {
       const RouterContact& rc;
@@ -427,7 +431,7 @@ namespace
     IWPSessionTestFixture()
     {
       loop = std::make_shared<TestEventLoop>();
-      router = std::make_unique<Router>(loop, nullptr);
+      router = std::make_unique<mocks::HasherRouter>(loop, nullptr);
 
       auto keyManager = std::make_shared<KeyManager>();
       keyManager->identityKey.Zero();
@@ -456,6 +460,7 @@ namespace
 
       linkLayer->Bind(router.get(), SockAddr{10, 0, 0, 1, huint16_t{1090}});
       session = std::make_shared<iwp::Session>(linkLayer.get(), remoteRC, remoteAI);
+      linkLayer->actor().start("iwp-test-link");
     }
   };
 }  // namespace
@@ -469,6 +474,7 @@ TEST_CASE(
   SECTION("InformTimeout does not double-fire or UAF when callback destroys message")
   {
     runtime::Actor actor;
+    actor.start("iwp-timeout");
     int calls = 0;
     std::unique_ptr<OutboundMessage> msg;
     ILinkSession::DeliveryWaiter waiter{};
@@ -482,10 +488,11 @@ TEST_CASE(
         msg.reset();
       }
     });
+    llarp::test::wait_idle(actor);
     msg = std::make_unique<OutboundMessage>(
         1, ILinkSession::Message_t(32, byte_t{0xaa}), now, &waiter, 0);
 
-    msg->InformTimeout();
+    llarp::test::run_fn(actor, [&] { msg->InformTimeout(); });
     REQUIRE(calls == 1);
     REQUIRE(msg == nullptr);
   }
@@ -493,6 +500,7 @@ TEST_CASE(
   SECTION("Completed does not double-fire or UAF when callback destroys message")
   {
     runtime::Actor actor;
+    actor.start("iwp-complete");
     int calls = 0;
     std::unique_ptr<OutboundMessage> msg;
     ILinkSession::DeliveryWaiter waiter{};
@@ -506,10 +514,11 @@ TEST_CASE(
         msg.reset();
       }
     });
+    llarp::test::wait_idle(actor);
     msg = std::make_unique<OutboundMessage>(
         2, ILinkSession::Message_t(32, byte_t{0xbb}), now, &waiter, 0);
 
-    msg->Completed();
+    llarp::test::run_fn(actor, [&] { msg->Completed(); });
     REQUIRE(calls == 1);
     REQUIRE(msg == nullptr);
   }
@@ -567,9 +576,11 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
           ++second_calls;
           second_status = st;
         });
+    llarp::test::wait_idle(f.linkLayer->actor());
 
     const auto future = f.linkLayer->Now() + DeliveryTimeout + 10ms;
     f.linkLayer->actor().dispatch([s = f.session, future] { return s->Tick(future); });
+    llarp::test::wait_idle(f.linkLayer->actor());
 
     REQUIRE(first_calls == 1);
     REQUIRE(second_calls == 1);
@@ -604,11 +615,15 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
           ++second_calls;
           second_status = st;
         });
+    llarp::test::wait_idle(f.linkLayer->actor());
 
     const auto now = f.linkLayer->Now();
-    SessionTestPeer::SetStartedAt(*f.session, 1, now + DeliveryTimeout);
+    llarp::test::run_fn(f.linkLayer->actor(), [&] {
+      SessionTestPeer::SetStartedAt(*f.session, 1, now + DeliveryTimeout);
+    });
     const auto future = now + DeliveryTimeout + 10ms;
     f.linkLayer->actor().dispatch([s = f.session, future] { return s->Tick(future); });
+    llarp::test::wait_idle(f.linkLayer->actor());
 
     REQUIRE(first_calls == 1);
     REQUIRE(second_calls == 1);
@@ -647,6 +662,7 @@ TEST_CASE(
         ++second_calls;
         second_status = st;
       });
+  llarp::test::wait_idle(f.linkLayer->actor());
 
   auto ack = CreatePacket(Command::eACKS, 9, 0, 0);
   oxenc::write_host_as_big(uint64_t{0}, ack.data() + CommandOverhead + PacketOverhead);
@@ -654,6 +670,7 @@ TEST_CASE(
 
   f.linkLayer->actor().dispatch(
       [s = f.session, &ack] { return SessionTestPeer::HandleACKS(*s, ack); });
+  llarp::test::wait_idle(f.linkLayer->actor());
 
   REQUIRE(first_calls == 1);
   REQUIRE(second_calls == 1);
@@ -701,6 +718,7 @@ TEST_CASE(
         ++calls[2];
         status[2] = st;
       });
+  llarp::test::wait_idle(f.linkLayer->actor());
 
   auto mack = CreatePacket(Command::eMACK, 1 + (2 * sizeof(uint64_t)), 0, 0);
   mack[PacketOverhead + CommandOverhead] = byte_t{2};
@@ -708,7 +726,7 @@ TEST_CASE(
   oxenc::write_host_as_big(uint64_t{0}, ptr);
   oxenc::write_host_as_big(uint64_t{1}, ptr + sizeof(uint64_t));
 
-  SessionTestPeer::HandleMACK(*f.session, mack);
+  llarp::test::run_fn(f.linkLayer->actor(), [&] { SessionTestPeer::HandleMACK(*f.session, mack); });
 
   REQUIRE(calls[0] == 1);
   REQUIRE(calls[1] == 1);

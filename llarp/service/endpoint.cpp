@@ -507,7 +507,7 @@ namespace llarp::service
   bool
   Endpoint::HandleGotIntroMessage(dht::GotIntroMessage_constptr msg)
   {
-    if (not m_Actor.can_run_here())
+    if (not m_Actor.on_actor())
     {
       m_Actor.dispatch([weak = GetWeak(), self = this, m = std::move(msg)] {
         if (auto keepalive = weak.lock())

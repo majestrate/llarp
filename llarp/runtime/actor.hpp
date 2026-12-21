@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <coroutine>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -14,11 +15,15 @@
 
 namespace llarp::runtime
 {
+  struct ActorNotRunning : std::runtime_error
+  {
+    using std::runtime_error::runtime_error;
+  };
+
   /// Single-threaded owner of a component's mutable state.
   ///
   /// Coroutines hop onto this actor with `co_await actor.schedule()`.
-  /// If the actor has not been started, coroutines continue inline on the
-  /// caller so unit tests keep their single-threaded behaviour.
+  /// `schedule()` and `defer()` throw if the actor is not running.
   class Actor
   {
    public:
@@ -82,47 +87,38 @@ namespace llarp::runtime
       return m_ThreadId.load(std::memory_order_acquire) == std::this_thread::get_id();
     }
 
-    /// True if execution on the current thread is valid for this actor
-    /// (either we are on the actor thread, or the actor was never started).
-    bool
-    can_run_here() const noexcept
-    {
-      return not started() or on_actor();
-    }
-
-    /// Resume a suspended coroutine on this actor; returns false if the actor is stopped.
-    bool
-    try_post(std::coroutine_handle<> handle) noexcept;
-
-    /// Resume a suspended coroutine on this actor.
+    /// Queue a suspended coroutine onto this actor. Throws if the actor is not
+    /// running or the mailbox rejects the handle.
     void
-    post(std::coroutine_handle<> handle);
+    try_post(std::coroutine_handle<> handle);
 
     struct ScheduleAwaiter
     {
       Actor& actor;
 
       bool
-      await_ready() const noexcept
+      await_ready() const
       {
-        return not actor.running() or actor.on_actor();
+        actor.throw_if_not_running();
+        return actor.on_actor();
       }
 
-      bool
-      await_suspend(std::coroutine_handle<> handle) const noexcept
+      void
+      await_suspend(std::coroutine_handle<> handle) const
       {
-        return actor.try_post(handle);
+        actor.try_post(std::move(handle));
       }
 
       bool
       await_resume() const noexcept
       {
-        return actor.can_run_here();
+        return actor.on_actor();
       }
     };
 
     /// Hop onto this actor if not already running on it.
-    /// Evaluates to false if the actor was started and has already stopped.
+    /// Throws if the actor is not running. After an in-flight hop, evaluates
+    /// to false if the actor stopped before resume.
     ScheduleAwaiter
     schedule() noexcept
     {
@@ -134,21 +130,22 @@ namespace llarp::runtime
       Actor& actor;
 
       bool
-      await_ready() const noexcept
+      await_ready() const
       {
-        return not actor.running();
+        actor.throw_if_not_running();
+        return false;
       }
 
-      bool
-      await_suspend(std::coroutine_handle<> handle) const noexcept
+      void
+      await_suspend(std::coroutine_handle<> handle) const
       {
-        return actor.try_post(handle);
+        actor.try_post(std::move(handle));
       }
 
       bool
       await_resume() const noexcept
       {
-        return actor.can_run_here();
+        return actor.on_actor();
       }
     };
 
@@ -204,9 +201,8 @@ namespace llarp::runtime
       }
     }
 
-    /// Run `fn` on this actor: inline if already on it (or never started),
-    /// otherwise scheduled onto this actor. Does nothing if the actor has
-    /// already stopped.
+    /// Run `fn` on this actor: inline if already on it, otherwise posted
+    /// to the mailbox. Does nothing if the actor is not running.
     template <typename F>
     void
     dispatch(F fn)
@@ -214,7 +210,7 @@ namespace llarp::runtime
       using R = std::invoke_result_t<F>;
       if constexpr (is_task_v<R>)
       {
-        if (not can_run_here() and not running())
+        if (not on_actor() and not running())
           return;
         if constexpr (std::is_same_v<std::remove_cvref_t<R>, Task<void>>)
           spawn(invoke(std::move(fn)));
@@ -227,7 +223,7 @@ namespace llarp::runtime
       }
       else
       {
-        if (can_run_here())
+        if (on_actor())
         {
           (void)fn();
           return;
@@ -251,7 +247,39 @@ namespace llarp::runtime
       return m_ActiveTasks->load(std::memory_order_acquire);
     }
 
+    /// RAII scope wrapper for entering and exiting an actor's scope.
+    struct ActorScopeGuard
+    {
+      Actor& m_PreviousActor;
+      Actor& m_CurrentActor;
+      ActorScopeGuard(Actor& prev, Actor& curr) : m_PreviousActor(prev), m_CurrentActor(curr)
+      {
+        m_CurrentActor.dispatch(
+            [actor = &m_CurrentActor]() noexcept -> Task<void> { co_await actor->schedule(); });
+      }
+
+      ~ActorScopeGuard() noexcept
+      {
+        m_PreviousActor.dispatch(
+            [actor = &m_PreviousActor]() noexcept -> Task<void> { co_await actor->schedule(); });
+      }
+
+      operator bool() const noexcept
+      {
+        return m_CurrentActor.running();
+      }
+    };
+
+    ActorScopeGuard
+    EnterScope(Actor& actor) noexcept
+    {
+      return ActorScopeGuard{*this, actor};
+    }
+
    private:
+    void
+    throw_if_not_running() const;
+
     /// Take ownership of and launch a root Task<void> on this actor.
     void
     spawn(Task<void> task)
@@ -259,7 +287,7 @@ namespace llarp::runtime
       auto h = task.release();
       if (not h)
         return;
-      if (can_run_here())
+      if (on_actor())
       {
         m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
         h.promise().owner_active = m_ActiveTasks;
@@ -273,11 +301,16 @@ namespace llarp::runtime
       }
       m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
       h.promise().owner_active = m_ActiveTasks;
-      if (not try_post(h))
+      try
+      {
+        try_post(h);
+      }
+      catch (const ActorNotRunning&)
       {
         m_ActiveTasks->fetch_sub(1, std::memory_order_release);
         h.promise().owner_active.reset();
         h.destroy();
+        throw;
       }
     }
 
@@ -285,7 +318,7 @@ namespace llarp::runtime
     run();
 
     std::string m_Name;
-    std::thread m_Thread;
+    std::jthread m_Thread;
     std::atomic<bool> m_Started{false};
     std::atomic<bool> m_Running{false};
     std::atomic<std::thread::id> m_ThreadId{};

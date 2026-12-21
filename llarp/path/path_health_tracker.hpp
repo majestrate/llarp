@@ -23,15 +23,27 @@ namespace llarp::path
     /// Record a path build failure attributed to this relay.
     /// Returns true if this failure caused the relay to become invalid.
     runtime::Task<bool>
-    RecordFailure(RouterID relay, llarp_time_t now);
+    RecordFailure(const RouterID& relay, llarp_time_t now);
 
     /// Return true if this relay is currently marked invalid.
     runtime::Task<bool>
-    IsInvalid(RouterID relay, llarp_time_t now);
+    IsInvalid(const RouterID& relay, llarp_time_t now);
 
     /// Drop expired failure timestamps and invalid marks.
     runtime::Task<void>
     Decay(llarp_time_t now);
+
+    runtime::Actor&
+    Actor() noexcept
+    {
+      return m_Actor;
+    }
+
+    const runtime::Actor&
+    Actor() const noexcept
+    {
+      return m_Actor;
+    }
 
    private:
     void

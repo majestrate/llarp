@@ -487,8 +487,11 @@ namespace llarp
       return;
     if (m_RecvQueue.tryPushBack(std::move(batch)) != thread::QueueReturn::Success)
       return;
-    if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel))
-      m_Actor.try_post(w->handle);
+    if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel); w and w->handle)
+    {
+      if (m_Actor.running())
+        m_Actor.try_post(w->handle);
+    }
   }
 
   runtime::Task<ILinkLayer::RecvBatch_t>
@@ -642,7 +645,7 @@ namespace llarp
   ILinkLayer::Stop()
   {
     m_RecvQueue.disable();
-    if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel))
+    if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel); w and w->handle)
       m_Actor.try_post(w->handle);
     m_Actor.dispatch([this] { return CloseAllSessions(); });
     m_Actor.stop();

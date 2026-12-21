@@ -3,6 +3,7 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/util/thread/threading.hpp>
 
+#include <cassert>
 #include <chrono>
 #include <stdexcept>
 
@@ -19,7 +20,7 @@ namespace llarp::runtime
     m_Queue.enable();
     m_Started.store(true, std::memory_order_release);
     m_Running.store(true, std::memory_order_release);
-    m_Thread = std::thread([this] { run(); });
+    m_Thread = std::jthread([this] { run(); });
   }
 
   void
@@ -58,25 +59,28 @@ namespace llarp::runtime
     }
   }
 
-  bool
-  Actor::try_post(std::coroutine_handle<> handle) noexcept
+  void
+  Actor::throw_if_not_running() const
   {
-    if (not handle)
-      return false;
-    if (not running())
-      return false;
-    return m_Queue.tryPushBack(std::move(handle)) == thread::QueueReturn::Success;
+    if (running())
+      return;
+    throw ActorNotRunning{fmt::format(
+        "cannot schedule on actor that is not running ({})",
+        m_Name.empty() ? "<unnamed>" : m_Name)};
   }
 
   void
-  Actor::post(std::coroutine_handle<> handle)
+  Actor::try_post(std::coroutine_handle<> handle)
   {
     if (not handle)
-      return;
-    if (not try_post(handle))
+      throw std::invalid_argument{fmt::format(
+          "cannot post empty coroutine to actor ({})", m_Name.empty() ? "<unnamed>" : m_Name)};
+    throw_if_not_running();
+    if (m_Queue.tryPushBack(std::move(handle)) != thread::QueueReturn::Success)
     {
       log::error(logcat, "actor {} failed to queue coroutine", m_Name);
-      throw std::runtime_error{fmt::format("actor {} failed to queue coroutine", m_Name)};
+      throw std::runtime_error{
+          fmt::format("actor {} failed to queue coroutine", m_Name.empty() ? "<unnamed>" : m_Name)};
     }
   }
 
@@ -88,8 +92,7 @@ namespace llarp::runtime
     log::info(logcat, "started actor {}", m_Name);
 
     auto resume_coro = [this](std::coroutine_handle<> handle) {
-      if (not handle)
-        return;
+      assert(bool{handle});
       try
       {
         handle.resume();
@@ -104,9 +107,9 @@ namespace llarp::runtime
       }
     };
 
-    auto drain = [&]() {
+    auto drain = [this, &resume_coro]() {
       while (auto maybe = m_Queue.tryPopFront())
-        resume_coro(*maybe);
+        resume_coro(std::move(*maybe));
     };
 
     while (m_Queue.enabled())
@@ -114,7 +117,7 @@ namespace llarp::runtime
       auto maybe = m_Queue.popFrontWithTimeout(wait_interval());
       if (not maybe)
         continue;
-      resume_coro(*maybe);
+      resume_coro(std::move(*maybe));
       drain();
     }
 

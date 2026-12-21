@@ -193,7 +193,7 @@ add_library(lokinet-layer-onion
   path/ihophandler.cpp
   path/path_context.cpp
   path/path.cpp
-  path/path_build_failures.cpp
+  path/path_health_tracker.cpp
   path/pathbuilder.cpp
   path/pathset.cpp
   path/transit_hop.cpp

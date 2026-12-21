@@ -39,7 +39,7 @@ namespace llarp::iwp
    public:
     explicit Hasher(EventLoop_ptr ev);
 
-    ~Hasher();
+    virtual ~Hasher();
 
     void
     start(size_t N_threads);
@@ -50,10 +50,10 @@ namespace llarp::iwp
     bool
     is_running() const;
 
-    runtime::Task<bool>
+    virtual runtime::Task<bool>
     async_verify_hash(const InboundMessage& msg);
 
-    runtime::Task<std::vector<OutboundMessage>>
+    virtual runtime::Task<std::vector<OutboundMessage>>
     async_hash_many(std::vector<OutboundMessage> msgs);
   };
 

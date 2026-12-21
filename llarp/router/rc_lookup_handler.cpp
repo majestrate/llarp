@@ -86,7 +86,7 @@ namespace llarp
   bool
   RCLookupHandler::LookupWaiter::await_suspend(std::coroutine_handle<> h)
   {
-    if (not owner._logicActor.can_run_here() and not owner._logicActor.running())
+    if (not owner._logicActor.on_actor() and not owner._logicActor.running())
     {
       outcome = RCRequestOutcome{std::nullopt, RCRequestResult::RouterNotFound};
       return false;

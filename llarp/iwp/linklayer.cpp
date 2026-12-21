@@ -214,7 +214,7 @@ namespace llarp::iwp
   void
   LinkLayer::TriggerHashing(std::shared_ptr<Session> s)
   {
-    if (actor().can_run_here())
+    if (actor().on_actor())
     {
       m_CollectHash.emplace(std::move(s));
       if (actor().running())

@@ -60,7 +60,7 @@ namespace llarp
     /// in memory nodedb
     explicit NodeDB(runtime::Actor& diskActor);
 
-    /// in memory nodedb (uses an inline actor for single-threaded unit tests)
+    /// in memory nodedb (owns a default disk actor; tests must start it)
     NodeDB();
 
     runtime::Actor&

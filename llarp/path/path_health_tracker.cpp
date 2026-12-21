@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "path_build_failures.hpp"
+#include "path_health_tracker.hpp"
 
 namespace llarp::path
 {
@@ -43,7 +43,7 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  PathBuildFailureTracker::RecordFailure(RouterID relay, llarp_time_t now)
+  PathBuildFailureTracker::RecordFailure(const RouterID& relay, llarp_time_t now)
   {
     if (not co_await m_Actor.schedule())
       co_return false;
@@ -66,7 +66,7 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  PathBuildFailureTracker::IsInvalid(RouterID relay, llarp_time_t now)
+  PathBuildFailureTracker::IsInvalid(const RouterID& relay, llarp_time_t now)
   {
     if (not co_await m_Actor.schedule())
       co_return false;

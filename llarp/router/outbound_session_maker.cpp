@@ -84,8 +84,7 @@ namespace llarp
   bool
   OutboundSessionMaker::SessionWaiter::await_suspend(std::coroutine_handle<> h)
   {
-    if (not owner._router->logicActor().can_run_here()
-        and not owner._router->logicActor().running())
+    if (not owner._router->logicActor().on_actor() and not owner._router->logicActor().running())
     {
       result = SessionResult::NoLink;
       return false;
