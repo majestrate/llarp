@@ -149,6 +149,8 @@ jobs:
             xz
       - name: Build static musl binary
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive 'git config --global --add safe.directory "$toplevel/$sm_path"'
           cmake -B build -S . \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DBUILD_STATIC_DEPS=ON \
