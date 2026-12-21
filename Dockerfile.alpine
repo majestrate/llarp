@@ -1,0 +1,21 @@
+FROM alpine:3.25 AS build
+
+RUN apk update && apk upgrade
+RUN apk add --no-cache libuv-dev libsodium-dev jemalloc-dev openssl-dev
+RUN apk add --no-cache build-base cmake git pkgconf automake libtool ninja linux-headers
+WORKDIR /usr/local/src
+COPY . ./llarp
+RUN mkdir -p llarp/build && cd llarp && cmake -B build -S . -DNATIVE_BUILD=OFF -DWITH_SETCAP=OFF -DWITH_LIBCRYPT=OFF -G Ninja && ninja -C build && ninja -C build install
+
+
+FROM alpine:3.25
+
+RUN apk update && apk upgrade
+RUN apk add --no-cache bash libuv libsodium jemalloc libssl3 libstdc++
+RUN mkdir -p /var/lib/llarpd/
+RUN mkdir -p /data/
+COPY ./contrib/docker/entrypoint.sh /entrypoint.sh
+COPY ./contrib/docker/llarpd.ini /var/lib/llarpd/llarpd.ini
+COPY ./contrib/bootstrap/opennet.signed /var/lib/llarpd/bootstrap.signed
+COPY --from=build /usr/local/bin/llarpd /usr/local/bin/
+ENTRYPOINT /entrypoint.sh
