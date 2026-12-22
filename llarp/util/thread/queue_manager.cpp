@@ -177,15 +177,9 @@ namespace llarp::thread
   {
     uint32_t loadedPushIndex = pushIndex().load(std::memory_order_relaxed);
 
-    uint32_t savedPushIndex = -1;
-
     uint32_t combinedIndex = 0;
     uint32_t currIdx = 0;
     uint32_t currGen = 0;
-
-    // Use savedPushIndex to make us acquire an index at least twice before
-    // returning QueueFull.
-    // This prevents us from massive contention when we have a queue of size 1
 
     for (;;)
     {
@@ -239,15 +233,6 @@ namespace llarp::thread
 
         assert(state != ElementState::Empty);
 
-        if (savedPushIndex != loadedPushIndex)
-        {
-          // Make another attempt to check the queue is full before failing
-          std::this_thread::yield();
-          savedPushIndex = loadedPushIndex;
-          loadedPushIndex = pushIndex().load(std::memory_order_relaxed);
-          continue;
-        }
-
         return QueueReturn::QueueFull;
       }
 
@@ -283,7 +268,6 @@ namespace llarp::thread
   QueueManager::reservePopIndex(uint32_t& generation, uint32_t& index)
   {
     uint32_t loadedPopIndex = popIndex().load();
-    uint32_t savedPopIndex = -1;
 
     uint32_t currIdx = 0;
     uint32_t currGen = 0;
@@ -306,11 +290,11 @@ namespace llarp::thread
       }
 
       // We failed to reserve the index. Use the result from cmp n swap to
-      // determine if the queue was full or not. Either:
+      // determine if the queue was empty or not. Either:
       // 1. The cell is from a previous generation (so the queue is empty)
       // 2. The cell is from the current generation and empty (so the queue is
       // empty)
-      // 3. The queue is being written to
+      // 3. The cell is being written to
       // 4. The pop index has been changed between the load and the cmp.
 
       uint32_t elemGen = decodeGenerationFromElementState(compare);
@@ -320,7 +304,7 @@ namespace llarp::thread
 
       if (difference == 1 || (difference == -static_cast<int32_t>(m_maxGeneration)))
       {
-        // Queue is full.
+        // Queue is empty (slot still reading from previous generation).
         assert(state == ElementState::Reading);
         assert(1 == (circularDifference(currGen, elemGen, m_maxGeneration + 1)));
 
@@ -329,25 +313,25 @@ namespace llarp::thread
 
       if (difference == 0 && state == ElementState::Empty)
       {
-        // The cell is empty in the current generation, so the queue is empty
-
-        if (savedPopIndex != loadedPopIndex)
-        {
-          std::this_thread::yield();
-          savedPopIndex = loadedPopIndex;
-          loadedPopIndex = popIndex().load(std::memory_order_relaxed);
-          continue;
-        }
-
+        // The cell is empty in the current generation, so the queue is empty.
         return QueueReturn::QueueEmpty;
       }
 
-      if (difference != 0 || state == ElementState::Writing)
+      if (state == ElementState::Writing)
       {
-        // The cell is currently being written to or the index is outdated)
-        // Yield and try again.
+        // The cell is currently being written to. Yield and try again.
         std::this_thread::yield();
         loadedPopIndex = popIndex().load(std::memory_order_relaxed);
+        continue;
+      }
+
+      if (difference != 0)
+      {
+        // Our loadedPopIndex is outdated; reload before yielding.
+        const uint32_t fresh = popIndex().load(std::memory_order_relaxed);
+        if (fresh == loadedPopIndex)
+          std::this_thread::yield();
+        loadedPopIndex = fresh;
         continue;
       }
 

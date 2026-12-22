@@ -130,11 +130,8 @@ namespace llarp::path
           == thread::QueueReturn::Success;
     };
 
-    while (m_DownstreamSubmit.enabled())
+    while (auto maybe = m_DownstreamSubmit.popFrontOrDisabled())
     {
-      auto maybe = m_DownstreamSubmit.popFrontWithTimeout(1s);
-      if (not maybe)
-        continue;
       bool pushed = process(*maybe);
       while (auto next = m_DownstreamSubmit.tryPopFront())
         pushed = process(*next) or pushed;
@@ -162,11 +159,8 @@ namespace llarp::path
           == thread::QueueReturn::Success;
     };
 
-    while (m_UpstreamSubmit.enabled())
+    while (auto maybe = m_UpstreamSubmit.popFrontOrDisabled())
     {
-      auto maybe = m_UpstreamSubmit.popFrontWithTimeout(1s);
-      if (not maybe)
-        continue;
       bool pushed = process(*maybe);
       while (auto next = m_UpstreamSubmit.tryPopFront())
         pushed = process(*next) or pushed;
@@ -202,15 +196,12 @@ namespace llarp::path
     }
     for (auto& [ptr, msgs] : downstream)
       co_await ptr->HandleAllDownstream(std::move(msgs), r);
-    r->TriggerPump();
   }
 
   // handle data in upstream direction
   runtime::Task<bool>
   TransitHop::HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
-    auto self = shared_from_this();
-    co_await owningActor().schedule();
     TrafficEvent_t pkt{std::move(X), Y};
     r->transitWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
     co_return true;
@@ -220,8 +211,6 @@ namespace llarp::path
   runtime::Task<bool>
   TransitHop::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
-    auto self = shared_from_this();
-    co_await owningActor().schedule();
     TrafficEvent_t pkt{std::move(X), Y};
     r->transitWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
     co_return true;
@@ -230,12 +219,44 @@ namespace llarp::path
   void
   TransitWorker::SubmitDownstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev)
   {
+    if (m_Actor.on_actor())
+    {
+      if (auto transit_hop_ptr = hop.lock())
+      {
+        RelayDownstreamMessage msg{};
+        const std::span<byte_t> buf(ev.first);
+        msg.pathid = PathID_t{transit_hop_ptr->info.rxID};
+        msg.Y = ev.second ^ transit_hop_ptr->nonceXOR;
+        CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
+        msg.X = buf;
+        if (m_DownstreamGather.tryPushBack(std::make_pair(std::move(hop), std::move(msg)))
+            == thread::QueueReturn::Success)
+          TriggerGather();
+      }
+      return;
+    }
     m_DownstreamSubmit.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
   }
 
   void
   TransitWorker::SubmitUpstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev)
   {
+    if (m_Actor.on_actor())
+    {
+      if (auto transit_hop_ptr = hop.lock())
+      {
+        const std::span<byte_t> buf(ev.first);
+        RelayUpstreamMessage msg{};
+        CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
+        msg.pathid = PathID_t{transit_hop_ptr->info.txID};
+        msg.Y = ev.second ^ TunnelNonce{transit_hop_ptr->nonceXOR};
+        msg.X = buf;
+        if (m_UpstreamGather.tryPushBack(std::make_pair(std::move(hop), std::move(msg)))
+            == thread::QueueReturn::Success)
+          TriggerGather();
+      }
+      return;
+    }
     m_UpstreamSubmit.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
   }
 
@@ -278,6 +299,11 @@ namespace llarp::path
   runtime::Task<void>
   TransitWorker::GatherLoop()
   {
+    if (not co_await m_Actor.defer())
+    {
+      m_GatherScheduled.store(false, std::memory_order_release);
+      co_return;
+    }
     while (true)
     {
       co_await Gather();

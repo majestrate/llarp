@@ -35,7 +35,7 @@ namespace llarp::service
                     std::move(path)))
             == thread::QueueReturn::Success)
     {
-      m_Endpoint->Router()->TriggerPump();
+      m_Endpoint->TriggerPump();
       return true;
     }
     return false;
@@ -50,24 +50,37 @@ namespace llarp::service
     auto* r = m_Endpoint->Router();
     auto rttRMS = 0ms;
     size_t num{};
-    for (auto& [msg, path] : items)
+    runtime::Actor* current_actor = &m_Endpoint->actor();
+    std::vector<size_t> sent_indices;
+    sent_indices.reserve(items.size());
+    for (size_t i = 0; i < items.size(); ++i)
     {
+      auto& [msg, path] = items[i];
       auto& path_actor = path->owningActor();
-      if (&path_actor != &m_Endpoint->actor())
-        co_await path_actor.schedule();
-      msg->S = path->NextSeqNo();
-      const bool sent = co_await path->SendRoutingMessage(*msg, r);
-      if (&path_actor != &m_Endpoint->actor())
-        co_await m_Endpoint->actor().schedule();
-      if (sent)
+      if (&path_actor != current_actor)
       {
-        m_Endpoint->m_Overhead.RecordOverhead(*msg);
-        lastGoodSend = r->Now();
-        m_Endpoint->ConvoTagTX(msg->T.T);
-        const auto rtt = (path->intro.latency + remoteIntro.latency) * 2;
-        rttRMS += rtt * rtt.count();
-        ++num;
+        if (not co_await path_actor.schedule())
+          co_return;
+        current_actor = &path_actor;
       }
+      msg->S = path->NextSeqNo();
+      if (co_await path->SendRoutingMessage(*msg, r))
+        sent_indices.push_back(i);
+    }
+    if (current_actor != &m_Endpoint->actor())
+    {
+      if (not co_await m_Endpoint->actor().schedule())
+        co_return;
+    }
+    for (size_t i : sent_indices)
+    {
+      auto& [msg, path] = items[i];
+      m_Endpoint->m_Overhead.RecordOverhead(*msg);
+      lastGoodSend = r->Now();
+      m_Endpoint->ConvoTagTX(msg->T.T);
+      const auto rtt = (path->intro.latency + remoteIntro.latency) * 2;
+      rttRMS += rtt * rtt.count();
+      ++num;
     }
     if (num > 0)
       estimatedRTT =
@@ -91,6 +104,17 @@ namespace llarp::service
                                   items = std::move(batch)]() mutable {
       return FlushBatch(std::move(selfRef), std::move(epRef), std::move(items));
     });
+  }
+
+  runtime::Task<void>
+  SendContext::FlushUpstreamAsync()
+  {
+    std::vector<SendEvent_t> batch;
+    while (auto maybe = m_SendQueue.tryPopFront())
+      batch.emplace_back(std::move(*maybe));
+    if (batch.empty())
+      co_return;
+    co_await FlushBatch(SelfRef(), m_Endpoint->GetSelf(), std::move(batch));
   }
 
   /// send on an established convo tag
@@ -141,19 +165,80 @@ namespace llarp::service
       introReply = path->intro;
     }
 
-    m_Endpoint->actor().dispatch([this,
-                                  introReply = std::move(introReply),
-                                  msgs = std::move(msgs),
-                                  shared,
-                                  path = std::move(path),
-                                  ident = m_Endpoint->GetIdentity()]() mutable {
-      return EncryptAndSendAsync(
-          std::move(introReply), std::move(msgs), shared, std::move(path), std::move(ident));
+    static constexpr size_t MaxChunkPayloadBytes = constants::service_proto_message_max_size - 256;
+    const auto ident = m_Endpoint->GetIdentity();
+    while (not msgs.empty())
+    {
+      std::deque<ProtocolMessage> chunk;
+      size_t approx_bytes = 0;
+      while (not msgs.empty())
+      {
+        const size_t msg_bytes = msgs.front().payload.size() + 256;
+        if (not chunk.empty() and approx_bytes + msg_bytes > MaxChunkPayloadBytes)
+          break;
+        approx_bytes += msg_bytes;
+        chunk.emplace_back(std::move(msgs.front()));
+        msgs.pop_front();
+      }
+      const uint64_t ticket = m_OrderedSend.AllocateTicket();
+      const uint64_t first_seq = sequenceNo.fetch_add(1, std::memory_order_relaxed) + 1;
+      m_Endpoint->actor().dispatch([this,
+                                    ticket,
+                                    first_seq,
+                                    introReply,
+                                    chunk = std::move(chunk),
+                                    shared,
+                                    path,
+                                    ident]() mutable {
+        return EncryptAndSendAsync(
+            ticket,
+            first_seq,
+            std::move(introReply),
+            std::move(chunk),
+            std::move(shared),
+            std::move(path),
+            std::move(ident));
+      });
+    }
+  }
+
+  void
+  SendContext::TriggerOrderedSendFlush(std::shared_ptr<void> selfRef)
+  {
+    if (not m_Endpoint->actor().running())
+    {
+      m_OrderedSend.CancelScheduledFlush();
+      return;
+    }
+    m_Endpoint->actor().dispatch(
+        [this, self_ref = std::move(selfRef), ep = m_Endpoint->GetSelf()]() -> runtime::Task<void> {
+          (void)self_ref;
+          (void)ep;
+          FlushOrderedSend();
+          co_return;
+        });
+  }
+
+  void
+  SendContext::FlushOrderedSend()
+  {
+    bool queued_any = false;
+    m_OrderedSend.Drain([this, &queued_any](std::vector<SendEvent_t>&& batch) {
+      for (auto& ev : batch)
+      {
+        if (ev.second->IsReady()
+            and m_SendQueue.tryPushBack(std::move(ev)) == thread::QueueReturn::Success)
+          queued_any = true;
+      }
     });
+    if (queued_any)
+      m_Endpoint->TriggerPump();
   }
 
   runtime::Task<void>
   SendContext::EncryptAndSendAsync(
+      uint64_t ticket,
+      uint64_t firstSeqNo,
       Introduction introReply,
       std::deque<ProtocolMessage> msgs,
       SharedSecret shared,
@@ -161,22 +246,37 @@ namespace llarp::service
       Identity ident)
   {
     auto self_ref = SelfRef();
+    const auto dest_path = remoteIntro.pathID;
+    const auto tag = currentConvoTag;
     co_await m_Endpoint->Router()->ScheduleWork();
+    std::vector<SendEvent_t> events;
+    bool used_first_seq = false;
+    size_t prev_sz = msgs.size();
+    size_t iters = 0;
     while (not msgs.empty())
     {
+      if (iters and msgs.size() == prev_sz)
+        break;
+      prev_sz = msgs.size();
+      ++iters;
       auto f = std::make_shared<ProtocolFrame>();
       f->R = 0;
       Randomize(f->N);
-      f->T = currentConvoTag;
-      f->S = ++sequenceNo;
+      f->T = tag;
+      f->S = used_first_seq ? (sequenceNo.fetch_add(1, std::memory_order_relaxed) + 1) : firstSeqNo;
+      used_first_seq = true;
       f->F = introReply.pathID;
       if (not f->EncryptAndSign(msgs, shared, ident))
       {
         log::error(logcat, "{} failed to sign message", m_PathSet->Name());
-        co_return;
+        break;
       }
-      Send(f, path);
+      events.emplace_back(std::make_shared<routing::PathTransferMessage>(*f, dest_path), path);
     }
+    m_OrderedSend.Complete(
+        ticket, std::move(events), [this, self_ref = std::move(self_ref)]() mutable {
+          TriggerOrderedSendFlush(std::move(self_ref));
+        });
   }
 
   void
@@ -204,7 +304,7 @@ namespace llarp::service
   {
     if (IntroSent())
     {
-      EncryptAndSendTo(msgs, protocol);
+      EncryptAndSendTo(std::move(msgs), protocol);
       return;
     }
     // have we generated the initial intro but not sent it yet? bail here so we don't cause

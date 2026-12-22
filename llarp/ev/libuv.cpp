@@ -1058,6 +1058,13 @@ namespace llarp::uv
     bool
     listen(const SockAddr& addr) override;
 
+    bool
+    set_direct_recv_callback(DirectRecvCallback_t cb) override
+    {
+      m_DirectRecv = std::move(cb);
+      return static_cast<bool>(m_DirectRecv);
+    }
+
     runtime::Task<bool>
     send(const SockAddr& dest, std::span<const byte_t> buf) override
     {
@@ -1161,6 +1168,7 @@ namespace llarp::uv
 
     std::vector<Event_t> m_SendQueue;
     std::shared_ptr<EventLoopWakeup> m_SendWakeup, m_RecvWakeup;
+    DirectRecvCallback_t m_DirectRecv;
 
     runtime::Task<bool>
     SendAsync(SockAddr dest, OwnedBuffer buf)
@@ -1343,13 +1351,30 @@ namespace llarp::uv
 
         m_ReaderThreads.emplace_back([this]() {
           util::SetThreadName("llarp-recvmsg");
-          const int recv_flags{};
-          msghdr msg{};
-          using Buffer_t = std::array<uint8_t, 1500>;
-          Buffer_t recv_buffer{};
-          ::iovec recv_vec{};
-          sockaddr_storage recv_addr{};
+          static constexpr size_t RecvBatchSize = 64;
+          using Buffer_t = std::array<byte_t, 1500>;
+          std::vector<Buffer_t> recv_buffers(RecvBatchSize);
+          std::vector<::iovec> recv_vecs(RecvBatchSize);
+          std::vector<sockaddr_storage> recv_addrs(RecvBatchSize);
+          std::vector<::mmsghdr> msgs(RecvBatchSize);
 
+          auto reset_slot = [&](size_t i) {
+            recv_vecs[i].iov_base = recv_buffers[i].data();
+            recv_vecs[i].iov_len = recv_buffers[i].size();
+            auto& hdr = msgs[i].msg_hdr;
+            hdr.msg_name = &recv_addrs[i];
+            hdr.msg_namelen = sizeof(sockaddr_storage);
+            hdr.msg_iov = &recv_vecs[i];
+            hdr.msg_iovlen = 1;
+            hdr.msg_control = nullptr;
+            hdr.msg_controllen = 0;
+            hdr.msg_flags = 0;
+            msgs[i].msg_len = 0;
+          };
+          for (size_t i = 0; i < RecvBatchSize; ++i)
+            reset_slot(i);
+
+          size_t dirty_slots = 0;
           while (m_Gather.enabled())
           {
             auto maybe_fd = file_descriptor();
@@ -1360,62 +1385,76 @@ namespace llarp::uv
               continue;
             }
 
-            msg.msg_control = 0;
-            msg.msg_controllen = 0;
-            msg.msg_flags = 0;
-            msg.msg_namelen = 0;
-            msg.msg_iov = &recv_vec;
-            msg.msg_iovlen = 1;
-            msg.msg_name = &recv_addr;
-            msg.msg_namelen = sizeof(sockaddr_storage);
-            msg.msg_iov->iov_base = recv_buffer.data();
-            msg.msg_iov->iov_len = recv_buffer.size();
+            for (size_t i = 0; i < dirty_slots; ++i)
+              reset_slot(i);
+            dirty_slots = 0;
 
-            int ret{};
-            if (ret = ::recvmsg(*maybe_fd, &msg, recv_flags); ret == -1)
+            const int ret =
+                ::recvmmsg(*maybe_fd, msgs.data(), RecvBatchSize, MSG_WAITFORONE, nullptr);
+            if (ret < 0)
             {
-              int err = errno;
+              const int err = errno;
               errno = 0;
-              if (err == EAGAIN or err == EWOULDBLOCK)
+              if (err == EAGAIN or err == EWOULDBLOCK or err == EINTR)
                 continue;
-              log::error(logcat, "UPDHandle recvmsg(): {}", strerror(err));
+              if (not m_Gather.enabled())
+                break;
+              log::error(logcat, "UDPHandle recvmmsg(): {}", strerror(err));
               continue;
             }
-            log::debug(logcat, "recvmsg(): {}", ret);
+            if (ret == 0)
+              continue;
 
-            if (ret <= 0)
+            dirty_slots = static_cast<size_t>(ret);
+            if (m_DirectRecv)
             {
-              log::debug(logcat, "UPDHandle ret: {} <= 0", ret);
-              continue;
-            }
-            auto& hdr = msg;
-            if (hdr.msg_namelen == 0)
-            {
-              log::debug(logcat, "UPDHandle msg_namelen: {} <= 0", hdr.msg_namelen);
-              continue;
-            }
-            sockaddr* from_ptr = reinterpret_cast<sockaddr*>(hdr.msg_name);
-            if (from_ptr == nullptr)
-            {
-              log::debug(logcat, "UPDHandle from_ptr == nullptr");
-              continue;
-            }
-            SockAddr from{*from_ptr};
-            OwnedBuffer pkt{static_cast<byte_t*>(hdr.msg_iov->iov_base), static_cast<size_t>(ret)};
-            auto result = m_Gather.tryPushBack(UDPPacket{from, std::move(pkt)});
-            if (result == thread::QueueReturn::Success)
-            {
-              m_RecvWakeup->Trigger();
-            }
-            else if (result == thread::QueueReturn::QueueDisabled)
-            {
-              log::debug(logcat, "UPDHandle m_Gater has been disabled");
+              DirectRecvBatch_t batch;
+              batch.reserve(dirty_slots);
+              for (size_t i = 0; i < dirty_slots; ++i)
+              {
+                const auto& hdr = msgs[i].msg_hdr;
+                const auto len = msgs[i].msg_len;
+                if (len == 0 or hdr.msg_namelen == 0 or hdr.msg_name == nullptr)
+                  continue;
+                SockAddr from{*reinterpret_cast<const sockaddr*>(hdr.msg_name)};
+                std::vector<byte_t> pkt(len);
+                std::copy_n(recv_buffers[i].data(), len, pkt.data());
+                batch.emplace_back(std::move(from), std::move(pkt));
+              }
+              if (not batch.empty())
+                m_DirectRecv(std::move(batch));
             }
             else
             {
-              log::warning(
-                  logcat, "UDPHandle m_Gather full, dropping {}B packet from {}", ret, from);
-              m_RecvWakeup->Trigger();
+              bool pushed_any = false;
+              for (size_t i = 0; i < dirty_slots; ++i)
+              {
+                const auto& hdr = msgs[i].msg_hdr;
+                const auto len = msgs[i].msg_len;
+                if (len == 0 or hdr.msg_namelen == 0 or hdr.msg_name == nullptr)
+                  continue;
+                SockAddr from{*reinterpret_cast<const sockaddr*>(hdr.msg_name)};
+                OwnedBuffer pkt{recv_buffers[i].data(), len};
+                const auto result =
+                    m_Gather.tryPushBack(UDPPacket{.from = from, .buf = std::move(pkt)});
+                if (result == thread::QueueReturn::Success)
+                {
+                  pushed_any = true;
+                }
+                else if (result == thread::QueueReturn::QueueDisabled)
+                {
+                  log::debug(logcat, "UDPHandle m_Gather has been disabled");
+                  break;
+                }
+                else
+                {
+                  log::warning(
+                      logcat, "UDPHandle m_Gather full, dropping {}B packet from {}", len, from);
+                  pushed_any = true;
+                }
+              }
+              if (pushed_any)
+                m_RecvWakeup->Trigger();
             }
           }
           log::info(logcat, "UDP worker ended");
@@ -1847,7 +1886,7 @@ namespace llarp::uv
   llarp::uv::UDPHandle::init()
   {
     m_Loop.track_udp(weak_from_this());
-    reset_handle(m_Loop.num_worker_threads());
+    reset_handle(1);
   }
 
   bool
@@ -1995,23 +2034,11 @@ namespace llarp::uv
     using Queue_t = llarp::thread::Queue<std::coroutine_handle<>>;
     llarp::util::SetThreadName("llarp-worker");
     auto* queue = reinterpret_cast<Queue_t*>(arg);
-    auto drain = [queue]() {
-      while (auto maybe = queue->tryPopFront())
-      {
-        if (*maybe)
-          maybe->resume();
-      }
-    };
-    while (queue->enabled())
+    while (auto maybe = queue->popFrontOrDisabled())
     {
-      auto maybe = queue->popFrontWithTimeout(1s);
-      if (maybe && *maybe)
-      {
+      if (*maybe)
         maybe->resume();
-        drain();
-      }
     }
-    drain();
   }
 
   runtime::Task<void>
@@ -2047,23 +2074,11 @@ namespace llarp::uv
     llarp::util::SetThreadName("llarp-disk");
     log::info(logcat, "Disk worker started");
     auto* queue = reinterpret_cast<Queue_t*>(arg);
-    auto drain = [queue]() {
-      while (auto maybe = queue->tryPopFront())
-      {
-        if (*maybe)
-          maybe->resume();
-      }
-    };
-    while (queue->enabled())
+    while (auto maybe = queue->popFrontOrDisabled())
     {
-      auto maybe = queue->popFrontWithTimeout(1s);
-      if (maybe && *maybe)
-      {
+      if (*maybe)
         maybe->resume();
-        drain();
-      }
     }
-    drain();
     log::info(logcat, "Disk worker ended");
   }
 

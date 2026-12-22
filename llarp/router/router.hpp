@@ -372,6 +372,10 @@ namespace llarp
         std::shared_ptr<ILinkSession> from, std::span<const byte_t> msg) override;
 
     runtime::Task<void>
+    HandleRecvLinkMessageBatch(
+        std::shared_ptr<ILinkSession> from, std::vector<ILinkSession::Message_t> msgs);
+
+    runtime::Task<void>
     RunPumpLoop();
 
     runtime::Task<void>
@@ -604,6 +608,13 @@ namespace llarp
     HandleLinkMessage(std::shared_ptr<ILinkSession> session, std::span<const byte_t> data) override
     {
       return HandleRecvLinkMessageBuffer(std::move(session), data);
+    }
+
+    runtime::Task<void>
+    HandleLinkMessages(
+        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs) override
+    {
+      return HandleRecvLinkMessageBatch(std::move(session), std::move(msgs));
     }
 
     runtime::Task<bool>

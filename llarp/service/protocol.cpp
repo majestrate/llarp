@@ -457,7 +457,8 @@ namespace llarp::service
       EventLoop_ptr loop,
       path::Path_ptr recvPath,
       const Identity& localIdent,
-      Endpoint* handler) const
+      Endpoint* handler,
+      bool returnOnActor) const
   {
     ProtocolFrame frame = *this;
     if (frame.T.IsZero())
@@ -497,6 +498,7 @@ namespace llarp::service
     auto epRef = handler->GetSelf();
     auto handlerAlive = handler->AliveToken();
     auto* router = handler->Router();
+    const uint64_t ticket = handler->AllocateRecvTicket();
     co_await router->ScheduleWork();
 
     bool ok = frame.Verify(si);
@@ -511,28 +513,40 @@ namespace llarp::service
       ok = false;
     }
 
+    std::vector<std::shared_ptr<ProtocolMessage>> result;
+    if (ok)
+    {
+      result.reserve(rawMsgs.size());
+      for (auto& msg : rawMsgs)
+      {
+        auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
+        msg_ptr->handler = handler;
+        msg_ptr->tag = frame.T;
+        result.push_back(std::move(msg_ptr));
+      }
+    }
+
+    if (ok and not returnOnActor)
+    {
+      if (auto alive = handlerAlive.lock())
+        handler->EnqueueOrderedRecv(ticket, std::move(recvPath), frame.F, std::move(result));
+      (void)epRef;
+      co_return std::vector<std::shared_ptr<ProtocolMessage>>{};
+    }
+
+    if (auto alive = handlerAlive.lock())
+    {
+      auto queued = result;
+      handler->EnqueueOrderedRecv(ticket, std::move(recvPath), frame.F, std::move(queued));
+    }
+
     co_await handler->actor().schedule();
     auto alive = handlerAlive.lock();
     if (not alive)
       co_return std::vector<std::shared_ptr<ProtocolMessage>>{};
+    (void)epRef;
     if (not ok)
       co_return std::nullopt;
-
-    std::vector<std::shared_ptr<ProtocolMessage>> result;
-    result.reserve(rawMsgs.size());
-    for (auto& msg : rawMsgs)
-    {
-      auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
-      msg_ptr->handler = handler;
-      msg_ptr->tag = frame.T;
-      result.push_back(msg_ptr);
-      RecvDataEvent ev;
-      ev.fromPath = recvPath;
-      ev.pathid = frame.F;
-      ev.msg = std::move(msg_ptr);
-      handler->QueueRecvData(std::move(ev));
-    }
-    (void)epRef;
     co_return result;
   }
 
@@ -548,6 +562,31 @@ namespace llarp::service
   {
     return IMessage::overhead() + overhead_for(C) + overhead_for(R) + overhead_for(N)
         + overhead_for(F) + overhead_for(T) + overhead_for(Z);
+  }
+
+  size_t
+  ProtocolFrame::total_size() const noexcept
+  {
+    using routing::detail::bencode_int_size;
+    using routing::detail::bencode_span_size;
+    // Matches BEncode::encode(bt_dict_producer&, const service::ProtocolFrame&):
+    // 'd' + "1:A1:H" + optional C, D, N, R, T + mandatory F, V, Z + 'e'
+    constexpr size_t KeySize = 3;  // "1:<single-char key>"
+    size_t sz = 2 + KeySize + 3;   // "d1:A1:H...e"
+    if (not IsZero(C))
+      sz += KeySize + bencode_span_size(C.size());
+    if (D.size() > 0)
+      sz += KeySize + bencode_span_size(D.size());
+    sz += KeySize + bencode_span_size(F.size());
+    if (not N.IsZero())
+      sz += KeySize + bencode_span_size(N.size());
+    if (R)
+      sz += KeySize + bencode_int_size(R);
+    if (not T.IsZero())
+      sz += KeySize + bencode_span_size(T.size());
+    sz += KeySize + bencode_int_size(version);
+    sz += KeySize + bencode_span_size(Z.size());
+    return sz;
   }
 
   bool

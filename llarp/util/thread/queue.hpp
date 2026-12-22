@@ -27,13 +27,8 @@ namespace llarp::thread
 
     QueueManager m_manager;
 
-    std::atomic<std::uint32_t> m_waitingPoppers;
-    util::Semaphore m_popSemaphore;
-    const char m_popSemaphorePadding[(2u * Alignment) - sizeof(util::Semaphore)];
-
-    std::atomic<std::uint32_t> m_waitingPushers;
-    util::Semaphore m_pushSemaphore;
-    const char m_pushSemaphorePadding[(2u * Alignment) - sizeof(util::Semaphore)];
+    alignas(Alignment) util::AtomicWaiter m_popWaiter;
+    alignas(Alignment) util::AtomicWaiter m_pushWaiter;
 
     friend QueuePopGuard<Type>;
     friend QueuePushGuard<Type>;
@@ -67,6 +62,11 @@ namespace llarp::thread
     // Remove an element from the queue. Block until an element is available
     Type
     popFront();
+
+    // Remove an element from the queue. Block until an element is available,
+    // or return std::nullopt once the queue is disabled and empty.
+    std::optional<Type>
+    popFrontOrDisabled();
 
     // Remove an element from the queue. Block until an element is available
     // or until <timeout> microseconds have elapsed
@@ -152,16 +152,7 @@ namespace llarp::thread
   };
 
   template <typename Type>
-  Queue<Type>::Queue(size_t capacity)
-      : m_data(nullptr)
-      , m_dataPadding()
-      , m_manager(capacity)
-      , m_waitingPoppers(0)
-      , m_popSemaphore(0)
-      , m_popSemaphorePadding()
-      , m_waitingPushers(0)
-      , m_pushSemaphore(0)
-      , m_pushSemaphorePadding()
+  Queue<Type>::Queue(size_t capacity) : m_data(nullptr), m_dataPadding(), m_manager(capacity)
   {
     m_data = static_cast<Type*>(::operator new(capacity * sizeof(Type)));
   }
@@ -184,9 +175,8 @@ namespace llarp::thread
 
     // Sync point A
     //
-    // The next call writes with full sequential consistency to the push
-    // index, which guarantees that the relaxed read to the waiting poppers
-    // count sees any waiting poppers from Sync point B.
+    // reservePushIndex and commitPushIndex write with sequential consistency,
+    // which synchronizes with AtomicWaiter's seq_cst waiter registration.
 
     QueueReturn retVal = m_manager.reservePushIndex(generation, index);
 
@@ -207,10 +197,7 @@ namespace llarp::thread
 
     m_manager.commitPushIndex(generation, index);
 
-    if (m_waitingPoppers > 0)
-    {
-      m_popSemaphore.notify();
-    }
+    m_popWaiter.notify_one();
 
     return QueueReturn::Success;
   }
@@ -224,9 +211,8 @@ namespace llarp::thread
 
     // Sync point A
     //
-    // The next call writes with full sequential consistency to the push
-    // index, which guarantees that the relaxed read to the waiting poppers
-    // count sees any waiting poppers from Sync point B.
+    // reservePushIndex and commitPushIndex write with sequential consistency,
+    // which synchronizes with AtomicWaiter's seq_cst waiter registration.
 
     QueueReturn retVal = m_manager.reservePushIndex(generation, index);
 
@@ -249,10 +235,7 @@ namespace llarp::thread
 
     m_manager.commitPushIndex(generation, index);
 
-    if (m_waitingPoppers > 0)
-    {
-      m_popSemaphore.notify();
-    }
+    m_popWaiter.notify_one();
 
     return QueueReturn::Success;
   }
@@ -263,12 +246,6 @@ namespace llarp::thread
   {
     uint32_t generation;
     uint32_t index;
-
-    // Sync Point C.
-    //
-    // The call to reservePopIndex writes with full *sequential* consistency,
-    // which guarantees the relaxed read to waiting poppers is synchronized
-    // with Sync Point D.
 
     QueueReturn retVal = m_manager.reservePopIndex(generation, index);
 
@@ -306,20 +283,7 @@ namespace llarp::thread
           break;
       }
 
-      m_waitingPushers.fetch_add(1, std::memory_order_relaxed);
-
-      // Sync Point B.
-      //
-      // The call to `full` below loads the push index with full *sequential*
-      // consistency, which gives visibility of the change above to
-      // waiting pushers in Synchronisation Point B.
-
-      if (full() && enabled())
-      {
-        m_pushSemaphore.wait();
-      }
-
-      m_waitingPushers.fetch_add(-1, std::memory_order_relaxed);
+      m_pushWaiter.wait([this]() { return full() && enabled(); });
     }
   }
 
@@ -343,20 +307,7 @@ namespace llarp::thread
           break;
       }
 
-      m_waitingPushers.fetch_add(1, std::memory_order_relaxed);
-
-      // Sync Point B.
-      //
-      // The call to `full` below loads the push index with full *sequential*
-      // consistency, which gives visibility of the change above to
-      // waiting pushers in Synchronisation Point C.
-
-      if (full() && enabled())
-      {
-        m_pushSemaphore.wait();
-      }
-
-      m_waitingPushers.fetch_add(-1, std::memory_order_relaxed);
+      m_pushWaiter.wait([this]() { return full() && enabled(); });
     }
   }
 
@@ -368,14 +319,25 @@ namespace llarp::thread
     uint32_t index = 0;
     while (m_manager.reservePopIndex(generation, index) != QueueReturn::Success)
     {
-      m_waitingPoppers.fetch_add(1, std::memory_order_relaxed);
+      m_popWaiter.wait([this]() { return empty(); });
+    }
 
-      if (empty())
-      {
-        m_popSemaphore.wait();
-      }
+    QueuePopGuard<Type> popGuard(*this, generation, index);
+    return Type(std::move(m_data[index]));
+  }
 
-      m_waitingPoppers.fetch_sub(1, std::memory_order_relaxed);
+  template <typename Type>
+  std::optional<Type>
+  Queue<Type>::popFrontOrDisabled()
+  {
+    uint32_t generation = 0;
+    uint32_t index = 0;
+    while (m_manager.reservePopIndex(generation, index) != QueueReturn::Success)
+    {
+      if (not enabled() && empty())
+        return std::nullopt;
+
+      m_popWaiter.wait([this]() { return empty() && enabled(); });
     }
 
     QueuePopGuard<Type> popGuard(*this, generation, index);
@@ -388,38 +350,21 @@ namespace llarp::thread
   {
     uint32_t generation = 0;
     uint32_t index = 0;
-    bool secondTry = false;
-    bool success = false;
-    for (;;)
-    {
-      success = m_manager.reservePopIndex(generation, index) == QueueReturn::Success;
-
-      if (secondTry || success)
-        break;
-
-      m_waitingPoppers.fetch_add(1, std::memory_order_relaxed);
-
-      if (empty())
-      {
-        if (not enabled())
-        {
-          m_waitingPoppers.fetch_sub(1, std::memory_order_relaxed);
-          break;
-        }
-        m_popSemaphore.waitFor(timeout);
-        secondTry = true;
-      }
-
-      m_waitingPoppers.fetch_sub(1, std::memory_order_relaxed);
-    }
-
-    if (success)
+    if (m_manager.reservePopIndex(generation, index) == QueueReturn::Success)
     {
       QueuePopGuard<Type> popGuard(*this, generation, index);
       return Type(std::move(m_data[index]));
     }
 
-    return {};
+    m_popWaiter.wait_for(timeout, [this]() { return empty() && enabled(); });
+
+    if (m_manager.reservePopIndex(generation, index) == QueueReturn::Success)
+    {
+      QueuePopGuard<Type> popGuard(*this, generation, index);
+      return Type(std::move(m_data[index]));
+    }
+
+    return std::nullopt;
   }
 
   template <typename Type>
@@ -430,7 +375,7 @@ namespace llarp::thread
 
     uint32_t poppedItems = 0;
 
-    while (poppedItems++ < elemCount)
+    while (poppedItems < elemCount)
     {
       uint32_t generation = 0;
       uint32_t index = 0;
@@ -442,13 +387,12 @@ namespace llarp::thread
 
       m_data[index].~Type();
       m_manager.commitPopIndex(generation, index);
+      ++poppedItems;
     }
 
-    size_t wakeups = std::min(poppedItems, m_waitingPushers.load());
-
-    while (wakeups--)
+    if (poppedItems > 0)
     {
-      m_pushSemaphore.notify();
+      m_pushWaiter.notify_all();
     }
   }
 
@@ -457,20 +401,8 @@ namespace llarp::thread
   Queue<Type>::disable()
   {
     m_manager.disable();
-
-    uint32_t numWaitingPushers = m_waitingPushers;
-
-    while (numWaitingPushers--)
-    {
-      m_pushSemaphore.notify();
-    }
-
-    uint32_t numWaitingPoppers = m_waitingPoppers;
-
-    while (numWaitingPoppers--)
-    {
-      m_popSemaphore.notify();
-    }
+    m_pushWaiter.notify_all();
+    m_popWaiter.notify_all();
   }
 
   template <typename Type>
@@ -525,14 +457,9 @@ namespace llarp::thread
       uint32_t generation = 0;
       uint32_t index = 0;
 
-      // We should always have at least one item to pop.
-      size_t poppedItems = 1;
-
       while (m_queue->m_manager.reservePopForClear(generation, index, m_generation, m_index))
       {
         m_queue->m_data[index].~Type();
-
-        poppedItems++;
 
         m_queue->m_manager.commitPopIndex(generation, index);
       }
@@ -541,10 +468,7 @@ namespace llarp::thread
 
       m_queue->m_manager.abortPushIndexReservation(m_generation, m_index);
 
-      while (poppedItems--)
-      {
-        m_queue->m_pushSemaphore.notify();
-      }
+      m_queue->m_pushWaiter.notify_all();
     }
   }
 
@@ -562,10 +486,7 @@ namespace llarp::thread
     m_queue.m_manager.commitPopIndex(m_generation, m_index);
 
     // Notify a pusher
-    if (m_queue.m_waitingPushers > 0)
-    {
-      m_queue.m_pushSemaphore.notify();
-    }
+    m_queue.m_pushWaiter.notify_one();
   }
 
 }  // namespace llarp::thread

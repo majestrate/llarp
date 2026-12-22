@@ -3,6 +3,7 @@
 #include <llarp/router/i_outbound_message_handler.hpp>
 
 #include <llarp/ev/ev.hpp>
+#include <llarp/link/server.hpp>
 #include <llarp/link/session.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/util/thread/queue.hpp>
@@ -67,6 +68,9 @@ namespace llarp
     runtime::Task<void>
     Pump() override;
 
+    void
+    TriggerPump();
+
     /* Called from outside this class to inform it that a path has died / expired
      * and its queue should be discarded.
      */
@@ -74,7 +78,10 @@ namespace llarp
     RemovePath(PathID_t pathid) override;
 
     void
-    Init(AbstractRouter* router);
+    Init(AbstractRouter* router, runtime::Actor* shared_actor = nullptr);
+
+    void
+    InvalidateSessionCache(const RouterID& remote);
 
     void
     startActor();
@@ -85,7 +92,7 @@ namespace llarp
     runtime::Actor&
     actor()
     {
-      return m_Actor;
+      return *m_ActorPtr;
     }
 
    private:
@@ -113,6 +120,7 @@ namespace llarp
       SendWaiter* waiter = nullptr;
       PathID_t pathid;
       RouterID router;
+      LinkLayer_ptr link;
 
       inline bool
       operator>(const MessageQueueEntry& other) const
@@ -162,8 +170,19 @@ namespace llarp
     runtime::Task<void>
     Send(MessageQueueEntry ent);
 
+    runtime::Task<void>
+    SendBatchNoWait(
+        RouterID remote, LinkLayer_ptr link, std::vector<ILinkLayer::OutboundMessageItem> batch);
+
     runtime::Task<SendStatus>
-    SendAsync(RouterID router, ILinkSession::Message_t message, uint16_t priority);
+    SendAsync(
+        RouterID router, LinkLayer_ptr link, ILinkSession::Message_t message, uint16_t priority);
+
+    runtime::Task<void>
+    RunScheduledPump();
+
+    bool
+    EnqueueIntoPathQueue(MessageQueueEntry entry);
 
     /* queues a message to the shared outbound message queue.
      *
@@ -233,6 +252,14 @@ namespace llarp
 
     AbstractRouter* _router;
     runtime::Actor m_Actor;
+    runtime::Actor* m_ActorPtr{&m_Actor};
+
+    struct CachedSession
+    {
+      LinkLayer_ptr link;
+      std::optional<bool> is_client;
+    };
+    std::unordered_map<RouterID, CachedSession> m_SessionCache;
 
     util::ContentionKiller m_Killer;
 
@@ -242,6 +269,8 @@ namespace llarp
 
     MessageQueueStats m_queueStats;
     std::atomic<uint64_t> m_NextSeqNo{0};
+    std::atomic<bool> m_PumpDirty{false};
+    std::atomic<bool> m_PumpScheduled{false};
   };
 
 }  // namespace llarp

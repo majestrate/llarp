@@ -81,6 +81,16 @@ namespace llarp::service
       co_await endpoint->Pump(now);
   }
 
+  void
+  Context::TriggerPump()
+  {
+    for (auto& [name, endpoint] : m_Endpoints)
+    {
+      if (endpoint)
+        endpoint->TriggerPump();
+    }
+  }
+
   bool
   Context::RemoveEndpoint(const std::string& name)
   {

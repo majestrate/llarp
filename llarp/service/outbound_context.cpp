@@ -201,7 +201,9 @@ namespace llarp::service
   OutboundContext::HandlePathHiddenServiceFrame(
       path::Path_ptr p, const service::ProtocolFrame& frame)
   {
-    co_await HandleHiddenServiceFrame(std::move(p), frame);
+    m_Endpoint->actor().dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
+      return self->HandleHiddenServiceFrame(std::move(p), std::move(frame));
+    });
     co_return true;
   }
 
@@ -777,7 +779,9 @@ namespace llarp::service
       co_return;
     }
     const auto& ident = m_Endpoint->GetIdentity();
-    auto msgs = co_await frame.AsyncDecryptAndVerify(m_Endpoint->Loop(), p, ident, m_Endpoint);
+    const bool need_auth_result = m_AuthWaiter != nullptr;
+    auto msgs = co_await frame.AsyncDecryptAndVerify(
+        m_Endpoint->Loop(), p, ident, m_Endpoint, need_auth_result);
     if (not msgs)
     {
       // send reset convo tag message

@@ -51,6 +51,15 @@ namespace llarp
     virtual runtime::Task<bool>
     HandleLinkMessage(std::shared_ptr<ILinkSession> session, std::span<const byte_t> data) = 0;
 
+    /// handle a batch of inbound link-layer messages from a session in a single actor hop
+    virtual runtime::Task<void>
+    HandleLinkMessages(
+        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs)
+    {
+      for (const auto& msg : msgs)
+        co_await HandleLinkMessage(session, msg);
+    }
+
     /// sign a buffer with our identity key
     virtual runtime::Task<bool>
     SignLinkBuffer(Signature& sig, std::span<const byte_t> buf) = 0;
@@ -97,11 +106,26 @@ namespace llarp
     llarp_time_t
     Now() const;
 
+    struct SessionLookup
+    {
+      bool has_session = false;
+      std::optional<bool> is_client = std::nullopt;
+    };
+
+    struct OutboundMessageItem
+    {
+      ILinkSession::Message_t message;
+      uint16_t priority = 0;
+    };
+
     runtime::Task<bool>
     HasSessionTo(RouterID pk) const;
 
     runtime::Task<std::optional<bool>>
     SessionIsClient(RouterID pk) const;
+
+    runtime::Task<SessionLookup>
+    LookupSession(RouterID pk) const;
 
     runtime::Task<std::vector<PeerInfo>>
     GetSessions(bool randomize = false, bool isOutbound = false) const;
@@ -148,7 +172,7 @@ namespace llarp
 
     /// fetch a session by the identity pubkey it claims (link actor only)
     std::shared_ptr<ILinkSession>
-    FindSessionByPubkey(RouterID pk);
+    FindSessionByPubkey(const RouterID& pk);
 
     /// fetch a session by remote address (link actor only)
     std::shared_ptr<ILinkSession>
@@ -200,6 +224,11 @@ namespace llarp
     virtual runtime::Task<ILinkSession::DeliveryStatus>
     SendTo(RouterID remote, ILinkSession::Message_t pkt, uint16_t priority);
 
+    /// enqueue a batch of fire-and-forget messages to remote on this link in one actor hop.
+    /// returns an empty vector on success, or the unsent batch if no established session exists.
+    virtual runtime::Task<std::vector<OutboundMessageItem>>
+    SendBatchNoWait(RouterID remote, std::vector<OutboundMessageItem> batch);
+
     virtual bool
     GetOurAddressInfo(AddressInfo& addr) const;
 
@@ -229,7 +258,7 @@ namespace llarp
     }
 
     runtime::Task<bool>
-    MapAddr(const RouterID& pk, ILinkSession* s);
+    MapAddr(RouterID pk, ILinkSession* s);
 
     runtime::Task<void>
     Tick(llarp_time_t now);

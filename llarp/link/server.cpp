@@ -117,6 +117,28 @@ namespace llarp
     co_return not itr->second->IsRelay();
   }
 
+  runtime::Task<ILinkLayer::SessionLookup>
+  ILinkLayer::LookupSession(RouterID id) const
+  {
+    if (not co_await m_Actor.schedule())
+      co_return SessionLookup{};
+    Lock_t l(m_AuthedLinksMutex);
+    SessionLookup res{};
+    for (auto [itr, end] = m_AuthedLinks.equal_range(id); itr != end; ++itr)
+    {
+      if (not itr->second)
+        continue;
+      if (not res.is_client.has_value())
+        res.is_client = not itr->second->IsRelay();
+      if (itr->second->IsEstablished())
+      {
+        res.has_session = true;
+        break;
+      }
+    }
+    co_return res;
+  }
+
   runtime::Task<size_t>
   ILinkLayer::NumberOfPendingSessions() const
   {
@@ -127,7 +149,7 @@ namespace llarp
   }
 
   std::shared_ptr<ILinkSession>
-  ILinkLayer::FindSessionByPubkey(RouterID id)
+  ILinkLayer::FindSessionByPubkey(const RouterID& id)
   {
     Lock_t l(m_AuthedLinksMutex);
     auto itr = m_AuthedLinks.find(id);
@@ -214,9 +236,13 @@ namespace llarp
     if (const auto& conf = m_Router->GetConfig(); conf and conf->network.m_RecvBufferSize > 0)
       m_udp->set_recv_buffer_size(conf->network.m_RecvBufferSize);
 
+    const bool direct_recv = m_udp->set_direct_recv_callback(
+        [this](RecvBatch_t batch) { EnqueueRecv(std::move(batch)); });
+
     if (m_udp->listen(m_ourAddr))
     {
-      m_Loop->spawn(RunUDPRecvLoop());
+      if (not direct_recv)
+        m_Loop->spawn(RunUDPRecvLoop());
       return;
     }
 
@@ -358,7 +384,7 @@ namespace llarp
   }
 
   runtime::Task<bool>
-  ILinkLayer::MapAddr(const RouterID& pk, ILinkSession* s)
+  ILinkLayer::MapAddr(RouterID pk, ILinkSession* s)
   {
     if (not co_await m_Actor.schedule())
       co_return false;
@@ -650,6 +676,8 @@ namespace llarp
       m_Actor.try_post(w->handle);
     m_Actor.dispatch([this] { return CloseAllSessions(); });
     m_Actor.stop();
+    if (m_udp)
+      m_udp->close();
   }
 
   runtime::Task<void>
@@ -743,6 +771,48 @@ namespace llarp
       co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
 
     co_return co_await s->SendMessageBuffer(std::move(pkt), priority);
+  }
+
+  runtime::Task<std::vector<ILinkLayer::OutboundMessageItem>>
+  ILinkLayer::SendBatchNoWait(RouterID remote, std::vector<OutboundMessageItem> batch)
+  {
+    if (batch.empty())
+      co_return {};
+    if (not co_await m_Actor.schedule())
+      co_return batch;
+    std::shared_ptr<ILinkSession> s;
+    {
+      Lock_t l(m_AuthedLinksMutex);
+      size_t min = std::numeric_limits<size_t>::max();
+      for (auto [itr, end] = m_AuthedLinks.equal_range(remote); itr != end; ++itr)
+      {
+        if (not itr->second || not itr->second->IsEstablished())
+          continue;
+        if (const auto backlog = itr->second->SendQueueBacklog(); backlog < min)
+        {
+          s = itr->second;
+          min = backlog;
+        }
+      }
+    }
+    if (not s)
+      co_return batch;
+
+    bool queued_fast = false;
+    for (auto& item : batch)
+    {
+      if (s->QueueMessageBuffer(item.message, item.priority))
+      {
+        queued_fast = true;
+      }
+      else
+      {
+        co_await s->SendMessageBuffer(std::move(item.message), item.priority);
+      }
+    }
+    if (queued_fast)
+      s->FlushQueuedMessages();
+    co_return {};
   }
 
   bool

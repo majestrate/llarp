@@ -10,6 +10,35 @@ namespace llarp
   struct AbstractRouter;
   namespace routing
   {
+    namespace detail
+    {
+      constexpr size_t
+      bencode_uint_digits(uint64_t v) noexcept
+      {
+        size_t digits = 1;
+        while (v >= 10)
+        {
+          v /= 10;
+          ++digits;
+        }
+        return digits;
+      }
+
+      constexpr size_t
+      bencode_int_size(uint64_t v) noexcept
+      {
+        // "i<digits>e"
+        return 2 + bencode_uint_digits(v);
+      }
+
+      constexpr size_t
+      bencode_span_size(size_t len) noexcept
+      {
+        // "<digits>:<len bytes>"
+        return bencode_uint_digits(len) + 1 + len;
+      }
+    }  // namespace detail
+
     struct IMessageHandler;
 
     struct IMessage
@@ -37,7 +66,7 @@ namespace llarp
       virtual size_t
       overhead() const noexcept;
 
-      size_t
+      virtual size_t
       total_size() const noexcept;
     };
   }  // namespace routing

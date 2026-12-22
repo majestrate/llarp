@@ -53,6 +53,9 @@ namespace llarp::iwp
     virtual runtime::Task<bool>
     async_verify_hash(const InboundMessage& msg);
 
+    virtual runtime::Task<std::vector<std::pair<uint64_t, bool>>>
+    async_verify_many(std::vector<std::pair<uint64_t, InboundMessage>> msgs);
+
     virtual runtime::Task<std::vector<OutboundMessage>>
     async_hash_many(std::vector<OutboundMessage> msgs);
   };

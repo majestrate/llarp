@@ -107,21 +107,10 @@ namespace llarp::runtime
       }
     };
 
-    auto drain = [this, &resume_coro]() {
-      while (auto maybe = m_Queue.tryPopFront())
-        resume_coro(std::move(*maybe));
-    };
-
-    while (m_Queue.enabled())
+    while (auto maybe = m_Queue.popFrontOrDisabled())
     {
-      auto maybe = m_Queue.popFrontWithTimeout(wait_interval());
-      if (not maybe)
-        continue;
       resume_coro(std::move(*maybe));
-      drain();
     }
-
-    drain();
 
     log::info(logcat, "stopped actor {}", m_Name);
   }

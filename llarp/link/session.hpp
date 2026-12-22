@@ -75,6 +75,22 @@ namespace llarp
     virtual runtime::Task<DeliveryStatus>
     SendMessageBuffer(Message_t msg, uint16_t priority = 0) = 0;
 
+    /// enqueue a message buffer without awaiting delivery confirmation (link actor only).
+    /// returns true if handled (queued or dropped internally), false if unimplemented and caller
+    /// should fall back to SendMessageBuffer (leaving msg untouched).
+    virtual bool
+    QueueMessageBuffer(Message_t& msg, uint16_t priority = 0)
+    {
+      (void)msg;
+      (void)priority;
+      return false;
+    }
+
+    /// flush any pending outbound hashing/work after one or more QueueMessageBuffer calls.
+    virtual void
+    FlushQueuedMessages()
+    {}
+
     /// start the connection
     virtual runtime::Task<void>
     Start() = 0;

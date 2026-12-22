@@ -24,8 +24,36 @@ namespace llarp
     virtual IOutboundSessionMaker*
     GetSessionMaker() const = 0;
 
+    struct SessionLookupResult
+    {
+      LinkLayer_ptr link;
+      std::optional<bool> is_client = std::nullopt;
+    };
+
     virtual runtime::Task<ILinkSession::DeliveryStatus>
     SendTo(RouterID remote, ILinkSession::Message_t buf, uint16_t priority = 0) = 0;
+
+    virtual runtime::Task<void>
+    SendBatchNoWait(RouterID remote, std::vector<ILinkLayer::OutboundMessageItem> batch)
+    {
+      for (auto& item : batch)
+        co_await SendTo(remote, std::move(item.message), item.priority);
+    }
+
+    virtual runtime::Task<SessionLookupResult>
+    LookupSession(RouterID remote) const
+    {
+      SessionLookupResult res{};
+      res.is_client = co_await SessionIsClient(remote);
+      if (co_await HasSessionTo(remote))
+      {
+        ForEachOutboundLink([&](LinkLayer_ptr link) {
+          if (not res.link)
+            res.link = std::move(link);
+        });
+      }
+      co_return res;
+    }
 
     virtual runtime::Task<bool>
     HasSessionTo(RouterID remote) const = 0;
@@ -44,6 +72,10 @@ namespace llarp
 
     virtual runtime::Task<void>
     PumpLinks() = 0;
+
+    virtual void
+    TriggerPumpLinks()
+    {}
 
     virtual void
     AddLink(LinkLayer_ptr link, bool inbound = false) = 0;

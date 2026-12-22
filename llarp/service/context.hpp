@@ -35,6 +35,9 @@ namespace llarp::service
     runtime::Task<void>
     Pump();
 
+    void
+    TriggerPump();
+
     /// add endpoint via config
     void
     AddEndpoint(const Config& conf, bool autostart = false);

@@ -111,6 +111,18 @@ namespace llarp
     virtual runtime::Task<std::vector<UDPPacket>>
     recv() = 0;
 
+    using DirectRecvBatch_t = std::vector<std::tuple<SockAddr, std::vector<byte_t>>>;
+    using DirectRecvCallback_t = std::function<void(DirectRecvBatch_t)>;
+
+    // Optional fast path: delivers received batches directly from the UDP reader thread to the
+    // caller (e.g., ILinkLayer::EnqueueRecv), bypassing the event loop wakeup and intermediate
+    // queue copy. Must be called before listen(). Returns true if supported.
+    virtual bool
+    set_direct_recv_callback(DirectRecvCallback_t)
+    {
+      return false;
+    }
+
     // Closes the listening UDP socket (if opened); this is typically called (automatically) during
     // destruction.  Does nothing if the UDP socket is already closed.
     virtual void

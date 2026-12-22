@@ -35,6 +35,9 @@ namespace llarp::routing
 
     size_t
     overhead() const noexcept override;
+
+    size_t
+    total_size() const noexcept override;
   };
 
 }  // namespace llarp::routing

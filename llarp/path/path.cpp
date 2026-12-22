@@ -457,7 +457,6 @@ namespace llarp::path
       batch.push_back(&msg);
     }
     co_await r->QueueManyToOrQueue(Upstream(), batch);
-    r->TriggerPump();
   }
 
   void
@@ -484,11 +483,8 @@ namespace llarp::path
           == thread::QueueReturn::Success;
     };
 
-    while (m_UpstreamSubmit.enabled())
+    while (auto maybe = m_UpstreamSubmit.popFrontOrDisabled())
     {
-      auto maybe = m_UpstreamSubmit.popFrontWithTimeout(1s);
-      if (not maybe)
-        continue;
       bool pushed = process(*maybe);
       while (auto next = m_UpstreamSubmit.tryPopFront())
         pushed = process(*next) or pushed;
@@ -655,11 +651,8 @@ namespace llarp::path
       return m_DownstreamGather.tryPushBack(std::move(pair)) == thread::QueueReturn::Success;
     };
 
-    while (m_DownstreamSubmit.enabled())
+    while (auto maybe = m_DownstreamSubmit.popFrontOrDisabled())
     {
-      auto maybe = m_DownstreamSubmit.popFrontWithTimeout(1s);
-      if (not maybe)
-        continue;
       bool pushed = process(*maybe);
       while (auto next = m_DownstreamSubmit.tryPopFront())
         pushed = process(*next) or pushed;
@@ -704,13 +697,14 @@ namespace llarp::path
     auto self = shared_from_this();
     if (not co_await owningActor().schedule())
       co_return;
+    bool handled_any = false;
     for (const auto& msg : msgs)
     {
       const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
       m_RXRate += buf.size();
       if (co_await HandleRoutingMessage(buf, r))
       {
-        r->TriggerPump();
+        handled_any = true;
         m_LastRecvMessage = r->Now();
       }
       else
@@ -718,6 +712,8 @@ namespace llarp::path
       if (not co_await owningActor().schedule())
         co_return;
     }
+    if (handled_any)
+      r->TriggerPump();
   }
 
   runtime::Task<bool>

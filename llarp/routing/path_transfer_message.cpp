@@ -18,4 +18,18 @@ namespace llarp::routing
     return IMessage::overhead() + overhead_for(P) + overhead_for(T) + overhead_for(Y);
   }
 
+  size_t
+  PathTransferMessage::total_size() const noexcept
+  {
+    using detail::bencode_int_size;
+    using detail::bencode_span_size;
+    // Matches BEncode::encode(bt_dict_producer&, const routing::PathTransferMessage&):
+    // 'd' + "1:A1:T" + P + S + T(nested dict) + V + Y + 'e'
+    constexpr size_t KeySize = 3;  // "1:<single-char key>"
+    return 2 + KeySize + 3 + (KeySize + bencode_span_size(P.size()))
+        + (KeySize + bencode_int_size(S)) + (KeySize + T.total_size())
+        + (KeySize + bencode_int_size(llarp::constants::proto_version))
+        + (KeySize + bencode_span_size(Y.size()));
+  }
+
 }  // namespace llarp::routing

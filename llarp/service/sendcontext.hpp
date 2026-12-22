@@ -7,6 +7,7 @@
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/types.hpp>
+#include <llarp/util/thread/ordered_completion_queue.hpp>
 #include <llarp/util/thread/queue.hpp>
 
 namespace llarp::service
@@ -41,6 +42,10 @@ namespace llarp::service
     void
     FlushUpstream();
 
+    /// flush upstream traffic inline on endpoint actor
+    runtime::Task<void>
+    FlushUpstreamAsync();
+
     SharedSecret sharedKey;
     ServiceInfo remoteIdent;
     Introduction remoteIntro;
@@ -48,7 +53,7 @@ namespace llarp::service
     path::PathSet* const m_PathSet;
     IDataHandler* const m_DataHandler;
     Endpoint* const m_Endpoint;
-    uint64_t sequenceNo = 0;
+    std::atomic<uint64_t> sequenceNo{0};
     llarp_time_t lastGoodSend = 0s;
     const llarp_time_t createdAt;
     llarp_time_t sendTimeout = path::build_timeout;
@@ -124,11 +129,21 @@ namespace llarp::service
 
     runtime::Task<void>
     EncryptAndSendAsync(
+        uint64_t ticket,
+        uint64_t firstSeqNo,
         Introduction introReply,
         std::deque<ProtocolMessage> msgs,
         SharedSecret shared,
         path::Path_ptr path,
         Identity ident);
+
+    void
+    TriggerOrderedSendFlush(std::shared_ptr<void> selfRef);
+
+    void
+    FlushOrderedSend();
+
+    thread::OrderedCompletionQueue<std::vector<SendEvent_t>> m_OrderedSend;
 
     virtual bool
     IntroGenerated() const = 0;

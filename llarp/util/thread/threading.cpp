@@ -2,7 +2,13 @@
 #include <llarp/util/thread/threading.hpp>
 
 #include <llarp/util/logging.hpp>
+#include <climits>
 #include <cstring>
+
+#ifdef __linux__
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#endif
 
 #ifdef POSIX
 #include <pthread.h>
@@ -13,6 +19,150 @@
 
 namespace llarp::util
 {
+  void
+  AtomicWaiter::unregister() noexcept
+  {
+    uint64_t s = m_state.load(std::memory_order_relaxed);
+    for (;;)
+    {
+      const auto waiters = static_cast<uint32_t>(s) - 1U;
+      auto unnotified = static_cast<uint32_t>(s >> UNNOTIFIED_SHIFT);
+      if (unnotified > waiters)
+        unnotified = waiters;
+      const uint64_t next = (static_cast<uint64_t>(unnotified) << UNNOTIFIED_SHIFT) | waiters;
+      if (m_state.compare_exchange_weak(
+              s, next, std::memory_order_acq_rel, std::memory_order_relaxed))
+        return;
+    }
+  }
+
+  void
+  AtomicWaiter::wait_epoch(uint32_t expected) noexcept
+  {
+#ifdef __linux__
+    static_assert(
+        sizeof(std::atomic<uint32_t>) == sizeof(uint32_t)
+        && alignof(std::atomic<uint32_t>) == alignof(uint32_t)
+        && std::atomic<uint32_t>::is_always_lock_free);
+    ::syscall(
+        SYS_futex,
+        reinterpret_cast<uint32_t*>(&m_epoch),
+        FUTEX_WAIT_PRIVATE,
+        expected,
+        nullptr,
+        nullptr,
+        0);
+#else
+    std::unique_lock lock{m_mutex};
+    m_cv.wait(
+        lock, [this, expected] { return m_epoch.load(std::memory_order_acquire) != expected; });
+#endif
+  }
+
+  void
+  AtomicWaiter::wait_epoch_for(uint32_t expected, std::chrono::microseconds timeout) noexcept
+  {
+    if (timeout <= std::chrono::microseconds::zero())
+      return;
+#ifdef __linux__
+    struct timespec ts{};
+    ts.tv_sec = static_cast<time_t>(timeout.count() / 1'000'000);
+    ts.tv_nsec = static_cast<long>((timeout.count() % 1'000'000) * 1000);
+    ::syscall(
+        SYS_futex,
+        reinterpret_cast<uint32_t*>(&m_epoch),
+        FUTEX_WAIT_PRIVATE,
+        expected,
+        &ts,
+        nullptr,
+        0);
+#else
+    std::unique_lock lock{m_mutex};
+    m_cv.wait_for(lock, timeout, [this, expected] {
+      return m_epoch.load(std::memory_order_acquire) != expected;
+    });
+#endif
+  }
+
+  void
+  AtomicWaiter::wake_one() noexcept
+  {
+#ifdef __linux__
+    ::syscall(
+        SYS_futex,
+        reinterpret_cast<uint32_t*>(&m_epoch),
+        FUTEX_WAKE_PRIVATE,
+        1,
+        nullptr,
+        nullptr,
+        0);
+#else
+    {
+      std::scoped_lock lock{m_mutex};
+    }
+    m_cv.notify_one();
+#endif
+  }
+
+  void
+  AtomicWaiter::wake_all() noexcept
+  {
+#ifdef __linux__
+    ::syscall(
+        SYS_futex,
+        reinterpret_cast<uint32_t*>(&m_epoch),
+        FUTEX_WAKE_PRIVATE,
+        INT_MAX,
+        nullptr,
+        nullptr,
+        0);
+#else
+    {
+      std::scoped_lock lock{m_mutex};
+    }
+    m_cv.notify_all();
+#endif
+  }
+
+  void
+  AtomicWaiter::notify_one() noexcept
+  {
+    uint64_t s = m_state.load(std::memory_order_seq_cst);
+    for (;;)
+    {
+      if ((s >> UNNOTIFIED_SHIFT) == 0)
+        return;
+      const uint64_t next = s - UNNOTIFIED_INC;
+      if (m_state.compare_exchange_weak(
+              s, next, std::memory_order_acq_rel, std::memory_order_acquire))
+      {
+        m_epoch.fetch_add(1, std::memory_order_acq_rel);
+        wake_one();
+        return;
+      }
+    }
+  }
+
+  void
+  AtomicWaiter::notify_all() noexcept
+  {
+    uint64_t s = m_state.load(std::memory_order_seq_cst);
+    for (;;)
+    {
+      const auto waiters = static_cast<uint32_t>(s & WAITER_MASK);
+      if (waiters == 0)
+        return;
+      const auto next = static_cast<uint64_t>(waiters);
+      if (m_state.compare_exchange_weak(
+              s, next, std::memory_order_acq_rel, std::memory_order_acquire))
+      {
+        m_epoch.fetch_add(1, std::memory_order_acq_rel);
+        wake_all();
+        return;
+      }
+    }
+  }
+
   void
   SetThreadName(const std::string& name)
   {

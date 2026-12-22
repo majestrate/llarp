@@ -7,6 +7,7 @@
 #include <llarp/path/path.hpp>
 #include <llarp/path/pathbuilder.hpp>
 #include <llarp/util/compare_ptr.hpp>
+#include <llarp/util/thread/ordered_completion_queue.hpp>
 
 // --- begin kitchen sink headers ----
 #include <llarp/service/address.hpp>
@@ -118,6 +119,9 @@ namespace llarp::service
 
     std::optional<ConvoTag>
     GetBestConvoTagFor(std::variant<Address, RouterID> addr) const override;
+
+    std::optional<ConvoTag>
+    GetBestInboundConvoTagFor(const Address& remote) const;
 
     /// get our ifaddr if it is set
     virtual net::ipv6addr_t
@@ -493,6 +497,7 @@ namespace llarp::service
 
     runtime::Task<void>
     FlushPendingTrafficBatchAsync(
+        uint64_t ticket,
         std::deque<ProtocolMessage> msgs,
         path::Path_ptr p,
         SharedSecret K,
@@ -576,6 +581,9 @@ namespace llarp::service
     /// for rate limiting introset lookups
     util::DecayingHashSet<Address> m_IntrosetLookupFilter;
 
+    /// for rate limiting NodeDB router checks on inbound traffic
+    util::DecayingHashSet<RouterID> m_KnownRoutersFilter{60s};
+
    private:
     void
     FlushPendingTraffic();
@@ -606,6 +614,28 @@ namespace llarp::service
 
     std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
 
+    struct OrderedRecvBatch
+    {
+      path::Path_ptr fromPath;
+      PathID_t pathid;
+      std::vector<std::shared_ptr<ProtocolMessage>> msgs;
+    };
+
+    void
+    TriggerOrderedRecvFlush();
+
+    void
+    FlushOrderedRecv();
+
+    void
+    TriggerOrderedSendFlush();
+
+    void
+    FlushOrderedSend();
+
+    thread::OrderedCompletionQueue<OrderedRecvBatch> m_OrderedRecv;
+    thread::OrderedCompletionQueue<std::vector<SendEvent_t>> m_OrderedSend;
+
    protected:
     void
     TriggerRecvFlush();
@@ -624,6 +654,19 @@ namespace llarp::service
     mutable runtime::Actor m_Actor;
 
    public:
+    uint64_t
+    AllocateRecvTicket();
+
+    void
+    EnqueueOrderedRecv(
+        uint64_t ticket,
+        path::Path_ptr fromPath,
+        PathID_t pathid,
+        std::vector<std::shared_ptr<ProtocolMessage>> msgs);
+
+    void
+    TriggerPump();
+
     runtime::Actor&
     actor() override
     {

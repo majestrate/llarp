@@ -30,6 +30,12 @@ namespace llarp
     runtime::Task<ILinkSession::DeliveryStatus>
     SendTo(RouterID remote, ILinkSession::Message_t buf, uint16_t priority) override;
 
+    runtime::Task<void>
+    SendBatchNoWait(RouterID remote, std::vector<ILinkLayer::OutboundMessageItem> batch) override;
+
+    runtime::Task<SessionLookupResult>
+    LookupSession(RouterID remote) const override;
+
     runtime::Task<bool>
     HasSessionTo(RouterID remote) const override;
 
@@ -44,6 +50,9 @@ namespace llarp
 
     runtime::Task<void>
     PumpLinks() override;
+
+    void
+    TriggerPumpLinks() override;
 
     void
     AddLink(LinkLayer_ptr link, bool inbound = false) override;

@@ -27,16 +27,11 @@ namespace llarp::iwp
   {
     util::SetThreadName("llarp-hasher");
     log::debug(logcat, "iwp work started");
-    while (work_q.enabled())
+    while (auto maybe = work_q.popFrontOrDisabled())
     {
-      auto maybe = work_q.popFrontWithTimeout(100ms);
-      if (maybe && *maybe)
-      {
+      if (*maybe)
         maybe->resume();
-        drain_work_queue(work_q);
-      }
     }
-    drain_work_queue(work_q);
     log::debug(logcat, "iwp work ended");
   }
 
@@ -113,6 +108,21 @@ namespace llarp::iwp
   {
     co_await schedule();
     co_return msg.Verify();
+  }
+
+  runtime::Task<std::vector<std::pair<uint64_t, bool>>>
+  Hasher::async_verify_many(std::vector<std::pair<uint64_t, InboundMessage>> msgs)
+  {
+    if (msgs.empty())
+      co_return {};
+    co_await schedule();
+    std::vector<std::pair<uint64_t, bool>> results;
+    results.reserve(msgs.size());
+    for (const auto& [msgid, msg] : msgs)
+    {
+      results.emplace_back(msgid, msg.Verify());
+    }
+    co_return results;
   }
 
   runtime::Task<std::vector<OutboundMessage>>

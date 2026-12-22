@@ -51,6 +51,52 @@ namespace llarp
     co_return co_await link->SendTo(remote, std::move(buf), priority);
   }
 
+  runtime::Task<void>
+  LinkManager::SendBatchNoWait(RouterID remote, std::vector<ILinkLayer::OutboundMessageItem> batch)
+  {
+    if (stopping || batch.empty())
+      co_return;
+
+    auto link = co_await GetLinkWithSessionTo(remote);
+    if (link == nullptr)
+      co_return;
+
+    co_await link->SendBatchNoWait(remote, std::move(batch));
+  }
+
+  runtime::Task<ILinkManager::SessionLookupResult>
+  LinkManager::LookupSession(RouterID remote) const
+  {
+    SessionLookupResult res{};
+    if (stopping)
+      co_return res;
+
+    for (const auto& link : outboundLinks)
+    {
+      auto lookup = co_await link->LookupSession(remote);
+      if (lookup.has_session)
+      {
+        res.link = link;
+        res.is_client = false;
+        co_return res;
+      }
+    }
+    for (const auto& link : inboundLinks)
+    {
+      auto lookup = co_await link->LookupSession(remote);
+      if (not res.is_client.has_value() and lookup.is_client.has_value())
+        res.is_client = lookup.is_client;
+      if (lookup.has_session)
+      {
+        res.link = link;
+        if (not res.is_client.has_value())
+          res.is_client = false;
+        co_return res;
+      }
+    }
+    co_return res;
+  }
+
   runtime::Task<bool>
   LinkManager::HasSessionTo(RouterID remote) const
   {
@@ -111,6 +157,17 @@ namespace llarp
     {
       co_await link->Pump();
     }
+  }
+
+  void
+  LinkManager::TriggerPumpLinks()
+  {
+    if (stopping)
+      return;
+    for (const auto& link : inboundLinks)
+      link->TriggerPump();
+    for (const auto& link : outboundLinks)
+      link->TriggerPump();
   }
 
   void

@@ -71,6 +71,12 @@ namespace llarp::iwp
     runtime::Task<DeliveryStatus>
     SendMessageBuffer(ILinkSession::Message_t msg, uint16_t priority = 0) override;
 
+    bool
+    QueueMessageBuffer(ILinkSession::Message_t& msg, uint16_t priority = 0) override;
+
+    void
+    FlushQueuedMessages() override;
+
     runtime::Task<void>
     Send_LL(std::span<const byte_t> pkt);
 
@@ -104,6 +110,9 @@ namespace llarp::iwp
 
     runtime::Task<void>
     EncryptAndSend(std::span<const byte_t> data);
+
+    void
+    QueueEncryptPacket(std::span<const byte_t> data);
 
     runtime::Task<void>
     Start() override;
@@ -181,7 +190,13 @@ namespace llarp::iwp
     runtime::Task<void>
     SendMACK();
 
-    runtime::Task<void>
+    void
+    QueueMACKs();
+
+    void
+    QueueHashedMessage(OutboundMessage& msg);
+
+    void
     RecvHashed(const OutboundMessage& msg);
     using PlaintextEvent_t = std::pair<uint64_t, Packet_t>;
 
@@ -199,7 +214,7 @@ namespace llarp::iwp
       /// we are closed now
       Closed
     };
-    static std::string
+    static std::string_view
     StateToString(State state);
     State m_State;
     SessionStats m_Stats;
@@ -257,14 +272,17 @@ namespace llarp::iwp
 
     llarp::thread::Queue<PlaintextEvent_t> m_PlaintextRecv;
     std::set<uint64_t> m_ToHash;
+    bool m_HasQueuedTX{false};
     std::unordered_set<uint64_t> m_PendingHash;
+    std::vector<ILinkSession::Message_t> m_VerifiedDeliverBatch;
+    std::vector<std::pair<uint64_t, InboundMessage>> m_PendingVerifyBatch;
     std::atomic_flag m_SentClosed;
 
     template <typename Iter_t>
     void
     maybe_queue_verify(Iter_t itr);
 
-    runtime::Task<void>
+    void
     HandleGeneratedHash(const OutboundMessage&);
 
     runtime::Task<void>
@@ -344,6 +362,9 @@ namespace llarp::iwp
 
     runtime::Task<void>
     VerifyHashAsync(uint64_t msgid, InboundMessage msg);
+
+    runtime::Task<void>
+    VerifyManyAsync(std::vector<std::pair<uint64_t, InboundMessage>> batch);
   };
 
   bool

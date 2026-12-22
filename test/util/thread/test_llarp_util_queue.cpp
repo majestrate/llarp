@@ -1,3 +1,4 @@
+#include <llarp/util/thread/ordered_completion_queue.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/util/thread/barrier.hpp>
@@ -568,4 +569,128 @@ TEST_CASE("Move it")
 
   // Moved twice here to construct the optional.
   REQUIRE(6u == counter);
+}
+
+TEST_CASE("popFrontOrDisabled drains and wakes on disable")
+{
+  Queue<int> queue{16};
+  queue.pushBack(1);
+  queue.pushBack(2);
+  queue.disable();
+
+  auto first = queue.popFrontOrDisabled();
+  REQUIRE(first.has_value());
+  REQUIRE(*first == 1);
+
+  auto second = queue.popFrontOrDisabled();
+  REQUIRE(second.has_value());
+  REQUIRE(*second == 2);
+
+  REQUIRE_FALSE(queue.popFrontOrDisabled().has_value());
+}
+
+TEST_CASE("popFrontOrDisabled wakes sleeping consumers on disable")
+{
+  static constexpr size_t numConsumers = 4;
+  Queue<int> queue{64};
+  std::atomic<size_t> exited{0};
+  std::atomic<int> sum{0};
+
+  std::array<std::thread, numConsumers> consumers;
+  for (auto& th : consumers)
+  {
+    th = std::thread([&] {
+      while (auto val = queue.popFrontOrDisabled())
+      {
+        sum.fetch_add(*val, std::memory_order_relaxed);
+      }
+      exited.fetch_add(1, std::memory_order_relaxed);
+    });
+  }
+
+  // Give consumers time to block in the waiter, then push a burst and disable.
+  std::this_thread::sleep_for(10ms);
+  int expected = 0;
+  for (int i = 1; i <= 50; ++i)
+  {
+    expected += i;
+    REQUIRE(queue.tryPushBack(i) == QueueReturn::Success);
+  }
+  std::this_thread::sleep_for(10ms);
+  queue.disable();
+
+  for (auto& th : consumers)
+    th.join();
+
+  REQUIRE(exited.load() == numConsumers);
+  REQUIRE(sum.load() == expected);
+}
+
+TEST_CASE("popFrontWithTimeout times out and wakes on push")
+{
+  Queue<int> queue{4};
+  REQUIRE_FALSE(queue.popFrontWithTimeout(5ms).has_value());
+
+  std::thread producer([&] {
+    std::this_thread::sleep_for(5ms);
+    queue.pushBack(42);
+  });
+
+  auto val = queue.popFrontWithTimeout(500ms);
+  producer.join();
+
+  REQUIRE(val.has_value());
+  REQUIRE(*val == 42);
+}
+
+TEST_CASE("OrderedCompletionQueue reorders completions and coalesces flush triggers")
+{
+  OrderedCompletionQueue<int, 32, 4> queue;
+  const uint64_t t0 = queue.AllocateTicket();
+  const uint64_t t1 = queue.AllocateTicket();
+  const uint64_t t2 = queue.AllocateTicket();
+  const uint64_t t3 = queue.AllocateTicket();
+  REQUIRE(t0 == 0);
+  REQUIRE(t3 == 3);
+
+  int scheduled = 0;
+  auto schedule = [&]() { ++scheduled; };
+
+  queue.Complete(t2, 20, schedule);
+  queue.Complete(t0, 0, schedule);
+  queue.Complete(t3, 30, schedule);
+  queue.Complete(t1, 10, schedule);
+  REQUIRE(scheduled == 1);
+
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{0, 10, 20, 30});
+
+  // Subsequent completion schedules a new flush.
+  const uint64_t t4 = queue.AllocateTicket();
+  queue.Complete(t4, 40, schedule);
+  REQUIRE(scheduled == 2);
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{0, 10, 20, 30, 40});
+}
+
+TEST_CASE("OrderedCompletionQueue skips missing ticket once reorder window fills")
+{
+  OrderedCompletionQueue<int, 32, 3> queue;
+  const uint64_t t0 = queue.AllocateTicket();
+  const uint64_t t1 = queue.AllocateTicket();
+  const uint64_t t2 = queue.AllocateTicket();
+  const uint64_t t3 = queue.AllocateTicket();
+  (void)t0;  // intentionally never completed
+
+  int scheduled = 0;
+  auto schedule = [&]() { ++scheduled; };
+
+  queue.Complete(t1, 10, schedule);
+  queue.Complete(t2, 20, schedule);
+  queue.Complete(t3, 30, schedule);
+
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{10, 20, 30});
 }

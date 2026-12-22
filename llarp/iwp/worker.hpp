@@ -1,4 +1,5 @@
 #pragma once
+#include <llarp/crypto/types.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/runtime/task.hpp>
@@ -34,48 +35,22 @@ namespace llarp::iwp
     void
     Start(size_t threads);
 
-    runtime::Task<void>
-    Submit(std::weak_ptr<Session>, std::vector<Packet_t>&);
+    void
+    Enqueue(std::weak_ptr<Session> ptr, SharedSecret key, std::vector<Packet_t> pkts);
 
    private:
-    struct ScheduleAwaiter
+    struct WorkItem
     {
-      EncryptWorker& worker;
-      bool scheduled = false;
-
-      bool
-      await_ready() const noexcept
-      {
-        return not worker.m_SubmitQueue.enabled();
-      }
-
-      bool
-      await_suspend(std::coroutine_handle<> h)
-      {
-        scheduled = true;
-        if (worker.m_SubmitQueue.tryPushBack(std::move(h)) == thread::QueueReturn::Success)
-          return true;
-        scheduled = false;
-        return false;
-      }
-
-      bool
-      await_resume() const noexcept
-      {
-        return scheduled;
-      }
+      std::weak_ptr<Session> session;
+      SharedSecret key;
+      std::vector<Packet_t> pkts;
     };
 
-    ScheduleAwaiter
-    Schedule()
-    {
-      return ScheduleAwaiter{*this};
-    }
+    thread::Queue<WorkItem> m_WorkQueue{worker_queue_size};
 
-    thread::Queue<std::coroutine_handle<>> m_SubmitQueue{worker_queue_size};
-
-    static runtime::Task<void>
-    EncryptPackets(Session&, std::span<Packet_t>);
+    static void
+    EncryptAndSendPackets(
+        std::shared_ptr<Session> session, const SharedSecret& key, std::vector<Packet_t> pkts);
   };
 
   class DecryptWorker
@@ -93,46 +68,19 @@ namespace llarp::iwp
     void
     Start(size_t threads);
 
-    runtime::Task<void>
-    Submit(std::weak_ptr<Session>, std::vector<Packet_t>&);
+    void
+    Enqueue(std::weak_ptr<Session> ptr, std::vector<Packet_t> pkts);
 
    private:
-    struct ScheduleAwaiter
+    struct WorkItem
     {
-      DecryptWorker& worker;
-      bool scheduled = false;
-
-      bool
-      await_ready() const noexcept
-      {
-        return not worker.m_SubmitQueue.enabled();
-      }
-
-      bool
-      await_suspend(std::coroutine_handle<> h)
-      {
-        scheduled = true;
-        if (worker.m_SubmitQueue.tryPushBack(std::move(h)) == thread::QueueReturn::Success)
-          return true;
-        scheduled = false;
-        return false;
-      }
-
-      bool
-      await_resume() const noexcept
-      {
-        return scheduled;
-      }
+      std::weak_ptr<Session> session;
+      std::vector<Packet_t> pkts;
+      uint64_t seq_base = 0;
     };
 
-    ScheduleAwaiter
-    Schedule()
-    {
-      return ScheduleAwaiter{*this};
-    }
-
     using Event_t = std::pair<uint64_t, Packet_t>;
-    thread::Queue<std::coroutine_handle<>> m_SubmitQueue{worker_queue_size};
+    thread::Queue<WorkItem> m_WorkQueue{worker_queue_size};
     std::atomic<uint64_t> m_Seq{0};
   };
 
@@ -148,11 +96,12 @@ namespace llarp::iwp
     void
     Start(size_t threads);
 
-    runtime::Task<void>
-    Encrypt(std::weak_ptr<Session>, std::vector<EncryptWorker::Packet_t>&);
+    void
+    Encrypt(
+        std::weak_ptr<Session> ptr, SharedSecret key, std::vector<EncryptWorker::Packet_t> pkts);
 
-    runtime::Task<void>
-    Decrypt(std::weak_ptr<Session>, std::vector<DecryptWorker::Packet_t>&);
+    void
+    Decrypt(std::weak_ptr<Session> ptr, std::vector<DecryptWorker::Packet_t> pkts);
   };
 
 }  // namespace llarp::iwp

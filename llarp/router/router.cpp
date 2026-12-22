@@ -117,6 +117,31 @@ namespace llarp
     co_return co_await inbound_link_msg_parser.ProcessFrom(session.get(), buf);
   }
 
+  runtime::Task<void>
+  Router::HandleRecvLinkMessageBatch(
+      std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs)
+  {
+    if (msgs.empty())
+      co_return;
+    if (not co_await m_LogicActor.schedule())
+      co_return;
+    if (_stopping)
+      co_return;
+    if (not session)
+    {
+      log::warning(logcat, "no link session");
+      co_return;
+    }
+    for (const auto& buf : msgs)
+    {
+      if (_stopping)
+        co_return;
+      co_await inbound_link_msg_parser.ProcessFrom(session.get(), buf);
+      if (not co_await m_LogicActor.schedule())
+        co_return;
+    }
+  }
+
   void
   Router::Freeze()
   {
@@ -194,10 +219,11 @@ namespace llarp
   void
   Router::TriggerPump()
   {
-#ifndef USE_IO_URING
-    log::debug(logcat, "trigger PumpLL");
-    m_Pump->Trigger();
-#endif
+    if (_stopping)
+      return;
+    _hiddenServiceContext.TriggerPump();
+    _outboundMessageHandler.TriggerPump();
+    _linkManager.TriggerPumpLinks();
   }
 
   runtime::Task<SendStatus>
@@ -396,8 +422,8 @@ namespace llarp
     log::info(logcat, "closing");
     log::debug(logcat, "stopping mainloop");
     _loop->stop();
-    _outboundMessageHandler.stopActor();
     m_LogicActor.stop();
+    _outboundMessageHandler.stopActor();
     m_WorkerActor.stop();
     m_DiskActor.stop();
     if (m_LinkHasher)
@@ -654,7 +680,7 @@ namespace llarp
       log::info(logcat, "Loaded {} bootstrap routers", bootstrapRCList.size());
 
     // Init components after relevant config settings loaded
-    _outboundMessageHandler.Init(this);
+    _outboundMessageHandler.Init(this, &m_LogicActor);
     m_LogicActor.start("llarp-logic");
     m_WorkerActor.start("llarp-worker");
     m_DiskActor.start("llarp-disk");
@@ -1596,6 +1622,10 @@ namespace llarp
       if (auto* link = session->GetLinkLayer())
         co_await link->CloseSessionTo(RouterID{session->GetPubKey()});
     }
+    else
+    {
+      _outboundMessageHandler.InvalidateSessionCache(RouterID{session->GetPubKey()});
+    }
   }
 
   runtime::Task<void>
@@ -1629,6 +1659,7 @@ namespace llarp
     co_await m_LogicActor.schedule();
     if (_stopping)
       co_return;
+    _outboundMessageHandler.InvalidateSessionCache(remote);
     co_await SessionClosed(remote);
   }
 

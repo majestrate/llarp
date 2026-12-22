@@ -73,6 +73,9 @@ namespace llarp
       size_t
       overhead() const noexcept override;
 
+      size_t
+      total_size() const noexcept override;
+
       ProtocolFrame(const ProtocolFrame& other)
           : IMessage{}
           , C(other.C)
@@ -124,7 +127,8 @@ namespace llarp
           EventLoop_ptr loop,
           path::Path_ptr fromPath,
           const Identity& localIdent,
-          Endpoint* handler) const;
+          Endpoint* handler,
+          bool returnOnActor = true) const;
 
       bool
       DecryptPayloadInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into) const;

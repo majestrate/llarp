@@ -1,5 +1,8 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <thread>
 #include <shared_mutex>
 #include <mutex>
@@ -9,7 +12,6 @@
 #include <llarp/util/thread/annotations.hpp>
 
 #include <iostream>
-#include <thread>
 
 #include <sys/types.h>
 #include <unistd.h>
@@ -136,6 +138,76 @@ namespace llarp::util
       m_count--;
       return true;
     }
+  };
+
+  /// Lock-free coalescing waiter backed by Linux futex (with mutex+condvar fallback).
+  ///
+  /// Low 32 bits of m_state track the exact count of registered waiters; high 32 bits
+  /// track un-notified waiters. Burst notifications coalesce to at most one wake per
+  /// sleeping waiter with zero mutex acquisitions and no phantom permit accumulation.
+  class AtomicWaiter
+  {
+   private:
+    static constexpr unsigned UNNOTIFIED_SHIFT = 32U;
+    static constexpr uint64_t WAITER_MASK = 0xFFFFFFFFULL;
+    static constexpr uint64_t UNNOTIFIED_INC = uint64_t{1} << UNNOTIFIED_SHIFT;
+    static constexpr uint64_t REGISTER_INC = UNNOTIFIED_INC | 1ULL;
+
+    std::atomic<uint64_t> m_state{0};
+    std::atomic<uint32_t> m_epoch{0};
+#ifndef __linux__
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+#endif
+
+    void
+    unregister() noexcept;
+
+    void
+    wait_epoch(uint32_t expected) noexcept;
+
+    void
+    wait_epoch_for(uint32_t expected, std::chrono::microseconds timeout) noexcept;
+
+    void
+    wake_one() noexcept;
+
+    void
+    wake_all() noexcept;
+
+   public:
+    AtomicWaiter() = default;
+    AtomicWaiter(const AtomicWaiter&) = delete;
+    AtomicWaiter&
+    operator=(const AtomicWaiter&) = delete;
+
+    template <typename Pred>
+    void
+    wait(Pred&& should_wait)
+    {
+      const uint32_t epoch = m_epoch.load(std::memory_order_acquire);
+      m_state.fetch_add(REGISTER_INC, std::memory_order_seq_cst);
+      if (should_wait())
+        wait_epoch(epoch);
+      unregister();
+    }
+
+    template <typename Pred>
+    void
+    wait_for(std::chrono::microseconds timeout, Pred&& should_wait)
+    {
+      const uint32_t epoch = m_epoch.load(std::memory_order_acquire);
+      m_state.fetch_add(REGISTER_INC, std::memory_order_seq_cst);
+      if (should_wait())
+        wait_epoch_for(epoch, timeout);
+      unregister();
+    }
+
+    void
+    notify_one() noexcept;
+
+    void
+    notify_all() noexcept;
   };
 
   void

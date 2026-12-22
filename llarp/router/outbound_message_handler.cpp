@@ -147,40 +147,50 @@ namespace llarp
   OutboundMessageHandler::QueueEncodedMessagesNoWait(
       RouterID remote, std::vector<MessageQueueEntry> entries)
   {
-    if (not co_await m_Actor.schedule())
+    if (not co_await actor().schedule())
       co_return false;
-    const auto is_client = co_await _router->linkManager().SessionIsClient(remote);
-    if (not co_await m_Actor.schedule())
-      co_return false;
+
+    LinkLayer_ptr link;
+    std::optional<bool> is_client;
+    if (auto itr = m_SessionCache.find(remote); itr != m_SessionCache.end())
+    {
+      link = itr->second.link;
+      is_client = itr->second.is_client;
+    }
+    else
+    {
+      const auto lookup = co_await _router->linkManager().LookupSession(remote);
+      if (not co_await actor().schedule())
+        co_return false;
+      link = lookup.link;
+      is_client = lookup.is_client;
+      if (link)
+        m_SessionCache[remote] = CachedSession{.link = link, .is_client = is_client};
+    }
+
     if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
       co_return false;
 
-    const bool has_session = co_await _router->linkManager().HasSessionTo(remote);
-    if (not co_await m_Actor.schedule())
-      co_return false;
-
-    if (has_session)
+    if (link)
     {
       bool queued_any = false;
       bool all_queued = true;
       for (auto& ent : entries)
       {
-        if (outboundQueue.tryPushBack(std::move(ent)) != llarp::thread::QueueReturn::Success)
-        {
-          m_queueStats.dropped++;
-          all_queued = false;
-        }
-        else
+        ent.link = link;
+        if (EnqueueIntoPathQueue(std::move(ent)))
         {
           m_queueStats.queued++;
           queued_any = true;
         }
+        else
+        {
+          all_queued = false;
+        }
       }
       if (queued_any)
       {
-        uint32_t queueSize = outboundQueue.size();
-        m_queueStats.queueWatermark = std::max(queueSize, m_queueStats.queueWatermark);
-        _router->TriggerPump();
+        TriggerPump();
       }
       co_return all_queued;
     }
@@ -196,7 +206,7 @@ namespace llarp
 
     if (shouldCreateSession)
     {
-      m_Actor.dispatch([this, remote] { return QueueSessionCreation(remote); });
+      actor().dispatch([this, remote] { return QueueSessionCreation(remote); });
     }
     co_return true;
   }
@@ -204,10 +214,24 @@ namespace llarp
   runtime::Task<SendStatus>
   OutboundMessageHandler::QueueEncodedMessage(MessageQueueEntry ent)
   {
-    co_await m_Actor.schedule();
+    co_await actor().schedule();
     const auto remote = ent.router;
-    const auto is_client = co_await _router->linkManager().SessionIsClient(remote);
-    co_await m_Actor.schedule();
+    LinkLayer_ptr link;
+    std::optional<bool> is_client;
+    if (auto itr = m_SessionCache.find(remote); itr != m_SessionCache.end())
+    {
+      link = itr->second.link;
+      is_client = itr->second.is_client;
+    }
+    else
+    {
+      const auto lookup = co_await _router->linkManager().LookupSession(remote);
+      co_await actor().schedule();
+      link = lookup.link;
+      is_client = lookup.is_client;
+      if (link)
+        m_SessionCache[remote] = CachedSession{.link = link, .is_client = is_client};
+    }
     // if the destination is invalid, return failure on the router event loop
     if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
     {
@@ -216,8 +240,8 @@ namespace llarp
       co_return SendStatus::InvalidRouter;
     }
 
-    const bool has_session = co_await _router->linkManager().HasSessionTo(remote);
-    co_await m_Actor.schedule();
+    const bool has_session = link != nullptr;
+    ent.link = std::move(link);
 
     struct EnqueueAwaiter
     {
@@ -263,7 +287,7 @@ namespace llarp
 
         if (shouldCreateSession)
         {
-          self.m_Actor.dispatch([&s = self, dst] { return s.QueueSessionCreation(dst); });
+          self.actor().dispatch([&s = self, dst] { return s.QueueSessionCreation(dst); });
         }
       }
 
@@ -278,10 +302,43 @@ namespace llarp
         .self = *this, .ent = std::move(ent), .has_session = has_session, .waiter = {}};
   }
 
+  void
+  OutboundMessageHandler::TriggerPump()
+  {
+    if (not actor().running())
+      return;
+    m_PumpDirty.store(true, std::memory_order_release);
+    if (m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
+      return;
+    actor().dispatch([this] { return RunScheduledPump(); });
+  }
+
+  runtime::Task<void>
+  OutboundMessageHandler::RunScheduledPump()
+  {
+    if (not co_await actor().defer())
+    {
+      m_PumpScheduled.store(false, std::memory_order_release);
+      co_return;
+    }
+    while (m_PumpDirty.exchange(false, std::memory_order_acq_rel))
+    {
+      co_await Pump();
+      if (not co_await actor().schedule())
+        break;
+    }
+    m_PumpScheduled.store(false, std::memory_order_release);
+    if (m_PumpDirty.load(std::memory_order_acquire) and actor().running()
+        and not m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
+    {
+      actor().dispatch([this] { return RunScheduledPump(); });
+    }
+  }
+
   runtime::Task<void>
   OutboundMessageHandler::Pump()
   {
-    if (not co_await m_Actor.schedule())
+    if (not co_await actor().schedule())
       co_return;
     m_Killer.TryAccess([this]() {
       recentlyRemovedPaths.Decay();
@@ -290,14 +347,14 @@ namespace llarp
       // of having a limit on sends per tick, but chaning it is potentially bad
       // and requires testing so it should be changed later.
       if (/*bool more = */ SendRoundRobin())
-        _router->TriggerPump();
+        TriggerPump();
     });
   }
 
   runtime::Task<void>
   OutboundMessageHandler::RemovePath(PathID_t pathid)
   {
-    if (not co_await m_Actor.schedule())
+    if (not co_await actor().schedule())
       co_return;
     m_Killer.TryAccess([this, pathid]() {
       /* add the path id to a list of recently removed paths to act as a filter
@@ -324,22 +381,32 @@ namespace llarp
   }
 
   void
-  OutboundMessageHandler::Init(AbstractRouter* router)
+  OutboundMessageHandler::Init(AbstractRouter* router, runtime::Actor* shared_actor)
   {
     _router = router;
+    m_ActorPtr = shared_actor ? shared_actor : &m_Actor;
     outboundMessageQueues.emplace(zeroID, MessageQueue());
+  }
+
+  void
+  OutboundMessageHandler::InvalidateSessionCache(const RouterID& remote)
+  {
+    actor().dispatch([this, remote] { m_SessionCache.erase(remote); });
   }
 
   void
   OutboundMessageHandler::startActor()
   {
-    m_Actor.start("llarp-omh");
+    if (m_ActorPtr == &m_Actor)
+      m_Actor.start("llarp-omh");
   }
 
   void
   OutboundMessageHandler::stopActor()
   {
-    m_Actor.stop();
+    if (m_ActorPtr == &m_Actor)
+      m_Actor.stop();
+    m_SessionCache.clear();
     while (not outboundQueue.empty())
     {
       MessageQueueEntry entry = outboundQueue.popFront();
@@ -398,7 +465,7 @@ namespace llarp
   OutboundMessageHandler::QueueSessionCreation(RouterID remote)
   {
     const auto result = co_await _router->linkManager().GetSessionMaker()->CreateSessionTo(remote);
-    if (not co_await m_Actor.schedule())
+    if (not co_await actor().schedule())
       co_return;
     FinalizeSessionRequest(remote, ToSendStatus(result));
   }
@@ -423,17 +490,41 @@ namespace llarp
   {
     m_queueStats.sent++;
     auto* waiter = ent.waiter;
-    const auto status = co_await SendAsync(ent.router, std::move(ent.message), ent.priority);
+    const auto status =
+        co_await SendAsync(ent.router, std::move(ent.link), std::move(ent.message), ent.priority);
     if (waiter)
       waiter->Resolve(status);
   }
 
+  runtime::Task<void>
+  OutboundMessageHandler::SendBatchNoWait(
+      RouterID remote, LinkLayer_ptr link, std::vector<ILinkLayer::OutboundMessageItem> batch)
+  {
+    if (batch.empty())
+      co_return;
+    if (link)
+    {
+      batch = co_await link->SendBatchNoWait(remote, std::move(batch));
+      if (batch.empty())
+        co_return;
+      InvalidateSessionCache(remote);
+    }
+    co_await _router->linkManager().SendBatchNoWait(remote, std::move(batch));
+  }
+
   runtime::Task<SendStatus>
   OutboundMessageHandler::SendAsync(
-      RouterID router, ILinkSession::Message_t message, uint16_t priority)
+      RouterID router, LinkLayer_ptr link, ILinkSession::Message_t message, uint16_t priority)
   {
-    const auto status =
-        co_await _router->linkManager().SendTo(router, std::move(message), priority);
+    ILinkSession::DeliveryStatus status = ILinkSession::DeliveryStatus::eDeliveryDropped;
+    if (link)
+    {
+      status = co_await link->SendTo(router, std::move(message), priority);
+    }
+    else
+    {
+      status = co_await _router->linkManager().SendTo(router, std::move(message), priority);
+    }
     if (status == ILinkSession::DeliveryStatus::eDeliverySuccess)
       co_return SendStatus::Success;
     if (status == ILinkSession::DeliveryStatus::eDeliveryTimeout)
@@ -457,10 +548,43 @@ namespace llarp
       m_queueStats.queued++;
       uint32_t queueSize = outboundQueue.size();
       m_queueStats.queueWatermark = std::max(queueSize, m_queueStats.queueWatermark);
-      _router->TriggerPump();
+      TriggerPump();
     }
 
     return true;
+  }
+
+  bool
+  OutboundMessageHandler::EnqueueIntoPathQueue(MessageQueueEntry entry)
+  {
+    // messages may still be queued for processing when a pathid is removed,
+    // so check here if the pathid was recently removed.
+    if (recentlyRemovedPaths.Contains(entry.pathid))
+    {
+      if (entry.waiter)
+        entry.waiter->Resolve(SendStatus::NoLink);
+      return false;
+    }
+
+    auto [queue_itr, is_new] = outboundMessageQueues.emplace(entry.pathid, MessageQueue());
+
+    if (is_new && !entry.pathid.IsZero())
+    {
+      roundRobinOrder.push(entry.pathid);
+    }
+
+    MessageQueue& path_queue = queue_itr->second;
+
+    if (path_queue.size() < MAX_PATH_QUEUE_SIZE || entry.pathid.IsZero())
+    {
+      path_queue.push(std::move(entry));
+      return true;
+    }
+
+    if (entry.waiter)
+      entry.waiter->Resolve(SendStatus::Congestion);
+    m_queueStats.dropped++;
+    return false;
   }
 
   void
@@ -468,36 +592,7 @@ namespace llarp
   {
     while (auto maybe = outboundQueue.tryPopFront())
     {
-      MessageQueueEntry entry = std::move(*maybe);
-
-      // messages may still be queued for processing when a pathid is removed,
-      // so check here if the pathid was recently removed.
-      if (recentlyRemovedPaths.Contains(entry.pathid))
-      {
-        if (entry.waiter)
-          entry.waiter->Resolve(SendStatus::NoLink);
-        continue;
-      }
-
-      auto [queue_itr, is_new] = outboundMessageQueues.emplace(entry.pathid, MessageQueue());
-
-      if (is_new && !entry.pathid.IsZero())
-      {
-        roundRobinOrder.push(entry.pathid);
-      }
-
-      MessageQueue& path_queue = queue_itr->second;
-
-      if (path_queue.size() < MAX_PATH_QUEUE_SIZE || entry.pathid.IsZero())
-      {
-        path_queue.push(std::move(entry));
-      }
-      else
-      {
-        if (entry.waiter)
-          entry.waiter->Resolve(SendStatus::Congestion);
-        m_queueStats.dropped++;
-      }
+      EnqueueIntoPathQueue(std::move(*maybe));
     }
   }
 
@@ -506,13 +601,35 @@ namespace llarp
   {
     m_queueStats.numTicks++;
 
+    struct PeerBatch
+    {
+      LinkLayer_ptr link;
+      std::vector<ILinkLayer::OutboundMessageItem> items;
+    };
+    std::unordered_map<RouterID, PeerBatch> noWaitBatches;
+
+    auto dispatchEntry = [&](MessageQueueEntry entry) {
+      if (entry.waiter)
+      {
+        actor().dispatch([this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
+        return;
+      }
+      m_queueStats.sent++;
+      auto& batch = noWaitBatches[entry.router];
+      if (not batch.link and entry.link)
+        batch.link = std::move(entry.link);
+      batch.items.emplace_back(
+          ILinkLayer::OutboundMessageItem{
+              .message = std::move(entry.message), .priority = entry.priority});
+    };
+
     // send routing messages first priority
     auto& routing_mq = outboundMessageQueues[zeroID];
     while (not routing_mq.empty())
     {
       auto entry = std::move(const_cast<MessageQueueEntry&>(routing_mq.top()));
       routing_mq.pop();
-      m_Actor.dispatch([this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
+      dispatchEntry(std::move(entry));
     }
 
     size_t num_queues = roundRobinOrder.size();
@@ -535,48 +652,56 @@ namespace llarp
     removedSomePaths = false;
 
     num_queues = roundRobinOrder.size();
-    if (num_queues == 0)
+    bool has_more = false;
+    if (num_queues > 0)
     {
-      return false;
+      // send messages for each pathid in roundRobinOrder, stopping when
+      // either every path's queue is empty or a set maximum amount of
+      // messages have been sent.
+      size_t consecutive_empty = 0;
+      for (size_t sent_count = 0; sent_count < MAX_OUTBOUND_MESSAGES_PER_TICK;)
+      {
+        PathID_t pathid = std::move(roundRobinOrder.front());
+        roundRobinOrder.pop();
+
+        auto& message_queue = outboundMessageQueues[pathid];
+        if (message_queue.size() > 0)
+        {
+          auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
+          message_queue.pop();
+
+          dispatchEntry(std::move(entry));
+
+          consecutive_empty = 0;
+          sent_count++;
+        }
+        else
+        {
+          consecutive_empty++;
+        }
+
+        roundRobinOrder.push(std::move(pathid));
+
+        // if num_queues empty queues in a row, all queues empty.
+        if (consecutive_empty == num_queues)
+        {
+          break;
+        }
+      }
+
+      m_queueStats.perTickMax = std::max((uint32_t)consecutive_empty, m_queueStats.perTickMax);
+      has_more = consecutive_empty != num_queues;
     }
 
-    // send messages for each pathid in roundRobinOrder, stopping when
-    // either every path's queue is empty or a set maximum amount of
-    // messages have been sent.
-    size_t consecutive_empty = 0;
-    for (size_t sent_count = 0; sent_count < MAX_OUTBOUND_MESSAGES_PER_TICK;)
+    for (auto& [remote, batch] : noWaitBatches)
     {
-      PathID_t pathid = std::move(roundRobinOrder.front());
-      roundRobinOrder.pop();
-
-      auto& message_queue = outboundMessageQueues[pathid];
-      if (message_queue.size() > 0)
-      {
-        auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
-        message_queue.pop();
-
-        m_Actor.dispatch([this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
-
-        consecutive_empty = 0;
-        sent_count++;
-      }
-      else
-      {
-        consecutive_empty++;
-      }
-
-      roundRobinOrder.push(std::move(pathid));
-
-      // if num_queues empty queues in a row, all queues empty.
-      if (consecutive_empty == num_queues)
-      {
-        break;
-      }
+      actor().dispatch(
+          [this, remote, link = std::move(batch.link), items = std::move(batch.items)]() mutable {
+            return SendBatchNoWait(remote, std::move(link), std::move(items));
+          });
     }
 
-    m_queueStats.perTickMax = std::max((uint32_t)consecutive_empty, m_queueStats.perTickMax);
-
-    return consecutive_empty != num_queues;
+    return has_more;
   }
 
   void
@@ -597,6 +722,7 @@ namespace llarp
       pendingSessionMessageQueues.erase(itr);
     }
 
+    std::vector<ILinkLayer::OutboundMessageItem> noWaitBatch;
     while (!movedMessages.empty())
     {
       auto entry = std::move(const_cast<MessageQueueEntry&>(movedMessages.top()));
@@ -604,13 +730,30 @@ namespace llarp
 
       if (status == SendStatus::Success)
       {
-        m_Actor.dispatch([this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
+        if (entry.waiter)
+        {
+          actor().dispatch(
+              [this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
+        }
+        else
+        {
+          m_queueStats.sent++;
+          noWaitBatch.emplace_back(
+              ILinkLayer::OutboundMessageItem{
+                  .message = std::move(entry.message), .priority = entry.priority});
+        }
       }
       else
       {
         if (entry.waiter)
           entry.waiter->Resolve(status);
       }
+    }
+    if (not noWaitBatch.empty())
+    {
+      actor().dispatch([this, router, items = std::move(noWaitBatch)]() mutable {
+        return SendBatchNoWait(router, nullptr, std::move(items));
+      });
     }
   }
 
