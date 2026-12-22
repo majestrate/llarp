@@ -11,6 +11,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("link-layer");
+
   runtime::Task<bool>
   LinkIntroMessage::HandleMessage(AbstractRouter* /*router*/) const
   {
@@ -69,13 +71,13 @@ namespace llarp
     // outer signature
     if (!CryptoManager::instance()->verify(rc.pubkey, buf, Z))
     {
-      llarp::LogError("outer signature failure");
+      log::error(logcat, "outer signature failure");
       co_return false;
     }
     // verify RC
     if (!rc.Verify(llarp::time_now_ms()))
     {
-      llarp::LogError("invalid RC in link intro");
+      log::error(logcat, "invalid RC in link intro");
       co_return false;
     }
     co_return true;

@@ -11,6 +11,8 @@
 
 namespace llarp::path
 {
+  static auto logcat = log::Cat("path");
+
   PathSet::PathSet(size_t num) : numDesiredPaths(num)
   {}
 
@@ -304,11 +306,11 @@ namespace llarp::path
     const auto RXID = path->RXID();          // PathID
     if (not m_Paths.emplace(std::make_pair(upstream, RXID), path).second)
     {
-      LogError(
+      log::error(
+          logcat,
+          "{} failed to add own path, duplicate info wtf? upstream={} rxid={}",
           Name(),
-          " failed to add own path, duplicate info wtf? upstream=",
           upstream,
-          " rxid=",
           RXID);
     }
   }
@@ -346,27 +348,27 @@ namespace llarp::path
   void
   PathSet::HandlePathBuildTimeout(Path_ptr p)
   {
-    LogWarn(Name(), " path build ", p->ShortName(), " timed out");
+    log::warning(logcat, "{} path build {} timed out", Name(), p->ShortName());
     m_BuildStats.timeouts++;
   }
 
   void
   PathSet::HandlePathBuildFailedAt(Path_ptr p, RouterID hop)
   {
-    LogWarn(Name(), " path build ", p->ShortName(), " failed at ", hop);
+    log::warning(logcat, "{} path build {} failed at {}", Name(), p->ShortName(), hop);
     m_BuildStats.fails++;
   }
 
   void
   PathSet::HandlePathDied(Path_ptr p)
   {
-    LogWarn(Name(), " path ", p->ShortName(), " died");
+    log::warning(logcat, "{} path {} died", Name(), p->ShortName());
   }
 
   void
   PathSet::PathBuildStarted(Path_ptr p)
   {
-    LogInfo(Name(), " path build ", p->ShortName(), " started");
+    log::info(logcat, "{} path build {} started", Name(), p->ShortName());
     m_BuildStats.attempts++;
   }
 

@@ -7,6 +7,8 @@
 
 namespace llarp::service
 {
+  static auto logcat = log::Cat("service");
+
   HiddenServiceAddressLookup::HiddenServiceAddressLookup(
       Endpoint* p,
       const dht::Key_t& l,
@@ -50,7 +52,7 @@ namespace llarp::service
       }
       if (const auto maybe = selected.MaybeDecrypt(key))
       {
-        LogInfo("found result for ", remote.ToString());
+        log::info(logcat, "found result for {}", remote.ToString());
         found = *maybe;
       }
     }

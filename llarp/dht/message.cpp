@@ -14,6 +14,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   namespace
   {
     IMessage::Ptr_t
@@ -62,7 +64,7 @@ namespace llarp::dht
           serialize::BEncode::decode(in, static_cast<GotIntroMessage&>(*msg));
           break;
         default:
-          LogWarn("unknown dht message type: ", type.front());
+          log::warning(logcat, "unknown dht message type: {}", type.front());
           return nullptr;
       }
       return msg;
@@ -79,7 +81,7 @@ namespace llarp::dht
     }
     catch (const std::exception& e)
     {
-      LogWarn("failed to decode dht message: ", e.what());
+      log::warning(logcat, "failed to decode dht message: {}", e.what());
       return nullptr;
     }
   }
@@ -103,7 +105,7 @@ namespace llarp::dht
     }
     catch (const std::exception& e)
     {
-      LogWarn("failed to decode dht message list: ", e.what());
+      log::warning(logcat, "failed to decode dht message list: {}", e.what());
       return false;
     }
   }

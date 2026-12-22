@@ -283,12 +283,12 @@ namespace llarp::handlers
     if (conf.m_reachable)
     {
       m_PublishIntroSet = true;
-      LogInfo(Name(), " setting to be reachable by default");
+      log::info(logcat, "{} setting to be reachable by default", Name());
     }
     else
     {
       m_PublishIntroSet = false;
-      LogInfo(Name(), " setting to be not reachable by default");
+      log::info(logcat, "{} setting to be not reachable by default", Name());
     }
 
     if (conf.m_AuthType == service::AuthType::eAuthTypeFile)
@@ -358,41 +358,42 @@ namespace llarp::handlers
         if (auto maybe = util::OpenFileStream<fs::ifstream>(file, std::ios_base::binary);
             maybe and shouldLoadFile)
         {
-          LogInfo(Name(), " loading address map file from ", file);
+          log::info(logcat, "{} loading address map file from {}", Name(), file);
           maybe->seekg(0, std::ios_base::end);
           const size_t len = maybe->tellg();
           maybe->seekg(0, std::ios_base::beg);
           data.resize(len);
-          LogInfo(Name(), " reading ", len, " bytes");
+          log::info(logcat, "{} reading {} bytes", Name(), len);
           maybe->read(data.data(), data.size());
         }
         else
         {
           if (shouldLoadFile)
           {
-            LogInfo(Name(), " address map file ", file, " does not exist, so we won't load it");
+            log::info(
+                logcat, "{} address map file {} does not exist, so we won't load it", Name(), file);
           }
           else
-            LogInfo(Name(), " address map file ", file, " not loaded because it's stale");
+            log::info(logcat, "{} address map file {} not loaded because it's stale", Name(), file);
         }
         if (not data.empty())
         {
           std::string_view bdata{data.data(), data.size()};
-          LogDebug(Name(), " parsing address map data: ", bdata);
+          log::debug(logcat, "{} parsing address map data: {}", Name(), bdata);
           const auto parsed = llarp::bt_deserialize<llarp::bt_dict>(bdata);
           for (const auto& [key, value] : parsed)
           {
             net::ipv6addr_t ip{};
             if (not ip.FromString(key))
             {
-              LogWarn(Name(), " malformed IP in addr map data: ", key);
+              log::warning(logcat, "{} malformed IP in addr map data: {}", Name(), key);
               continue;
             }
             if (m_OurIP == ip)
               continue;
             if (not m_OurRange.Contains(ip))
             {
-              LogWarn(Name(), " out of range IP in addr map data: ", ip);
+              log::warning(logcat, "{} out of range IP in addr map data: {}", Name(), ip);
               continue;
             }
             EndpointBase::AddressVariant_t addr;
@@ -405,13 +406,13 @@ namespace llarp::handlers
               }
               else
               {
-                LogWarn(Name(), " invalid address in addr map: ", *str);
+                log::warning(logcat, "{} invalid address in addr map: {}", Name(), *str);
                 continue;
               }
             }
             else
             {
-              LogWarn(Name(), " invalid first entry in addr map, not a string");
+              log::warning(logcat, "{} invalid first entry in addr map, not a string", Name());
               continue;
             }
             if (const auto* loki = std::get_if<service::Address>(&addr))
@@ -419,14 +420,14 @@ namespace llarp::handlers
               m_IPToAddr.emplace(ip, loki->as_array());
               m_AddrToIP.emplace(loki->as_array(), ip);
               m_SNodes[loki->as_array()] = false;
-              LogInfo(Name(), " remapped ", ip, " to ", *loki);
+              log::info(logcat, "{} remapped {} to {}", Name(), ip, *loki);
             }
             if (const auto* snode = std::get_if<RouterID>(&addr))
             {
               m_IPToAddr.emplace(ip, snode->as_array());
               m_AddrToIP.emplace(snode->as_array(), ip);
               m_SNodes[snode->as_array()] = true;
-              LogInfo(Name(), " remapped ", ip, " to ", *snode);
+              log::info(logcat, "{} remapped {} to {}", Name(), ip, *snode);
             }
             if (m_NextIP < net::ToHost(ip))
               m_NextIP = net::ToHost(ip);
@@ -437,7 +438,11 @@ namespace llarp::handlers
       }
       else
       {
-        LogInfo(Name(), " skipping loading addr map at ", file, " as it does not currently exist");
+        log::info(
+            logcat,
+            "{} skipping loading addr map at {} as it does not currently exist",
+            Name(),
+            file);
       }
     }
 
@@ -565,7 +570,7 @@ namespace llarp::handlers
     }
     if (msg.questions.size() != 1)
     {
-      llarp::LogWarn("bad number of dns questions: ", msg.questions.size());
+      log::warning(logcat, "bad number of dns questions: {}", msg.questions.size());
       co_return std::nullopt;
     }
     std::string qname = msg.questions[0].Name();
@@ -777,7 +782,7 @@ namespace llarp::handlers
         co_await actor().schedule();
         if (not maybe.has_value())
         {
-          LogWarn(Name(), " lns name ", lnsName, " not resolved");
+          log::warning(logcat, "{} lns name {} not resolved", Name(), lnsName);
           msg.AddNXReply();
           co_return msg;
         }
@@ -887,10 +892,10 @@ namespace llarp::handlers
     auto itr = m_IPToAddr.find(ip);
     if (itr != m_IPToAddr.end())
     {
-      llarp::LogWarn(ip, " already mapped to ", service::Address(itr->second).ToString());
+      log::warning(logcat, "{} already mapped to {}", ip, service::Address(itr->second).ToString());
       return false;
     }
-    llarp::LogInfo(Name() + " map ", addr.ToString(), " to ", ip);
+    log::info(logcat, "{} map {} to {}", Name(), addr.ToString(), ip);
 
     m_IPToAddr[ip] = addr.as_array();
     m_AddrToIP[addr.as_array()] = ip;
@@ -980,8 +985,8 @@ namespace llarp::handlers
   {
     m_NextIP = net::ToHost(m_OurIP);
     m_MaxIP = m_OurRange.HighestAddr();
-    llarp::LogInfo(Name(), " set ", m_IfName, " to have address ", m_OurIP);
-    llarp::LogInfo(Name(), " allocated up to ", m_MaxIP, " on range ", m_OurRange);
+    log::info(logcat, "{} set {} to have address {}", Name(), m_IfName, m_OurIP);
+    log::info(logcat, "{} allocated up to {} on range {}", Name(), m_MaxIP, m_OurRange);
 
     const service::Address ourAddr = m_Identity.pub.Addr();
 
@@ -997,13 +1002,13 @@ namespace llarp::handlers
     {
       IPRange v6range = m_OurRange;
       v6range.addr = (*m_BaseV6Address) | m_OurRange.addr;
-      LogInfo(Name(), " using v6 range: ", v6range);
+      log::info(logcat, "{} using v6 range: {}", Name(), v6range);
       info.addrs.emplace_back(v6range, AF_INET6);
     }
 
     info.ifname = m_IfName;
 
-    LogInfo(Name(), " setting up network...");
+    log::info(logcat, "{} setting up network...", Name());
 
     try
     {
@@ -1011,12 +1016,12 @@ namespace llarp::handlers
     }
     catch (std::exception& ex)
     {
-      LogError(Name(), " failed to set up network interface: ", ex.what());
+      log::error(logcat, "{} failed to set up network interface: {}", Name(), ex.what());
       return false;
     }
 
     m_IfName = m_NetIf->Info().ifname;
-    LogInfo(Name(), " got network interface ", m_IfName, " fd=", m_NetIf->PollFD());
+    log::info(logcat, "{} got network interface {} fd={}", Name(), m_IfName, m_NetIf->PollFD());
 
     Router()->loop()->spawn(RunTunPacketLoop(
         Router()->loop()->add_network_interface(m_NetIf),
@@ -1031,13 +1036,13 @@ namespace llarp::handlers
     if (auto maybe = m_router->Net().GetInterfaceIPv6Address(m_IfName))
     {
       m_OurIPv6 = *maybe;
-      LogInfo(Name(), " has ipv6 address ", m_OurIPv6);
+      log::info(logcat, "{} has ipv6 address {}", Name(), m_OurIPv6);
     }
 
     if (not MapAddress(ourAddr, m_OurIPv6, false))
       return false;
 
-    LogInfo(Name(), " setting up dns...");
+    log::info(logcat, "{} setting up dns...", Name());
     SetupDNS();
     Loop()->spawn(ResetDNSModeOnLoop(Loop(), m_router));
     return HasAddress(ourAddr.as_array());
@@ -1060,7 +1065,7 @@ namespace llarp::handlers
   bool
   TunEndpoint::SetupNetworking()
   {
-    llarp::LogInfo("Set Up networking for ", Name());
+    log::info(logcat, "Set Up networking for {}", Name());
     return SetupTun();
   }
 
@@ -1082,7 +1087,7 @@ namespace llarp::handlers
     if (m_PersistAddrMapFile and not platform::is_android)
     {
       const auto& file = *m_PersistAddrMapFile;
-      LogInfo(Name(), " saving address map to ", file);
+      log::info(logcat, "{} saving address map to {}", Name(), file);
       if (auto maybe = util::OpenFileStream<fs::ofstream>(file, std::ios_base::binary))
       {
         std::map<std::string, std::string> addrmap;
@@ -1252,8 +1257,11 @@ namespace llarp::handlers
         ctx->SendPacketToRemote(pkt.ConstBuffer(), service::ProtocolType::Exit);
       co_return;
     }
-    LogWarn(
-        "cannot ensure path to exit ", addr, " so we drop ", pending.packets.size(), " packets");
+    log::warning(
+        logcat,
+        "cannot ensure path to exit {} so we drop {} packets",
+        addr,
+        pending.packets.size());
   }
 
   runtime::Task<void>
@@ -1273,13 +1281,12 @@ namespace llarp::handlers
     {
       var::visit(
           [this, count = queue.size()](auto&& addr) {
-            LogWarn(
+            log::warning(
+                logcat,
+                "{} failed to ensure path to {} no convo tag found, dropping {} packets",
                 Name(),
-                " failed to ensure path to ",
                 addr,
-                " no convo tag found, dropping ",
-                count,
-                " packets");
+                count);
           },
           to);
       co_return;
@@ -1294,7 +1301,7 @@ namespace llarp::handlers
       {
         var::visit(
             [this](auto&& addr) {
-              LogWarn(Name(), " failed to send to ", addr, ", SendToOrQueue failed");
+              log::warning(logcat, "{} failed to send to {}, SendToOrQueue failed", Name(), addr);
             },
             to);
       }
@@ -1320,7 +1327,7 @@ namespace llarp::handlers
       service::ProtocolType t,
       uint64_t seqno)
   {
-    LogTrace("Inbound ", t, " packet (", buf.size(), "B) on convo ", tag);
+    log::trace(logcat, "Inbound {} packet ({}B) on convo {}", t, buf.size(), tag);
     if (t == service::ProtocolType::QUIC)
     {
       return false;
@@ -1476,7 +1483,7 @@ namespace llarp::handlers
         m_IPToAddr[nextIP] = ident;
         m_SNodes[ident] = snode;
         var::visit(
-            [&](auto&& remote) { llarp::LogInfo(Name(), " mapped ", remote, " to ", nextIP); },
+            [&](auto&& remote) { log::info(logcat, "{} mapped {} to {}", Name(), remote, nextIP); },
             addr);
         MarkIPActive(nextIP);
         return nextIP;
@@ -1506,7 +1513,7 @@ namespace llarp::handlers
     }
     if (not found)
     {
-      llarp::LogWarn(Name(), " IP pool exhausted with no evictable entries");
+      log::warning(logcat, "{} IP pool exhausted with no evictable entries", Name());
       return net::ipv6addr_t{};
     }
     // remap address
@@ -1530,7 +1537,7 @@ namespace llarp::handlers
   void
   TunEndpoint::MarkIPActive(net::ipv6addr_t ip)
   {
-    llarp::LogDebug(Name(), " address ", ip, " is active");
+    log::debug(logcat, "{} address {} is active", Name(), ip);
     m_IPActivity[ip] = std::max(Now(), m_IPActivity[ip]);
   }
 

@@ -8,6 +8,7 @@
 
 namespace llarp::service
 {
+  static auto logcat = log::Cat("service");
 
   bool
   EncryptedIntroSet::OtherIsNewer(const EncryptedIntroSet& other) const
@@ -75,7 +76,7 @@ namespace llarp::service
     buf = llarp::span_consumed(buf_storage, buf);
     if (not CryptoManager::instance()->sign(sig, k, buf))
       return false;
-    LogDebug("signed encrypted introset: ", *this);
+    log::debug(logcat, "signed encrypted introset: {}", *this);
     return true;
   }
 
@@ -97,7 +98,7 @@ namespace llarp::service
     {
       return false;
     }
-    LogDebug("verify encrypted introset: ", copy, " sig = ", sig);
+    log::debug(logcat, "verify encrypted introset: {} sig = {}", copy, sig);
     buf = llarp::span_consumed(buf_storage, buf);
     return CryptoManager::instance()->verify(derivedSigningKey, buf, sig);
   }

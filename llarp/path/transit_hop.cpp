@@ -93,7 +93,7 @@ namespace llarp::path
     }
     catch (const std::exception&)
     {
-      llarp::LogError("failed to encode routing message");
+      log::error(logcat, "failed to encode routing message");
       return ReadyBool(false);
     }
     TunnelNonce N;
@@ -310,7 +310,7 @@ namespace llarp::path
         const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
         if (not co_await r->ParseRoutingMessageBuffer(buf, this, info.rxID))
         {
-          LogWarn("invalid upstream data on endpoint ", info);
+          log::warning(logcat, "invalid upstream data on endpoint {}", info);
         }
         if (not co_await owningActor().schedule())
           co_return;
@@ -322,8 +322,12 @@ namespace llarp::path
     batch.reserve(msgs.size());
     for (const auto& msg : msgs)
     {
-      llarp::LogDebug(
-          "relay ", msg.X.size(), " bytes upstream from ", info.downstream, " to ", info.upstream);
+      log::debug(
+          logcat,
+          "relay {} bytes upstream from {} to {}",
+          msg.X.size(),
+          info.downstream,
+          info.upstream);
       batch.push_back(&msg);
     }
     co_await r->QueueManyToOrQueue(info.upstream, batch);
@@ -339,12 +343,11 @@ namespace llarp::path
     batch.reserve(msgs.size());
     for (const auto& msg : msgs)
     {
-      llarp::LogDebug(
-          "relay ",
+      log::debug(
+          logcat,
+          "relay {} bytes downstream from {} to {}",
           msg.X.size(),
-          " bytes downstream from ",
           info.upstream,
-          " to ",
           info.downstream);
       batch.push_back(&msg);
     }
@@ -374,7 +377,7 @@ namespace llarp::path
       [[maybe_unused]] const llarp::routing::PathConfirmMessage& msg,
       [[maybe_unused]] AbstractRouter* r)
   {
-    llarp::LogWarn("unwarranted path confirm message on ", info);
+    log::warning(logcat, "unwarranted path confirm message on {}", info);
     co_return false;
   }
 
@@ -383,7 +386,7 @@ namespace llarp::path
       [[maybe_unused]] const llarp::routing::DataDiscardMessage& msg,
       [[maybe_unused]] AbstractRouter* r)
   {
-    llarp::LogWarn("unwarranted path data discard message on ", info);
+    log::warning(logcat, "unwarranted path data discard message on {}", info);
     co_return false;
   }
 
@@ -398,7 +401,7 @@ namespace llarp::path
       grant.T = msg.T;
       if (!grant.Sign(r->identity()))
       {
-        llarp::LogError("Failed to sign grant exit message");
+        log::error(logcat, "Failed to sign grant exit message");
         co_return false;
       }
       co_return co_await SendRoutingMessage(grant, r);
@@ -410,7 +413,7 @@ namespace llarp::path
     reject.T = msg.T;
     if (!reject.Sign(r->identity()))
     {
-      llarp::LogError("Failed to sign reject exit message");
+      log::error(logcat, "Failed to sign reject exit message");
       co_return false;
     }
     co_return co_await SendRoutingMessage(reject, r);
@@ -446,7 +449,7 @@ namespace llarp::path
   {
     (void)msg;
     (void)r;
-    llarp::LogError("unwarranted exit verify on ", info);
+    log::error(logcat, "unwarranted exit verify on {}", info);
     co_return false;
   }
 
@@ -479,7 +482,7 @@ namespace llarp::path
   {
     (void)msg;
     (void)r;
-    llarp::LogError(info, " got unwarranted RXM");
+    log::error(logcat, "{} got unwarranted RXM", info);
     co_return false;
   }
 
@@ -488,7 +491,7 @@ namespace llarp::path
   {
     (void)msg;
     (void)r;
-    llarp::LogError(info, " got unwarranted GXM");
+    log::error(logcat, "{} got unwarranted GXM", info);
     co_return false;
   }
 
@@ -512,7 +515,7 @@ namespace llarp::path
       co_return sent;
     }
 
-    llarp::LogError("No exit endpoint on ", info);
+    log::error(logcat, "No exit endpoint on {}", info);
     // discarded
     llarp::routing::DataDiscardMessage discard(info.rxID, msg.S);
     co_return co_await SendRoutingMessage(discard, r);

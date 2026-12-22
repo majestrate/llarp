@@ -11,6 +11,8 @@
 
 namespace llarp::exit
 {
+  static auto logcat = log::Cat("exit");
+
   BaseSession::BaseSession(
       const llarp::RouterID& routerId,
       std::shared_ptr<vpn::IPacketSink> sink,
@@ -92,14 +94,14 @@ namespace llarp::exit
           req.S = path->NextSeqNo();
           if (!req.Sign(self->m_ExitIdentity))
           {
-            llarp::LogError("Failed to sign exit request");
+            log::error(logcat, "Failed to sign exit request");
             co_return;
           }
-          llarp::LogInfo("asking ", self->m_ExitRouter, " for exit");
+          log::info(logcat, "asking {} for exit", self->m_ExitRouter);
           auto backoff = co_await path->ObtainExit(std::move(req), self->m_router);
           if (not backoff)
           {
-            llarp::LogError("failed to send exit request");
+            log::error(logcat, "failed to send exit request");
             co_return;
           }
           if (not co_await self->BuilderActor().schedule())
@@ -128,7 +130,7 @@ namespace llarp::exit
   {
     if (b == 0s)
     {
-      llarp::LogInfo("obtained an exit via ", p->Endpoint());
+      log::info(logcat, "obtained an exit via {}", p->Endpoint());
       m_CurrentPath = p->RXID();
       CallPendingCallbacks(true);
     }
@@ -157,7 +159,7 @@ namespace llarp::exit
       const static auto roles = llarp::path::ePathRoleExit | llarp::path::ePathRoleSVC;
       if (p->SupportsAnyRoles(roles))
       {
-        llarp::LogInfo(p->Name(), " closing exit path");
+        log::info(logcat, "{} closing exit path", p->Name());
         routing::CloseExitMessage msg;
         if (msg.Sign(m_ExitIdentity))
         {
@@ -169,11 +171,11 @@ namespace llarp::exit
                 if (co_await std::move(sendTask))
                   path->ClearRoles(clearRoles);
                 else
-                  llarp::LogWarn(path->Name(), " failed to send exit close message");
+                  log::warning(logcat, "{} failed to send exit close message", path->Name());
               });
         }
         else
-          llarp::LogWarn(p->Name(), " failed to send exit close message");
+          log::warning(logcat, "{} failed to send exit close message", p->Name());
       }
     };
     ForEachPath(sendExitClose);
@@ -187,7 +189,7 @@ namespace llarp::exit
     auto sendExitClose = [&](const path::Path_ptr p) {
       if (p->SupportsAnyRoles(path::ePathRoleExit))
       {
-        LogInfo(p->Name(), " closing exit path");
+        log::info(logcat, "{} closing exit path", p->Name());
         routing::CloseExitMessage msg;
         if (msg.Sign(m_ExitIdentity))
         {
@@ -195,11 +197,11 @@ namespace llarp::exit
           p->owningActor().dispatch(
               [path = p, sendTask = std::move(sendTask)]() mutable -> runtime::Task<void> {
                 if (not co_await std::move(sendTask))
-                  LogWarn(path->Name(), " failed to send exit close message");
+                  log::warning(logcat, "{} failed to send exit close message", path->Name());
               });
         }
         else
-          LogWarn(p->Name(), " failed to send exit close message");
+          log::warning(logcat, "{} failed to send exit close message", p->Name());
       }
     };
     ForEachPath(sendExitClose);
@@ -236,7 +238,7 @@ namespace llarp::exit
   bool
   BaseSession::HandlePathDataDrop(llarp::path::Path_ptr p, const PathID_t& path, uint64_t s)
   {
-    llarp::LogError("dropped traffic on exit ", m_ExitRouter, " S=", s, " P=", path);
+    log::error(logcat, "dropped traffic on exit {} S={} P={}", m_ExitRouter, s, path);
     p->EnterState(path::ePathIgnore, m_router->Now());
     return true;
   }
@@ -336,7 +338,7 @@ namespace llarp::exit
     else
     {
       if (m_Upstream.size())
-        llarp::LogWarn("no path for exit session");
+        log::warning(logcat, "no path for exit session");
       // discard upstream
       for (auto& [i, queue] : m_Upstream)
         queue.clear();

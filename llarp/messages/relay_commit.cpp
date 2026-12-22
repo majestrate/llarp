@@ -20,6 +20,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("path");
+
   void
   LR_CommitMessage::Clear()
   {
@@ -33,12 +35,12 @@ namespace llarp
   {
     if (frames.size() != path::max_len)
     {
-      llarp::LogError("LRCM invalid number of records, ", frames.size(), "!=", path::max_len);
+      log::error(logcat, "LRCM invalid number of records, {}!={}", frames.size(), path::max_len);
       co_return false;
     }
     if (!router->pathContext().AllowingTransit())
     {
-      llarp::LogError("got LRCM when not permitting transit");
+      log::error(logcat, "got LRCM when not permitting transit");
       co_return false;
     }
     co_return co_await AsyncDecrypt(&router->pathContext());
@@ -112,7 +114,7 @@ namespace llarp
           status = LR_StatusRecord::FAIL_CONGESTION;
           break;
         default:
-          LogError("llarp::SendStatus value not in enum class");
+          log::error(logcat, "llarp::SendStatus value not in enum class");
           std::abort();
           break;
       }
@@ -126,7 +128,7 @@ namespace llarp
     {
       if (self->context->HasTransitHop(self->hop->info))
       {
-        llarp::LogError("duplicate transit hop ", self->hop->info);
+        log::error(logcat, "duplicate transit hop {}", self->hop->info);
         co_await LR_StatusMessage::CreateAndSend(
             self->context->Router(),
             self->hop,
@@ -145,7 +147,7 @@ namespace llarp
         if (self->context->CheckPathLimitHitByAddr(*self->fromAddr))
         {
           // we hit a limit so tell it to slow tf down
-          llarp::LogError("client path build hit limit ", *self->fromAddr);
+          log::error(logcat, "client path build hit limit {}", *self->fromAddr);
           co_await OnForwardLRCMResult(
               self->context->Router(),
               self->hop,
@@ -162,10 +164,10 @@ namespace llarp
       if (not self->context->Router()->PathToRouterAllowed(self->hop->info.upstream))
       {
         // we are not allowed to forward it ... now what?
-        llarp::LogError(
-            "path to ",
-            self->hop->info.upstream,
-            "not allowed, dropping build request on the floor");
+        log::error(
+            logcat,
+            "path to {} not allowed, dropping build request on the floor",
+            self->hop->info.upstream);
         co_await OnForwardLRCMResult(
             self->context->Router(),
             self->hop,
@@ -225,7 +227,7 @@ namespace llarp
               self->hop->pathKey,
               status))
       {
-        llarp::LogError("failed to send path confirmation for ", self->hop->info);
+        log::error(logcat, "failed to send path confirmation for {}", self->hop->info);
       }
       self->hop = nullptr;
     }
@@ -243,10 +245,10 @@ namespace llarp
       auto& info = self->hop->info;
       if (!buf)
       {
-        llarp::LogError("LRCM decrypt failed from ", info.downstream);
+        log::error(logcat, "LRCM decrypt failed from {}", info.downstream);
         co_return;
       }
-      llarp::LogDebug("decrypted LRCM from ", info.downstream);
+      log::debug(logcat, "decrypted LRCM from {}", info.downstream);
       // successful decrypt
       auto raw = *buf;
       auto cursor = span_const_cast(raw);
@@ -256,7 +258,7 @@ namespace llarp
       }
       catch (const std::exception&)
       {
-        llarp::LogError("malformed frame inside LRCM from ", info.downstream);
+        log::error(logcat, "malformed frame inside LRCM from {}", info.downstream);
         co_return;
       }
 
@@ -265,7 +267,7 @@ namespace llarp
 
       if (info.txID.IsZero() || info.rxID.IsZero())
       {
-        llarp::LogError("LRCM refusing zero pathid");
+        log::error(logcat, "LRCM refusing zero pathid");
         co_return;
       }
 
@@ -279,7 +281,7 @@ namespace llarp
         if (!crypto->dh_server(
                 self->hop->pathKey, self->record.commkey, self->context->EncryptionSecretKey(), n))
         {
-          llarp::LogError("LRCM DH Failed ", info);
+          log::error(logcat, "LRCM DH Failed {}", info);
           co_return;
         }
         // generate hash of hop key for nonce mutation
@@ -289,8 +291,8 @@ namespace llarp
       if (self->record.lifetime < path::default_lifetime && self->record.lifetime > 10s)
       {
         self->hop->lifetime = self->record.lifetime;
-        llarp::LogDebug(
-            "LRCM short lifespan set to ", ToString(self->hop->lifetime), " for ", info);
+        log::debug(
+            logcat, "LRCM short lifespan set to {} for {}", ToString(self->hop->lifetime), info);
       }
 
       // TODO: check if we really want to accept it
@@ -314,7 +316,7 @@ namespace llarp
       if (self->context->HopIsUs(info.upstream))
       {
         // we are the farthest hop
-        llarp::LogDebug("We are the farthest hop for ", info);
+        log::debug(logcat, "We are the farthest hop for {}", info);
         // send a LRSM down the path
         co_await SendPathConfirm(self);
       }

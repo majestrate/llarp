@@ -269,7 +269,7 @@ namespace llarp
         }
         else
         {
-          llarp::LogInfo("session to ", RouterID(itr->second->GetPubKey()), " timed out");
+          log::info(logcat, "session to {} timed out", RouterID(itr->second->GetPubKey()));
           closedSessions.emplace(itr->first);
           UnmapAddr(itr->second->GetRemoteEndpoint());
           closedAuthed.emplace_back(std::move(itr->second));
@@ -302,7 +302,7 @@ namespace llarp
         }
         else
         {
-          LogInfo("pending session at ", itr->first, " timed out");
+          log::info(logcat, "pending session at {} timed out", itr->first);
           UnmapAddr(itr->second->GetRemoteEndpoint());
           // defer call so we can acquire mutexes later
           closedPending.emplace_back(std::move(itr->second));
@@ -372,7 +372,8 @@ namespace llarp
         co_return false;
       if (m_AuthedLinks.count(pk))
       {
-        LogWarn("replacing existing session for ", pk, " with new session from ", addr);
+        log::warning(
+            logcat, "replacing existing session for {} with new session from {}", pk, addr);
         for (auto [old_itr, old_end] = m_AuthedLinks.equal_range(pk); old_itr != old_end;)
         {
           if (old_itr->second.get() != s)
@@ -429,7 +430,8 @@ namespace llarp
       {
         if (itr->second && itr->second->IsEstablished())
         {
-          LogWarn("Too many links to ", RouterID{rc.pubkey}, ", not establishing another one");
+          log::warning(
+              logcat, "Too many links to {}, not establishing another one", RouterID{rc.pubkey});
           co_return false;
         }
       }
@@ -437,7 +439,7 @@ namespace llarp
     llarp::AddressInfo to;
     if (not PickAddress(rc, to))
     {
-      LogWarn("router ", RouterID{rc.pubkey}, " has no acceptable inbound addresses");
+      log::warning(logcat, "router {} has no acceptable inbound addresses", RouterID{rc.pubkey});
       co_return false;
     }
     const SockAddr address{to};
@@ -445,12 +447,11 @@ namespace llarp
       Lock_t l(m_PendingMutex);
       if (m_Pending.count(address))
       {
-        LogWarn(
-            "Too many pending connections to ",
+        log::warning(
+            logcat,
+            "Too many pending connections to {} while establishing to {}, not establishing another",
             address,
-            " while establishing to ",
-            RouterID{rc.pubkey},
-            ", not establishing another");
+            RouterID{rc.pubkey});
         co_return false;
       }
     }
@@ -633,9 +634,9 @@ namespace llarp
     for (const auto& s : sessions)
     {
       if (co_await s->RenegotiateSession())
-        LogInfo("renegotiated session");
+        log::info(logcat, "renegotiated session");
       else
-        LogWarn("failed to renegotiate session");
+        log::warning(logcat, "failed to renegotiate session");
       if (not co_await m_Actor.schedule())
         co_return;
     }
@@ -662,7 +663,7 @@ namespace llarp
     {
       Lock_t l(m_AuthedLinksMutex);
       RouterID r = remote;
-      llarp::LogInfo("Closing all to ", r);
+      log::info(logcat, "Closing all to {}", r);
       for (auto [itr, end] = m_AuthedLinks.equal_range(r); itr != end;)
       {
         toClose.emplace_back(itr->second);
@@ -695,7 +696,7 @@ namespace llarp
     }
     for (auto& s : toPing)
     {
-      LogDebug("keepalive to ", remote);
+      log::debug(logcat, "keepalive to {}", remote);
       co_await s->SendKeepAlive();
       if (not co_await m_Actor.schedule())
         co_return;
@@ -706,14 +707,14 @@ namespace llarp
   ILinkLayer::SendTo_LL(const SockAddr& to, std::span<const byte_t> pkt)
   {
     if (not co_await m_udp->send(to, pkt))
-      LogError("could not send udp packet to ", to);
+      log::error(logcat, "could not send udp packet to {}", to);
   }
 
   runtime::Task<void>
   ILinkLayer::SendManyTo_LL(const SockAddr& to, std::span<const std::span<const byte_t>> pkts)
   {
     if (not co_await m_udp->SendMMsg(to, pkts))
-      LogError("could not send udp packets to ", to);
+      log::error(logcat, "could not send udp packets to {}", to);
   }
 
   runtime::Task<ILinkSession::DeliveryStatus>

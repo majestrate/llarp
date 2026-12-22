@@ -13,6 +13,8 @@ using namespace std::chrono_literals;
 
 namespace tooling
 {
+  static auto logcat = llarp::log::Cat("hive");
+
   void
   RouterHive::AddRouter(const std::shared_ptr<llarp::Config>& config, bool isSNode)
   {
@@ -71,7 +73,7 @@ namespace tooling
   void
   RouterHive::StopRouters()
   {
-    llarp::LogInfo("Signalling all routers to stop");
+    llarp::log::info(logcat, "Signalling all routers to stop");
     for (auto& [routerId, ctx] : relays)
     {
       ctx->loop->spawn(
@@ -89,7 +91,7 @@ namespace tooling
           }(ctx->loop, ctx));
     }
 
-    llarp::LogInfo("Waiting on routers to be stopped");
+    llarp::log::info(logcat, "Waiting on routers to be stopped");
     for (auto [routerId, ctx] : relays)
     {
       while (ctx->IsUp())
@@ -105,7 +107,7 @@ namespace tooling
       }
     }
 
-    llarp::LogInfo("Joining all router threads");
+    llarp::log::info(logcat, "Joining all router threads");
     for (auto& thread : routerMainThreads)
     {
       while (not thread.joinable())
@@ -115,7 +117,7 @@ namespace tooling
       thread.join();
     }
 
-    llarp::LogInfo("RouterHive::StopRouters finished");
+    llarp::log::info(logcat, "RouterHive::StopRouters finished");
   }
 
   void

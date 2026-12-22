@@ -8,6 +8,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   ServiceAddressLookup::ServiceAddressLookup(
       const TXOwner& asker, const Key_t& addr, AbstractContext* ctx, uint32_t order)
       : TX<TXOwner, service::EncryptedIntroSet>(asker, asker, ctx)
@@ -22,12 +24,12 @@ namespace llarp::dht
   {
     if (!value.Verify(parent->Now()))
     {
-      llarp::LogWarn("Got invalid introset from service lookup");
+      log::warning(logcat, "Got invalid introset from service lookup");
       return false;
     }
     if (value.derivedSigningKey != location)
     {
-      llarp::LogWarn("got introset with wrong target from service lookup");
+      log::warning(logcat, "got introset with wrong target from service lookup");
       return false;
     }
     return true;

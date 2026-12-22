@@ -15,6 +15,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("config");
+
   bool
   ConfigParser::LoadFile(const fs::path& fname)
   {
@@ -123,7 +125,7 @@ namespace llarp
           throw std::runtime_error(
               fmt::format("{} invalid line ({}): '{}'", m_FileName, lineno, line));
         }
-        LogDebug(m_FileName, ": [", sectName, "]:", k, "=", v);
+        log::debug(logcat, "{}: [{}]:{}={}", m_FileName, sectName, k, v);
         m_Config[std::string{sectName}].emplace(k, v);
       }
       else  // malformed?
@@ -192,7 +194,7 @@ namespace llarp
           throw std::runtime_error(
               fmt::format("{} invalid line ({}): '{}'", m_FileName, lineno, line));
         }
-        LogDebug(m_FileName, ": [", sectName, "]:", k, "=", v);
+        log::debug(logcat, "{}: [{}]:{}={}", m_FileName, sectName, k, v);
         m_Config[std::string{sectName}].emplace(k, v);
       }
       else  // malformed?

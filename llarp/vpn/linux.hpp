@@ -29,6 +29,8 @@
 
 namespace llarp::vpn
 {
+  inline auto logcat = log::Cat("vpn.linux");
+
   struct in6_ifreq
   {
     in6_addr addr;
@@ -95,7 +97,7 @@ namespace llarp::vpn
           }
           catch (std::exception& ex)
           {
-            LogError("we are not allowed to use IPv6 on this system: ", ex.what());
+            log::error(logcat, "we are not allowed to use IPv6 on this system: {}", ex.what());
           }
         }
       }

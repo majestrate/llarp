@@ -16,6 +16,8 @@
 
 namespace llarp::net
 {
+  static auto logcat = log::Cat("net");
+
   constexpr uint32_t ipv6_flowlabel_mask = 0b0000'0000'0000'1111'1111'1111'1111'1111;
 
   /// get 20 bit truncated flow label in network order
@@ -444,7 +446,7 @@ namespace llarp::net
   {
     if (!IsV4())
       return;
-    llarp::LogDebug("set src=", nSrcIP, " dst=", nDstIP);
+    log::debug(logcat, "set src={} dst={}", nSrcIP, nDstIP);
 
     auto hdr = Header();
 

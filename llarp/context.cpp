@@ -59,7 +59,7 @@ namespace llarp
       throw std::runtime_error("Cannot call Setup() on context without a Config");
 
     if (opts.showBanner)
-      llarp::LogInfo(fmt::format("{} {}", llarp::VERSION_FULL, llarp::RELEASE_MOTTO));
+      llarp::log::info(logcat, "{} {}", llarp::VERSION_FULL, llarp::RELEASE_MOTTO);
 
     if (!loop)
     {
@@ -107,7 +107,7 @@ namespace llarp
     if (router == nullptr)
     {
       // we are not set up so we should die
-      llarp::LogError("cannot run non configured context");
+      llarp::log::error(logcat, "cannot run non configured context");
       return 1;
     }
 
@@ -118,7 +118,7 @@ namespace llarp
     }
 
     // run net io thread
-    llarp::LogInfo("running mainloop");
+    llarp::log::info(logcat, "running mainloop");
 
     loop->run();
     if (closeWaiter)
@@ -171,7 +171,7 @@ namespace llarp
     {
       if (router and not router->IsServiceNode())
       {
-        LogInfo("SIGUSR1: resetting network state");
+        llarp::log::info(logcat, "SIGUSR1: resetting network state");
         router->Thaw();
       }
     }
@@ -199,16 +199,16 @@ namespace llarp
   void
   Context::Close()
   {
-    llarp::LogDebug("free config");
+    llarp::log::debug(logcat, "free config");
     config.reset();
 
-    llarp::LogDebug("free nodedb");
+    llarp::log::debug(logcat, "free nodedb");
     nodedb.reset();
 
-    llarp::LogDebug("free router");
+    llarp::log::debug(logcat, "free router");
     router.reset();
 
-    llarp::LogDebug("free loop");
+    llarp::log::debug(logcat, "free loop");
     loop.reset();
   }
 

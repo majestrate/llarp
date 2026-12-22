@@ -8,6 +8,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("config");
+
   template <>
   bool
   OptionDefinition<bool>::fromString(const std::string& input)
@@ -36,13 +38,13 @@ namespace llarp
           [deprecated = def->deprecated,
            relay = relay,
            opt = "[" + def->section + "]:" + def->name](std::string_view) {
-            LogWarn(
-                "*** WARNING: The config option ",
+            log::warning(
+                logcat,
+                "*** WARNING: The config option {}{} and has been ignored.",
                 opt,
                 (deprecated  ? " is deprecated"
                      : relay ? " is not valid in service node configuration files"
-                             : " is not valid in client configuration files"),
-                " and has been ignored.");
+                             : " is not valid in client configuration files"));
           });
     }
 

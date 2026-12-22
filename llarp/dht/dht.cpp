@@ -2,6 +2,12 @@
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/dht.h>
 #include <llarp/router_contact.hpp>
+#include <llarp/util/logging.hpp>
+
+namespace
+{
+  auto logcat = llarp::log::Cat("dht");
+}
 
 llarp_dht_context::llarp_dht_context(llarp::AbstractRouter* router)
 {
@@ -46,7 +52,7 @@ llarp_dht_lookup_router(struct llarp_dht_context* ctx, struct llarp_router_looku
   job->found = false;
   job->result.Clear();
   // llarp_rc_clear(&job->result);
-  llarp::LogError("implement me llarp_dht_lookup_router");
+  llarp::log::error(logcat, "implement me llarp_dht_lookup_router");
   /*
   ctx->parent->logic->queue_job(
                         {job, &llarp::dht::Context::queue_router_lookup});

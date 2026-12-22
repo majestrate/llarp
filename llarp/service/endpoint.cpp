@@ -170,10 +170,11 @@ namespace llarp::service
     }
     else
     {
-      LogWarn(
-          "could not publish descriptors for endpoint ",
-          Name(),
-          " because we couldn't get enough valid introductions");
+      log::warning(
+          logcat,
+          "could not publish descriptors for endpoint {} because we couldn't get enough valid "
+          "introductions",
+          Name());
       m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
         if (auto k = weak.lock())
           co_await self->BuildOne();
@@ -212,7 +213,7 @@ namespace llarp::service
     }
     if (introSet().intros.empty())
     {
-      LogWarn("not enough intros to publish introset for ", Name());
+      log::warning(logcat, "not enough intros to publish introset for {}", Name());
       if (ShouldBuildMore(now))
       {
         m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
@@ -225,16 +226,16 @@ namespace llarp::service
     auto maybe = m_Identity.EncryptAndSignIntroSet(introSet(), now);
     if (not maybe)
     {
-      LogWarn("failed to generate introset for endpoint ", Name());
+      log::warning(logcat, "failed to generate introset for endpoint {}", Name());
       return;
     }
     if (PublishIntroSet(*maybe, Router()))
     {
-      LogInfo("(re)publishing introset for endpoint ", Name());
+      log::info(logcat, "(re)publishing introset for endpoint {}", Name());
     }
     else
     {
-      LogWarn("failed to publish intro set for endpoint ", Name());
+      log::warning(logcat, "failed to publish intro set for endpoint {}", Name());
     }
   }
 
@@ -520,7 +521,7 @@ namespace llarp::service
     {
       if (not introset.Verify(Now()))
       {
-        LogError(Name(), " got invalid introset");
+        log::error(logcat, "{} got invalid introset", Name());
         return false;
       }
       remote.insert(introset);
@@ -529,7 +530,11 @@ namespace llarp::service
     auto itr = lookups.find(msg->txid);
     if (itr == lookups.end())
     {
-      LogWarn("invalid lookup response for hidden service endpoint ", Name(), " txid=", msg->txid);
+      log::warning(
+          logcat,
+          "invalid lookup response for hidden service endpoint {} txid={}",
+          Name(),
+          msg->txid);
       return true;
     }
     std::unique_ptr<IServiceLookup> lookup = std::move(itr->second);
@@ -565,7 +570,7 @@ namespace llarp::service
   {
     if (info.Addr().IsZero())
     {
-      LogError(Name(), " cannot put invalid service info ", info, " T=", tag);
+      log::error(logcat, "{} cannot put invalid service info {} T={}", Name(), info, tag);
       return;
     }
     auto itr = Sessions().find(tag);
@@ -748,10 +753,10 @@ namespace llarp::service
 
     if (paths.size() != llarp::dht::IntroSetRelayRedundancy)
     {
-      LogWarn(
-          "Cannot publish intro set because we only have ",
+      log::warning(
+          logcat,
+          "Cannot publish intro set because we only have {} paths, but need {}",
           paths.size(),
-          " paths, but need ",
           llarp::dht::IntroSetRelayRedundancy);
       return false;
     }
@@ -768,10 +773,10 @@ namespace llarp::service
       }
     }
     if (published != llarp::dht::IntroSetStorageRedundancy)
-      LogWarn(
-          "Publish introset failed: could only publish ",
+      log::warning(
+          logcat,
+          "Publish introset failed: could only publish {} copies but wanted {}",
           published,
-          " copies but wanted ",
           llarp::dht::IntroSetStorageRedundancy);
     return published == llarp::dht::IntroSetStorageRedundancy;
   }
@@ -907,9 +912,9 @@ namespace llarp::service
     // is noisy: suppress this log message if we already had a confirmation in
     // the last second.
     if (m_state->m_LastPublish < now - 1s)
-      LogInfo(Name(), " IntroSet publish confirmed");
+      log::info(logcat, "{} IntroSet publish confirmed", Name());
     else
-      LogDebug(Name(), " Additional IntroSet publish confirmed");
+      log::debug(logcat, "{} Additional IntroSet publish confirmed", Name());
 
     m_state->m_LastPublish = now;
   }
@@ -965,7 +970,7 @@ namespace llarp::service
     if (remoteSessions.count(addr) < MaxOutboundContextPerRemote)
     {
       remoteSessions.emplace(addr, std::make_shared<OutboundContext>(introset, this));
-      LogInfo("Created New outbound context for ", addr.ToString());
+      log::info(logcat, "Created New outbound context for {}", addr.ToString());
     }
 
     auto sessionRange = remoteSessions.equal_range(addr);
@@ -1140,16 +1145,16 @@ namespace llarp::service
     if (const auto maybe = cache.Get(name); maybe.has_value())
       co_return maybe;
 
-    LogInfo(Name(), " looking up LNS name: ", name);
+    log::info(logcat, "{} looking up LNS name: {}", Name(), name);
     auto paths = GetUniqueEndpointsForLookup();
     // not enough paths
     if (not ReadyToDoLookup(paths.size()))
     {
-      LogWarn(
+      log::warning(
+          logcat,
+          "{} not enough paths for lns lookup, have {} need {}",
           Name(),
-          " not enough paths for lns lookup, have ",
           paths.size(),
-          " need ",
           MIN_ENDPOINTS_FOR_LNS_LOOKUP);
       co_return std::nullopt;
     }
@@ -1182,7 +1187,7 @@ namespace llarp::service
         {
           for (const auto& path : paths)
           {
-            LogInfo(ep->Name(), " lookup ", name, " from ", path->Endpoint());
+            log::info(logcat, "{} lookup {} from {}", ep->Name(), name, path->Endpoint());
             auto* job = new LookupNameJob{ep, ep->GenTXID(), name};
             ep->m_Actor.dispatch(
                 [weak_self = ep->GetWeak(),
@@ -1341,7 +1346,8 @@ namespace llarp::service
   bool
   Endpoint::HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t seq)
   {
-    LogWarn(Name(), " message ", seq, " dropped by endpoint ", p->Endpoint(), " via ", dst);
+    log::warning(
+        logcat, "{} message {} dropped by endpoint {} via {}", Name(), seq, p->Endpoint(), dst);
     return true;
   }
 
@@ -1492,19 +1498,19 @@ namespace llarp::service
 
       if (not GetReplyIntroFor(tag, msg.introReply))
       {
-        LogError("Failed to send auth reply: no reply intro");
+        log::error(logcat, "Failed to send auth reply: no reply intro");
         return;
       }
       msg.sender = m_Identity.pub;
       SharedSecret sessionKey{};
       if (not GetCachedSessionKeyFor(tag, sessionKey))
       {
-        LogError("failed to send auth reply: no cached session key");
+        log::error(logcat, "failed to send auth reply: no cached session key");
         return;
       }
       if (not f.EncryptAndSign(msg, sessionKey, m_Identity))
       {
-        LogError("Failed to encrypt and sign auth reply");
+        log::error(logcat, "Failed to encrypt and sign auth reply");
         return;
       }
     }
@@ -1512,7 +1518,7 @@ namespace llarp::service
     {
       if (not f.Sign(m_Identity))
       {
-        LogError("failed to sign auth reply result");
+        log::error(logcat, "failed to sign auth reply result");
         return;
       }
     }
@@ -1536,7 +1542,7 @@ namespace llarp::service
     f.F = p->intro.pathID;
     f.Sign(m_Identity);
     {
-      LogWarn("invalidating convotag T=", tag);
+      log::warning(logcat, "invalidating convotag T={}", tag);
       RemoveConvoTag(tag);
       m_SendQueue.tryPushBack(
           SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, from), std::move(p)});
@@ -1558,7 +1564,7 @@ namespace llarp::service
       if (!frame.Verify(si))
         co_return;
       // remove convotag it doesn't exist
-      LogWarn("remove convotag T=", frame.T, " R=", frame.R, " from ", si.Addr());
+      log::warning(logcat, "remove convotag T={} R={} from {}", frame.T, frame.R, si.Addr());
       RemoveConvoTag(frame.T);
       co_return;
     }
@@ -1610,8 +1616,13 @@ namespace llarp::service
     auto& fails = m_state->m_ServiceLookupFails;
     if (not introset or introset->IsExpired(now))
     {
-      LogError(
-          Name(), " failed to lookup ", addr.ToString(), " from ", endpoint, " order=", relayOrder);
+      log::error(
+          logcat,
+          "{} failed to lookup {} from {} order={}",
+          Name(),
+          addr.ToString(),
+          endpoint,
+          relayOrder);
       fails[endpoint] = fails[endpoint] + 1;
 
       const auto pendingForAddr = std::ranges::count_if(
@@ -1738,14 +1749,12 @@ namespace llarp::service
           thisOrder,
           GenTXID(),
           timeout + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
-      LogInfo(
-          "doing lookup for ",
+      log::info(
+          logcat,
+          "doing lookup for {} via {} at {} order={}",
           remote,
-          " via ",
           path->Endpoint(),
-          " at ",
           location,
-          " order=",
           thisOrder);
       auto res = co_await job->Run(path, Router());
       if (not co_await m_Actor.schedule())
@@ -1858,7 +1867,7 @@ namespace llarp::service
       InformPathToService(remote, ctx);
       co_return ctx;
     }
-    LogWarn(Name(), " timed out ensuring path to ", remote.ToString());
+    log::warning(logcat, "{} timed out ensuring path to {}", Name(), remote.ToString());
     co_return nullptr;
   }
 
@@ -1972,10 +1981,10 @@ namespace llarp::service
   {
     if (tag.IsZero())
     {
-      LogWarn("SendToOrQueue failed: convo tag is zero");
+      log::warning(logcat, "SendToOrQueue failed: convo tag is zero");
       return false;
     }
-    LogDebug(Name(), " send ", pkt.size(), " bytes on T=", tag);
+    log::debug(logcat, "{} send {} bytes on T={}", Name(), pkt.size(), tag);
     if (auto maybe = GetEndpointWithConvoTag(tag))
     {
       if (auto* ptr = std::get_if<Address>(&*maybe))
@@ -1994,7 +2003,7 @@ namespace llarp::service
         return false;
       return true;
     }
-    LogDebug("SendToOrQueue failed: no endpoint for convo tag ", tag);
+    log::debug(logcat, "SendToOrQueue failed: no endpoint for convo tag {}", tag);
     return false;
   }
 
@@ -2014,7 +2023,7 @@ namespace llarp::service
   bool
   Endpoint::SendToOrQueue(const RouterID& addr, std::span<const byte_t> buf, ProtocolType t)
   {
-    LogTrace("SendToOrQueue: sending to snode ", addr);
+    log::trace(logcat, "SendToOrQueue: sending to snode {}", addr);
     auto pkt = std::make_shared<net::IPPacket>();
     if (!pkt->Load(buf))
       return false;
@@ -2046,13 +2055,12 @@ namespace llarp::service
     while (not queue.empty())
     {
       const auto& msg = queue.top();
-      LogDebug(
+      log::debug(
+          logcat,
+          "{} handle inbound packet on {} {} bytes seqno={}",
           Name(),
-          " handle inbound packet on ",
           msg.tag,
-          " ",
           msg.payload.size(),
-          " bytes seqno=",
           msg.seqno);
       if (HandleInboundPacket(msg.tag, msg.payload, msg.proto, msg.seqno))
       {
@@ -2060,7 +2068,7 @@ namespace llarp::service
       }
       else
       {
-        LogWarn("Failed to handle inbound message");
+        log::warning(logcat, "Failed to handle inbound message");
       }
       queue.pop();
     }
@@ -2287,12 +2295,14 @@ namespace llarp::service
 
       if (not GetCachedSessionKeyFor(tag, K))
       {
-        LogError(Name(), " no cached key for inbound session from ", remote, " T=", tag);
+        log::error(
+            logcat, "{} no cached key for inbound session from {} T={}", Name(), remote, tag);
         continue;
       }
       if (not GetReplyIntroFor(tag, replyIntro))
       {
-        LogError(Name(), "no reply intro for inbound session from ", remote, " T=", tag);
+        log::error(
+            logcat, "{} no reply intro for inbound session from {} T={}", Name(), remote, tag);
         continue;
       }
       // get path for intro
@@ -2300,11 +2310,11 @@ namespace llarp::service
 
       if (not p)
       {
-        LogWarn(
+        log::warning(
+            logcat,
+            "{} has no path for intro router {} for inbound convo T={}",
             Name(),
-            " has no path for intro router ",
             RouterID{replyIntro.router},
-            " for inbound convo T=",
             tag);
         continue;
       }
@@ -2324,7 +2334,7 @@ namespace llarp::service
         }
         else
         {
-          LogWarn(Name(), " could not set sequence number, no session T=", tag);
+          log::warning(logcat, "{} could not set sequence number, no session T={}", Name(), tag);
           fail = true;
           break;
         }
@@ -2375,7 +2385,7 @@ namespace llarp::service
       transfer->S = f.S;
       if (not transfer->T.EncryptAndSign(msgs, K, m_Identity))
       {
-        LogError("failed to encrypt and sign for session T=", transfer->T.T);
+        log::error(logcat, "failed to encrypt and sign for session T={}", transfer->T.T);
       }
       m_SendQueue.tryPushBack(SendEvent_t{std::move(transfer), p});
       Router()->TriggerPump();
@@ -2397,7 +2407,7 @@ namespace llarp::service
     }
     else
     {
-      LogWarn("no path made to ", remote);
+      log::warning(logcat, "no path made to {}", remote);
     }
     m_state->m_PendingTraffic.erase(remote);
   }
@@ -2405,16 +2415,16 @@ namespace llarp::service
   bool
   Endpoint::SendToOrQueue(const Address& remote, std::span<const byte_t> data, ProtocolType t)
   {
-    LogTrace("SendToOrQueue: sending to address ", remote);
+    log::trace(logcat, "SendToOrQueue: sending to address {}", remote);
     if (data.empty())
     {
-      LogTrace("SendToOrQueue: dropping because data is empty");
+      log::trace(logcat, "SendToOrQueue: dropping because data is empty");
       return false;
     }
     if (HasInboundConvo(remote))
     {
       // inbound conversation
-      LogTrace("Have inbound convo");
+      log::trace(logcat, "Have inbound convo");
       m_state->m_PendingTraffic[remote].emplace_back(data, t);
       TriggerTrafficFlush();
       return true;
@@ -2422,28 +2432,28 @@ namespace llarp::service
 
     if (not WantsOutboundSession(remote))
     {
-      LogWarn(
+      log::warning(
+          logcat,
+          "{} SendToOrQueue on outbound session we did not mark as outbound (remote={})",
           Name(),
-          " SendToOrQueue on outbound session we did not mark as outbound (remote=",
-          remote,
-          ")");
+          remote);
       return false;
     }
 
     // Failed to find a suitable inbound convo, look for outbound
-    LogTrace("Not an inbound convo");
+    log::trace(logcat, "Not an inbound convo");
     auto& sessions = m_state->m_RemoteSessions;
     auto range = sessions.equal_range(remote);
     for (auto itr = range.first; itr != range.second; ++itr)
     {
       if (itr->second->ReadyToSend())
       {
-        LogTrace("Found an outbound session to use to reach ", remote);
+        log::trace(logcat, "Found an outbound session to use to reach {}", remote);
         itr->second->SendPacketToRemote(data, t);
         return true;
       }
     }
-    LogTrace("Making an outbound session and queuing the data");
+    log::trace(logcat, "Making an outbound session and queuing the data");
     // add pending traffic
     auto& traffic = m_state->m_PendingTraffic;
     traffic[remote].emplace_back(data, t);
@@ -2548,7 +2558,7 @@ namespace llarp::service
   Endpoint::MapExitRange(IPRange range, Address exit)
   {
     if (not exit.IsZero())
-      LogInfo(Name(), " map ", range, " to exit at ", exit);
+      log::info(logcat, "{} map {} to exit at {}", Name(), range, exit);
     m_ExitMap.Insert(range, exit);
   }
   bool
@@ -2564,7 +2574,7 @@ namespace llarp::service
     m_ExitMap.RemoveIf([&](const auto& item) -> bool {
       if (not range.Contains(item.first))
         return false;
-      LogInfo(Name(), " unmap ", item.first, " exit range mapping");
+      log::info(logcat, "{} unmap {} exit range mapping", Name(), item.first);
       return true;
     });
 

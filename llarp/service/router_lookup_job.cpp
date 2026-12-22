@@ -8,6 +8,8 @@
 
 namespace llarp::service
 {
+  static auto logcat = log::Cat("service");
+
   RouterLookupJob::RouterLookupJob(
       uint64_t id,
       llarp_time_t start,
@@ -29,7 +31,7 @@ namespace llarp::service
     if (result.empty() and nodedb)
     {
       nodedb->actor().dispatch([db = nodedb, r = router] {
-        LogInfo("could not find ", r, ", remove it from nodedb");
+        log::info(logcat, "could not find {}, remove it from nodedb", r);
         return db->Remove(r);
       });
     }

@@ -14,12 +14,15 @@ namespace llarp::handlers
   struct NullEndpoint final : public llarp::service::Endpoint,
                               public std::enable_shared_from_this<NullEndpoint>
   {
+    inline static auto logcat = log::Cat("null-handler");
+
     NullEndpoint(AbstractRouter* r, llarp::service::Context* parent)
         : llarp::service::Endpoint{r, parent}
         , m_PacketRouter{new vpn::EgresPacketRouter{[](auto from, auto pkt) {
           var::visit(
               [&pkt](auto&& from) {
-                LogError("unhandled traffic from: ", from.ToString(), " of ", pkt.size(), " bytes");
+                log::error(
+                    logcat, "unhandled traffic from: {} of {} bytes", from.ToString(), pkt.size());
               },
               from);
         }}}
@@ -56,7 +59,7 @@ namespace llarp::handlers
         service::ProtocolType t,
         uint64_t) override
     {
-      LogTrace("Inbound ", t, " packet (", buf.size(), "B) on convo ", tag);
+      log::trace(logcat, "Inbound {} packet ({}B) on convo {}", t, buf.size(), tag);
       if (t == service::ProtocolType::Control)
       {
         return true;
@@ -68,7 +71,7 @@ namespace llarp::handlers
           net::IPPacket pkt{};
           if (not pkt.Load(buf))
           {
-            LogWarn("invalid ip packet from remote T=", tag);
+            log::warning(logcat, "invalid ip packet from remote T={}", tag);
             return false;
           }
           m_PacketRouter->HandleIPPacketFrom(std::move(*from), std::move(pkt));
@@ -76,7 +79,7 @@ namespace llarp::handlers
         }
         else
         {
-          LogWarn("did not handle packet, no endpoint with convotag T=", tag);
+          log::warning(logcat, "did not handle packet, no endpoint with convotag T={}", tag);
           return false;
         }
       }

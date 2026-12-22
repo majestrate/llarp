@@ -10,6 +10,8 @@
 
 namespace llarp::service
 {
+  static auto logcat = log::Cat("service");
+
   static constexpr size_t SendContextQueueSize = 2048;
 
   SendContext::SendContext(
@@ -99,15 +101,20 @@ namespace llarp::service
     auto path = m_PathSet->GetPathByRouter(remoteIntro.router);
     if (not path or not path->IsReady())
     {
-      LogWarn(m_PathSet->Name(), " cannot encrypt and send: no path for intro ", remoteIntro);
+      log::warning(
+          logcat,
+          "{} cannot encrypt and send: no path for intro {}",
+          m_PathSet->Name(),
+          remoteIntro);
       ShiftIntroRouter(remoteIntro.router);
       return;
     }
     if (!m_DataHandler->GetCachedSessionKeyFor(currentConvoTag, shared))
     {
-      LogWarn(
+      log::warning(
+          logcat,
+          "{} could not send, has no cached session key on session T={}",
           m_PathSet->Name(),
-          " could not send, has no cached session key on session T=",
           currentConvoTag);
       markedBad = true;
       return;
@@ -165,7 +172,7 @@ namespace llarp::service
       f->F = introReply.pathID;
       if (not f->EncryptAndSign(msgs, shared, ident))
       {
-        LogError(m_PathSet->Name(), " failed to sign message");
+        log::error(logcat, "{} failed to sign message", m_PathSet->Name());
         co_return;
       }
       Send(f, path);
@@ -204,10 +211,11 @@ namespace llarp::service
     // bullshittery
     if (IntroGenerated() and not IntroSent())
     {
-      LogWarn(
-          m_PathSet->Name(),
-          " we have generated an intial handshake but have not sent it yet so we drop a packet "
-          "to prevent bullshittery");
+      log::warning(
+          logcat,
+          "{} we have generated an intial handshake but have not sent it yet so we drop a packet "
+          "to prevent bullshittery",
+          m_PathSet->Name());
       return;
     }
     const auto maybe = m_Endpoint->MaybeGetAuthInfoForEndpoint(remoteIdent.Addr());

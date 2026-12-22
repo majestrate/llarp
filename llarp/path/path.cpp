@@ -30,6 +30,8 @@
 
 namespace llarp::path
 {
+  static auto logcat = log::Cat("path");
+
   namespace
   {
     runtime::Task<bool>
@@ -162,7 +164,7 @@ namespace llarp::path
         failedAt = hops[index].rc.pubkey;
         break;
       }
-      llarp::LogDebug("decrypted LRSM frame from ", hops[index].rc.pubkey);
+      log::debug(logcat, "decrypted LRSM frame from {}", hops[index].rc.pubkey);
 
       auto raw = frames[index].Buffer().subspan(EncryptedFrameOverheadSize);
       auto buf = span_const_cast(raw);
@@ -175,12 +177,12 @@ namespace llarp::path
       }
       catch (const std::exception&)
       {
-        llarp::LogWarn("malformed frame inside LRCM from ", hops[index].rc.pubkey);
+        log::warning(logcat, "malformed frame inside LRCM from {}", hops[index].rc.pubkey);
         currentStatus = LR_StatusRecord::FAIL_MALFORMED_RECORD;
         failedAt = hops[index].rc.pubkey;
         break;
       }
-      llarp::LogDebug("Decoded LR Status Record from ", hops[index].rc.pubkey);
+      log::debug(logcat, "Decoded LR Status Record from {}", hops[index].rc.pubkey);
 
       currentStatus = record.status;
       if ((record.status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS)
@@ -203,7 +205,7 @@ namespace llarp::path
 
     if ((currentStatus & LR_StatusRecord::SUCCESS) == LR_StatusRecord::SUCCESS)
     {
-      llarp::LogDebug("LR_Status message processed, path build successful");
+      log::debug(logcat, "LR_Status message processed, path build successful");
       auto self = shared_from_this();
       if (co_await owningActor().schedule())
         co_await HandlePathConfirmMessage(r);
@@ -212,70 +214,74 @@ namespace llarp::path
     {
       if (failedAt)
       {
-        LogWarn(
+        log::warning(
+            logcat,
+            "{} build failed at {} status={} hops={}",
             Name(),
-            " build failed at ",
             *failedAt,
-            " status=",
             LRStatusCodeToString(currentStatus),
-            " hops=",
             HopsString());
         r->routerProfiling().MarkHopFail(*failedAt);
         co_await r->RecordPathBuildFailure(*failedAt);
       }
       else
         r->routerProfiling().MarkPathFail(this);
-      llarp::LogDebug("LR_Status message processed, path build failed");
+      log::debug(logcat, "LR_Status message processed, path build failed");
 
       if (currentStatus & LR_StatusRecord::FAIL_TIMEOUT)
       {
-        llarp::LogDebug("Path build failed due to timeout");
+        log::debug(logcat, "Path build failed due to timeout");
       }
       else if (currentStatus & LR_StatusRecord::FAIL_CONGESTION)
       {
-        llarp::LogDebug("Path build failed due to congestion");
+        log::debug(logcat, "Path build failed due to congestion");
       }
       else if (currentStatus & LR_StatusRecord::FAIL_DEST_UNKNOWN)
       {
-        llarp::LogDebug(
+        log::debug(
+            logcat,
             "Path build failed due to one or more nodes giving destination "
             "unknown");
       }
       else if (currentStatus & LR_StatusRecord::FAIL_DEST_INVALID)
       {
-        llarp::LogDebug(
+        log::debug(
+            logcat,
             "Path build failed due to one or more nodes considered an "
             "invalid destination");
         if (failedAt)
         {
           auto nodedb = r->nodedb();
           nodedb->actor().dispatch([nodedb, router = *failedAt] {
-            LogInfo("router ", router, " is deregistered so we remove it");
+            log::info(logcat, "router {} is deregistered so we remove it", router);
             return nodedb->Remove(router);
           });
         }
       }
       else if (currentStatus & LR_StatusRecord::FAIL_CANNOT_CONNECT)
       {
-        llarp::LogDebug(
+        log::debug(
+            logcat,
             "Path build failed due to a node being unable to connect to the "
             "next hop");
       }
       else if (currentStatus & LR_StatusRecord::FAIL_MALFORMED_RECORD)
       {
-        llarp::LogDebug(
+        log::debug(
+            logcat,
             "Path build failed due to a malformed record in the build status "
             "message");
       }
       else if (currentStatus & LR_StatusRecord::FAIL_DECRYPT_ERROR)
       {
-        llarp::LogDebug(
+        log::debug(
+            logcat,
             "Path build failed due to a decrypt error in the build status "
             "message");
       }
       else
       {
-        llarp::LogDebug("Path build failed for an unspecified reason");
+        log::debug(logcat, "Path build failed for an unspecified reason");
       }
       RouterID edge{};
       if (failedAt)
@@ -318,16 +324,16 @@ namespace llarp::path
     }
     else if (st == ePathBuilding)
     {
-      LogInfo("path ", Name(), " is building");
+      log::info(logcat, "path {} is building", Name());
       buildStarted = now;
     }
     else if (st == ePathEstablished && _status == ePathBuilding)
     {
-      LogInfo("path ", Name(), " is built, took ", ToString(now - buildStarted));
+      log::info(logcat, "path {} is built, took {}", Name(), ToString(now - buildStarted));
     }
     else if (st == ePathTimeout && _status == ePathEstablished)
     {
-      LogInfo("path ", Name(), " died");
+      log::info(logcat, "path {} died", Name());
       _status = st;
       if (auto parent = m_PathSet.lock())
       {
@@ -336,11 +342,11 @@ namespace llarp::path
     }
     else if (st == ePathEstablished && _status == ePathTimeout)
     {
-      LogInfo("path ", Name(), " reanimated");
+      log::info(logcat, "path {} reanimated", Name());
     }
     else if (st == ePathIgnore)
     {
-      LogInfo("path ", Name(), " ignored");
+      log::info(logcat, "path {} ignored", Name());
     }
     _status = st;
   }
@@ -353,7 +359,7 @@ namespace llarp::path
       std::vector<RouterContact> newHops;
       for (const auto& hop : hops)
         newHops.emplace_back(hop.rc);
-      LogInfo(Name(), " rebuilding on ", ShortName());
+      log::info(logcat, "{} rebuilding on {}", Name(), ShortName());
       parent->Build(newHops);
     }
   }
@@ -368,7 +374,7 @@ namespace llarp::path
     latency.S = NextSeqNo();
     m_LastLatencyTestID = latency.T;
     m_LastLatencyTestTime = now;
-    LogDebug(Name(), " send latency test id=", latency.T);
+    log::debug(logcat, "{} send latency test id={}", Name(), latency.T);
     return SendRoutingMessage(latency, r);
   }
 
@@ -393,7 +399,7 @@ namespace llarp::path
         const auto dlt = now - buildStarted;
         if (dlt >= path::build_timeout)
         {
-          LogWarn(Name(), " waited for ", ToString(dlt), " and no path was built");
+          log::warning(logcat, "{} waited for {} and no path was built", Name(), ToString(dlt));
           r->routerProfiling().MarkPathFail(this);
           EnterState(ePathExpired, now);
           co_return;
@@ -401,7 +407,7 @@ namespace llarp::path
       }
       if (m_LastLatencyTestID != 0 && now >= m_LastLatencyTestTime + 2s)
       {
-        LogDebug(Name(), " retrying initial latency test while building");
+        log::debug(logcat, "{} retrying initial latency test while building", Name());
         co_await SendLatencyMessage(r);
       }
       co_return;
@@ -425,7 +431,7 @@ namespace llarp::path
       dlt = now - m_LastRecvMessage;
       if (dlt >= path::alive_timeout)
       {
-        LogWarn(Name(), " waited for ", ToString(dlt), " and path looks dead");
+        log::warning(logcat, "{} waited for {} and path looks dead", Name(), ToString(dlt));
         r->routerProfiling().MarkPathFail(this);
         EnterState(ePathTimeout, now);
       }
@@ -719,7 +725,7 @@ namespace llarp::path
   {
     if (not co_await r->ParseRoutingMessageBuffer(buf, this, RXID()))
     {
-      LogWarn("Failed to parse inbound routing message");
+      log::warning(logcat, "Failed to parse inbound routing message");
       co_return false;
     }
     co_return true;
@@ -760,7 +766,7 @@ namespace llarp::path
     }
     catch (const std::exception&)
     {
-      LogError("Bencode failed");
+      log::error(logcat, "Bencode failed");
       DumpBuffer(buf);
       return ReadyBool(false);
     }
@@ -774,8 +780,12 @@ namespace llarp::path
       CryptoManager::instance()->randbytes(buf_storage.data() + buf.size(), pad_size - buf.size());
       buf = buf_storage.first(pad_size);
     }
-    LogDebug(
-        "send routing message ", msg.S, " with ", buf.size(), " bytes to endpoint ", Endpoint());
+    log::debug(
+        logcat,
+        "send routing message {} with {} bytes to endpoint {}",
+        msg.S,
+        buf.size(),
+        Endpoint());
     std::vector<byte_t> payload(buf.begin(), buf.end());
     return HandleUpstream(std::move(payload), N, r);
   }
@@ -784,7 +794,7 @@ namespace llarp::path
   Path::HandlePathTransferMessage(
       const routing::PathTransferMessage& /*msg*/, AbstractRouter* /*r*/)
   {
-    LogWarn("unwarranted path transfer message on tx=", TXID(), " rx=", RXID());
+    log::warning(logcat, "unwarranted path transfer message on tx={} rx={}", TXID(), RXID());
     co_return false;
   }
 
@@ -800,7 +810,7 @@ namespace llarp::path
   runtime::Task<bool>
   Path::HandlePathConfirmMessage(AbstractRouter* r)
   {
-    LogDebug("Path Build Confirm, path: ", ShortName());
+    log::debug(logcat, "Path Build Confirm, path: {}", ShortName());
     const auto now = llarp::time_now_ms();
     if (_status == ePathBuilding)
     {
@@ -817,7 +827,7 @@ namespace llarp::path
       co_await SendLatencyMessage(r);
       co_return true;
     }
-    LogWarn("got unwarranted path confirm message on tx=", RXID(), " rx=", RXID());
+    log::warning(logcat, "got unwarranted path confirm message on tx={} rx={}", RXID(), RXID());
     co_return false;
   }
 
@@ -901,15 +911,15 @@ namespace llarp::path
     {
       if (msg.Verify(EndpointPubKey()))
       {
-        LogInfo(Name(), " had its exit closed");
+        log::info(logcat, "{} had its exit closed", Name());
         _role &= ~ePathRoleExit;
         co_return true;
       }
 
-      LogError(Name(), " CXM from exit with bad signature");
+      log::error(logcat, "{} CXM from exit with bad signature", Name());
     }
     else
-      LogError(Name(), " unwarranted CXM");
+      log::error(logcat, "{} unwarranted CXM", Name());
     co_return false;
   }
 
@@ -918,7 +928,7 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     co_await owningActor().schedule();
-    LogInfo(Name(), " sending exit request to ", Endpoint());
+    log::info(logcat, "{} sending exit request to {}", Name(), Endpoint());
     m_ExitObtainTX = msg.T;
     if (not co_await SendRoutingMessage(msg, r))
       co_return std::nullopt;
@@ -957,7 +967,7 @@ namespace llarp::path
   runtime::Task<bool>
   Path::SendExitClose(const routing::CloseExitMessage& msg, AbstractRouter* r)
   {
-    LogInfo(Name(), " closing exit to ", Endpoint());
+    log::info(logcat, "{} closing exit to {}", Name(), Endpoint());
     // mark as not exit anymore
     _role &= ~ePathRoleExit;
     return SendRoutingMessage(msg, r);
@@ -968,7 +978,7 @@ namespace llarp::path
   {
     (void)msg;
     (void)r;
-    LogError(Name(), " got unwarranted OXM");
+    log::error(logcat, "{} got unwarranted OXM", Name());
     co_return false;
   }
 
@@ -977,7 +987,7 @@ namespace llarp::path
   {
     (void)msg;
     (void)r;
-    LogError(Name(), " got unwarranted UXM");
+    log::error(logcat, "{} got unwarranted UXM", Name());
     co_return false;
   }
 
@@ -988,14 +998,14 @@ namespace llarp::path
     {
       if (!msg.Verify(EndpointPubKey()))
       {
-        LogError(Name(), "RXM invalid signature");
+        log::error(logcat, "{} RXM invalid signature", Name());
         co_return false;
       }
-      LogInfo(Name(), " ", Endpoint(), " Rejected exit");
+      log::info(logcat, "{} {} Rejected exit", Name(), Endpoint());
       MarkActive(r->Now());
       co_return InformExitResult(llarp_time_t(msg.B));
     }
-    LogError(Name(), " got unwarranted RXM");
+    log::error(logcat, "{} got unwarranted RXM", Name());
     co_return false;
   }
 
@@ -1006,16 +1016,16 @@ namespace llarp::path
     {
       if (!msg.Verify(EndpointPubKey()))
       {
-        LogError(Name(), " GXM signature failed");
+        log::error(logcat, "{} GXM signature failed", Name());
         co_return false;
       }
       // we now can send exit traffic
       _role |= ePathRoleExit;
-      LogInfo(Name(), " ", Endpoint(), " Granted exit");
+      log::info(logcat, "{} {} Granted exit", Name(), Endpoint());
       MarkActive(r->Now());
       co_return InformExitResult(0s);
     }
-    LogError(Name(), " got unwarranted GXM");
+    log::error(logcat, "{} got unwarranted GXM", Name());
     co_return false;
   }
 

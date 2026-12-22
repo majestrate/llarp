@@ -91,14 +91,14 @@ namespace llarp
   runtime::Task<void>
   Router::PumpLL()
   {
-    llarp::LogTrace("Router::PumpLL() start");
+    log::trace(logcat, "Router::PumpLL() start");
     if (_stopping)
       co_return;
     log::debug(logcat, "PumpLL");
     co_await _hiddenServiceContext.Pump();
     co_await _outboundMessageHandler.Pump();
     co_await _linkManager.PumpLinks();
-    llarp::LogTrace("Router::PumpLL() end");
+    log::trace(logcat, "Router::PumpLL() end");
   }
 
   runtime::Task<bool>
@@ -111,7 +111,7 @@ namespace llarp
 
     if (not session)
     {
-      LogWarn("no link session");
+      log::warning(logcat, "no link session");
       co_return false;
     }
     co_return co_await inbound_link_msg_parser.ProcessFrom(session.get(), buf);
@@ -141,11 +141,11 @@ namespace llarp
     });
     // thaw endpoints
     hiddenServiceContext().ForEachService([](const auto& name, const auto& ep) -> bool {
-      LogInfo(name, " thawing...");
+      log::info(logcat, "{} thawing...", name);
       ep->Thaw();
       return true;
     });
-    LogInfo("We are ready to go bruh...  probably");
+    log::info(logcat, "We are ready to go bruh...  probably");
   }
 
   runtime::Task<void>
@@ -230,18 +230,18 @@ namespace llarp
     RouterContact remote;
     if (!remote.Read(rcfile.string().c_str()))
     {
-      LogError("failure to decode or verify of remote RC");
+      log::error(logcat, "failure to decode or verify of remote RC");
       return;
     }
     if (remote.Verify(Now()))
     {
-      LogDebug("verified signature");
+      log::debug(logcat, "verified signature");
       m_LogicActor.dispatch([this, rc = std::move(remote)]() mutable -> runtime::Task<void> {
         (void)co_await _outboundSessionMaker.CreateSessionTo(std::move(rc));
       });
     }
     else
-      LogError(rcfile, " contains invalid RC");
+      log::error(logcat, "{} contains invalid RC", rcfile);
   }
 
   bool
@@ -303,7 +303,7 @@ namespace llarp
   bool
   Router::SaveRC()
   {
-    LogDebug("verify RC signature");
+    log::debug(logcat, "verify RC signature");
     if (!_rc.Verify(Now()))
     {
       std::array<byte_t, MAX_RC_SIZE> tmp{};
@@ -316,9 +316,9 @@ namespace llarp
       }
       catch (const std::exception& ex)
       {
-        LogError("failed to encode RC for dump: ", ex.what());
+        log::error(logcat, "failed to encode RC for dump: {}", ex.what());
       }
-      LogError("RC is invalid, not saving");
+      log::error(logcat, "RC is invalid, not saving");
       return false;
     }
     if (m_isServiceNode)
@@ -355,12 +355,11 @@ namespace llarp
     if (not co_await m_PathBuildFailures.RecordFailure(relay, Now()))
       co_return;
 
-    LogWarn(
-        "removing relay ",
+    log::warning(
+        logcat,
+        "removing relay {} as invalid after {} path build failures in {}",
         relay,
-        " as invalid after ",
         path::PathBuildFailureTracker::FailThreshold,
-        " path build failures in ",
         ToString(path::PathBuildFailureTracker::Window));
     auto db = nodedb();
     db->actor().dispatch([db, relay] { return db->Remove(relay); });
@@ -521,14 +520,13 @@ namespace llarp
     if (!conf.router.m_netId.empty() && strcmp(conf.router.m_netId.c_str(), llarp::DEFAULT_NETID))
     {
       const auto& netid = conf.router.m_netId;
-      llarp::LogWarn(
-          "!!!! you have manually set netid to be '",
+      log::warning(
+          logcat,
+          "!!!! you have manually set netid to be '{}' which does not equal '{}' you will run as "
+          "a different network, good luck and don't forget: something something MUH traffic shape "
+          "correlation !!!!",
           netid,
-          "' which does not equal '",
-          llarp::DEFAULT_NETID,
-          "' you will run as a different network, good luck "
-          "and don't forget: something something MUH traffic "
-          "shape correlation !!!!");
+          llarp::DEFAULT_NETID);
       NetID::DefaultValue() = NetID(reinterpret_cast<const byte_t*>(netid.c_str()));
       // reset netid in our rc
       _rc.netID = llarp::NetID();
@@ -651,9 +649,9 @@ namespace llarp
     }
 
     if (conf.bootstrap.seednode)
-      LogInfo("we are a seed node");
+      log::info(logcat, "we are a seed node");
     else
-      LogInfo("Loaded ", bootstrapRCList.size(), " bootstrap routers");
+      log::info(logcat, "Loaded {} bootstrap routers", bootstrapRCList.size());
 
     // Init components after relevant config settings loaded
     _outboundMessageHandler.Init(this);
@@ -684,21 +682,21 @@ namespace llarp
     // Network config
     if (conf.network.m_enableProfiling.value_or(false))
     {
-      LogInfo("router profiling enabled");
+      log::info(logcat, "router profiling enabled");
       if (not fs::exists(_profilesFile))
       {
-        LogInfo("no profiles file at ", _profilesFile, " skipping");
+        log::info(logcat, "no profiles file at {} skipping", _profilesFile);
       }
       else
       {
-        LogInfo("loading router profiles from ", _profilesFile);
+        log::info(logcat, "loading router profiles from {}", _profilesFile);
         routerProfiling().Load(_profilesFile);
       }
     }
     else
     {
       routerProfiling().Disable();
-      LogInfo("router profiling disabled");
+      log::info(logcat, "router profiling disabled");
     }
 
     // API config
@@ -740,17 +738,17 @@ namespace llarp
     const auto clients = IsServiceNode() ? co_await _linkManager.NumberOfConnectedClients() : 0;
     const auto loaded = co_await nodedb()->NumLoaded();
     co_await m_LogicActor.schedule();
-    LogInfo(loaded, " RCs loaded");
-    LogInfo(bootstrapRCList.size(), " bootstrap peers");
-    LogInfo(routers, " router connections");
+    log::info(logcat, "{} RCs loaded", loaded);
+    log::info(logcat, "{} bootstrap peers", bootstrapRCList.size());
+    log::info(logcat, "{} router connections", routers);
     if (IsServiceNode())
     {
-      LogInfo(clients, " client connections");
-      LogInfo(ToString(_rc.Age(now)), " since we last updated our RC");
-      LogInfo(ToString(_rc.TimeUntilExpires(now)), " until our RC expires");
+      log::info(logcat, "{} client connections", clients);
+      log::info(logcat, "{} since we last updated our RC", ToString(_rc.Age(now)));
+      log::info(logcat, "{} until our RC expires", ToString(_rc.TimeUntilExpires(now)));
     }
     if (m_LastStatsReport > 0s)
-      LogInfo(ToString(now - m_LastStatsReport), " last reported stats");
+      log::info(logcat, "{} last reported stats", ToString(now - m_LastStatsReport));
     m_LastStatsReport = now;
   }
 
@@ -809,12 +807,12 @@ namespace llarp
       co_return;
     if (_stopping)
       co_return;
-    // LogDebug("tick router");
+    // log::debug(logcat, "tick router");
     const auto now = Now();
     if (const auto delta = now - _lastTick; _lastTick != 0s and delta > TimeskipDetectedDuration)
     {
       // we detected a time skip into the futre, thaw the network
-      LogWarn("Timeskip of ", ToString(delta), " detected. Resetting network state");
+      log::warning(logcat, "Timeskip of {} detected. Resetting network state", ToString(delta));
       Thaw();
     }
 
@@ -848,7 +846,7 @@ namespace llarp
     if (isSvcNode
         and (_rc.ExpiresSoon(now, std::chrono::milliseconds(randint() % 10000)) or (now - _rc.last_updated) > rcRegenInterval))
     {
-      LogInfo("regenerating RC");
+      log::info(logcat, "regenerating RC");
       if (UpdateOurRC())
       {
         // our rc changed so we should gossip it
@@ -857,7 +855,7 @@ namespace llarp
         _rcGossiper.Forget(PublicKey());
       }
       else
-        LogError("failed to update our RC");
+        log::error(logcat, "failed to update our RC");
     }
     if (shouldGossip)
     {
@@ -973,7 +971,7 @@ namespace llarp
     if (connected < connectToNum and (LooksFunded() or not isSvcNode))
     {
       size_t dlt = connectToNum - connected;
-      LogDebug("connecting to ", dlt, " random routers to keep alive");
+      log::debug(logcat, "connecting to {} random routers to keep alive", dlt);
       co_await _outboundSessionMaker.ConnectToRandomRouters(static_cast<int>(dlt));
     }
 
@@ -1030,7 +1028,7 @@ namespace llarp
     dht::Key_t k(remote);
     dht()->impl->Nodes()->DelNode(k);
 
-    LogInfo("Session to ", remote, " fully closed");
+    log::info(logcat, "Session to {} fully closed", remote);
     if (IsServiceNode())
       co_return;
     if (const auto maybe = co_await nodedb()->Get(remote); maybe.has_value())
@@ -1146,24 +1144,24 @@ namespace llarp
                     + " as a public ip as it is in a non routable ip range";
               },
               ai.IP())};
-        LogInfo("adding address: ", ai);
+        log::info(logcat, "adding address: {}", ai);
         _rc.addrs.push_back(ai);
       }
     });
 
     if (IsServiceNode() and not _rc.IsPublicRouter())
     {
-      LogError("we are configured as relay but have no reachable addresses");
+      log::error(logcat, "we are configured as relay but have no reachable addresses");
       return false;
     }
 
     // set public encryption key
     _rc.enckey = seckey_topublic(encryption());
 
-    LogInfo("Signing rc...");
+    log::info(logcat, "Signing rc...");
     if (!_rc.Sign(identity()))
     {
-      LogError("failed to sign rc");
+      log::error(logcat, "failed to sign rc");
       return false;
     }
 
@@ -1171,14 +1169,14 @@ namespace llarp
     {
       if (!SaveRC())
       {
-        LogError("failed to save RC");
+        log::error(logcat, "failed to save RC");
         return false;
       }
     }
     _outboundSessionMaker.SetOurRouter(PublicKey());
     if (!_linkManager.StartLinks())
     {
-      LogWarn("One or more links failed to start.");
+      log::warning(logcat, "One or more links failed to start.");
       return false;
     }
 
@@ -1187,11 +1185,11 @@ namespace llarp
       // initialize as service node
       if (!InitServiceNode())
       {
-        LogError("Failed to initialize service node");
+        log::error(logcat, "Failed to initialize service node");
         return false;
       }
       const RouterID us{PublicKey()};
-      LogInfo("initalized service node: ", us);
+      log::info(logcat, "initalized service node: {}", us);
       // init gossiper here
       _rcGossiper.Init(&_linkManager, us, this);
       // relays do not use profiling
@@ -1207,7 +1205,7 @@ namespace llarp
       _rc.enckey = seckey_topublic(encryption());
       if (!_rc.Sign(identity()))
       {
-        LogError("failed to regenerate keys and sign RC");
+        log::error(logcat, "failed to regenerate keys and sign RC");
         return false;
       }
     }
@@ -1226,10 +1224,10 @@ namespace llarp
       if (m_LinkHasher)
         m_LinkHasher->start(num_threads);
     }
-    LogInfo("starting hidden service context...");
+    log::info(logcat, "starting hidden service context...");
     if (!hiddenServiceContext().StartAll())
     {
-      LogError("Failed to start hidden service context");
+      log::error(logcat, "Failed to start hidden service context");
       return false;
     }
 
@@ -1260,7 +1258,7 @@ namespace llarp
     if (not keepalive)
       co_return;
 
-    LogInfo("Loading nodedb from disk...");
+    log::info(logcat, "Loading nodedb from disk...");
     co_await _nodedb->LoadFromDisk();
     if (not co_await m_LogicActor.schedule())
       co_return;
@@ -1271,13 +1269,13 @@ namespace llarp
       if (not co_await m_LogicActor.schedule())
         co_return;
       _dht->impl->Nodes()->PutNode(rc);
-      LogInfo("added bootstrap node ", RouterID{rc.pubkey});
+      log::info(logcat, "added bootstrap node {}", RouterID{rc.pubkey});
     }
 
     const auto loaded = co_await _nodedb->NumLoaded();
     if (not co_await m_LogicActor.schedule())
       co_return;
-    LogInfo("have ", loaded, " routers");
+    log::info(logcat, "have {} routers", loaded);
     llarp::sys::service_manager->ready();
   }
 
@@ -1339,13 +1337,14 @@ namespace llarp
       {
         if (not SessionToRouterAllowed(router))
         {
-          LogDebug(
-              router,
-              " is no longer a registered service node so we remove it from the testing list");
+          log::debug(
+              logcat,
+              "{} is no longer a registered service node so we remove it from the testing list",
+              router);
           m_routerTesting.remove_node_from_failing(router);
           continue;
         }
-        LogDebug("Establishing session to ", router, " for SN testing");
+        log::debug(logcat, "Establishing session to {} for SN testing", router);
         // try to make a session to this random router
         // this will do a dht lookup if needed
         m_LogicActor.dispatch([this, router, fails] { return TestReachability(router, fails); });
@@ -1428,7 +1427,7 @@ namespace llarp
 
     _stopping.store(true);
 
-    LogWarn("stopping router hard");
+    log::warning(logcat, "stopping router hard");
     llarp::sys::service_manager->stopping();
     hiddenServiceContext().StopAll();
     _exitContext.Stop();
@@ -1502,7 +1501,7 @@ namespace llarp
   bool
   Router::InitServiceNode()
   {
-    LogInfo("accepting transit traffic");
+    log::info(logcat, "accepting transit traffic");
     paths.AllowTransit();
     llarp_dht_allow_transit(dht());
     _exitContext.AddExitEndpoint("default", m_Config->network, m_Config->dns);
@@ -1644,12 +1643,11 @@ namespace llarp
     {
       // failed connection mark it as so
       m_routerTesting.add_failing_node(router, previous_fails);
-      LogInfo(
-          "FAILED SN connection test to ",
+      log::info(
+          logcat,
+          "FAILED SN connection test to {} ({} consecutive failures) result={}",
           router,
-          " (",
           previous_fails + 1,
-          " consecutive failures) result=",
           result);
     }
     else
@@ -1657,12 +1655,15 @@ namespace llarp
       m_routerTesting.remove_node_from_failing(router);
       if (previous_fails > 0)
       {
-        LogInfo(
-            "Successful SN connection test to ", router, " after ", previous_fails, " failures");
+        log::info(
+            logcat,
+            "Successful SN connection test to {} after {} failures",
+            router,
+            previous_fails);
       }
       else
       {
-        LogDebug("Successful SN connection test to ", router);
+        log::debug(logcat, "Successful SN connection test to {}", router);
       }
     }
   }
@@ -1673,7 +1674,7 @@ namespace llarp
     auto addrs = m_Config->links.InboundListenAddrs;
     if (m_isServiceNode and addrs.empty())
     {
-      LogInfo("Inferring Public Address");
+      log::info(logcat, "Inferring Public Address");
 
       auto maybe_port = m_Config->links.PublicPort;
       if (m_Config->router.PublicPort and not maybe_port)
@@ -1683,7 +1684,7 @@ namespace llarp
 
       if (auto maybe_addr = Net().MaybeInferPublicAddr(*maybe_port))
       {
-        LogInfo("Public Address looks to be ", *maybe_addr);
+        log::info(logcat, "Public Address looks to be {}", *maybe_addr);
         addrs.emplace_back(std::move(*maybe_addr));
       }
     }
@@ -1758,18 +1759,18 @@ namespace llarp
   {
     if (status == SendStatus::Success)
     {
-      LogDebug("Message successfully sent to ", remote);
+      log::debug(logcat, "Message successfully sent to {}", remote);
     }
     else
     {
-      LogDebug("Message failed sending to ", remote);
+      log::debug(logcat, "Message failed sending to {}", remote);
     }
   }
 
   void
   Router::HandleRouterEvent(tooling::RouterEventPtr event) const
   {
-    LogDebug(event->ToString());
+    log::debug(logcat, "{}", event->ToString());
   }
 
 }  // namespace llarp

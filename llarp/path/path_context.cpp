@@ -10,6 +10,8 @@
 
 namespace llarp::path
 {
+  static auto logcat = log::Cat("path");
+
   static constexpr auto DefaultPathBuildLimit = 500ms;
 
   PathContext::PathContext(AbstractRouter* router)
@@ -74,7 +76,7 @@ namespace llarp::path
   {
     const LR_CommitMessage msg{frames};
 
-    LogDebug("forwarding LRCM to ", nextHop);
+    log::debug(logcat, "forwarding LRCM to {}", nextHop);
 
     return m_Router->SendToOrQueue(nextHop, msg);
   }

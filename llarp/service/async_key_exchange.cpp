@@ -9,6 +9,8 @@
 
 namespace llarp::service
 {
+  static auto logcat = log::Cat("service");
+
   AsyncKeyExchange::AsyncKeyExchange(
       EventLoop_ptr l,
       ServiceInfo r,
@@ -53,7 +55,7 @@ namespace llarp::service
     };
     if (!self->m_LocalIdentity.KeyExchange(dh_client, sharedSecret, self->m_remote, frame->N))
     {
-      LogError("failed to derive x25519 shared key component");
+      log::error(logcat, "failed to derive x25519 shared key component");
     }
     std::array<byte_t, 64> tmp = {{0}};
     // K
@@ -76,7 +78,7 @@ namespace llarp::service
     // encrypt and sign
     if (not frame->EncryptAndSign(self->msg, K, self->m_LocalIdentity))
     {
-      LogError("failed to encrypt and sign");
+      log::error(logcat, "failed to encrypt and sign");
       co_return nullptr;
     }
 

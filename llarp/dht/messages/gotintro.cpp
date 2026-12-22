@@ -12,6 +12,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   GotIntroMessage::GotIntroMessage(std::vector<service::EncryptedIntroSet> results, uint64_t tx)
       : IMessage({}), found(std::move(results)), txid(tx)
   {}
@@ -26,9 +28,10 @@ namespace llarp::dht
     {
       if (!introset.Verify(dht.Now()))
       {
-        LogWarn(
+        log::warning(
+            logcat,
             "Invalid introset while handling direct GotIntro "
-            "from ",
+            "from {}",
             From);
         co_return false;
       }
@@ -48,7 +51,7 @@ namespace llarp::dht
       }
       co_return true;
     }
-    LogError("no pending TX for GIM from ", From, " txid=", txid);
+    log::error(logcat, "no pending TX for GIM from {} txid={}", From, txid);
     co_return false;
   }
 
@@ -64,7 +67,7 @@ namespace llarp::dht
       auto copy = std::make_shared<const RelayedGotIntroMessage>(*this);
       co_return pathset->HandleGotIntroMessage(copy);
     }
-    LogWarn("No path for got intro message pathid=", pathID.ToHex());
+    log::warning(logcat, "No path for got intro message pathid={}", pathID.ToHex());
     co_return false;
   }
 

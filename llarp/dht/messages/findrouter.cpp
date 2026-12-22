@@ -13,6 +13,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   runtime::Task<bool>
   RelayedFindRouterMessage::HandleMessage(
       llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const
@@ -66,18 +68,18 @@ namespace llarp::dht
 
     if (!dht.AllowTransit())
     {
-      llarp::LogWarn("Got DHT lookup from ", From, " when we are not allowing dht transit");
+      log::warning(logcat, "Got DHT lookup from {} when we are not allowing dht transit", From);
       co_return false;
     }
     if (dht.pendingRouterLookups().HasPendingLookupFrom({From, txid}))
     {
-      llarp::LogWarn("Duplicate FRM from ", From.ToHex(), " txid=", txid);
+      log::warning(logcat, "Duplicate FRM from {} txid={}", From.ToHex(), txid);
       co_return false;
     }
     RouterContact found;
     if (targetKey.IsZero())
     {
-      llarp::LogError("invalid FRM from ", From.ToHex(), " key is zero");
+      log::error(logcat, "invalid FRM from {} key is zero", From.ToHex());
       co_return false;
     }
     const Key_t k(targetKey);

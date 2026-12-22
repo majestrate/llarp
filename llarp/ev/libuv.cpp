@@ -1433,13 +1433,13 @@ namespace llarp::uv
   void
   Loop::FlushLogic()
   {
-    llarp::LogTrace("Loop::FlushLogic() start");
+    log::trace(logcat, "Loop::FlushLogic() start");
     while (auto maybe = m_LogicCalls.tryPopFront())
     {
       if (*maybe)
         maybe->resume();
     }
-    llarp::LogTrace("Loop::FlushLogic() end");
+    log::trace(logcat, "Loop::FlushLogic() end");
   }
 
   void
@@ -1456,7 +1456,7 @@ namespace llarp::uv
   void
   Loop::tick_event_loop()
   {
-    llarp::LogTrace("ticking event loop.");
+    log::trace(logcat, "ticking event loop.");
     FlushLogic();
   }
 
@@ -1510,7 +1510,7 @@ namespace llarp::uv
   void
   Loop::run()
   {
-    llarp::LogTrace("Loop::run_loop()");
+    log::trace(logcat, "Loop::run_loop()");
     m_EventLoopThreadID = std::this_thread::get_id();
     m_Impl->run();
 
@@ -1550,7 +1550,7 @@ namespace llarp::uv
       m_Impl->close();
       m_Impl.reset();
     }
-    llarp::LogInfo("we have stopped");
+    log::info(logcat, "we have stopped");
   }
 
   void
@@ -1578,7 +1578,7 @@ namespace llarp::uv
   runtime::Task<void>
   Loop::sleep_on_loop(llarp_time_t delay_ms)
   {
-    llarp::LogTrace("Loop::sleep()");
+    log::trace(logcat, "Loop::sleep()");
 #ifdef TESTNET_SPEED
     delay_ms *= TESTNET_SPEED;
 #endif
@@ -1731,7 +1731,7 @@ namespace llarp::uv
       return;
     }
 
-    llarp::LogInfo("stopping event loop");
+    log::info(logcat, "stopping event loop");
     close_tracked_handles();
 
     m_Impl->walk([](auto&& handle) {
@@ -1742,7 +1742,7 @@ namespace llarp::uv
       }
     });
 
-    llarp::LogDebug("Closed all handles, stopping the loop");
+    log::debug(logcat, "Closed all handles, stopping the loop");
     m_Impl->stop();
 
     m_WorkCalls.disable();
@@ -2045,7 +2045,7 @@ namespace llarp::uv
   {
     using Queue_t = llarp::thread::Queue<std::coroutine_handle<>>;
     llarp::util::SetThreadName("llarp-disk");
-    LogInfo("Disk worker started");
+    log::info(logcat, "Disk worker started");
     auto* queue = reinterpret_cast<Queue_t*>(arg);
     auto drain = [queue]() {
       while (auto maybe = queue->tryPopFront())
@@ -2064,7 +2064,7 @@ namespace llarp::uv
       }
     }
     drain();
-    LogInfo("Disk worker ended");
+    log::info(logcat, "Disk worker ended");
   }
 
   runtime::Task<void>

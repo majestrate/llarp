@@ -10,6 +10,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   GotRouterMessage::~GotRouterMessage() = default;
 
   runtime::Task<bool>
@@ -29,7 +31,7 @@ namespace llarp::dht
 
     if (dht.pendingExploreLookups().HasPendingLookupFrom(owner))
     {
-      LogDebug("got ", nearKeys.size(), " results in GRM for explore");
+      log::debug(logcat, "got {} results in GRM for explore", nearKeys.size());
       if (nearKeys.empty())
         dht.pendingExploreLookups().NotFound(owner, closerTarget);
       else
@@ -41,7 +43,7 @@ namespace llarp::dht
     // not explore lookup
     if (dht.pendingRouterLookups().HasPendingLookupFrom(owner))
     {
-      LogDebug("got ", foundRCs.size(), " results in GRM for lookup");
+      log::debug(logcat, "got {} results in GRM for lookup", foundRCs.size());
       if (foundRCs.empty())
         dht.pendingRouterLookups().NotFound(owner, closerTarget);
       else if (foundRCs[0].pubkey.IsZero())

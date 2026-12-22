@@ -51,16 +51,17 @@ namespace llarp::dht
       }
       else
       {
-        llarp::LogWarn("We found a null RC for dht request, dropping it");
+        log::warning(logcat, "We found a null RC for dht request, dropping it");
       }
     }
     routing::DHTMessage msg;
     msg.M.emplace_back(new GotRouterMessage(parent->OurKey(), whoasked.txid, valuesFound, true));
     if (not co_await path->SendRoutingMessage(msg, parent->GetRouter()))
     {
-      llarp::LogWarn(
+      log::warning(
+          logcat,
           "failed to send routing message when informing result of dht "
-          "request, pathid=",
+          "request, pathid={}",
           localPath.ToHex());
     }
   }

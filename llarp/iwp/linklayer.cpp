@@ -144,7 +144,7 @@ namespace llarp::iwp
           bool success = co_await session->Recv_LL(std::move(pkt));
           if (not success and isNewSession)
           {
-            LogDebug("Brand new session failed; removing from pending sessions list");
+            log::debug(logcat, "Brand new session failed; removing from pending sessions list");
             Lock_t lock{m_PendingMutex};
             m_Pending.erase(from);
           }

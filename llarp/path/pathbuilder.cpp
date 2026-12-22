@@ -51,7 +51,7 @@ namespace llarp
         const KeyExchangeNonce n{hop.nonce.data()};
         if (!crypto->dh_client(hop.shared, hop.rc.enckey, hop.commkey, n))
         {
-          LogError(pathset->Name(), " Failed to generate shared key for path build");
+          log::error(log_path, "{} Failed to generate shared key for path build", pathset->Name());
           return false;
         }
       }
@@ -89,7 +89,7 @@ namespace llarp
       catch (const std::exception&)
       {
         // failed to encode?
-        LogError(pathset->Name(), " Failed to generate Commit Record");
+        log::error(log_path, "{} Failed to generate Commit Record", pathset->Name());
         DumpBuffer(buf);
         return false;
       }
@@ -98,7 +98,7 @@ namespace llarp
       crypto->encryption_keygen(framekey);
       if (!frame.EncryptInPlace(framekey, hop.rc.enckey))
       {
-        LogError(pathset->Name(), " Failed to encrypt LRCR");
+        log::error(log_path, "{} Failed to encrypt LRCR", pathset->Name());
         return false;
       }
 
@@ -231,7 +231,7 @@ namespace llarp
       {
         if (m_BuildStats.SuccessRatio() <= BuildStats::MinGoodRatio && now - m_LastWarn > 5s)
         {
-          LogWarn(Name(), " has a low path build success. ", m_BuildStats);
+          log::warning(log_path, "{} has a low path build success. {}", Name(), m_BuildStats);
           m_LastWarn = now;
         }
       }
@@ -456,7 +456,7 @@ namespace llarp
         co_return;
       if (maybe.has_value())
       {
-        LogInfo(Name(), " building path to ", remote);
+        log::info(log_path, "{} building path to {}", Name(), remote);
         Build(*maybe);
       }
     }
@@ -476,7 +476,7 @@ namespace llarp
       const RouterID edge{hops[0].pubkey};
       if (not m_router->pathBuildLimiter().Attempt(edge))
       {
-        LogWarn(Name(), " building too fast to edge router ", edge);
+        log::warning(log_path, "{} building too fast to edge router {}", Name(), edge);
         return;
       }
       // async generate keys
@@ -488,7 +488,7 @@ namespace llarp
       path_shortName = path_shortName + std::to_string(m_router->NextPathBuildNumber()) + "]";
       auto path = std::make_shared<path::Path>(
           hops, GetWeak(), roles, std::move(path_shortName), BuilderActor());
-      LogInfo(Name(), " build ", path->ShortName(), ": ", path->HopsString());
+      log::info(log_path, "{} build {}: {}", Name(), path->ShortName(), path->HopsString());
 
       BuilderActor().dispatch([ctx = std::move(ctx),
                                path = std::move(path),
@@ -504,7 +504,7 @@ namespace llarp
       buildIntervalLimit = PATH_BUILD_RATE;
       m_router->routerProfiling().MarkPathSuccess(p.get());
 
-      LogInfo(p->Name(), " built latency=", ToString(p->intro.latency));
+      log::info(log_path, "{} built latency={}", p->Name(), ToString(p->intro.latency));
       m_BuildStats.success++;
     }
 
@@ -521,20 +521,20 @@ namespace llarp
       static constexpr std::chrono::milliseconds MaxBuildInterval = 30s;
       // linear backoff
       buildIntervalLimit = std::min(PATH_BUILD_RATE + buildIntervalLimit, MaxBuildInterval);
-      LogWarn(Name(), " build interval is now ", ToString(buildIntervalLimit));
+      log::warning(log_path, "{} build interval is now {}", Name(), ToString(buildIntervalLimit));
     }
 
     runtime::Task<void>
     Builder::RefreshTimedOutRouter(RouterID router)
     {
       auto self = GetSelf();
-      LogInfo("looking up ", router, " because of path build timeout");
+      log::info(log_path, "looking up {} because of path build timeout", router);
       auto outcome = co_await m_router->rcLookupHandler().GetRC(router, true);
       if (not co_await m_router->logicActor().schedule())
         co_return;
       if (outcome.result == RCRequestResult::Success && outcome.rc)
       {
-        LogInfo("refreshed rc for ", router);
+        log::info(log_path, "refreshed rc for {}", router);
         co_await m_router->nodedb()->PutIfNewer(*outcome.rc);
       }
     }
@@ -557,7 +557,7 @@ namespace llarp
     runtime::Task<void>
     Builder::ManualRebuild(size_t num, PathRole roles)
     {
-      LogDebug(Name(), " manual rebuild ", num);
+      log::debug(log_path, "{} manual rebuild {}", Name(), num);
       while (num--)
         co_await BuildOne(roles);
     }

@@ -9,6 +9,8 @@ using std::chrono::steady_clock;
 
 namespace llarp::consensus
 {
+  static auto logcat = log::Cat("reachability");
+
   using fseconds = std::chrono::duration<float, std::chrono::seconds::period>;
   using fminutes = std::chrono::duration<float, std::chrono::minutes::period>;
 
@@ -31,30 +33,28 @@ namespace llarp::consensus
       incoming.last_whine = now;
       if (!failing)
       {
-        LogInfo(name, " ping received; port is likely reachable again");
+        log::info(logcat, "{} ping received; port is likely reachable again", name);
       }
       else
       {
         if (incoming.last_test.time_since_epoch() == 0s)
         {
-          LogWarn("Have NEVER received ", name, " pings!");
+          log::warning(logcat, "Have NEVER received {} pings!", name);
         }
         else
         {
-          LogWarn(
-              "Have not received ",
+          log::warning(
+              logcat,
+              "Have not received {} pings for a long time: {} minutes",
               name,
-              " pings for a long time: ",
-              fminutes{elapsed}.count(),
-              " minutes");
+              fminutes{elapsed}.count());
         }
-        LogWarn(
-            "Please check your ",
+        log::warning(
+            logcat,
+            "Please check your {} port. Not being reachable over {} may result in a "
+            "deregistration!",
             name,
-            " port. Not being reachable "
-            "over ",
-            name,
-            " may result in a deregistration!");
+            name);
       }
     }
   }

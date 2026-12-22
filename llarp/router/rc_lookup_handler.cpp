@@ -19,6 +19,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("router");
+
   void
   RCLookupHandler::AddValidRouter(const RouterID& router)
   {
@@ -54,7 +56,8 @@ namespace llarp
     loadColourList(greylistRouters, greylist);
     loadColourList(greenlistRouters, greenlist);
 
-    LogInfo("lokinet service node list now has ", whitelistRouters.size(), " active routers");
+    log::info(
+        logcat, "lokinet service node list now has {} active routers", whitelistRouters.size());
   }
 
   bool
@@ -141,7 +144,7 @@ namespace llarp
     // if we are a client try using the hidden service endpoints
     if (!isServiceNode)
     {
-      LogInfo("Lookup ", router, " anonymously");
+      log::info(logcat, "Lookup {} anonymously", router);
       std::vector<std::shared_ptr<service::Endpoint>> endpoints;
       _hiddenServiceContext->ForEachService(
           [&](const std::string&, const std::shared_ptr<service::Endpoint>& ep) -> bool {
@@ -158,7 +161,7 @@ namespace llarp
         }
       }
       co_await _logicActor.schedule();
-      LogWarn("cannot lookup ", router, " anonymously");
+      log::warning(logcat, "cannot lookup {} anonymously", router);
     }
 
     _routerLookupTimes[router] = std::chrono::steady_clock::now();
@@ -252,14 +255,14 @@ namespace llarp
 
     if (not rc.Verify(_dht->impl->Now()))
     {
-      LogWarn("RC for ", RouterID(rc.pubkey), " is invalid");
+      log::warning(logcat, "RC for {} is invalid", RouterID(rc.pubkey));
       co_return false;
     }
 
     if (auto* router = _dht->impl->GetRouter();
         router and co_await router->IsInvalidRelay(rc.pubkey))
     {
-      LogWarn("RC for ", RouterID(rc.pubkey), " is invalid");
+      log::warning(logcat, "RC for {} is invalid", RouterID(rc.pubkey));
       _dht->impl->DelRCNodeAsync(dht::Key_t{rc.pubkey});
       co_return false;
     }
@@ -267,7 +270,7 @@ namespace llarp
     // update nodedb if required
     if (rc.IsPublicRouter())
     {
-      LogDebug("Adding or updating RC for ", RouterID(rc.pubkey), " to nodedb and dht.");
+      log::debug(logcat, "Adding or updating RC for {} to nodedb and dht.", RouterID(rc.pubkey));
       _nodedb->actor().dispatch([db = _nodedb, contact = rc] { return db->PutIfNewer(contact); });
       _dht->impl->PutRCNodeAsync(rc);
     }
@@ -358,13 +361,13 @@ namespace llarp
         _bootstrapRCList.size() + (isServiceNode ? 1 : 0) + MinNonBootstrapPeers;
     if (_bootstrapRCList.empty() && known == 0)
     {
-      LogError("we have no bootstrap nodes specified");
+      log::error(logcat, "we have no bootstrap nodes specified");
     }
     else if (not _bootstrapRCList.empty() && known < minKnownForBootstrap)
     {
       for (const auto& rc : _bootstrapRCList)
       {
-        LogInfo("Doing explore via bootstrap node: ", RouterID(rc.pubkey));
+        log::info(logcat, "Doing explore via bootstrap node: {}", RouterID(rc.pubkey));
         _dht->impl->ExploreNetworkVia(dht::Key_t{rc.pubkey});
       }
     }
@@ -423,7 +426,7 @@ namespace llarp
         continue;
       if (peer.rc.IsPublicRouter() && (_bootstrapRCList.find(peer.rc) == _bootstrapRCList.end()))
       {
-        LogDebug("Doing explore via public node: ", RouterID(peer.rc.pubkey));
+        log::debug(logcat, "Doing explore via public node: {}", RouterID(peer.rc.pubkey));
         _dht->impl->ExploreNetworkVia(dht::Key_t{peer.rc.pubkey});
         ++explored;
       }

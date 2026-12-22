@@ -111,6 +111,8 @@ namespace llarp
                         routing::IMessageHandler,
                         std::enable_shared_from_this<TransitHop>
     {
+      inline static auto logcat = log::Cat("path");
+
       friend TransitWorker;
       explicit TransitHop(runtime::Actor& actor);
 
@@ -225,7 +227,7 @@ namespace llarp
       HandleHiddenServiceFrame(const service::ProtocolFrame& /*frame*/) override
       {
         /// TODO: implement me
-        LogWarn("Got hidden service data on transit hop");
+        log::warning(logcat, "Got hidden service data on transit hop");
         co_return false;
       }
 

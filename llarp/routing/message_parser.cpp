@@ -14,6 +14,8 @@
 
 namespace llarp::routing
 {
+  static auto logcat = log::Cat("routing");
+
   struct InboundMessageParser::MessageHolder
   {
     DataDiscardMessage D;
@@ -51,11 +53,11 @@ namespace llarp::routing
       auto [key, type] = bt_dict_consumer{dict}.next_string();
       if (key != "A" or type.size() != 1)
       {
-        llarp::LogError("invalid routing message header");
+        log::error(logcat, "invalid routing message header");
         co_return false;
       }
       msgType = type.front();
-      LogDebug("routing message '", std::string{1, msgType}, "'");
+      log::debug(logcat, "routing message '{}'", msgType);
       switch (msgType)
       {
         case 'D':
@@ -107,22 +109,22 @@ namespace llarp::routing
           serialize::BEncode::decode(dict, holder.C);
           break;
         default:
-          llarp::LogError("invalid routing message id: ", msgType);
+          log::error(logcat, "invalid routing message id: {}", msgType);
           co_return false;
       }
     }
     catch (const std::exception& e)
     {
-      llarp::LogError("failed to decode routing message: ", e.what());
+      log::error(logcat, "failed to decode routing message: {}", e.what());
       co_return false;
     }
 
     msg->from = from;
-    LogDebug("handle routing message ", msg->S, " from ", from.ToHex());
+    log::debug(logcat, "handle routing message {} from {}", msg->S, from.ToHex());
     const bool result = co_await msg->HandleMessage(h, r);
     if (not result)
     {
-      llarp::LogWarn("Failed to handle inbound routing message ", msgType);
+      log::warning(logcat, "Failed to handle inbound routing message {}", msgType);
     }
     msg->Clear();
     co_return result;

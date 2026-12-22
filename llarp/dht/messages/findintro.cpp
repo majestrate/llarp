@@ -8,6 +8,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   FindIntroMessage::~FindIntroMessage() = default;
 
   runtime::Task<bool>
@@ -17,7 +19,7 @@ namespace llarp::dht
     auto& dht = *ctx->impl;
     if (dht.pendingIntrosetLookups().HasPendingLookupFrom(TXOwner{From, txID}))
     {
-      llarp::LogWarn("duplicate FIM from ", From, " txid=", txID);
+      log::warning(logcat, "duplicate FIM from {} txid={}", From, txID);
       co_return false;
     }
 
@@ -38,7 +40,7 @@ namespace llarp::dht
     {
       if (relayOrder >= IntroSetStorageRedundancy)
       {
-        llarp::LogWarn("Invalid relayOrder received: ", relayOrder);
+        log::warning(logcat, "Invalid relayOrder received: {}", relayOrder);
         replies.emplace_back(new GotIntroMessage({}, txID));
         co_return true;
       }
@@ -50,7 +52,7 @@ namespace llarp::dht
 
       if (closestRCs.size() <= relayOrder)
       {
-        llarp::LogWarn("Can't fulfill FindIntro for relayOrder: ", relayOrder);
+        log::warning(logcat, "Can't fulfill FindIntro for relayOrder: {}", relayOrder);
         replies.emplace_back(new GotIntroMessage({}, txID));
         co_return true;
       }
@@ -69,7 +71,7 @@ namespace llarp::dht
       }
       else
       {
-        LogWarn("Got FIM with relayed == false and we don't have entry");
+        log::warning(logcat, "Got FIM with relayed == false and we don't have entry");
         replies.emplace_back(new GotIntroMessage({}, txID));
       }
     }

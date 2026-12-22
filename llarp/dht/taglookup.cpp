@@ -6,19 +6,21 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   bool
   TagLookup::Validate(const service::EncryptedIntroSet& introset) const
   {
     if (!introset.Verify(parent->Now()))
     {
-      llarp::LogWarn("got invalid introset from tag lookup");
+      log::warning(logcat, "got invalid introset from tag lookup");
       return false;
     }
     if (not introset.topic)
       return false;
     if (*introset.topic != target)
     {
-      llarp::LogWarn("got introset with mismatched topic in tag lookup");
+      log::warning(logcat, "got introset with mismatched topic in tag lookup");
       return false;
     }
     return true;

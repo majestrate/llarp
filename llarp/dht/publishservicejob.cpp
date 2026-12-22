@@ -11,6 +11,8 @@
 #include <utility>
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   PublishServiceJob::PublishServiceJob(
       const TXOwner& asker,
       const service::EncryptedIntroSet& introset_,
@@ -26,7 +28,7 @@ namespace llarp::dht
   {
     if (value.derivedSigningKey != introset.derivedSigningKey)
     {
-      llarp::LogWarn("publish introset acknowledgement acked a different service");
+      log::warning(logcat, "publish introset acknowledgement acked a different service");
       return false;
     }
     const llarp_time_t now = llarp::time_now_ms();
@@ -64,9 +66,10 @@ namespace llarp::dht
         parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
     if (!path)
     {
-      llarp::LogWarn(
+      log::warning(
+          logcat,
           "did not send reply for relayed dht request, no such local path "
-          "for pathid=",
+          "for pathid={}",
           localPath.ToHex());
       co_return;
     }
@@ -74,9 +77,10 @@ namespace llarp::dht
     msg.M.emplace_back(new GotIntroMessage({introset}, txid));
     if (not co_await path->SendRoutingMessage(msg, parent->GetRouter()))
     {
-      llarp::LogWarn(
+      log::warning(
+          logcat,
           "failed to send routing message when informing result of dht "
-          "request, pathid=",
+          "request, pathid={}",
           localPath.ToHex());
     }
   }

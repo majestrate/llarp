@@ -9,6 +9,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("config");
+
   KeyManager::KeyManager() : m_initialized(false), m_needBackup(false)
   {}
 
@@ -54,7 +56,7 @@ namespace llarp
     bool exists = rc.Read(m_rcPath);
     if (not exists and not genIfAbsent)
     {
-      LogError("Could not read RouterContact at path ", m_rcPath);
+      log::error(logcat, "Could not read RouterContact at path {}", m_rcPath);
       return false;
     }
 
@@ -69,19 +71,20 @@ namespace llarp
     {
       if (!genIfAbsent)
       {
-        LogError("Our RouterContact ", m_rcPath, " is invalid or out of date");
+        log::error(logcat, "Our RouterContact {} is invalid or out of date", m_rcPath);
         return false;
       }
       else
       {
-        LogWarn(
-            "Our RouterContact ",
-            m_rcPath,
-            " seems out of date, backing up and regenerating private keys");
+        log::warning(
+            logcat,
+            "Our RouterContact {} seems out of date, backing up and regenerating private keys",
+            m_rcPath);
 
         if (!backupKeyFilesByMoving())
         {
-          LogError(
+          log::error(
+              logcat,
               "Could not mv some key files, please ensure key files"
               " are backed up if needed and remove");
           return false;
@@ -136,29 +139,29 @@ namespace llarp
     bool exists = fs::exists(filepath, ec);
     if (ec)
     {
-      LogError("Could not determine status of file ", filepath, ": ", ec.message());
+      log::error(logcat, "Could not determine status of file {}: {}", filepath, ec.message());
       return false;
     }
 
     if (not exists)
     {
-      LogInfo("File ", filepath, " doesn't exist; no backup needed");
+      log::info(logcat, "File {} doesn't exist; no backup needed", filepath);
       return true;
     }
 
     fs::path newFilepath = findFreeBackupFilename(filepath);
     if (newFilepath.empty())
     {
-      LogWarn("Could not find an appropriate backup filename for", filepath);
+      log::warning(logcat, "Could not find an appropriate backup filename for {}", filepath);
       return false;
     }
 
-    LogInfo("Backing up (moving) key file ", filepath, " to ", newFilepath, "...");
+    log::info(logcat, "Backing up (moving) key file {} to {}...", filepath, newFilepath);
 
     fs::rename(filepath, newFilepath, ec);
     if (ec)
     {
-      LogError("Failed to move key file ", ec.message());
+      log::error(logcat, "Failed to move key file {}", ec.message());
       return false;
     }
 
@@ -185,16 +188,16 @@ namespace llarp
   {
     if (not fs::exists(path))
     {
-      LogInfo("Generating new key", path);
+      log::info(logcat, "Generating new key {}", path);
       keygen(key);
 
       if (!key.SaveToFile(path))
       {
-        LogError("Failed to save new key");
+        log::error(logcat, "Failed to save new key");
         return false;
       }
     }
-    LogDebug("Loading key from file ", path);
+    log::debug(logcat, "Loading key from file {}", path);
     return key.LoadFromFile(path);
   }
 

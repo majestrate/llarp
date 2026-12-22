@@ -10,6 +10,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("router");
+
   const PathID_t OutboundMessageHandler::zeroID{};
 
   using namespace std::chrono_literals;
@@ -411,7 +413,7 @@ namespace llarp
     }
     catch (const std::exception& e)
     {
-      LogWarn("failed to encode outbound message: ", e.what());
+      log::warning(logcat, "failed to encode outbound message: {}", e.what());
       return false;
     }
   }

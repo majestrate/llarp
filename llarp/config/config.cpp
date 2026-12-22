@@ -32,6 +32,8 @@ extern char** environ;
 
 namespace llarp
 {
+  static auto logcat = log::Cat("config");
+
   // constants for config file default values
   constexpr int DefaultMinConnectionsForRouter = 6;
   constexpr int DefaultMaxConnectionsForRouter = 60;
@@ -706,7 +708,8 @@ namespace llarp
         [this](std::string arg) {
           if (arg.empty())
           {
-            LogError(
+            log::error(
+                logcat,
                 "!!! Disabling ipv6 tunneling when you have ipv6 routes WILL lead to "
                 "de-anonymization as lokinet will no longer carry your ipv6 traffic !!!");
             m_baseV6Address = std::nullopt;
@@ -1115,7 +1118,8 @@ namespace llarp
 
     conf.addUndeclaredHandler(
         "bind", [this, net_ptr](std::string_view, std::string_view key, std::string_view val) {
-          LogWarn(
+          log::warning(
+              logcat,
               "using the [bind] section with *=/IP=/INTERFACE= is deprecated; use the inbound= "
               "and/or outbound= settings instead");
           std::optional<SockAddr> addr;
@@ -1539,7 +1543,7 @@ namespace llarp
     // fail to overwrite if not instructed to do so
     if (fs::exists(confFile) && !overwrite)
     {
-      LogDebug("Not creating config file; it already exists.");
+      log::debug(logcat, "Not creating config file; it already exists.");
       return;
     }
 
@@ -1551,10 +1555,10 @@ namespace llarp
       fs::create_directory(parent);
     }
 
-    llarp::LogInfo(
-        "Attempting to create config file for ",
+    log::info(
+        logcat,
+        "Attempting to create config file for {} at {}",
         (asRouter ? "router" : "client"),
-        " at ",
         confFile);
 
     llarp::Config config{dataDir};
@@ -1575,7 +1579,7 @@ namespace llarp
           fmt::format("Failed to write config data to {}: {}", confFile, e.what())};
     }
 
-    llarp::LogInfo("Generated new config ", confFile);
+    log::info(logcat, "Generated new config {}", confFile);
   }
 
   void

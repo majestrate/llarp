@@ -14,6 +14,8 @@
 
 namespace llarp::service
 {
+  static auto logcat = log::Cat("service");
+
   bool
   OutboundContext::Stop()
   {
@@ -40,7 +42,8 @@ namespace llarp::service
     // pick another intro
     if (dst == remoteIntro.pathID && remoteIntro.router == p->Endpoint())
     {
-      LogWarn(Name(), " message ", seq, " dropped by endpoint ", p->Endpoint(), " via ", dst);
+      log::warning(
+          logcat, "{} message {} dropped by endpoint {} via {}", Name(), seq, p->Endpoint(), dst);
       markedBad = remoteIntro.IsExpired(Now());
       MarkCurrentIntroBad(Now());
       ShiftIntroRouter(p->Endpoint());
@@ -121,19 +124,19 @@ namespace llarp::service
     {
       if (foundIntro->timestampSignedAt == 0s)
       {
-        LogWarn(Name(), " got introset with zero timestamp: ", *foundIntro);
+        log::warning(logcat, "{} got introset with zero timestamp: {}", Name(), *foundIntro);
         return true;
       }
       if (currentIntroSet.timestampSignedAt > foundIntro->timestampSignedAt)
       {
-        LogInfo("introset is old, dropping");
+        log::info(logcat, "introset is old, dropping");
         return true;
       }
 
       const llarp_time_t now = Now();
       if (foundIntro->IsExpired(now))
       {
-        LogError("got expired introset from lookup from ", endpoint);
+        log::error(logcat, "got expired introset from lookup from {}", endpoint);
         return true;
       }
       currentIntroSet = *foundIntro;
@@ -142,7 +145,7 @@ namespace llarp::service
     else if (relayOrder > 0)
     {
       ++m_LookupFails;
-      LogWarn(Name(), " failed to look up introset, fails=", m_LookupFails);
+      log::warning(logcat, "{} failed to look up introset, fails={}", Name(), m_LookupFails);
     }
     return true;
   }
@@ -209,7 +212,7 @@ namespace llarp::service
     if (markedBad)
     {
       // ignore new path if we are marked dead
-      LogInfo(Name(), " marked bad, ignoring new path");
+      log::info(logcat, "{} marked bad, ignoring new path", Name());
       p->EnterState(path::ePathIgnore, Now());
       return;
     }
@@ -239,19 +242,20 @@ namespace llarp::service
   {
     if (generatedIntro)
     {
-      LogWarn(Name(), " dropping packet as we are not fully handshaked right now");
+      log::warning(logcat, "{} dropping packet as we are not fully handshaked right now", Name());
       return;
     }
     if (remoteIntro.router.IsZero())
     {
-      LogWarn(Name(), " dropping intro frame we have no intro ready yet");
+      log::warning(logcat, "{} dropping intro frame we have no intro ready yet", Name());
       return;
     }
 
     auto path = GetPathByRouter(remoteIntro.router);
     if (path == nullptr)
     {
-      LogError(Name(), " has no path to ", remoteIntro.router, " when we should have had one");
+      log::error(
+          logcat, "{} has no path to {} when we should have had one", Name(), remoteIntro.router);
       return;
     }
     auto frame = std::make_shared<ProtocolFrame>();
@@ -290,7 +294,7 @@ namespace llarp::service
           self->sentIntro = true;
         });
 
-    LogInfo(Name(), " send intro frame T=", currentConvoTag);
+    log::info(logcat, "{} send intro frame T={}", Name(), currentConvoTag);
   }
 
   std::string
@@ -306,7 +310,7 @@ namespace llarp::service
     const auto now = Now();
     if (updatingIntroSet or markedBad or now < m_LastIntrosetUpdateAt + IntrosetUpdateInterval)
       return;
-    LogInfo(Name(), " updating introset");
+    log::info(logcat, "{} updating introset", Name());
     m_LastIntrosetUpdateAt = now;
     // we want to use the parent endpoint's paths because outbound context
     // does not implement path::PathSet::HandleGotIntroMessage
@@ -365,7 +369,10 @@ namespace llarp::service
       SharedSecret discardme;
       if (not m_DataHandler->GetCachedSessionKeyFor(currentConvoTag, discardme))
       {
-        LogError(Name(), " no cached key after sending intro, we are in a fugged state, oh no");
+        log::error(
+            logcat,
+            "{} no cached key after sending intro, we are in a fugged state, oh no",
+            Name());
         return true;
       }
       m_Endpoint->InformPathToService(Addr(), this);
@@ -421,7 +428,7 @@ namespace llarp::service
       const auto path = GetPathByRouter(remoteIntro.router);
       if (not path)
       {
-        LogWarn(Name(), " ready but no path to ", remoteIntro.router, " ???");
+        log::warning(logcat, "{} ready but no path to {} ???", Name(), remoteIntro.router);
         return true;
       }
       ResolveReadyWaiters(this);
@@ -433,7 +440,7 @@ namespace llarp::service
       // send a keep alive to keep this session alive
       if (markedBad)
       {
-        LogWarn(Name(), " keepalive timeout hit");
+        log::warning(logcat, "{} keepalive timeout hit", Name());
         return true;
       }
       KeepAlive();
@@ -442,7 +449,7 @@ namespace llarp::service
     // check for half open state where we can send but we get nothing back
     if (m_LastInboundTraffic == 0s and now - createdAt > connectTimeout)
     {
-      LogWarn(Name(), " half open state, we can send but we got nothing back");
+      log::warning(logcat, "{} half open state, we can send but we got nothing back", Name());
       return true;
     }
     // if we are dead return true so we are removed
@@ -450,7 +457,7 @@ namespace llarp::service
                                        : (now >= createdAt && now - createdAt > connectTimeout);
     if (removeIt)
     {
-      LogInfo(Name(), " session is stale");
+      log::info(logcat, "{} session is stale", Name());
       return true;
     }
     return false;
@@ -490,7 +497,7 @@ namespace llarp::service
       ctx->ResolveReadyWaiters(ctx.get());
       co_return;
     }
-    LogWarn(ctx->Name(), " did not obtain session in time");
+    log::warning(logcat, "{} did not obtain session in time", ctx->Name());
     ctx->ResolveReadyWaiters(nullptr);
     (void)epKeepAlive;
   }
@@ -732,17 +739,17 @@ namespace llarp::service
       ServiceInfo si;
       if (!m_Endpoint->GetSenderFor(frame.T, si))
       {
-        LogWarn("no sender for T=", frame.T);
+        log::warning(logcat, "no sender for T={}", frame.T);
         co_return;
       }
       // verify source
       if (!frame.Verify(si))
       {
-        LogWarn("signature verification failed, T=", frame.T);
+        log::warning(logcat, "signature verification failed, T={}", frame.T);
         co_return;
       }
       // remove convotag it doesn't exist
-      LogWarn("remove convotag T=", frame.T, " R=", frame.R);
+      log::warning(logcat, "remove convotag T={} R={}", frame.T, frame.R);
 
       AuthResult result{AuthResultCode::eAuthFailed, "unknown reason"};
       if (const auto maybe = AuthResultCodeFromInt(frame.R))
@@ -774,7 +781,7 @@ namespace llarp::service
     if (not msgs)
     {
       // send reset convo tag message
-      LogError("failed to decrypt and verify frame");
+      log::error(logcat, "failed to decrypt and verify frame");
       ProtocolFrame f{};
       f.R = 1;
       f.T = frame.T;
@@ -782,7 +789,7 @@ namespace llarp::service
 
       f.Sign(ident);
       {
-        LogWarn("invalidating convotag T=", frame.T);
+        log::warning(logcat, "invalidating convotag T={}", frame.T);
         m_Endpoint->RemoveConvoTag(frame.T);
         m_Endpoint->m_SendQueue.tryPushBack(
             SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, frame.F), std::move(p)});

@@ -135,15 +135,19 @@ namespace llarp::iwp
       co_return;
     if (not valid)
     {
-      LogError("Inbound LIM verify Error from ", m_RemoteAddr);
+      log::error(logcat, "Inbound LIM verify Error from {}", m_RemoteAddr);
       co_await Close();
       co_return;
     }
 
     if (msg.rc.pubkey != m_ExpectedIdent)
     {
-      LogError(
-          "ident key mismatch from ", m_RemoteAddr, " ", msg.rc.pubkey, " != ", m_ExpectedIdent);
+      log::error(
+          logcat,
+          "ident key mismatch from {} {} != {}",
+          m_RemoteAddr,
+          msg.rc.pubkey,
+          m_ExpectedIdent);
       co_await Close();
       co_return;
     }
@@ -169,13 +173,13 @@ namespace llarp::iwp
       co_return;
     if (not valid)
     {
-      LogError("Outbound LIM verify error from ", m_RemoteAddr);
+      log::error(logcat, "Outbound LIM verify error from {}", m_RemoteAddr);
       co_await Close();
       co_return;
     }
     if (msg.rc.pubkey != m_RemoteRC.pubkey)
     {
-      LogError("ident key mismatch");
+      log::error(logcat, "ident key mismatch");
       co_await Close();
       co_return;
     }
@@ -211,7 +215,7 @@ namespace llarp::iwp
     msg.P = 60000;
     if (not co_await msg.Sign(m_Parent->Events()))
     {
-      LogError("failed to sign our RC for ", m_RemoteAddr);
+      log::error(logcat, "failed to sign our RC for {}", m_RemoteAddr);
       co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
     }
     if (not co_await m_Parent->actor().schedule())
@@ -225,11 +229,11 @@ namespace llarp::iwp
     }
     catch (const std::exception& e)
     {
-      LogError("failed to encode LIM for ", m_RemoteAddr, ": ", e.what());
+      log::error(logcat, "failed to encode LIM for {}: {}", m_RemoteAddr, e.what());
       co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
     }
     data.resize(llarp::span_consumed(storage, buf).size());
-    LogTrace("sending LIM to ", m_RemoteAddr);
+    log::trace(logcat, "sending LIM to {}", m_RemoteAddr);
     co_return co_await SendMessageBuffer(std::move(data), 0);
   }
 
@@ -280,7 +284,7 @@ namespace llarp::iwp
       co_return;
     co_await EncryptAndSend(close_msg);
 
-    LogInfo(m_Parent->PrintableName(), " closing connection to ", m_RemoteAddr);
+    log::info(logcat, "{} closing connection to {}", m_Parent->PrintableName(), m_RemoteAddr);
   }
 
   runtime::Task<ILinkSession::DeliveryStatus>
@@ -290,7 +294,7 @@ namespace llarp::iwp
         || m_TXMsgs.size() >= MaxSendQueueSize)
     {
       if (buf.empty())
-        LogWarn("dropping zero-size message to ", m_RemoteAddr);
+        log::warning(logcat, "dropping zero-size message to {}", m_RemoteAddr);
       co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
     }
 
@@ -578,11 +582,11 @@ namespace llarp::iwp
       co_return;
     if (not valid)
     {
-      LogError("Regen LIM verify failure from ", m_RemoteAddr);
+      log::error(logcat, "Regen LIM verify failure from {}", m_RemoteAddr);
       co_await Close();
       co_return;
     }
-    LogDebug("renegotiate session on ", m_RemoteAddr);
+    log::debug(logcat, "renegotiate session on {}", m_RemoteAddr);
     co_await m_Parent->Events().OnSessionRenegotiate(lim.rc, m_RemoteRC);
   }
 
@@ -664,7 +668,7 @@ namespace llarp::iwp
           if (not IsZero(itr->second.m_Digest) && m_Stats.totalInFlightTX > 0)
             m_Stats.totalInFlightTX--;
           m_ToHash.erase(itr->first);
-          LogTrace("Dropped unacked packet to ", m_RemoteAddr);
+          log::trace(logcat, "Dropped unacked packet to {}", m_RemoteAddr);
           timed_out.emplace_back(std::move(itr->second));
           itr = m_TXMsgs.erase(itr);
           ++m_ConsecutiveTXTimeouts;
@@ -692,13 +696,12 @@ namespace llarp::iwp
     }
     if (close_dead_session)
     {
-      LogWarn(
+      log::warning(
+          logcat,
+          "{} closing unresponsive session to {} after {} consecutive TX timeouts with no RX",
           m_Parent->PrintableName(),
-          " closing unresponsive session to ",
           m_RemoteAddr,
-          " after ",
-          m_ConsecutiveTXTimeouts,
-          " consecutive TX timeouts with no RX");
+          m_ConsecutiveTXTimeouts);
       co_await Close();
       TriggerPump();
       co_return;
@@ -747,14 +750,14 @@ namespace llarp::iwp
     const std::span<const byte_t> signbuf(req.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
     if (not co_await m_Parent->Events().SignLinkBuffer(Z, signbuf))
     {
-      LogError("failed to sign intro for ", m_RemoteAddr);
+      log::error(logcat, "failed to sign intro for {}", m_RemoteAddr);
       co_return;
     }
     SharedSecret derived_key;
     if (not CryptoManager::instance()->transport_dh_client(
             derived_key, m_ChosenAI.pubkey, m_Parent->RouterEncryptionSecret(), N))
     {
-      LogError("failed to transport_dh_client on outbound session to ", m_RemoteAddr);
+      log::error(logcat, "failed to transport_dh_client on outbound session to {}", m_RemoteAddr);
       co_return;
     }
     if (not co_await m_Parent->actor().schedule())
@@ -768,7 +771,7 @@ namespace llarp::iwp
       co_return;
     m_State = State::Introduction;
     m_SessionKey = derived_key;
-    LogTrace("sent intro to ", m_RemoteAddr);
+    log::trace(logcat, "sent intro to {}", m_RemoteAddr);
   }
 
   void
@@ -776,25 +779,28 @@ namespace llarp::iwp
   {
     if (not DecryptMessageInPlace(pkt))
     {
-      LogError(m_Parent->PrintableName(), " failed to decrypt session request from ", m_RemoteAddr);
+      log::error(
+          logcat,
+          "{} failed to decrypt session request from {}",
+          m_Parent->PrintableName(),
+          m_RemoteAddr);
       return;
     }
     if (pkt.size() < token.size() + PacketOverhead)
     {
-      LogError(
+      log::error(
+          logcat,
+          "{} bad session request size, {} < {} from {}",
           m_Parent->PrintableName(),
-          " bad session request size, ",
           pkt.size(),
-          " < ",
           token.size() + PacketOverhead,
-          " from ",
           m_RemoteAddr);
       return;
     }
     const auto begin = pkt.data() + PacketOverhead;
     if (not std::ranges::equal(std::span{begin, token.size()}, token))
     {
-      LogError(m_Parent->PrintableName(), " token mismatch from ", m_RemoteAddr);
+      log::error(logcat, "{} token mismatch from {}", m_Parent->PrintableName(), m_RemoteAddr);
       return;
     }
     m_LastRX = m_Parent->Now();
@@ -807,7 +813,7 @@ namespace llarp::iwp
   {
     if (pkt.size() < (INTROSIZE + PacketOverhead))
     {
-      LogWarn(m_Parent->PrintableName(), " intro too small from ", m_RemoteAddr);
+      log::warning(logcat, "{} intro too small from {}", m_Parent->PrintableName(), m_RemoteAddr);
       co_return;
     }
     byte_t* ptr = pkt.data() + PacketOverhead;
@@ -824,15 +830,20 @@ namespace llarp::iwp
         pkt.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
     if (!CryptoManager::instance()->verify(m_ExpectedIdent, verifybuf, Z))
     {
-      LogError(m_Parent->PrintableName(), " intro verify failed from ", m_RemoteAddr);
+      log::error(logcat, "{} intro verify failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
       co_return;
     }
     const PubKey pk = m_Parent->TransportSecretKey().toPublic();
-    LogDebug("got intro: remote-pk=", m_RemoteOnionKey.ToHex(), " N=", N, " local-pk=", pk.ToHex());
+    log::debug(
+        logcat,
+        "got intro: remote-pk={} N={} local-pk={}",
+        m_RemoteOnionKey.ToHex(),
+        N,
+        pk.ToHex());
     if (not CryptoManager::instance()->transport_dh_server(
             m_SessionKey, m_RemoteOnionKey, m_Parent->TransportSecretKey(), N))
     {
-      LogError("failed to transport_dh_server on inbound intro from ", m_RemoteAddr);
+      log::error(logcat, "failed to transport_dh_server on inbound intro from {}", m_RemoteAddr);
       co_return;
     }
     Packet_t reply(token.size() + PacketOverhead);
@@ -844,7 +855,7 @@ namespace llarp::iwp
     co_await EncryptAndSend(reply);
     if (not co_await m_Parent->actor().schedule())
       co_return;
-    LogDebug("sent intro ack to ", m_RemoteAddr);
+    log::debug(logcat, "sent intro ack to {}", m_RemoteAddr);
     m_State = State::Introduction;
   }
 
@@ -853,20 +864,20 @@ namespace llarp::iwp
   {
     if (pkt.size() < (token.size() + PacketOverhead))
     {
-      LogError(
+      log::error(
+          logcat,
+          "{} bad intro ack size {} < {} from {}",
           m_Parent->PrintableName(),
-          " bad intro ack size ",
           pkt.size(),
-          " < ",
           token.size() + PacketOverhead,
-          " from ",
           m_RemoteAddr);
       co_return;
     }
     Packet_t reply(token.size() + PacketOverhead);
     if (not DecryptMessageInPlace(pkt))
     {
-      LogError(m_Parent->PrintableName(), " intro ack decrypt failed from ", m_RemoteAddr);
+      log::error(
+          logcat, "{} intro ack decrypt failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
       co_return;
     }
     m_LastRX = m_Parent->Now();
@@ -877,7 +888,7 @@ namespace llarp::iwp
     co_await EncryptAndSend(reply);
     if (not co_await m_Parent->actor().schedule())
       co_return;
-    LogDebug("sent session request to ", m_RemoteAddr);
+    log::debug(logcat, "sent session request to {}", m_RemoteAddr);
     m_State = State::LinkIntro;
   }
 
@@ -886,7 +897,7 @@ namespace llarp::iwp
   {
     if (pkt.size() <= PacketOverhead)
     {
-      LogError("packet too small from ", m_RemoteAddr);
+      log::error(logcat, "packet too small from {}", m_RemoteAddr);
       return false;
     }
     const std::span<byte_t> buf(pkt);
@@ -894,31 +905,28 @@ namespace llarp::iwp
     auto curbuf = buf.subspan(SHORTHASHSIZE);
     if (not CryptoManager::instance()->hmac(H.data(), curbuf, m_SessionKey))
     {
-      LogError("failed to caclulate keyed hash for ", m_RemoteAddr);
+      log::error(logcat, "failed to caclulate keyed hash for {}", m_RemoteAddr);
       return false;
     }
     ShortHash expected{};
     std::ranges::copy(buf.first(expected.size()), expected.begin());
     if (H != expected)
     {
-      LogDebug(
+      log::debug(
+          logcat,
+          "{} keyed hash mismatch {} != {} from {} state={} size={}",
           m_Parent->PrintableName(),
-          " keyed hash mismatch ",
           H,
-          " != ",
           expected,
-          " from ",
           m_RemoteAddr,
-          " state=",
-          int(m_State),
-          " size=",
+          static_cast<int>(m_State),
           buf.size());
       return false;
     }
     TunnelNonce N{};
     std::ranges::copy(curbuf.first(N.size()), N.begin());
     curbuf = curbuf.subspan(32);
-    LogTrace("decrypt: ", curbuf.size(), " bytes from ", m_RemoteAddr);
+    log::trace(logcat, "decrypt: {} bytes from {}", curbuf.size(), m_RemoteAddr);
     return CryptoManager::instance()->xchacha20(curbuf, m_SessionKey, N);
   }
 
@@ -1002,7 +1010,11 @@ namespace llarp::iwp
           m_ConsecutiveTXTimeouts = 0;
           break;
         default:
-          LogError("invalid command ", int(result[PacketOverhead + 1]), " from ", m_RemoteAddr);
+          log::error(
+              logcat,
+              "invalid command {} from {}",
+              static_cast<int>(result[PacketOverhead + 1]),
+              m_RemoteAddr);
       }
     }
     if (m_State != State::Closed)
@@ -1019,22 +1031,22 @@ namespace llarp::iwp
     auto keepalive = weak_from_this().lock();
     if (data.size() < (3 + PacketOverhead))
     {
-      LogError("impossibly short mack from ", m_RemoteAddr);
+      log::error(logcat, "impossibly short mack from {}", m_RemoteAddr);
       return;
     }
     byte_t numAcks = data[CommandOverhead + PacketOverhead];
     if (data.size() < 1 + CommandOverhead + PacketOverhead + (numAcks * sizeof(uint64_t)))
     {
-      LogError("short mack from ", m_RemoteAddr);
+      log::error(logcat, "short mack from {}", m_RemoteAddr);
       return;
     }
-    LogTrace("got ", int(numAcks), " mack from ", m_RemoteAddr);
+    log::trace(logcat, "got {} mack from {}", static_cast<int>(numAcks), m_RemoteAddr);
     std::vector<OutboundMessage> completed;
     const auto* ptr = data.data() + CommandOverhead + PacketOverhead + 1;
     while (numAcks > 0)
     {
       auto acked = llarp::load_big_to_host<uint64_t>(ptr);
-      LogTrace("mack containing txid=", acked, " from ", m_RemoteAddr);
+      log::trace(logcat, "mack containing txid={} from {}", acked, m_RemoteAddr);
       auto itr = m_TXMsgs.find(acked);
       if (itr != m_TXMsgs.end())
       {
@@ -1047,7 +1059,7 @@ namespace llarp::iwp
       }
       else
       {
-        LogTrace("ignored mack for txid=", acked, " from ", m_RemoteAddr);
+        log::trace(logcat, "ignored mack for txid={} from {}", acked, m_RemoteAddr);
       }
       ptr += sizeof(uint64_t);
       numAcks--;
@@ -1063,11 +1075,11 @@ namespace llarp::iwp
   {
     if (data.size() < (CommandOverhead + sizeof(uint64_t) + PacketOverhead))
     {
-      LogError("short nack from ", m_RemoteAddr);
+      log::error(logcat, "short nack from {}", m_RemoteAddr);
       co_return;
     }
     auto txid = llarp::load_big_to_host<uint64_t>(data.data() + CommandOverhead + PacketOverhead);
-    LogTrace("got nack on ", txid, " from ", m_RemoteAddr);
+    log::trace(logcat, "got nack on {} from {}", txid, m_RemoteAddr);
     const auto now = m_Parent->Now();
     auto itr = m_TXMsgs.find(txid);
     if (itr != m_TXMsgs.end() && itr->second.ShouldRespondToNACK(now))
@@ -1096,7 +1108,7 @@ namespace llarp::iwp
         (CommandOverhead + PacketOverhead + sizeof(uint16_t) + sizeof(uint64_t) + SHORTHASHSIZE);
     if (data.size() < XMITOverhead)
     {
-      LogError("short XMIT from ", m_RemoteAddr);
+      log::error(logcat, "short XMIT from {}", m_RemoteAddr);
       return;
     }
     auto* pos = data.data() + CommandOverhead + PacketOverhead;
@@ -1108,15 +1120,16 @@ namespace llarp::iwp
     assert(p2 == data.data() + XMITOverhead);
     if (sz == 0 || sz > MAX_LINK_MSG_SIZE)
     {
-      LogWarn("dropping XMIT with invalid size ", sz, " from ", m_RemoteAddr);
+      log::warning(logcat, "dropping XMIT with invalid size {} from {}", sz, m_RemoteAddr);
       return;
     }
-    LogTrace("rxid=", rxid, " sz=", sz, " h=", llarp::to_hex(pos, p2), " from ", m_RemoteAddr);
+    log::trace(
+        logcat, "rxid={} sz={} h={} from {}", rxid, sz, llarp::to_hex(pos, p2), m_RemoteAddr);
     // check for replay
     if (m_ReplayFilter.Contains(rxid))
     {
       m_SendMACKs.emplace(rxid);
-      LogTrace("duplicate rxid=", rxid, " from ", m_RemoteAddr);
+      log::trace(logcat, "duplicate rxid={} from {}", rxid, m_RemoteAddr);
       return;
     }
     {
@@ -1126,7 +1139,7 @@ namespace llarp::iwp
       {
         if (m_RXMsgs.size() >= MaxSendQueueSize)
         {
-          LogWarn("dropping XMIT rxid=", rxid, " from ", m_RemoteAddr, ": RX queue full");
+          log::warning(logcat, "dropping XMIT rxid={} from {}: RX queue full", rxid, m_RemoteAddr);
           return;
         }
         ShortHash h{};
@@ -1143,7 +1156,7 @@ namespace llarp::iwp
         }
       }
       else
-        LogTrace("got duplicate xmit on ", rxid, " from ", m_RemoteAddr);
+        log::trace(logcat, "got duplicate xmit on {} from {}", rxid, m_RemoteAddr);
     }
   }
 
@@ -1152,7 +1165,7 @@ namespace llarp::iwp
   {
     if (data.size() < (CommandOverhead + sizeof(uint16_t) + sizeof(uint64_t) + PacketOverhead))
     {
-      LogError("short DATA from ", m_RemoteAddr, " ", data.size());
+      log::error(logcat, "short DATA from {} {}", m_RemoteAddr, data.size());
       co_return;
     }
     auto sz = llarp::load_big_to_host<uint16_t>(data.data() + CommandOverhead + PacketOverhead);
@@ -1163,14 +1176,14 @@ namespace llarp::iwp
     {
       if (not m_ReplayFilter.Contains(rxid))
       {
-        LogTrace("no rxid=", rxid, " for ", m_RemoteAddr);
+        log::trace(logcat, "no rxid={} for {}", rxid, m_RemoteAddr);
         auto nack = CreatePacket(Command::eNACK, 8);
         llarp::write_host_as_big(rxid, nack.data() + PacketOverhead + CommandOverhead);
         co_await EncryptAndSend(nack);
       }
       else
       {
-        LogTrace("replay hit for rxid=", rxid, " for ", m_RemoteAddr);
+        log::trace(logcat, "replay hit for rxid={} for {}", rxid, m_RemoteAddr);
         m_SendMACKs.emplace(rxid);
       }
       co_return;
@@ -1216,7 +1229,7 @@ namespace llarp::iwp
     auto keepalive = weak_from_this().lock();
     if (data.size() < (11 + PacketOverhead))
     {
-      LogError("short ACKS from ", m_RemoteAddr);
+      log::error(logcat, "short ACKS from {}", m_RemoteAddr);
       co_return;
     }
     const auto now = m_Parent->Now();
@@ -1224,7 +1237,7 @@ namespace llarp::iwp
     auto itr = m_TXMsgs.find(txid);
     if (itr == m_TXMsgs.end())
     {
-      LogTrace("no txid=", txid, " for ", m_RemoteAddr);
+      log::trace(logcat, "no txid={} for {}", txid, m_RemoteAddr);
       co_return;
     }
     const bool first_ack = not itr->second.m_ReceivedACK;
@@ -1232,7 +1245,7 @@ namespace llarp::iwp
 
     if (itr->second.IsTransmitted())
     {
-      LogDebug("sent message ", itr->first, " to ", m_RemoteAddr);
+      log::debug(logcat, "sent message {} to {}", itr->first, m_RemoteAddr);
       m_Stats.totalAckedTX++;
       if (not IsZero(itr->second.m_Digest) && m_Stats.totalInFlightTX > 0)
         m_Stats.totalInFlightTX--;
@@ -1258,7 +1271,7 @@ namespace llarp::iwp
   runtime::Task<void>
   Session::HandleCLOS(const Packet_t&)
   {
-    LogInfo("remote closed by ", m_RemoteAddr);
+    log::info(logcat, "remote closed by {}", m_RemoteAddr);
     co_await Close();
   }
 
@@ -1308,7 +1321,7 @@ namespace llarp::iwp
           }
           else
           {
-            LogDebug("bad intro from ", m_RemoteAddr);
+            log::debug(logcat, "bad intro from {}", m_RemoteAddr);
             co_return false;
           }
         }

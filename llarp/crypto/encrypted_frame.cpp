@@ -7,6 +7,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("crypto");
+
   bool
   EncryptedFrame::DoEncrypt(const SharedSecret& shared, bool noDH)
   {
@@ -36,7 +38,7 @@ namespace llarp
     // encrypt body
     if (!crypto->xchacha20(buf, shared, nonce))
     {
-      llarp::LogError("encrypt failed");
+      log::error(logcat, "encrypt failed");
       return false;
     }
 
@@ -45,7 +47,7 @@ namespace llarp
 
     if (!crypto->hmac(hash, buf, shared))
     {
-      llarp::LogError("Failed to generate message auth");
+      log::error(logcat, "Failed to generate message auth");
       return false;
     }
 
@@ -83,7 +85,7 @@ namespace llarp
     // derive shared key
     if (!crypto->dh_client(shared, otherPubkey, ourSecretKey, nonce))
     {
-      llarp::LogError("DH failed");
+      log::error(logcat, "DH failed");
       return false;
     }
 
@@ -113,13 +115,13 @@ namespace llarp
     ShortHash digest;
     if (!crypto->hmac(digest.data(), buf, shared))
     {
-      llarp::LogError("Digest failed");
+      log::error(logcat, "Digest failed");
       return false;
     }
 
     if (!std::ranges::equal(digest, hash))
     {
-      llarp::LogError("message authentication failed");
+      log::error(logcat, "message authentication failed");
       return false;
     }
 
@@ -127,7 +129,7 @@ namespace llarp
 
     if (!crypto->xchacha20(buf, shared, nonce))
     {
-      llarp::LogError("decrypt failed");
+      log::error(logcat, "decrypt failed");
       return false;
     }
 
@@ -160,7 +162,7 @@ namespace llarp
     // use dh_server because we are not the creator of this message
     if (!crypto->dh_server(shared, otherPubkey, ourSecretKey, nonce))
     {
-      llarp::LogError("DH failed");
+      log::error(logcat, "DH failed");
       return false;
     }
 

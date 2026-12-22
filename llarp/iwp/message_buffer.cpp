@@ -9,6 +9,8 @@
 
 namespace llarp::iwp
 {
+  static auto logcat = log::Cat("iwp");
+
   OutboundMessage::OutboundMessage(
       uint64_t msgid,
       ILinkSession::Message_t msg,
@@ -150,13 +152,13 @@ namespace llarp::iwp
     const size_t frag_idx = size_t{idx} / FragmentSize;
     if (frag_idx >= m_Acks.size() || size_t{idx} + buf.size() > m_Data.size())
     {
-      LogWarn("invalid fragment offset ", idx);
+      log::warning(logcat, "invalid fragment offset {}", idx);
       return;
     }
     byte_t* dst = m_Data.data() + idx;
     std::ranges::copy(buf, dst);
     m_Acks.set(frag_idx);
-    LogTrace("got fragment ", frag_idx);
+    log::trace(logcat, "got fragment {}", frag_idx);
     m_LastActiveAt = now;
   }
 

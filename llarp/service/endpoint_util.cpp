@@ -8,6 +8,8 @@
 
 namespace llarp::service
 {
+  static auto logcat = log::Cat("service");
+
   runtime::Task<void>
   EndpointUtil::ExpireSNodeSessions(llarp_time_t now, SNodeSessions& sessions)
   {
@@ -53,7 +55,7 @@ namespace llarp::service
 
     for (const auto& lookup : timedout)
     {
-      LogWarn(lookup->name, " timed out txid=", lookup->txid);
+      log::warning(logcat, "{} timed out txid={}", lookup->name, lookup->txid);
       lookup->HandleTimeout();
     }
   }
@@ -69,7 +71,7 @@ namespace llarp::service
         ++itr;
         continue;
       }
-      LogWarn("lookup for ", itr->first, " timed out");
+      log::warning(logcat, "lookup for {} timed out", itr->first);
       expired.push_back(std::move(itr->second));
       itr = routers.erase(itr);
     }
@@ -106,10 +108,10 @@ namespace llarp::service
       toTick.push_back(itr->second);
       if (itr->second->Pump(now))
       {
-        LogInfo(
-            "marking session as dead T=",
+        log::info(
+            logcat,
+            "marking session as dead T={} to {}",
             itr->second->currentConvoTag,
-            " to ",
             itr->second->Addr().ToString());
         itr->second->Stop();
         sessions.erase(itr->second->currentConvoTag);
@@ -135,7 +137,7 @@ namespace llarp::service
     {
       if (itr->second.IsExpired(now))
       {
-        LogInfo("Expire session T=", itr->first, " to ", itr->second.Addr().ToString());
+        log::info(logcat, "Expire session T={} to {}", itr->first, itr->second.Addr().ToString());
         itr = sessions.erase(itr);
       }
       else

@@ -42,7 +42,7 @@ namespace llarp::service
       return;
     }
     if (!self->handler->HandleDataMessage(path, from, self))
-      LogWarn("failed to handle data message from ", path->Name());
+      log::warning(logcat, "failed to handle data message from {}", path->Name());
   }
 
   std::vector<char>
@@ -121,7 +121,7 @@ namespace llarp::service
     }
     catch (const std::exception&)
     {
-      LogError("message too big to encode");
+      log::error(logcat, "message too big to encode");
       return false;
     }
     // rewind
@@ -144,7 +144,7 @@ namespace llarp::service
     }
     catch (const std::exception&)
     {
-      LogError("message too big to encode");
+      log::error(logcat, "message too big to encode");
       return false;
     }
     // rewind
@@ -170,7 +170,7 @@ namespace llarp::service
     }
     catch (const std::exception&)
     {
-      LogError("frame too big to encode");
+      log::error(logcat, "frame too big to encode");
       DumpBuffer(buf2);
       return false;
     }
@@ -179,7 +179,7 @@ namespace llarp::service
     // sign
     if (!localIdent.Sign(Z, buf2))
     {
-      LogError("failed to sign? wtf?!");
+      log::error(logcat, "failed to sign? wtf?!");
       return false;
     }
     return true;
@@ -238,7 +238,7 @@ namespace llarp::service
       }
       catch (const std::exception&)
       {
-        LogError("frame too big to encode");
+        log::error(logcat, "frame too big to encode");
         DumpBuffer(buf);
         return false;
       }
@@ -247,7 +247,7 @@ namespace llarp::service
       // sign
       if (!localIdent.Sign(Z, buf))
       {
-        LogError("failed to sign? wtf?!");
+        log::error(logcat, "failed to sign? wtf?!");
         return false;
       }
     }
@@ -289,7 +289,7 @@ namespace llarp::service
       ProtocolFrame frame(self->frame);
       if (!crypto->pqe_decrypt(self->frame.C, K, pq_keypair_to_secret(self->m_LocalIdentity.pq)))
       {
-        LogError("pqke failed C=", self->frame.C);
+        log::error(logcat, "pqke failed C={}", self->frame.C);
         return;
       }
       // decrypt
@@ -335,10 +335,10 @@ namespace llarp::service
       // verify signature of outer message after we parsed the inner message
       if (!self->frame.Verify(sender))
       {
-        LogError(
-            "intro frame has invalid signature Z=",
+        log::error(
+            logcat,
+            "intro frame has invalid signature Z={} from {}",
             self->frame.Z,
-            " from ",
             sender.Addr().ToString());
         return;
       }
@@ -357,7 +357,7 @@ namespace llarp::service
 
         if (not self->m_LocalIdentity.KeyExchange(dh_server, sharedSecret, sender, self->frame.N))
         {
-          LogError("x25519 key exchange failed");
+          log::error(logcat, "x25519 key exchange failed");
           return;
         }
         std::array<byte_t, 64> tmp{};
@@ -386,7 +386,7 @@ namespace llarp::service
               co_return;
             if (ctx->handler->HasConvoTag(ctx->msgs[0].tag))
             {
-              LogError("dropping duplicate convo tag T=", ctx->msgs[0].tag);
+              log::error(logcat, "dropping duplicate convo tag T={}", ctx->msgs[0].tag);
               co_return;
             }
 
@@ -414,12 +414,12 @@ namespace llarp::service
                       h->PutReplyIntroFor(m->tag, m->introReply);
                       h->PutCachedSessionKeyFor(m->tag, sharedKey);
                       h->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);
-                      LogInfo("auth okay for T=", m->tag, " from ", m->sender.Addr());
+                      log::info(logcat, "auth okay for T={} from {}", m->tag, m->sender.Addr());
                       ProtocolMessage::ProcessAsync(frame_ctx->path, reply_from, m);
                     }
                     else
                     {
-                      LogWarn("auth not okay for T=", m->tag, ": ", result.reason);
+                      log::warning(logcat, "auth not okay for T={}: {}", m->tag, result.reason);
                     }
                   });
             }
@@ -474,23 +474,23 @@ namespace llarp::service
     ServiceInfo si{};
     if (!handler->GetCachedSessionKeyFor(frame.T, shared))
     {
-      LogError("No cached session for T=", frame.T);
+      log::error(logcat, "No cached session for T={}", frame.T);
       co_return std::nullopt;
     }
     if (shared.IsZero())
     {
-      LogError("bad cached session key for T=", frame.T);
+      log::error(logcat, "bad cached session key for T={}", frame.T);
       co_return std::nullopt;
     }
 
     if (!handler->GetSenderFor(frame.T, si))
     {
-      LogError("No sender for T=", frame.T);
+      log::error(logcat, "No sender for T={}", frame.T);
       co_return std::nullopt;
     }
     if (si.Addr().IsZero())
     {
-      LogError("Bad sender for T=", frame.T);
+      log::error(logcat, "Bad sender for T={}", frame.T);
       co_return std::nullopt;
     }
 
@@ -503,11 +503,11 @@ namespace llarp::service
     std::vector<ProtocolMessage> rawMsgs;
     if (not ok)
     {
-      LogError("Signature failure from ", si.Addr());
+      log::error(logcat, "Signature failure from {}", si.Addr());
     }
     else if (not frame.DecryptPayloadInto(shared, rawMsgs))
     {
-      LogError("failed to decrypt message from ", si.Addr());
+      log::error(logcat, "failed to decrypt message from {}", si.Addr());
       ok = false;
     }
 
@@ -567,7 +567,7 @@ namespace llarp::service
     }
     catch (const std::exception&)
     {
-      LogError("bencode fail");
+      log::error(logcat, "bencode fail");
       return false;
     }
 

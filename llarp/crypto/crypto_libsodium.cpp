@@ -387,7 +387,7 @@ namespace llarp::sodium
       h = *hash;
     else if (not make_scalar(h, root_pubkey, key_n))
     {
-      LogError("cannot make scalar");
+      log::error(logcat, "cannot make scalar");
       return false;
     }
 

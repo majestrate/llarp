@@ -96,7 +96,7 @@ namespace llarp
     {
       co_await link->CloseSessionTo(remote);
     }
-    LogInfo(remote, " has been de-registered");
+    log::info(logcat, "{} has been de-registered", remote);
   }
 
   runtime::Task<void>
@@ -131,28 +131,28 @@ namespace llarp
   bool
   LinkManager::StartLinks()
   {
-    LogInfo("starting ", outboundLinks.size(), " outbound links");
+    log::info(logcat, "starting {} outbound links", outboundLinks.size());
     for (const auto& link : outboundLinks)
     {
       if (!link->Start())
       {
-        LogWarn("outbound link '", link->Name(), "' failed to start");
+        log::warning(logcat, "outbound link '{}' failed to start", link->Name());
         return false;
       }
-      LogDebug("Outbound Link ", link->Name(), " started");
+      log::debug(logcat, "Outbound Link {} started", link->Name());
     }
 
     if (inboundLinks.size())
     {
-      LogInfo("starting ", inboundLinks.size(), " inbound links");
+      log::info(logcat, "starting {} inbound links", inboundLinks.size());
       for (const auto& link : inboundLinks)
       {
         if (!link->Start())
         {
-          LogWarn("Link ", link->Name(), " failed to start");
+          log::warning(logcat, "Link {} failed to start", link->Name());
           return false;
         }
-        LogDebug("Inbound Link ", link->Name(), " started");
+        log::debug(logcat, "Inbound Link {} started", link->Name());
       }
     }
 
@@ -169,7 +169,7 @@ namespace llarp
 
     util::Lock l(_mutex);
 
-    LogInfo("stopping links");
+    log::info(logcat, "stopping links");
     stopping = true;
 
     for (const auto& link : outboundLinks)
@@ -352,7 +352,7 @@ namespace llarp
 
     for (const auto& router : sessionsNeeded)
     {
-      LogDebug("ensuring session to ", router, " for previously made commitment");
+      log::debug(logcat, "ensuring session to {} for previously made commitment", router);
       _sessionMaker->EnsureSessionTo(router);
     }
 

@@ -16,6 +16,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("path");
+
   void
   LR_StatusMessage::Clear()
   {
@@ -28,17 +30,18 @@ namespace llarp
   runtime::Task<bool>
   LR_StatusMessage::HandleMessage(AbstractRouter* router) const
   {
-    llarp::LogDebug("Received LR_Status message from (", session->GetPubKey(), ")");
+    log::debug(logcat, "Received LR_Status message from ({})", session->GetPubKey());
     if (frames.size() != path::max_len)
     {
-      llarp::LogError("LRSM invalid number of records, ", frames.size(), "!=", path::max_len);
+      log::error(logcat, "LRSM invalid number of records, {}!={}", frames.size(), path::max_len);
       co_return false;
     }
 
     auto path = router->pathContext().GetByUpstream(session->GetPubKey(), pathid);
     if (not path)
     {
-      llarp::LogWarn("unhandled LR_Status message: no associated path found pathid=", pathid);
+      log::warning(
+          logcat, "unhandled LR_Status message: no associated path found pathid={}", pathid);
       co_return true;
     }
     auto framesCopy = frames;
@@ -107,14 +110,14 @@ namespace llarp
     catch (const std::exception&)
     {
       // failed to encode?
-      LogError(Name(), " Failed to generate Status Record");
+      log::error(logcat, "{} Failed to generate Status Record", Name());
       DumpBuffer(buf);
       return false;
     }
     // use ephemeral keypair for frame
     if (!frame.DoEncrypt(pathKey, true))
     {
-      LogError(Name(), " Failed to encrypt LRSR");
+      log::error(logcat, "{} Failed to encrypt LRSR", Name());
       DumpBuffer(buf);
       return false;
     }
@@ -140,33 +143,28 @@ namespace llarp
       std::shared_ptr<LR_StatusMessage> msg,
       std::shared_ptr<path::TransitHop> hop)
   {
-    llarp::LogDebug("Attempting to send LR_Status message to (", nextHop, ")");
+    log::debug(logcat, "Attempting to send LR_Status message to ({})", nextHop);
 
     const auto status = co_await router->SendToOrQueue(nextHop, *msg);
     if (status != SendStatus::Success)
     {
-      llarp::LogError(
-          "Failed to send LR_Status to ",
+      log::error(
+          logcat,
+          "Failed to send LR_Status to {} (send={}, build={}, pathid={}); destroying hop",
           nextHop,
-          " (send=",
           SendStatusToString(status),
-          ", build=",
           LRStatusCodeToString(msg->status),
-          ", pathid=",
-          msg->pathid,
-          "); destroying hop");
+          msg->pathid);
       hop->QueueDestroySelf(router);
     }
     else if ((msg->status & LR_StatusRecord::SUCCESS) != LR_StatusRecord::SUCCESS)
     {
-      llarp::LogDebug(
-          "Sent path-build failure LR_Status to ",
+      log::debug(
+          logcat,
+          "Sent path-build failure LR_Status to {} (build={}, pathid={}); destroying hop",
           nextHop,
-          " (build=",
           LRStatusCodeToString(msg->status),
-          ", pathid=",
-          msg->pathid,
-          "); destroying hop");
+          msg->pathid);
       hop->QueueDestroySelf(router);
     }
   }

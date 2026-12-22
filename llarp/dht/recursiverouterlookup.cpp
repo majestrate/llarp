@@ -12,6 +12,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   RecursiveRouterLookup::RecursiveRouterLookup(
       const TXOwner& _whoasked, const RouterID& _target, AbstractContext* ctx)
       : TX<RouterID, RouterContact>(_whoasked, _target, ctx)
@@ -24,7 +26,7 @@ namespace llarp::dht
   {
     if (!rc.Verify(parent->Now()))
     {
-      llarp::LogWarn("rc from lookup result is invalid");
+      log::warning(logcat, "rc from lookup result is invalid");
       return false;
     }
     return true;

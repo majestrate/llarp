@@ -15,20 +15,27 @@ namespace llarp::log
   static std::unique_ptr<std::unordered_map<std::string, CategoryLogger_ptr>> g_loggers = nullptr;
 
   CategoryLogger_ptr
-  Cat(std::string_view _name)
+  Cat(std::string_view _name) noexcept
   {
-    std::string name{_name};
-    auto lock = std::unique_lock(g_loggers_access);
-    if (g_loggers == nullptr)
-      g_loggers = std::make_unique<std::unordered_map<std::string, CategoryLogger_ptr>>();
+    try
+    {
+      std::string name{_name};
+      auto lock = std::unique_lock(g_loggers_access);
+      if (g_loggers == nullptr)
+        g_loggers = std::make_unique<std::unordered_map<std::string, CategoryLogger_ptr>>();
 
-    auto itr = g_loggers->find(name);
-    if (itr != g_loggers->end())
-      return itr->second;
+      auto itr = g_loggers->find(name);
+      if (itr != g_loggers->end())
+        return itr->second;
 
-    CategoryLogger_ptr logger = std::make_shared<CategoryLogger>(_name);
-    g_loggers->emplace(std::make_pair(name, logger));
-    return logger;
+      CategoryLogger_ptr logger = std::make_shared<CategoryLogger>(_name);
+      g_loggers->emplace(std::make_pair(name, logger));
+      return logger;
+    }
+    catch (...)
+    {
+      return nullptr;
+    }
   }
 
   Level
@@ -95,9 +102,13 @@ namespace llarp::log
   set_log_level(Level lvl)
   {
     auto lock = std::unique_lock(g_loggers_access);
-    for (const auto& [key, val] : *g_loggers)
+    g_currentLevel = lvl;
+    if (g_loggers)
     {
-      val->min_level(lvl);
+      for (const auto& [key, val] : *g_loggers)
+      {
+        val->min_level(lvl);
+      }
     }
     spdlog::set_level(to_spdlog_level(lvl));
   }

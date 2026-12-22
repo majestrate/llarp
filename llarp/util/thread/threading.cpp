@@ -33,12 +33,18 @@ namespace llarp::util
 #endif
     if (rc)
     {
-      LogError(
-          "Failed to set thread name to ", name, " errno = ", rc, " errstr = ", ::strerror(rc));
+      static auto logcat = log::Cat("threading");
+      log::error(
+          logcat,
+          "Failed to set thread name to {} errno = {} errstr = {}",
+          name,
+          rc,
+          ::strerror(rc));
     }
 #endif
 #else
-    LogInfo("Thread name setting not supported on this platform");
+    static auto logcat = log::Cat("threading");
+    log::info(logcat, "Thread name setting not supported on this platform");
     (void)name;
 #endif
   }

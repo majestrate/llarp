@@ -11,6 +11,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   void
   ExploreNetworkJob::Start(const TXOwner& peer)
   {
@@ -21,7 +23,7 @@ namespace llarp::dht
   runtime::Task<void>
   ExploreNetworkJob::SendReply()
   {
-    llarp::LogDebug("got ", valuesFound.size(), " routers from exploration");
+    log::debug(logcat, "got {} routers from exploration", valuesFound.size());
 
     auto* router = parent->GetRouter();
     if (not router)

@@ -14,6 +14,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("router");
+
   struct PendingSession
   {
     // TODO: add session establish status metadata, e.g. num retries
@@ -36,8 +38,12 @@ namespace llarp
     const auto router = RouterID(session->GetPubKey());
     const bool isOutbound = not session->IsInbound();
     const std::string remoteType = rc.IsPublicRouter() ? "router" : "client";
-    LogInfo(
-        "session with ", remoteType, " [", router, "] ", isOutbound ? "established" : "received");
+    log::info(
+        logcat,
+        "session with {} [{}] {}",
+        remoteType,
+        router,
+        isOutbound ? "established" : "received");
 
     if (not _rcLookup->SessionIsAllowed(router))
     {
@@ -58,7 +64,11 @@ namespace llarp
   OutboundSessionMaker::OnConnectTimeout(ILinkSession* session)
   {
     const auto router = RouterID(session->GetPubKey());
-    LogWarn("Session establish attempt to ", router, " timed out.", session->GetRemoteEndpoint());
+    log::warning(
+        logcat,
+        "Session establish attempt to {} timed out. {}",
+        router,
+        session->GetRemoteEndpoint());
     FinalizeRequest(router, SessionResult::Timeout);
   }
 
@@ -109,7 +119,7 @@ namespace llarp
 
     if (alreadyPending)
     {
-      LogDebug("has pending session to", router);
+      log::debug(logcat, "has pending session to {}", router);
       return true;
     }
 
@@ -145,7 +155,7 @@ namespace llarp
     }
     co_await _router->logicActor().schedule();
 
-    LogDebug("Creating session establish attempt to ", router, " .");
+    log::debug(logcat, "Creating session establish attempt to {}.", router);
 
     auto outcome = co_await _rcLookup->GetRC(router);
     co_await _router->logicActor().schedule();
@@ -220,8 +230,11 @@ namespace llarp
       }
 
     } while (remainingDesired > 0);
-    LogDebug(
-        "connecting to ", numDesired - remainingDesired, " out of ", numDesired, " random routers");
+    log::debug(
+        logcat,
+        "connecting to {} out of {} random routers",
+        numDesired - remainingDesired,
+        numDesired);
   }
 
   void
@@ -346,7 +359,7 @@ namespace llarp
   {
     if (not HavePendingSessionTo(router))
     {
-      LogError("no pending session to ", router);
+      log::error(logcat, "no pending session to {}", router);
       co_return;
     }
 
@@ -359,7 +372,7 @@ namespace llarp
         }
         else
         {
-          LogError("RCRequestResult::Success but null rc given");
+          log::error(logcat, "RCRequestResult::Success but null rc given");
           InvalidRouter(router);
         }
         break;

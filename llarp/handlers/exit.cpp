@@ -15,6 +15,8 @@
 
 namespace llarp::handlers
 {
+  static auto logcat = log::Cat("exit");
+
   ExitEndpoint::ExitEndpoint(std::string name, AbstractRouter* r)
       : m_Router(r), m_Name(std::move(name))
   {
@@ -454,11 +456,11 @@ namespace llarp::handlers
       auto tryFlushingTraffic = [this, buf = std::move(buf), pk](exit::Endpoint* const ep) -> bool {
         if (!ep->QueueInboundTraffic(buf, service::ProtocolType::TrafficV4))
         {
-          LogWarn(
+          log::warning(
+              logcat,
+              "{} dropped inbound traffic for session {} as we are overloaded (probably)",
               Name(),
-              " dropped inbound traffic for session ",
-              pk,
-              " as we are overloaded (probably)");
+              pk);
           // continue iteration
           return true;
         }
@@ -468,11 +470,11 @@ namespace llarp::handlers
       if (!VisitEndpointsFor(pk, tryFlushingTraffic))
       {
         // we may have all dead sessions, wtf now?
-        LogWarn(
+        log::warning(
+            logcat,
+            "{} dropped inbound traffic for session {} as we have no working endpoints",
             Name(),
-            " dropped inbound traffic for session ",
-            pk,
-            " as we have no working endpoints");
+            pk);
       }
     }
 
@@ -480,7 +482,7 @@ namespace llarp::handlers
     {
       if (!endpoint->Flush())
       {
-        LogWarn("exit session with ", pubkey, " dropped packets");
+        log::warning(logcat, "exit session with {} dropped packets", pubkey);
       }
     }
     for (auto& [id, session] : m_SNodeSessions)
@@ -576,7 +578,7 @@ namespace llarp::handlers
     }
     if (not m_NetIf)
     {
-      llarp::LogError("Could not create interface");
+      log::error(logcat, "Could not create interface");
       return false;
     }
     auto loop = GetRouter()->loop();
@@ -642,18 +644,18 @@ namespace llarp::handlers
       found = AllocateNewAddress();
       if (!m_KeyToIP.emplace(pk, found).second)
       {
-        LogError(Name(), "failed to map ", pk, " to ", found);
+        log::error(logcat, "{} failed to map {} to {}", Name(), pk, found);
         return found;
       }
       if (!m_IPToKey.emplace(found, pk).second)
       {
-        LogError(Name(), "failed to map ", found, " to ", pk);
+        log::error(logcat, "{} failed to map {} to {}", Name(), found, pk);
         return found;
       }
       if (HasLocalMappedAddrFor(pk))
-        LogInfo(Name(), " mapping ", pk, " to ", found);
+        log::info(logcat, "{} mapping {} to {}", Name(), pk, found);
       else
-        LogError(Name(), "failed to map ", pk, " to ", found);
+        log::error(logcat, "{} failed to map {} to {}", Name(), pk, found);
     }
     else
       found = m_KeyToIP[pk];
@@ -750,7 +752,7 @@ namespace llarp::handlers
   void
   ExitEndpoint::KickIdentOffExit(const PubKey& pk)
   {
-    LogInfo(Name(), " kicking ", pk, " off exit");
+    log::info(logcat, "{} kicking {} off exit", Name(), pk);
     net::ipv6addr_t ip = m_KeyToIP[pk];
     m_KeyToIP.erase(pk);
     m_IPToKey.erase(ip);
@@ -866,7 +868,7 @@ namespace llarp::handlers
           throw std::runtime_error("cannot find free interface name");
         m_ifname = *maybe;
       }
-      LogInfo(Name(), " set ifname to ", m_ifname);
+      log::info(logcat, "{} set ifname to {}", Name(), m_ifname);
     }
   }
 

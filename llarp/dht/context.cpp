@@ -26,6 +26,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   AbstractContext::~AbstractContext() = default;
 
   struct Context final : public AbstractContext
@@ -320,7 +322,7 @@ namespace llarp::dht
   Context::Explore(size_t N)
   {
     // ask N random peers for new routers
-    llarp::LogDebug("Exploring network via ", N, " peers");
+    log::debug(logcat, "Exploring network via {} peers", N);
     std::set<Key_t> peers;
 
     if (_nodes->GetManyRandom(peers, N))
@@ -329,7 +331,7 @@ namespace llarp::dht
         ExploreNetworkVia(peer);
     }
     else
-      llarp::LogError("failed to select ", N, " random nodes for exploration");
+      log::error(logcat, "failed to select {} random nodes for exploration", N);
   }
 
   void
@@ -462,7 +464,7 @@ namespace llarp::dht
   Context::CleanupTX()
   {
     auto now = Now();
-    llarp::LogTrace("DHT tick");
+    log::trace(logcat, "DHT tick");
 
     pendingRouterLookups().Expire(now);
     _pendingIntrosetLookups.Expire(now);
@@ -476,7 +478,7 @@ namespace llarp::dht
     ourKey = us;
     _nodes = std::make_unique<Bucket<RCNode>>(ourKey, llarp::randint);
     _services = std::make_unique<Bucket<ISNode>>(ourKey, llarp::randint);
-    llarp::LogDebug("initialize dht with key ", ourKey);
+    log::debug(logcat, "initialize dht with key {}", ourKey);
     // start cleanup timer
     _timer_keepalive = std::make_shared<int>(0);
     router->loop()->spawn(
@@ -623,21 +625,21 @@ namespace llarp::dht
     const size_t nodeCount = _nodes->size();
     if (nodeCount == 0)
     {
-      llarp::LogError("cannot handle exploritory router lookup, no dht peers");
+      log::error(logcat, "cannot handle exploritory router lookup, no dht peers");
       return false;
     }
-    llarp::LogDebug("We have ", _nodes->size(), " connected nodes into the DHT");
+    log::debug(logcat, "We have {} connected nodes into the DHT", _nodes->size());
     // ourKey should never be in the connected list
     // requester is likely in the connected list
     // 4 or connection nodes (minus a potential requestor), whatever is less
     if (!_nodes->GetManyNearExcluding(
             t, foundRouters, std::min(nodeCount, size_t{4}), std::set<Key_t>{ourKey, requester}))
     {
-      llarp::LogError(
+      log::error(
+          logcat,
           "not enough dht nodes to handle exploritory router lookup, "
-          "have ",
-          nodeCount,
-          " dht peers");
+          "have {} dht peers",
+          nodeCount);
       return false;
     }
     for (const auto& f : foundRouters)
@@ -648,7 +650,7 @@ namespace llarp::dht
         continue;
       closer.emplace_back(id);
     }
-    llarp::LogDebug("Gave ", closer.size(), " routers for exploration");
+    log::debug(logcat, "Gave {} routers for exploration", closer.size());
     reply.emplace_back(new GotRouterMessage(txid, closer, false));
     return true;
   }

@@ -7,6 +7,8 @@
 
 namespace llarp::iwp
 {
+  static auto logcat = log::Cat("iwp");
+
   namespace
   {
     void
@@ -132,19 +134,19 @@ namespace llarp::iwp
       const auto cur_seq = seq++;
       if (not session->DecryptMessageInPlace(pkt))
       {
-        LogError("failed to decrypt session data from ", session->m_RemoteAddr);
+        log::error(logcat, "failed to decrypt session data from {}", session->m_RemoteAddr);
         continue;
       }
       if (pkt[PacketOverhead] != llarp::constants::proto_version)
       {
-        LogError(
-            "protocol version mismatch ",
-            int(pkt[PacketOverhead]),
-            " != ",
+        log::error(
+            logcat,
+            "protocol version mismatch {} != {}",
+            static_cast<int>(pkt[PacketOverhead]),
             llarp::constants::proto_version);
         continue;
       }
-      LogDebug("decrypted from ", session->m_RemoteAddr);
+      log::debug(logcat, "decrypted from {}", session->m_RemoteAddr);
       session->m_PlaintextRecv.tryPushBack(Event_t{cur_seq, std::move(pkt)});
       decrypted_any = true;
     }

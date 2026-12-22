@@ -17,6 +17,8 @@
 
 namespace llarp
 {
+  static auto logcat = log::Cat("link-layer");
+
   struct LinkMessageParser::msg_holder_t
   {
     LinkIntroMessage i;
@@ -53,7 +55,7 @@ namespace llarp
   {
     if (!src)
     {
-      llarp::LogWarn("no link session");
+      log::warning(logcat, "no link session");
       co_return false;
     }
 
@@ -67,7 +69,7 @@ namespace llarp
       auto [key, type] = bt_dict_consumer{dict}.next_string();
       if (key != "a" or type.size() != 1)
       {
-        llarp::LogWarn("message has no message type");
+        log::warning(logcat, "message has no message type");
         co_return false;
       }
       switch (type.front())
@@ -113,7 +115,7 @@ namespace llarp
     }
     catch (const std::exception& e)
     {
-      llarp::LogWarn("failed to decode link message: ", e.what());
+      log::warning(logcat, "failed to decode link message: {}", e.what());
       local.Reset();
       co_return false;
     }

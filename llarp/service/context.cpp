@@ -141,10 +141,10 @@ namespace llarp::service
     {
       if (!itr->second->Start())
       {
-        LogError(itr->first, " failed to start");
+        log::error(logcat, "{} failed to start", itr->first);
         return false;
       }
-      LogInfo(itr->first, " started");
+      log::info(logcat, "{} started", itr->first);
       ++itr;
     }
     return true;
@@ -198,7 +198,7 @@ namespace llarp::service
     if (autostart)
     {
       if (service->Start())
-        LogInfo("autostarting hidden service endpoint ", service->Name());
+        log::info(logcat, "autostarting hidden service endpoint {}", service->Name());
       else
         throw std::runtime_error("failed to start hidden service endpoint");
     }

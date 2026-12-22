@@ -16,6 +16,8 @@
 
 namespace llarp::util
 {
+  static auto logcat = log::Cat("file");
+
   static std::streampos
   slurp_file_open(const fs::path& filename, fs::ifstream& in)
   {
@@ -91,7 +93,7 @@ namespace llarp::util
 
       fs::permissions(pathname, perms, ec);
       if (ec)
-        llarp::LogError("failed to set permissions on ", pathname);
+        log::error(logcat, "failed to set permissions on {}", pathname);
     }
     else  // file is not there
     {
@@ -105,7 +107,7 @@ namespace llarp::util
     }
 
     if (ec)
-      llarp::LogError("failed to ensure ", str, ", ", ec.message());
+      log::error(logcat, "failed to ensure {}, {}", str, ec.message());
     return ec;
   }
 

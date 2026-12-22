@@ -11,6 +11,8 @@
 
 namespace llarp::dht
 {
+  static auto logcat = log::Cat("dht");
+
   const uint64_t PublishIntroMessage::MaxPropagationDepth = 5;
   PublishIntroMessage::~PublishIntroMessage() = default;
 
@@ -24,7 +26,7 @@ namespace llarp::dht
     auto& dht = *ctx->impl;
     if (!introset.Verify(now))
     {
-      llarp::LogWarn("Received PublishIntroMessage with invalid introset: ", introset);
+      log::warning(logcat, "Received PublishIntroMessage with invalid introset: {}", introset);
       // don't propogate or store
       replies.emplace_back(new GotIntroMessage({}, txID));
       co_return true;
@@ -33,7 +35,7 @@ namespace llarp::dht
     if (introset.IsExpired(now + llarp::service::MAX_INTROSET_TIME_DELTA))
     {
       // don't propogate or store
-      llarp::LogWarn("Received PublishIntroMessage with expired Introset: ", introset);
+      log::warning(logcat, "Received PublishIntroMessage with expired Introset: {}", introset);
       replies.emplace_back(new GotIntroMessage({}, txID));
       co_return true;
     }
@@ -45,7 +47,8 @@ namespace llarp::dht
       co_return false;
     if (closestRCs.size() != IntroSetStorageRedundancy)
     {
-      llarp::LogWarn("Received PublishIntroMessage but only know ", closestRCs.size(), " nodes");
+      log::warning(
+          logcat, "Received PublishIntroMessage but only know {} nodes", closestRCs.size());
       replies.emplace_back(new GotIntroMessage({}, txID));
       co_return true;
     }
@@ -61,14 +64,14 @@ namespace llarp::dht
 
       if (peer == us)
       {
-        llarp::LogInfo("we are peer ", index, " so storing instead of propagating");
+        log::info(logcat, "we are peer {} so storing instead of propagating", index);
 
         dht.services()->PutNode(introset);
         replies.emplace_back(new GotIntroMessage({introset}, txID));
       }
       else
       {
-        llarp::LogInfo("propagating to peer ", index);
+        log::info(logcat, "propagating to peer {}", index);
         if (relayed)
         {
           dht.PropagateLocalIntroSet(pathID, txID, introset, peer, 0);
@@ -84,12 +87,13 @@ namespace llarp::dht
     {
       if (relayOrder >= IntroSetStorageRedundancy)
       {
-        llarp::LogWarn("Received PublishIntroMessage with invalid relayOrder: ", relayOrder);
+        log::warning(
+            logcat, "Received PublishIntroMessage with invalid relayOrder: {}", relayOrder);
         replies.emplace_back(new GotIntroMessage({}, txID));
         co_return true;
       }
 
-      llarp::LogInfo("Relaying PublishIntroMessage for ", addr, ", txid=", txID);
+      log::info(logcat, "Relaying PublishIntroMessage for {}, txid={}", addr, txID);
 
       propagateIfNotUs(relayOrder);
     }
@@ -109,25 +113,23 @@ namespace llarp::dht
 
       if (candidateNumber >= 0)
       {
-        LogInfo(
-            "Received PubIntro for ",
+        log::info(
+            logcat,
+            "Received PubIntro for {}, txid={} and we are candidate {}",
             addr,
-            ", txid=",
             txID,
-            " and we are candidate ",
             candidateNumber);
         dht.services()->PutNode(introset);
         replies.emplace_back(new GotIntroMessage({introset}, txID));
       }
       else
       {
-        LogWarn(
+        log::warning(
+            logcat,
             "!!! Received PubIntro with relayed==false but we aren't"
-            " candidate, intro derived key: ",
+            " candidate, intro derived key: {}, txid={}, message from: {}",
             addr,
-            ", txid=",
             txID,
-            ", message from: ",
             From);
       }
     }
