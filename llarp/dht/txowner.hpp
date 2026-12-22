@@ -1,6 +1,6 @@
 #pragma once
 
-#include "key.hpp"
+#include <llarp/dht/key.hpp>
 #include <cstdint>
 
 namespace llarp::dht

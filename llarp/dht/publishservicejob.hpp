@@ -1,8 +1,8 @@
 #ifndef LLARP_DHT_PUBLISHSERVICEJOB
 #define LLARP_DHT_PUBLISHSERVICEJOB
 
-#include "tx.hpp"
-#include "txowner.hpp"
+#include <llarp/dht/tx.hpp>
+#include <llarp/dht/txowner.hpp>
 #include <llarp/service/address.hpp>
 #include <llarp/service/intro_set.hpp>
 

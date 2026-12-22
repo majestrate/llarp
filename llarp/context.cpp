@@ -1,17 +1,17 @@
 #include <llarp/util/alloc.h>
 #include <llarp.hpp>
-#include "constants/version.hpp"
-#include "constants/evloop.hpp"
+#include <llarp/constants/version.hpp>
+#include <llarp/constants/evloop.hpp>
 
-#include "config/config.hpp"
-#include "crypto/crypto_libsodium.hpp"
-#include "dht/context.hpp"
-#include "ev/ev.hpp"
+#include <llarp/config/config.hpp>
+#include <llarp/crypto/crypto_libsodium.hpp>
+#include <llarp/dht/context.hpp>
+#include <llarp/ev/ev.hpp>
 #include <memory>
-#include "nodedb.hpp"
-#include "router/router.hpp"
-#include "service/context.hpp"
-#include "util/logging.hpp"
+#include <llarp/nodedb.hpp>
+#include <llarp/router/router.hpp>
+#include <llarp/service/context.hpp>
+#include <llarp/util/logging.hpp>
 
 #include <llarp/util/service_manager.hpp>
 

@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "serialize.hpp"
+#include <llarp/dns/serialize.hpp>
 #include <llarp/net/net_int.hpp>
 
 namespace llarp::dns

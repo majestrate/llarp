@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "serviceaddresslookup.hpp"
+#include <llarp/dht/serviceaddresslookup.hpp>
 
-#include "context.hpp"
+#include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/findintro.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
 #include <utility>

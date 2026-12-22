@@ -1,38 +1,15 @@
 #include <llarp/util/alloc.h>
-#include "identity.hpp"
+#include <llarp/service/identity.hpp>
 
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/serialize.hpp>
+#include <llarp/util/file.hpp>
 #include <llarp/util/fs.hpp>
 #include <sodium/crypto_sign_ed25519.h>
 #include <algorithm>
 
 namespace llarp::service
 {
-  bool
-  Identity::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictEntry("s", signkey, buf))
-      return false;
-    if (!BEncodeWriteDictInt("v", version, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
-  bool
-  Identity::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictEntry("s", signkey, read, key, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("v", version, read, key, buf))
-      return false;
-    if (not read)
-      return bencode_discard(buf);
-    return true;
-  }
-
   void
   Identity::Clear()
   {
@@ -97,8 +74,14 @@ namespace llarp::service
       auto buf = storage;
       // regen and encode
       RegenerateKeys();
-      if (!BEncode(buf))
+      try
+      {
+        serialize::Encode(buf, *this);
+      }
+      catch (const std::exception&)
+      {
         throw std::length_error("failed to encode new identity");
+      }
       const auto sz = llarp::span_consumed(storage, buf).size();
       // write
       try
@@ -118,9 +101,10 @@ namespace llarp::service
     }
 
     // read file
+    size_t read_sz = 0;
     try
     {
-      util::slurp_file(fname, tmp.data(), tmp.size());
+      read_sz = util::slurp_file(fname, tmp.data(), tmp.size());
     }
     catch (const std::length_error&)
     {
@@ -128,9 +112,15 @@ namespace llarp::service
     }
     // (don't catch io error exceptions)
     {
-      auto buf = span_const_cast(tmp);
-      if (!bencode_decode_dict(*this, buf))
+      auto buf = std::span<const byte_t>{tmp.data(), read_sz};
+      try
+      {
+        serialize::Decode(buf, *this);
+      }
+      catch (const std::exception&)
+      {
         throw std::length_error{"could not decode service identity"};
+      }
     }
     auto crypto = CryptoManager::instance();
 
@@ -173,8 +163,14 @@ namespace llarp::service
     std::array<byte_t, MAX_INTROSET_SIZE> tmp{};
     auto buf_storage = std::span<byte_t>{tmp};
     auto buf = buf_storage;
-    if (not i.BEncode(buf))
+    try
+    {
+      serialize::Encode(buf, i);
+    }
+    catch (const std::exception&)
+    {
       return std::nullopt;
+    }
     // rewind and resize buffer
     buf = llarp::span_consumed(buf_storage, buf);
     const SharedSecret k{i.addressKeys.Addr().data()};

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "constants.hpp"
+#include <llarp/crypto/constants.hpp>
 #include <algorithm>
 #include <llarp/router_id.hpp>
 #include <llarp/util/aligned.hpp>
@@ -154,7 +154,7 @@ namespace llarp
     inline std::string
     ToHex() const noexcept
     {
-      return oxenc::to_hex(begin(), end());
+      return llarp::to_hex(begin(), end());
     }
     inline bool
     BEncode(std::span<byte_t>& buf) const
@@ -309,7 +309,7 @@ namespace llarp
     inline std::string
     ToHex() const noexcept
     {
-      return oxenc::to_hex(begin(), end());
+      return llarp::to_hex(begin(), end());
     }
     inline bool
     BEncode(std::span<byte_t>& buf) const
@@ -464,7 +464,7 @@ namespace llarp
     }
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
-    constexpr SecretKey
+    SecretKey
     operator^(const Other_t& other) const noexcept
     {
       static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
@@ -492,7 +492,7 @@ namespace llarp
     inline std::string
     ToHex() const noexcept
     {
-      return oxenc::to_hex(begin(), end());
+      return llarp::to_hex(begin(), end());
     }
     inline bool
     BEncode(std::span<byte_t>& buf) const
@@ -649,7 +649,7 @@ namespace llarp
     }
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
-    constexpr PrivateKey
+    PrivateKey
     operator^(const Other_t& other) const noexcept
     {
       static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
@@ -677,7 +677,7 @@ namespace llarp
     inline std::string
     ToHex() const noexcept
     {
-      return oxenc::to_hex(begin(), end());
+      return llarp::to_hex(begin(), end());
     }
     inline bool
     BEncode(std::span<byte_t>& buf) const
@@ -824,7 +824,7 @@ namespace llarp
     }
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
-    constexpr IdentitySecret
+    IdentitySecret
     operator^(const Other_t& other) const noexcept
     {
       static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
@@ -840,6 +840,7 @@ namespace llarp
 
     /// no copy constructor
     explicit IdentitySecret(const IdentitySecret&) = delete;
+    IdentitySecret(IdentitySecret&&) noexcept = default;
     // no byte data constructor
     explicit IdentitySecret(const byte_t*) = delete;
 
@@ -980,7 +981,7 @@ namespace llarp
     inline std::string
     ToHex() const noexcept
     {
-      return oxenc::to_hex(begin(), end());
+      return llarp::to_hex(begin(), end());
     }
     inline bool
     BEncode(std::span<byte_t>& buf) const
@@ -1124,7 +1125,7 @@ namespace llarp
     }
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
-    constexpr PQKeyPair
+    PQKeyPair
     operator^(const Other_t& other) const noexcept
     {
       static_assert(llarp::aligned_buffer_size_v<Other_t> == SIZE);
@@ -1152,7 +1153,7 @@ namespace llarp
     inline std::string
     ToHex() const noexcept
     {
-      return oxenc::to_hex(begin(), end());
+      return llarp::to_hex(begin(), end());
     }
     inline bool
     BEncode(std::span<byte_t>& buf) const

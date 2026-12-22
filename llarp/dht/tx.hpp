@@ -1,8 +1,8 @@
 #ifndef LLARP_DHT_TX
 #define LLARP_DHT_TX
 
-#include "key.hpp"
-#include "txowner.hpp"
+#include <llarp/dht/key.hpp>
+#include <llarp/dht/txowner.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/util/logging.hpp>
 

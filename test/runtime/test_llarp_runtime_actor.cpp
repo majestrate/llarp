@@ -1,6 +1,6 @@
 #include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
-#include "actor_test_util.hpp"
+#include <actor_test_util.hpp>
 #include <catch2/catch.hpp>
 
 #include <stdexcept>

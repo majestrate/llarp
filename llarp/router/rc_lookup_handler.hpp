@@ -1,7 +1,7 @@
 #pragma once
 
 #include <chrono>
-#include "i_rc_lookup_handler.hpp"
+#include <llarp/router/i_rc_lookup_handler.hpp>
 
 #include <llarp/util/thread/threading.hpp>
 

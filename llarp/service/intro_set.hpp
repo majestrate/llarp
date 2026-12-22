@@ -1,11 +1,10 @@
 #pragma once
 
 #include <llarp/crypto/types.hpp>
-#include "info.hpp"
-#include "intro.hpp"
-#include "tag.hpp"
-#include "protocol_type.hpp"
-#include <llarp/util/bencode.hpp>
+#include <llarp/service/info.hpp>
+#include <llarp/service/intro.hpp>
+#include <llarp/service/tag.hpp>
+#include <llarp/service/protocol_type.hpp>
 #include <llarp/util/time.hpp>
 #include <llarp/dns/srv_data.hpp>
 
@@ -76,18 +75,6 @@ namespace llarp::service
     GetMatchingSRVRecords(std::string_view service_proto) const;
 
     bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      return bencode_decode_dict(*this, buf);
-    }
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
-
-    bool
     Verify(llarp_time_t now) const;
   };
 
@@ -141,18 +128,6 @@ namespace llarp::service
 
     bool
     IsExpired(llarp_time_t now) const;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      return bencode_decode_dict(*this, buf);
-    }
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
 
     bool
     OtherIsNewer(const EncryptedIntroSet& other) const;

@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "hive_router.hpp"
+#include <llarp/tooling/hive_router.hpp>
 
-#include "router_hive.hpp"
+#include <llarp/tooling/router_hive.hpp>
 
 namespace tooling
 {

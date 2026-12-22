@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "lokinet_init.h"
+#include <llarp/util/lokinet_init.h>
 
 extern "C" int
 Lokinet_INIT(void)

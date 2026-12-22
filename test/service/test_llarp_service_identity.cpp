@@ -7,7 +7,7 @@
 #include <llarp/service/intro_set.hpp>
 #include <llarp/util/time.hpp>
 
-#include "test_util.hpp"
+#include <test_util.hpp>
 #include <catch2/catch.hpp>
 
 using namespace llarp;

@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
-#include "context.hpp"
-#include "dht.h"
+#include <llarp/dht/context.hpp>
+#include <llarp/dht/dht.h>
 #include <llarp/router_contact.hpp>
 
 llarp_dht_context::llarp_dht_context(llarp::AbstractRouter* router)

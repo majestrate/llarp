@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "bencode.hpp"
+#include <llarp/util/bencode.hpp>
 #include <cstdlib>
 #include <cinttypes>
 #include <cstdio>

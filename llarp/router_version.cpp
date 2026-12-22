@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "router_version.hpp"
-#include "constants/version.hpp"
-#include "constants/proto.hpp"
+#include <llarp/router_version.hpp>
+#include <llarp/constants/proto.hpp>
+#include <llarp/constants/version.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -18,24 +18,6 @@ namespace llarp
     return m_ProtoVersion == other.m_ProtoVersion;
   }
 
-  bool
-  RouterVersion::BEncode(std::span<byte_t>& buf) const
-  {
-    if (not bencode_start_list(buf))
-      return false;
-    if (not IsEmpty())
-    {
-      if (not bencode_write_uint64(buf, m_ProtoVersion))
-        return false;
-      for (const auto& i : m_Version)
-      {
-        if (not bencode_write_uint64(buf, i))
-          return false;
-      }
-    }
-    return bencode_end(buf);
-  }
-
   void
   RouterVersion::Clear()
   {
@@ -48,43 +30,6 @@ namespace llarp
   RouterVersion::IsEmpty() const
   {
     return *this == emptyRouterVersion;
-  }
-
-  bool
-  RouterVersion::BDecode(std::span<const byte_t>& buf)
-  {
-    // clear before hand
-    Clear();
-    size_t idx = 0;
-    if (not bencode_read_list(
-            [this, &idx](std::span<const byte_t>& buffer, bool has) {
-              if (has)
-              {
-                uint64_t i;
-                if (idx == 0)
-                {
-                  uint64_t val = -1;
-                  if (not bencode_read_integer(buffer, &val))
-                    return false;
-                  m_ProtoVersion = val;
-                }
-                else if (bencode_read_integer(buffer, &i))
-                {
-                  // prevent overflow (note that idx includes version too)
-                  if (idx > m_Version.max_size())
-                    return false;
-                  m_Version[idx - 1] = i;
-                }
-                else
-                  return false;
-                ++idx;
-              }
-              return true;
-            },
-            buf))
-      return false;
-    // either full list or empty list is valid
-    return idx == 4 || idx == 0;
   }
 
   std::string

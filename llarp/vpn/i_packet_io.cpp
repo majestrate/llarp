@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "i_packet_io.hpp"
+#include <llarp/vpn/i_packet_io.hpp>
 
 #include <utility>
 

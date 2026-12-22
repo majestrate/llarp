@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "recursiverouterlookup.hpp"
+#include <llarp/dht/recursiverouterlookup.hpp>
 
-#include "context.hpp"
+#include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/findrouter.hpp>
 #include <llarp/dht/messages/gotrouter.hpp>
 

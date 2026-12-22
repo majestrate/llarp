@@ -1,8 +1,8 @@
 #pragma once
 
-#include "platform.hpp"
+#include <llarp/vpn/platform.hpp>
 #include <algorithm>
-#include "common.hpp"
+#include <llarp/vpn/common.hpp>
 #include <llarp/util/bits.hpp>
 #include <llarp/util/fd.hpp>
 #include <llarp/util/logging.hpp>

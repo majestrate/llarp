@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "lns_tracker.hpp"
+#include <llarp/service/lns_tracker.hpp>
 
 namespace llarp::service
 {

@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "session.hpp"
+#include <llarp/link/session.hpp>
 
 namespace llarp
 {

@@ -1,5 +1,5 @@
 #pragma once
-#include "lokinet_export.h"
+#include <lokinet/lokinet_export.h>
 #ifdef __cplusplus
 extern "C"
 {

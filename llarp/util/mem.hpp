@@ -1,7 +1,7 @@
 #pragma once
-#include "aligned.hpp"
-#include "buffer.hpp"
-#include "mem.h"
+#include <llarp/util/aligned.hpp>
+#include <llarp/util/buffer.hpp>
+#include <llarp/util/mem.h>
 
 #include <cctype>
 #include <cstdio>

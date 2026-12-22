@@ -1,8 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "context.hpp"
+#include <llarp/dht/context.hpp>
 
 #include <memory>
-#include <llarp/util/bencode.hpp>
 #include <llarp/dht/messages/findintro.hpp>
 #include <llarp/dht/messages/findrouter.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
@@ -10,126 +9,102 @@
 #include <llarp/dht/messages/pubintro.hpp>
 #include <llarp/dht/messages/findname.hpp>
 #include <llarp/dht/messages/gotname.hpp>
+#include <llarp/serialize.hpp>
+#include <llarp/util/logging.hpp>
 
 namespace llarp::dht
 {
-  struct MessageDecoder
+  namespace
   {
-    const Key_t& From;
-    IMessage::Ptr_t msg;
-    bool firstKey = true;
-    bool relayed = false;
-
-    MessageDecoder(const Key_t& from, bool wasRelayed) : From(from), relayed(wasRelayed)
-    {}
-
-    bool
-    operator()(std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
+    IMessage::Ptr_t
+    decode_message(const Key_t& from, bt_dict_consumer& in, bool relayed)
     {
-      std::span<const byte_t> strbuf;
-      // check for empty dict
-      if (!key)
-        return !firstKey;
+      auto peek = bt_dict_consumer{in};
+      auto [key, type] = peek.next_string();
+      if (key != "A" or type.size() != 1)
+        return nullptr;
 
-      // first key
-      if (firstKey)
+      IMessage::Ptr_t msg;
+      switch (type.front())
       {
-        if (!(llarp::span_starts_with(*key, "A")))
-          return false;
-        if (!bencode_read_string(buffer, strbuf))
-          return false;
-        // bad msg size?
-        if (strbuf.size() != 1)
-          return false;
-        llarp::LogDebug("Handle DHT message ", *strbuf.data(), " relayed=", relayed);
-        switch (*strbuf.data())
-        {
-          case 'N':
-            msg = std::make_unique<FindNameMessage>(From, Key_t{}, 0);
-            break;
-          case 'M':
-            msg = std::make_unique<GotNameMessage>(From, 0, service::EncryptedName{});
-            break;
-          case 'F':
-            msg = std::make_unique<FindIntroMessage>(From, relayed, 0);
-            break;
-          case 'R':
-            if (relayed)
-              msg = std::make_unique<RelayedFindRouterMessage>(From);
-            else
-              msg = std::make_unique<FindRouterMessage>(From);
-            break;
-          case 'S':
-            msg = std::make_unique<GotRouterMessage>(From, relayed);
-            break;
-          case 'I':
-            msg = std::make_unique<PublishIntroMessage>(From, relayed);
-            break;
-          case 'G':
-            if (relayed)
-            {
-              msg = std::make_unique<RelayedGotIntroMessage>();
-              break;
-            }
-            else
-            {
-              msg = std::make_unique<GotIntroMessage>(From);
-              break;
-            }
-          default:
-            llarp::LogWarn("unknown dht message type: ", (char)*strbuf.data());
-            // bad msg type
-            return false;
-        }
-        firstKey = false;
-        return msg != nullptr;
+        case 'N':
+          msg = std::make_unique<FindNameMessage>(from, Key_t{}, 0);
+          serialize::BEncode::decode(in, static_cast<FindNameMessage&>(*msg));
+          break;
+        case 'M':
+          msg = std::make_unique<GotNameMessage>(from, 0, service::EncryptedName{});
+          serialize::BEncode::decode(in, static_cast<GotNameMessage&>(*msg));
+          break;
+        case 'F':
+          msg = std::make_unique<FindIntroMessage>(from, relayed, 0);
+          serialize::BEncode::decode(in, static_cast<FindIntroMessage&>(*msg));
+          break;
+        case 'R':
+          if (relayed)
+            msg = std::make_unique<RelayedFindRouterMessage>(from);
+          else
+            msg = std::make_unique<FindRouterMessage>(from);
+          serialize::BEncode::decode(in, static_cast<FindRouterMessage&>(*msg));
+          break;
+        case 'S':
+          msg = std::make_unique<GotRouterMessage>(from, relayed);
+          serialize::BEncode::decode(in, static_cast<GotRouterMessage&>(*msg));
+          break;
+        case 'I':
+          msg = std::make_unique<PublishIntroMessage>(from, relayed);
+          serialize::BEncode::decode(in, static_cast<PublishIntroMessage&>(*msg));
+          break;
+        case 'G':
+          if (relayed)
+            msg = std::make_unique<RelayedGotIntroMessage>();
+          else
+            msg = std::make_unique<GotIntroMessage>(from);
+          serialize::BEncode::decode(in, static_cast<GotIntroMessage&>(*msg));
+          break;
+        default:
+          LogWarn("unknown dht message type: ", type.front());
+          return nullptr;
       }
-
-      return msg->DecodeKey(*key, buffer);
+      return msg;
     }
-  };
+  }  // namespace
 
   IMessage::Ptr_t
-  DecodeMesssage(const Key_t& from, std::span<const byte_t>& buf, bool relayed)
+  DecodeMesssage(const Key_t& from, std::span<const byte_t> buf, bool relayed)
   {
-    MessageDecoder dec(from, relayed);
-    if (!bencode_read_dict(dec, buf))
-      return nullptr;
-
-    return std::move(dec.msg);
-  }
-
-  struct ListDecoder
-  {
-    ListDecoder(bool hasRelayed, const Key_t& from, std::vector<IMessage::Ptr_t>& list)
-        : relayed(hasRelayed), From(from), l(list)
-    {}
-
-    bool relayed;
-    const Key_t& From;
-    std::vector<IMessage::Ptr_t>& l;
-
-    bool
-    operator()(std::span<const byte_t>& buffer, bool has)
+    try
     {
-      if (!has)
-        return true;
-      auto msg = DecodeMesssage(From, buffer, relayed);
-      if (msg)
-      {
-        l.emplace_back(std::move(msg));
-        return true;
-      }
-
-      return false;
+      bt_dict_consumer in{buf};
+      return decode_message(from, in, relayed);
     }
-  };
+    catch (const std::exception& e)
+    {
+      LogWarn("failed to decode dht message: ", e.what());
+      return nullptr;
+    }
+  }
 
   bool
   DecodeMesssageList(
-      Key_t from, std::span<const byte_t>& buf, std::vector<IMessage::Ptr_t>& list, bool relayed)
+      Key_t from, std::span<const byte_t> buf, std::vector<IMessage::Ptr_t>& list, bool relayed)
   {
-    ListDecoder dec(relayed, from, list);
-    return bencode_read_list(dec, buf);
+    try
+    {
+      bt_list_consumer in{buf};
+      while (not in.is_finished())
+      {
+        auto nested = in.consume_dict_consumer();
+        auto msg = decode_message(from, nested, relayed);
+        if (not msg)
+          return false;
+        list.emplace_back(std::move(msg));
+      }
+      return true;
+    }
+    catch (const std::exception& e)
+    {
+      LogWarn("failed to decode dht message list: ", e.what());
+      return false;
+    }
   }
 }  // namespace llarp::dht

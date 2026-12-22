@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 #include <llarp/util/formattable.hpp>
-#include "ip_range.hpp"
+#include <llarp/net/ip_range.hpp>
 
 namespace llarp::net
 {

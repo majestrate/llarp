@@ -1,11 +1,11 @@
 #include <llarp/util/alloc.h>
-#include "context.hpp"
+#include <llarp/service/context.hpp>
 
 #include <llarp/handlers/null.hpp>
 #include <llarp/handlers/tun.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/router/abstractrouter.hpp>
-#include "endpoint.hpp"
+#include <llarp/service/endpoint.hpp>
 #include <stdexcept>
 
 namespace llarp::service

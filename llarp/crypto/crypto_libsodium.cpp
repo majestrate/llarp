@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "crypto_libsodium.hpp"
+#include <llarp/crypto/crypto_libsodium.hpp>
 #include <algorithm>
 #include <span>
 #include <sodium/crypto_generichash.h>
@@ -11,7 +11,7 @@
 #include <sodium/crypto_aead_xchacha20poly1305.h>
 #include <sodium/randombytes.h>
 #include <sodium/utils.h>
-#include <oxenc/endian.h>
+#include <llarp/encoding/endian.hpp>
 #include <llarp/util/mem.hpp>
 #include <llarp/util/str.hpp>
 #include <cassert>
@@ -320,7 +320,7 @@ namespace llarp::sodium
     std::array<byte_t, 160 + K::SIZE + sizeof(uint64_t)> buf;
     std::ranges::copy(std::span{derived_key_hash_str, 160}, buf.begin());
     std::ranges::copy(k, buf.begin() + 160);
-    oxenc::write_host_as_little(i, buf.data() + 160 + K::SIZE);
+    llarp::write_host_as_little(i, buf.data() + 160 + K::SIZE);
     // n = H(b)
     // h = make_point(n)
     ShortHash n;

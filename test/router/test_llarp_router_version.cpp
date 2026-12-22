@@ -1,5 +1,6 @@
 #include <llarp/router_version.hpp>
 #include <llarp/router/router.hpp>
+#include <llarp/serialize.hpp>
 
 #include <catch2/catch.hpp>
 
@@ -54,9 +55,9 @@ TEST_CASE("BEncode", "[RouterVersion]")
   std::array<byte_t, 128> tmp{};
   std::span<byte_t> buf(tmp);
 
-  CHECK(v1235.BEncode(buf));
+  CHECK_NOTHROW(llarp::serialize::Encode(buf, v1235));
 
-  // BEncode advances the span; the encoded bytes stay at the front of tmp.
+  // Encode advances the span; the encoded bytes stay at the front of tmp.
   CHECK_THAT(reinterpret_cast<const char*>(tmp.data()), Equals("li5ei1ei2ei3ee"));
 }
 
@@ -67,7 +68,7 @@ TEST_CASE("BDecode", "[RouterVersion]")
 
   const std::string bString("li9ei3ei2ei1ee");
   auto buf = llarp::span_const_cast(bString);
-  CHECK(version.BDecode(buf));
+  CHECK_NOTHROW(llarp::serialize::Decode(buf, version));
 
   llarp::RouterVersion expected({3, 2, 1}, 9);
 
@@ -81,5 +82,5 @@ TEST_CASE("Decode long version array", "[RouterVersion]")
 
   const std::string bString("li9ei3ei2ei1ei2ei3ei4ei5ei6ei7ei8ei9ee");
   auto buf = llarp::span_const_cast(bString);
-  CHECK_FALSE(version.BDecode(buf));
+  CHECK_THROWS(llarp::serialize::Decode(buf, version));
 }

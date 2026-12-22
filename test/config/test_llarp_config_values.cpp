@@ -1,7 +1,7 @@
 #include <llarp/config/config.hpp>
 
 #include <catch2/catch.hpp>
-#include "mocks/mock_context.hpp"
+#include <mocks/mock_context.hpp>
 
 using namespace std::literals;
 

@@ -1,8 +1,8 @@
 #include <llarp/util/alloc.h>
-#include "pathset.hpp"
+#include <llarp/path/pathset.hpp>
 
 #include <llarp/dht/messages/pubintro.hpp>
-#include "path.hpp"
+#include <llarp/path/path.hpp>
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/router/abstractrouter.hpp>
 

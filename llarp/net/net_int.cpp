@@ -1,10 +1,10 @@
 #include <llarp/util/alloc.h>
-#include "net_int.hpp"
-#include "ip.hpp"
+#include <llarp/net/net_int.hpp>
+#include <llarp/net/ip.hpp>
 #include <string>
 #include <variant>
 
-#include <oxenc/endian.h>
+#include <llarp/encoding/endian.hpp>
 #include <algorithm>
 
 namespace llarp
@@ -14,13 +14,13 @@ namespace llarp
     huint16_t
     ToHost(port_t x)
     {
-      return huint16_t{oxenc::big_to_host(x.n)};
+      return huint16_t{llarp::big_to_host(x.n)};
     }
 
     huint32_t
     ToHost(ipv4addr_t x)
     {
-      return huint32_t{oxenc::big_to_host(x.n)};
+      return huint32_t{llarp::big_to_host(x.n)};
     }
 
     huint128_t
@@ -32,13 +32,13 @@ namespace llarp
     port_t
     ToNet(huint16_t x)
     {
-      return port_t{oxenc::host_to_big(x.h)};
+      return port_t{llarp::host_to_big(x.h)};
     }
 
     ipv4addr_t
     ToNet(huint32_t x)
     {
-      return ipv4addr_t{oxenc::host_to_big(x.h)};
+      return ipv4addr_t{llarp::host_to_big(x.h)};
     }
 
     ipv6addr_t
@@ -54,7 +54,7 @@ namespace llarp
   {
     c.resize(16);
     std::ranges::fill(c, 0);
-    oxenc::write_host_as_big(h, c.data() + 12);
+    llarp::write_host_as_big(h, c.data() + 12);
     c[11] = 0xff;
     c[10] = 0xff;
   }

@@ -4,7 +4,7 @@
 #include <functional>
 #include <memory>
 
-#include "server.hpp"
+#include <llarp/link/server.hpp>
 
 namespace llarp
 {
@@ -16,7 +16,6 @@ namespace llarp
     {
       eLinkUTP,
       eLinkIWP,
-      eLinkDTLS,
       eLinkMempipe,
       eLinkUnknown
     };

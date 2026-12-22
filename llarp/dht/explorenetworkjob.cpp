@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "explorenetworkjob.hpp"
+#include <llarp/dht/explorenetworkjob.hpp>
 
-#include "context.hpp"
+#include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/findrouter.hpp>
 #include <llarp/router/abstractrouter.hpp>
 

@@ -2,8 +2,8 @@
 
 #include <llarp/crypto/types.hpp>
 #include <llarp/path/path.hpp>
-#include "intro_set.hpp"
-#include "convotag.hpp"
+#include <llarp/service/intro_set.hpp>
+#include <llarp/service/convotag.hpp>
 
 #include <memory>
 #include <set>

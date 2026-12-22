@@ -122,7 +122,7 @@ namespace llarp::service
     inline std::string
     ToHex() const noexcept
     {
-      return oxenc::to_hex(begin(), end());
+      return llarp::to_hex(begin(), end());
     }
     inline bool
     BEncode(std::span<byte_t>& buf) const

@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "buffer.hpp"
+#include <llarp/util/logging/buffer.hpp>
 #include <iomanip>
 #include <iostream>
 

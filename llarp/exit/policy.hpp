@@ -1,6 +1,7 @@
 #pragma once
 
-#include <llarp/util/bencode.hpp>
+#include <llarp/constants/proto.hpp>
+#include <cstdint>
 
 namespace llarp::exit
 {
@@ -10,17 +11,5 @@ namespace llarp::exit
     uint64_t port = 0;
     uint64_t drop = 0;
     uint64_t version = llarp::constants::proto_version;
-
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      return bencode_decode_dict(*this, buf);
-    }
-
-    bool
-    DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& val);
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
   };
 }  // namespace llarp::exit

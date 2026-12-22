@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp/exit/endpoint.hpp>
-#include "tun.hpp"
+#include <llarp/handlers/tun.hpp>
 #include <llarp/dns/server.hpp>
 #include <unordered_map>
 

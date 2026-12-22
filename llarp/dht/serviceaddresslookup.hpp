@@ -1,6 +1,6 @@
 #pragma once
-#include "key.hpp"
-#include "tx.hpp"
+#include <llarp/dht/key.hpp>
+#include <llarp/dht/tx.hpp>
 #include <llarp/service/address.hpp>
 #include <llarp/service/intro_set.hpp>
 

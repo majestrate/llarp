@@ -1,7 +1,7 @@
 #pragma once
 
-#include "queue_manager.hpp"
-#include "threading.hpp"
+#include <llarp/util/thread/queue_manager.hpp>
+#include <llarp/util/thread/threading.hpp>
 
 #include <optional>
 #include <atomic>

@@ -2,7 +2,7 @@
 
 #include <llarp/crypto/types.hpp>
 #include <llarp/ev/ev.hpp>
-#include "session.hpp"
+#include <llarp/link/session.hpp>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/util/thread/queue.hpp>

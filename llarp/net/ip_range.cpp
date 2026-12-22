@@ -1,38 +1,10 @@
 #include <llarp/util/alloc.h>
-#include "ip_range.hpp"
+#include <llarp/net/ip_range.hpp>
 
-#include <oxenc/bt_serialize.h>
-#include <llarp/util/bencode.h>
+#include <llarp/encoding/bt_serialize.hpp>
 
 namespace llarp
 {
-  bool
-  IPRange::BEncode(std::span<byte_t>& buf) const
-  {
-    const auto str = oxenc::bt_serialize(ToString());
-    return llarp::span_write(buf, str.begin(), str.end());
-  }
-
-  bool
-  IPRange::BDecode(std::span<const byte_t>& buf)
-  {
-    const auto* start = buf.data();
-    const auto before = buf.size();
-    if (not bencode_discard(buf))
-      return false;
-    std::string_view data{reinterpret_cast<const char*>(start), before - buf.size()};
-    std::string str;
-    try
-    {
-      oxenc::bt_deserialize(data, str);
-    }
-    catch (std::exception&)
-    {
-      return false;
-    }
-    return FromString(str);
-  }
-
   bool
   IPRange::FromString(std::string str)
   {

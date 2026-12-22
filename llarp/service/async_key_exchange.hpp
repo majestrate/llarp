@@ -2,8 +2,8 @@
 
 #include <llarp/crypto/types.hpp>
 #include <llarp/runtime/task.hpp>
-#include "identity.hpp"
-#include "protocol.hpp"
+#include <llarp/service/identity.hpp>
+#include <llarp/service/protocol.hpp>
 
 namespace llarp
 {

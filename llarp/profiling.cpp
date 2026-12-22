@@ -1,53 +1,12 @@
 #include <llarp/util/alloc.h>
-#include "profiling.hpp"
-#include <oxenc/bt_producer.h>
-#include <oxenc/bt_serialize.h>
-
-#include "util/file.hpp"
-#include "util/logging.hpp"
-
-using oxenc::bt_dict_consumer;
-using oxenc::bt_dict_producer;
+#include <llarp/profiling.hpp>
+#include <llarp/serialize.hpp>
+#include <llarp/util/file.hpp>
+#include <llarp/util/logging.hpp>
 
 namespace llarp
 {
   static auto logcat = log::Cat("profiling");
-
-  RouterProfile::RouterProfile(bt_dict_consumer dict)
-  {
-    BDecode(std::move(dict));
-  }
-
-  void
-  RouterProfile::BEncode(bt_dict_producer& dict) const
-  {
-    dict.append("g", connectGoodCount);
-    dict.append("p", pathSuccessCount);
-    dict.append("q", pathTimeoutCount);
-    dict.append("s", pathFailCount);
-    dict.append("t", connectTimeoutCount);
-    dict.append("u", lastUpdated.count());
-    dict.append("v", version);
-  }
-
-  void
-  RouterProfile::BDecode(bt_dict_consumer dict)
-  {
-    if (dict.skip_until("g"))
-      connectGoodCount = dict.consume_integer<uint64_t>();
-    if (dict.skip_until("p"))
-      pathSuccessCount = dict.consume_integer<uint64_t>();
-    if (dict.skip_until("q"))
-      pathTimeoutCount = dict.consume_integer<uint64_t>();
-    if (dict.skip_until("s"))
-      pathFailCount = dict.consume_integer<uint64_t>();
-    if (dict.skip_until("t"))
-      connectTimeoutCount = dict.consume_integer<uint64_t>();
-    if (dict.skip_until("u"))
-      lastUpdated = llarp_time_t{dict.consume_integer<uint64_t>()};
-    if (dict.skip_until("v"))
-      version = dict.consume_integer<uint64_t>();
-  }
 
   void
   RouterProfile::Decay()
@@ -257,26 +216,27 @@ namespace llarp
       m_LastSave = llarp::time_now_ms();
       return true;
     }
-    std::string buf;
+    std::vector<byte_t> buf;
     {
       util::Lock lock{m_ProfilesMutex};
       buf.resize((m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8)) + 8);
-      bt_dict_producer d{buf.data(), buf.size()};
+      auto storage = std::span<byte_t>{buf};
+      auto out = storage;
       try
       {
-        BEncode(d);
+        serialize::Encode(out, *this);
       }
       catch (const std::exception& e)
       {
         log::warning(logcat, "Failed to encode profiling data: {}", e.what());
         return false;
       }
-      buf.resize(d.view().end() - buf.data());
+      buf.resize(llarp::span_consumed(storage, out).size());
     }
 
     try
     {
-      util::dump_file(fpath, buf);
+      util::dump_file(fpath, buf.data(), buf.size());
     }
     catch (const std::exception& e)
     {
@@ -286,26 +246,6 @@ namespace llarp
 
     m_LastSave = llarp::time_now_ms();
     return true;
-  }
-
-  void
-  Profiling::BEncode(bt_dict_producer& dict) const
-  {
-    for (const auto& [r_id, profile] : m_Profiles)
-      profile.BEncode(dict.append_dict(r_id.ToView()));
-  }
-
-  void
-  Profiling::BDecode(bt_dict_consumer dict)
-  {
-    m_Profiles.clear();
-    while (dict)
-    {
-      auto [rid, subdict] = dict.next_dict_consumer();
-      if (rid.size() != RouterID::SIZE)
-        throw std::invalid_argument{"invalid RouterID"};
-      m_Profiles.emplace(reinterpret_cast<const byte_t*>(rid.data()), subdict);
-    }
   }
 
   bool
@@ -319,8 +259,10 @@ namespace llarp
     try
     {
       std::string data = util::slurp_file(fname);
+      auto view =
+          std::span<const byte_t>{reinterpret_cast<const byte_t*>(data.data()), data.size()};
       util::Lock lock{m_ProfilesMutex};
-      BDecode(bt_dict_consumer{data});
+      serialize::Decode(view, *this);
     }
     catch (const std::exception& e)
     {

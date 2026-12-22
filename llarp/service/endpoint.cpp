@@ -1,13 +1,13 @@
 #include <llarp/util/alloc.h>
-#include "endpoint.hpp"
-#include "endpoint_state.hpp"
-#include "endpoint_util.hpp"
-#include "hidden_service_address_lookup.hpp"
-#include "auth.hpp"
-#include "outbound_context.hpp"
-#include "protocol.hpp"
-#include "info.hpp"
-#include "protocol_type.hpp"
+#include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_state.hpp>
+#include <llarp/service/endpoint_util.hpp>
+#include <llarp/service/hidden_service_address_lookup.hpp>
+#include <llarp/service/auth.hpp>
+#include <llarp/service/outbound_context.hpp>
+#include <llarp/service/protocol.hpp>
+#include <llarp/service/info.hpp>
+#include <llarp/service/protocol_type.hpp>
 
 #include <llarp/net/ip.hpp>
 #include <llarp/net/ip_range.hpp>

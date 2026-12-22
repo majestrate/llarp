@@ -1,6 +1,6 @@
 #pragma once
 
-#include "key.hpp"
+#include <llarp/dht/key.hpp>
 #include <llarp/router_contact.hpp>
 
 namespace llarp::dht

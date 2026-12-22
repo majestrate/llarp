@@ -6,12 +6,12 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/router/router.hpp>
-#include "mocks/mock_hasher.hpp"
+#include <mocks/mock_hasher.hpp>
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/priority_queue.hpp>
 #include <llarp/util/time.hpp>
 
-#include "actor_test_util.hpp"
+#include <actor_test_util.hpp>
 #include <catch2/catch.hpp>
 
 #include <array>
@@ -665,7 +665,7 @@ TEST_CASE(
   llarp::test::wait_idle(f.linkLayer->actor());
 
   auto ack = CreatePacket(Command::eACKS, 9, 0, 0);
-  oxenc::write_host_as_big(uint64_t{0}, ack.data() + CommandOverhead + PacketOverhead);
+  llarp::write_host_as_big(uint64_t{0}, ack.data() + CommandOverhead + PacketOverhead);
   ack[PacketOverhead + 10] = byte_t{0b0000'0001};
 
   f.linkLayer->actor().dispatch(
@@ -723,8 +723,8 @@ TEST_CASE(
   auto mack = CreatePacket(Command::eMACK, 1 + (2 * sizeof(uint64_t)), 0, 0);
   mack[PacketOverhead + CommandOverhead] = byte_t{2};
   byte_t* ptr = mack.data() + PacketOverhead + CommandOverhead + 1;
-  oxenc::write_host_as_big(uint64_t{0}, ptr);
-  oxenc::write_host_as_big(uint64_t{1}, ptr + sizeof(uint64_t));
+  llarp::write_host_as_big(uint64_t{0}, ptr);
+  llarp::write_host_as_big(uint64_t{1}, ptr + sizeof(uint64_t));
 
   llarp::test::run_fn(f.linkLayer->actor(), [&] { SessionTestPeer::HandleMACK(*f.session, mack); });
 

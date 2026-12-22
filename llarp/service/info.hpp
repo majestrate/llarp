@@ -1,11 +1,16 @@
 #pragma once
 
+#include <llarp/constants/proto.hpp>
 #include <llarp/crypto/types.hpp>
-#include "address.hpp"
-#include "vanity.hpp"
-#include <llarp/util/bencode.hpp>
+#include <llarp/service/address.hpp>
+#include <llarp/service/vanity.hpp>
 
 #include <optional>
+
+namespace llarp::serialize
+{
+  class BEncode;
+}
 
 namespace llarp::service
 {
@@ -89,19 +94,7 @@ namespace llarp::service
     bool
     CalculateAddress(std::array<byte_t, 32>& data) const;
 
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      if (not bencode_decode_dict(*this, buf))
-        return false;
-      return UpdateAddr();
-    }
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
+    friend class llarp::serialize::BEncode;
   };
 }  // namespace llarp::service
 

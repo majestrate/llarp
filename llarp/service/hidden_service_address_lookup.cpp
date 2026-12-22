@@ -1,8 +1,8 @@
 #include <llarp/util/alloc.h>
-#include "hidden_service_address_lookup.hpp"
+#include <llarp/service/hidden_service_address_lookup.hpp>
 
 #include <llarp/dht/messages/findintro.hpp>
-#include "endpoint.hpp"
+#include <llarp/service/endpoint.hpp>
 #include <utility>
 
 namespace llarp::service

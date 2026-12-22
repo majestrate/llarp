@@ -1,14 +1,11 @@
 #include <llarp/util/alloc.h>
-#include "types.hpp"
+#include <llarp/crypto/types.hpp>
 #include <algorithm>
+#include <llarp/encoding/hex.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/file.hpp>
 #include <llarp/util/fs.hpp>
-
-#include <iterator>
-
-#include <oxenc/hex.h>
 
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_sign_ed25519.h>
@@ -34,14 +31,14 @@ namespace llarp
   {
     if (str.size() != 2 * size())
       return false;
-    oxenc::from_hex(str.begin(), str.end(), begin());
+    llarp::from_hex(str.begin(), str.end(), begin());
     return true;
   }
 
   std::string
   PubKey::ToString() const
   {
-    return oxenc::to_hex(begin(), end());
+    return llarp::to_hex(begin(), end());
   }
 
   SecretKey::SecretKey(const std::array<byte_t, SECKEYSIZE>& buf) : SecretKey{}

@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/dht/context.hpp>
-#include "findintro.hpp"
-#include "gotintro.hpp"
+#include <llarp/dht/messages/findintro.hpp>
+#include <llarp/dht/messages/gotintro.hpp>
 #include <llarp/routing/message.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/nodedb.hpp>
@@ -9,67 +9,6 @@
 namespace llarp::dht
 {
   FindIntroMessage::~FindIntroMessage() = default;
-
-  bool
-  FindIntroMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& val)
-  {
-    bool read = false;
-
-    if (!BEncodeMaybeReadDictEntry("N", tagName, read, k, val))
-      return false;
-
-    if (!BEncodeMaybeReadDictInt("O", relayOrder, read, k, val))
-      return false;
-
-    if (!BEncodeMaybeReadDictEntry("S", location, read, k, val))
-      return false;
-
-    if (!BEncodeMaybeReadDictInt("T", txID, read, k, val))
-      return false;
-
-    if (!BEncodeMaybeVerifyVersion("V", version, llarp::constants::proto_version, read, k, val))
-      return false;
-
-    return read;
-  }
-
-  bool
-  FindIntroMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-
-    // message id
-    if (!BEncodeWriteDictMsgType(buf, "A", "F"))
-      return false;
-    if (tagName.Empty())
-    {
-      // relay order
-      if (!BEncodeWriteDictInt("O", relayOrder, buf))
-        return false;
-
-      // service address
-      if (!BEncodeWriteDictEntry("S", location, buf))
-        return false;
-    }
-    else
-    {
-      if (!BEncodeWriteDictEntry("N", tagName, buf))
-        return false;
-
-      // relay order
-      if (!BEncodeWriteDictInt("O", relayOrder, buf))
-        return false;
-    }
-    // txid
-    if (!BEncodeWriteDictInt("T", txID, buf))
-      return false;
-    // protocol version
-    if (!BEncodeWriteDictInt("V", llarp::constants::proto_version, buf))
-      return false;
-
-    return bencode_end(buf);
-  }
 
   runtime::Task<bool>
   FindIntroMessage::HandleMessage(

@@ -1,8 +1,8 @@
 #pragma once
-#include "ev.hpp"
-#include "../constants/platform.hpp"
-#include "../util/buffer.hpp"
-#include "../net/sock_addr.hpp"
+#include <llarp/ev/ev.hpp>
+#include <llarp/constants/platform.hpp>
+#include <llarp/util/buffer.hpp>
+#include <llarp/net/sock_addr.hpp>
 #include <concepts>
 #include <ranges>
 #include <span>

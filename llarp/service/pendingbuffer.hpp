@@ -1,6 +1,6 @@
 #pragma once
 
-#include "protocol.hpp"
+#include <llarp/service/protocol.hpp>
 #include <llarp/util/buffer.hpp>
 #include <vector>
 

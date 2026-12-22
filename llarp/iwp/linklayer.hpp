@@ -5,8 +5,8 @@
 #include <llarp/config/key_manager.hpp>
 #include <llarp/ev/ev.hpp>
 
-#include "hasher.hpp"
-#include "session.hpp"
+#include <llarp/iwp/hasher.hpp>
+#include <llarp/iwp/session.hpp>
 
 #include <atomic>
 #include <memory>

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <llarp/link/session.hpp>
-#include <llarp/util/bencode.hpp>
 #include <llarp/path/path_types.hpp>
 
 #include <vector>
@@ -23,26 +22,6 @@ namespace llarp
     ILinkMessage() = default;
 
     virtual ~ILinkMessage() = default;
-
-    virtual bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) = 0;
-
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      // default version if not specified is 0
-      uint64_t v = 0;
-      // seek for version and set it if we got it
-      if (BEncodeSeekDictVersion(v, buf, 'v'))
-      {
-        version = v;
-      }
-      // when we hit the code path version is set and we can tell how to decode
-      return bencode_decode_dict(*this, buf);
-    }
-
-    virtual bool
-    BEncode(std::span<byte_t>& buf) const = 0;
 
     virtual runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const = 0;

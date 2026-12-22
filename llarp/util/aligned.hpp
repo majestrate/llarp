@@ -1,10 +1,10 @@
 #pragma once
-#include "types.hpp"
-#include "buffer.hpp"
+#include <llarp/util/types.hpp>
+#include <llarp/util/buffer.hpp>
 #include <fmt/ranges.h>
 #include <llarp/util/formattable.hpp>
 
-#include <oxenc/hex.h>
+#include <llarp/encoding/hex.hpp>
 
 #include <algorithm>
 #include <array>
@@ -154,7 +154,7 @@ namespace fmt
     auto
     format(const T& val, FormatContext& ctx) const
     {
-      auto it = oxenc::hex_encoder{val.begin(), val.end()};
+      auto it = llarp::hex_encoder{val.begin(), val.end()};
       return std::copy(it, it.end(), ctx.out());
     }
   };

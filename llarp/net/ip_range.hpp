@@ -1,8 +1,8 @@
 #pragma once
 
-#include "ip.hpp"
-#include "net_int.hpp"
-#include "net_bits.hpp"
+#include <llarp/net/ip.hpp>
+#include <llarp/net/net_int.hpp>
+#include <llarp/net/net_bits.hpp>
 #include <llarp/util/bits.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/types.hpp>
@@ -164,12 +164,6 @@ namespace llarp
 
     bool
     FromString(std::string str);
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BDecode(std::span<const byte_t>& buf);
 
     /// Finds a free private use range not overlapping the given ranges.
     static std::optional<IPRange>

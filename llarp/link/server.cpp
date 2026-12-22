@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "server.hpp"
+#include <llarp/link/server.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/crypto/crypto.hpp>
@@ -10,7 +10,7 @@
 #include <utility>
 #include <unordered_set>
 #include <llarp/router/abstractrouter.hpp>
-#include <oxenc/variant.h>
+#include <llarp/encoding/variant.hpp>
 #include <algorithm>
 
 static constexpr auto LINK_LAYER_TICK_INTERVAL = 100ms;

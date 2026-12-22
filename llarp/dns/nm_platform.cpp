@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "nm_platform.hpp"
+#include <llarp/dns/nm_platform.hpp>
 #ifdef WITH_SYSTEMD
 
 extern "C"

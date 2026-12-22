@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "ini.hpp"
+#include <llarp/config/ini.hpp>
 
 #include <llarp/util/logging.hpp>
 #include <llarp/util/formattable.hpp>

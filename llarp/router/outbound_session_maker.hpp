@@ -1,8 +1,8 @@
 #pragma once
 
-#include "i_outbound_session_maker.hpp"
+#include <llarp/router/i_outbound_session_maker.hpp>
 
-#include "i_rc_lookup_handler.hpp"
+#include <llarp/router/i_rc_lookup_handler.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/util/thread/threading.hpp>
 

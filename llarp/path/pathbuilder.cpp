@@ -1,9 +1,10 @@
 #include <llarp/util/alloc.h>
-#include "pathbuilder.hpp"
-#include "path_context.hpp"
+#include <llarp/path/pathbuilder.hpp>
+#include <llarp/path/path_context.hpp>
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/messages/relay_commit.hpp>
+#include <llarp/serialize.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/profiling.hpp>
@@ -81,7 +82,11 @@ namespace llarp
 
       auto buf = std::span<byte_t>(frame.data(), frame.size()).subspan(EncryptedFrameOverheadSize);
       // encode record
-      if (!record.BEncode(buf))
+      try
+      {
+        serialize::Encode(buf, record);
+      }
+      catch (const std::exception&)
       {
         // failed to encode?
         LogError(pathset->Name(), " Failed to generate Commit Record");

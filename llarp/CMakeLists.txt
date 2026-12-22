@@ -119,6 +119,8 @@ add_library(lokinet-nodedb
   router_contact.cpp
   router_id.cpp
   router_version.cpp
+  serialize/net.cpp
+  serialize/rc.cpp
 )
 
 set(BOOTSTRAP_FALLBACKS)
@@ -172,6 +174,7 @@ add_library(lokinet-dht
   dht/messages/pubintro.cpp
   dht/messages/findname.cpp
   dht/messages/gotname.cpp
+  serialize/dht.cpp
   dht/publishservicejob.cpp
   dht/recursiverouterlookup.cpp
   dht/serviceaddresslookup.cpp
@@ -206,9 +209,6 @@ add_library(lokinet-layer-onion
 # layer 2 frames into layer 1 symbols which in the case of iwp are encrypted udp/ip packets
 add_library(lokinet-layer-wire
   STATIC
-  dtls/dtls.cpp
-  dtls/messages.cpp
-  dtls/session.cpp
   iwp/hasher.cpp
   iwp/iwp.cpp
   iwp/linklayer.cpp
@@ -228,6 +228,7 @@ add_library(lokinet-layer-link
   messages/dht_immediate.cpp
   messages/link_intro.cpp
   messages/link_message_parser.cpp
+  serialize/link.cpp
 )
 
 # lokinet-context holds the contextualized god objects for a lokinet instance
@@ -255,6 +256,7 @@ add_library(lokinet-layer-routing
   routing/path_transfer_message.cpp
   routing/transfer_traffic_message.cpp
   routing/message.cpp
+  serialize/routing.cpp
 )
 
 # kitchen sink to be removed after refactor
@@ -291,6 +293,7 @@ add_library(lokinet-service-deprecated-kitchensink
   service/sendcontext.cpp
   service/session.cpp
   service/tag.cpp
+  serialize/service.cpp
 )
 
 add_library(lokinet-layer-platform
@@ -449,7 +452,6 @@ target_link_libraries(lokinet-layers INTERFACE
 
 
 target_link_libraries(lokinet-cryptography PUBLIC
-  oxenc::oxenc
   sodium
 )
 
@@ -464,15 +466,7 @@ target_link_libraries(lokinet-platform PUBLIC
 
 target_link_libraries(lokinet-util PUBLIC
   filesystem
-  oxenc::oxenc
 )
-
-if(BUILD_STATIC_DEPS)
-  target_link_libraries(lokinet-layer-wire PUBLIC OpenSSL::SSL OpenSSL::Crypto sctplib)
-else()
-  target_link_libraries(lokinet-layer-wire PUBLIC openssl sctplib)
-endif()
-
 
 file(GLOB_RECURSE docs_SRC */*.hpp *.hpp)
 set(DOCS_SRC ${docs_SRC} PARENT_SCOPE)

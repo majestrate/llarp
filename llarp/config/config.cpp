@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "config.hpp"
-#include "definition.hpp"
-#include "ini.hpp"
+#include <llarp/config/config.hpp>
+#include <llarp/config/definition.hpp>
+#include <llarp/config/ini.hpp>
 
 #include <llarp/constants/files.hpp>
 #include <llarp/constants/platform.hpp>

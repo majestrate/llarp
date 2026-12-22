@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
-#include "network_loki_lokinet_LokinetDaemon.h"
-#include "lokinet_jni_common.hpp"
+#include <jni/network_loki_lokinet_LokinetDaemon.h>
+#include <jni/lokinet_jni_common.hpp>
 #include <llarp.hpp>
 #include <llarp/config/config.hpp>
 #include <llarp/router/abstractrouter.hpp>

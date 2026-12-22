@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
-#include "buffer.hpp"
-#include <oxenc/endian.h>
+#include <llarp/util/buffer.hpp>
+#include <llarp/encoding/endian.hpp>
 
 #include <cstdarg>
 #include <cstdio>
@@ -31,7 +31,7 @@ namespace llarp
     {
       if (buf.size() < sizeof(UInt))
         return false;
-      oxenc::write_host_as_big(i, buf.data());
+      llarp::write_host_as_big(i, buf.data());
       buf = buf.subspan(sizeof(UInt));
       return true;
     }
@@ -42,7 +42,7 @@ namespace llarp
     {
       if (buf.size() < sizeof(UInt))
         return false;
-      i = oxenc::load_big_to_host<UInt>(buf.data());
+      i = llarp::load_big_to_host<UInt>(buf.data());
       buf = buf.subspan(sizeof(UInt));
       return true;
     }

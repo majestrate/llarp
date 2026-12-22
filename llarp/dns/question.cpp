@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "question.hpp"
+#include <llarp/dns/question.hpp>
 
 #include <llarp/util/logging.hpp>
 #include <llarp/util/str.hpp>
-#include "dns.hpp"
+#include <llarp/dns/dns.hpp>
 
 namespace llarp::dns
 {

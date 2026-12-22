@@ -1,9 +1,10 @@
 #include <llarp/util/alloc.h>
-#include "ev.hpp"
+#include <llarp/ev/ev.hpp>
 
-#include "tcp_handle.hpp"
-#include "udp_handle.hpp"
+#include <llarp/ev/tcp_handle.hpp>
+#include <llarp/ev/udp_handle.hpp>
 
+#include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>
 #include <llarp/util/str.hpp>
 #include <cstddef>
@@ -15,9 +16,9 @@
 #endif
 
 #ifdef USE_IO_URING
-#include "io_uring.hpp"
+#include <llarp/ev/io_uring.hpp>
 #else
-#include "libuv.hpp"
+#include <llarp/ev/libuv.hpp>
 #endif
 #include <llarp/net/net.hpp>
 

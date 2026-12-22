@@ -2,9 +2,9 @@
 
 #include <llarp/router_id.hpp>
 #include <llarp/runtime/task.hpp>
-#include <llarp/util/bencode.h>
 
 #include <memory>
+#include <span>
 
 namespace llarp
 {
@@ -16,9 +16,6 @@ namespace llarp
   {
     LinkMessageParser(AbstractRouter* router);
     ~LinkMessageParser();
-
-    bool
-    operator()(std::span<const byte_t>& buffer, const std::span<const byte_t>* key);
 
     /// start processig message from a link session
     runtime::Task<bool>
@@ -34,11 +31,6 @@ namespace llarp
     Reset();
 
    private:
-    RouterID
-    GetCurrentFrom();
-
-   private:
-    bool firstkey;
     AbstractRouter* router;
     ILinkSession* from;
     ILinkMessage* msg;

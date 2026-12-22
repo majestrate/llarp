@@ -1,7 +1,8 @@
-#include "worker.hpp"
-#include "session.hpp"
-#include "linklayer.hpp"
+#include <llarp/iwp/worker.hpp>
+#include <llarp/iwp/session.hpp>
+#include <llarp/iwp/linklayer.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/util/logging.hpp>
 #include <algorithm>
 
 namespace llarp::iwp

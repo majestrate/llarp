@@ -3,7 +3,7 @@
 #include <llarp/service/address.hpp>
 #include <llarp/service/convotag.hpp>
 #include <llarp/service/protocol_type.hpp>
-#include "router_id.hpp"
+#include <llarp/router_id.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/dns/srv_data.hpp>
 #include <llarp/runtime/task.hpp>

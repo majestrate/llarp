@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "platform.hpp"
+#include <llarp/dns/platform.hpp>
 
 namespace llarp::dns
 {

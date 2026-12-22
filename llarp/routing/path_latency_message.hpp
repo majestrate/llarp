@@ -1,6 +1,6 @@
 #pragma once
 
-#include "message.hpp"
+#include <llarp/routing/message.hpp>
 
 namespace llarp::routing
 {
@@ -9,12 +9,6 @@ namespace llarp::routing
     uint64_t T = 0;
     uint64_t L = 0;
     PathLatencyMessage();
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
     void
     Clear() override

@@ -3,8 +3,8 @@
 #include <deque>
 #include <stdexcept>
 #include <unordered_map>
-#include "../net/sock_addr.hpp"
-#include "io_uring.hpp"
+#include <llarp/net/sock_addr.hpp>
+#include <llarp/ev/io_uring.hpp>
 #include <liburing.h>
 #include <sys/socket.h>
 
@@ -14,15 +14,13 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/vpn/platform.hpp>
-#include <llarp/net/sock_addr.hpp>
 #include <llarp/util/buffer.hpp>
-#include "llarp/ev/ev.hpp"
-#include "llarp/util/types.hpp"
-#include "udp_handle.hpp"
+#include <llarp/ev/ev.hpp>
+#include <llarp/util/types.hpp>
+#include <llarp/ev/udp_handle.hpp>
 
 #include <new>
 #include <queue>
-#include <stdexcept>
 #include <algorithm>
 
 namespace llarp::io_uring

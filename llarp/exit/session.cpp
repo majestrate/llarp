@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "session.hpp"
+#include <llarp/exit/session.hpp>
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/endpoint_base.hpp>
@@ -28,7 +28,6 @@ namespace llarp::exit
       , m_Counter{0}
       , m_LastUse{r->Now()}
       , m_BundleRC{false}
-      , m_Parent{parent}
   {
     CryptoManager::instance()->identity_keygen(m_ExitIdentity);
   }

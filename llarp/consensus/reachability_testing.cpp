@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "reachability_testing.hpp"
+#include <llarp/consensus/reachability_testing.hpp>
 #include <chrono>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/util/logging.hpp>

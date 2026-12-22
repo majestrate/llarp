@@ -1,15 +1,16 @@
 #include <llarp/util/alloc.h>
-#include "message_parser.hpp"
+#include <llarp/routing/message_parser.hpp>
 
 #include <llarp/exit/exit_messages.hpp>
 #include <llarp/messages/discard.hpp>
 #include <llarp/path/path_types.hpp>
-#include "dht_message.hpp"
-#include "path_confirm_message.hpp"
-#include "path_latency_message.hpp"
-#include "path_transfer_message.hpp"
-#include "transfer_traffic_message.hpp"
-#include <llarp/util/mem.hpp>
+#include <llarp/serialize.hpp>
+#include <llarp/routing/dht_message.hpp>
+#include <llarp/routing/path_confirm_message.hpp>
+#include <llarp/routing/path_latency_message.hpp>
+#include <llarp/routing/path_transfer_message.hpp>
+#include <llarp/routing/transfer_traffic_message.hpp>
+#include <llarp/util/logging.hpp>
 
 namespace llarp::routing
 {
@@ -34,111 +35,96 @@ namespace llarp::routing
 
   InboundMessageParser::~InboundMessageParser() = default;
 
-  bool
-  InboundMessageParser::operator()(
-      std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
-  {
-    if (key == nullptr && firstKey)
-    {
-      // empty dict
-      return false;
-    }
-    if (!key)
-      return true;
-    if (firstKey)
-    {
-      std::span<const byte_t> strbuf;
-      if (!(llarp::span_starts_with(*key, "A")))
-        return false;
-      if (!bencode_read_string(buffer, strbuf))
-        return false;
-      if (strbuf.size() != 1)
-        return false;
-      ourKey = *strbuf.data();
-      LogDebug("routing message '", std::string{ourKey, 1}, "'");
-      switch (ourKey)
-      {
-        case 'D':
-          msg = &m_Holder->D;
-          break;
-        case 'L':
-          msg = &m_Holder->L;
-          break;
-        case 'M':
-          msg = &m_Holder->M;
-          break;
-        case 'P':
-          msg = &m_Holder->P;
-          break;
-        case 'T':
-          msg = &m_Holder->T;
-          break;
-        case 'H':
-          msg = &m_Holder->H;
-          break;
-        case 'I':
-          msg = &m_Holder->I;
-          break;
-        case 'G':
-          msg = &m_Holder->G;
-          break;
-        case 'J':
-          msg = &m_Holder->J;
-          break;
-        case 'O':
-          msg = &m_Holder->O;
-          break;
-        case 'U':
-          msg = &m_Holder->U;
-          break;
-        case 'C':
-          msg = &m_Holder->C;
-          break;
-        default:
-          llarp::LogError("invalid routing message id: ", *strbuf.data());
-      }
-      if (msg)
-        msg->version = version;
-      firstKey = false;
-      return msg != nullptr;
-    }
-
-    return msg->DecodeKey(*key, buffer);
-  }
-
   runtime::Task<bool>
   InboundMessageParser::ParseMessageBuffer(
       std::span<const byte_t> buf, IMessageHandler* h, const PathID_t& from, AbstractRouter* r)
   {
-    // Parse into a coroutine-local parser instance so concurrent coroutines
+    // Parse into a coroutine-local holder so concurrent coroutines
     // suspended inside HandleMessage cannot clobber shared message storage.
-    InboundMessageParser local;
-    bool result = false;
-    local.msg = nullptr;
-    local.firstKey = true;
-    uint64_t v = 0;
-    if (BEncodeSeekDictVersion(v, buf, 'V'))
+    MessageHolder holder{};
+    IMessage* msg = nullptr;
+    char msgType = '\0';
+
+    try
     {
-      local.version = v;
-    }
-    if (bencode_read_dict(local, buf))
-    {
-      local.msg->from = from;
-      LogDebug("handle routing message ", local.msg->S, " from ", from.ToHex());
-      result = co_await local.msg->HandleMessage(h, r);
-      if (!result)
+      bt_dict_consumer dict{buf};
+      auto [key, type] = bt_dict_consumer{dict}.next_string();
+      if (key != "A" or type.size() != 1)
       {
-        llarp::LogWarn("Failed to handle inbound routing message ", local.ourKey);
+        llarp::LogError("invalid routing message header");
+        co_return false;
+      }
+      msgType = type.front();
+      LogDebug("routing message '", std::string{1, msgType}, "'");
+      switch (msgType)
+      {
+        case 'D':
+          msg = &holder.D;
+          serialize::BEncode::decode(dict, holder.D);
+          break;
+        case 'L':
+          msg = &holder.L;
+          serialize::BEncode::decode(dict, holder.L);
+          break;
+        case 'M':
+          msg = &holder.M;
+          serialize::BEncode::decode(dict, holder.M);
+          break;
+        case 'P':
+          msg = &holder.P;
+          serialize::BEncode::decode(dict, holder.P);
+          break;
+        case 'T':
+          msg = &holder.T;
+          serialize::BEncode::decode(dict, holder.T);
+          break;
+        case 'H':
+          msg = &holder.H;
+          serialize::BEncode::decode(dict, holder.H);
+          break;
+        case 'I':
+          msg = &holder.I;
+          serialize::BEncode::decode(dict, holder.I);
+          break;
+        case 'G':
+          msg = &holder.G;
+          serialize::BEncode::decode(dict, holder.G);
+          break;
+        case 'J':
+          msg = &holder.J;
+          serialize::BEncode::decode(dict, holder.J);
+          break;
+        case 'O':
+          msg = &holder.O;
+          serialize::BEncode::decode(dict, holder.O);
+          break;
+        case 'U':
+          msg = &holder.U;
+          serialize::BEncode::decode(dict, holder.U);
+          break;
+        case 'C':
+          msg = &holder.C;
+          serialize::BEncode::decode(dict, holder.C);
+          break;
+        default:
+          llarp::LogError("invalid routing message id: ", msgType);
+          co_return false;
       }
     }
-    else
+    catch (const std::exception& e)
     {
-      llarp::LogError("read dict failed in routing layer");
+      llarp::LogError("failed to decode routing message: ", e.what());
+      co_return false;
     }
-    if (local.msg)
-      local.msg->Clear();
-    local.msg = nullptr;
-    local.version = 0;
+
+    msg->from = from;
+    LogDebug("handle routing message ", msg->S, " from ", from.ToHex());
+    const bool result = co_await msg->HandleMessage(h, r);
+    if (not result)
+    {
+      llarp::LogWarn("Failed to handle inbound routing message ", msgType);
+    }
+    msg->Clear();
     co_return result;
   }
 }  // namespace llarp::routing

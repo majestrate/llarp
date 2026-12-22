@@ -4,7 +4,7 @@
 #include <llarp/config/key_manager.hpp>
 #include <memory>
 #include <llarp/util/types.hpp>
-#include "i_outbound_message_handler.hpp"
+#include <llarp/router/i_outbound_message_handler.hpp>
 #include <vector>
 #include <llarp/ev/ev.hpp>
 #include <llarp/link/session.hpp>
@@ -72,7 +72,7 @@ namespace llarp
     struct PathContext;
     class TransitWorker;
     class PathWorker;
-    struct BuildLimiter;
+    class BuildLimiter;
   }  // namespace path
 
   namespace routing

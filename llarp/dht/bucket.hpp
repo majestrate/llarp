@@ -1,7 +1,8 @@
 #pragma once
 
-#include "kademlia.hpp"
-#include "key.hpp"
+#include <llarp/dht/kademlia.hpp>
+#include <llarp/dht/key.hpp>
+#include <llarp/util/logging.hpp>
 
 #include <algorithm>
 #include <map>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp.hpp>
-#include "hive_router.hpp"
+#include <llarp/tooling/hive_router.hpp>
 
 namespace tooling
 {

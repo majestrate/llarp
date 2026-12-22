@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
-#include "rr.hpp"
-#include "dns.hpp"
+#include <llarp/dns/rr.hpp>
+#include <llarp/dns/dns.hpp>
 #include <llarp/util/formattable.hpp>
 #include <llarp/util/mem.hpp>
 #include <llarp/util/logging.hpp>

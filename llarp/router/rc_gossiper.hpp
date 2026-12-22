@@ -1,10 +1,10 @@
 #pragma once
 
 #include <llarp/util/decaying_hashset.hpp>
-#include "i_gossiper.hpp"
-#include "i_outbound_message_handler.hpp"
+#include <llarp/router/i_gossiper.hpp>
+#include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/link/i_link_manager.hpp>
-#include "abstractrouter.hpp"
+#include <llarp/router/abstractrouter.hpp>
 
 namespace llarp
 {

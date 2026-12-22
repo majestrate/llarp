@@ -1,7 +1,8 @@
 #pragma once
 
-#include "encrypted.hpp"
-#include "types.hpp"
+#include <llarp/constants/proto.hpp>
+#include <llarp/crypto/encrypted.hpp>
+#include <llarp/crypto/types.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/util/buffer.hpp>

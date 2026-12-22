@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
-#include "encrypted_frame.hpp"
-#include "crypto.hpp"
+#include <llarp/crypto/encrypted_frame.hpp>
+#include <llarp/crypto/crypto.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>
 #include <algorithm>

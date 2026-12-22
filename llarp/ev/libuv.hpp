@@ -1,7 +1,7 @@
 #pragma once
 #ifdef WITH_LIBUV
-#include "ev.hpp"
-#include "udp_handle.hpp"
+#include <llarp/ev/ev.hpp>
+#include <llarp/ev/udp_handle.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <uvw/loop.h>
 #include <uvw/async.h>
@@ -19,7 +19,7 @@ namespace llarp::uv
   class UVWakeup;
   class UVRepeater;
   class UVTicker;
-  class UDPHandle;
+  struct UDPHandle;
 
   class TCPConnectionPoolImpl;
   class TCPAcceptorImpl;

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "message.hpp"
-#include "platform.hpp"
+#include <llarp/dns/message.hpp>
+#include <llarp/dns/platform.hpp>
 #include <llarp/config/config.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/net.hpp>

@@ -1,10 +1,10 @@
 #pragma once
 
 #include <llarp/crypto/encrypted_frame.hpp>
-#include "ihophandler.hpp"
-#include "path_types.hpp"
-#include "pathset.hpp"
-#include "transit_hop.hpp"
+#include <llarp/path/ihophandler.hpp>
+#include <llarp/path/path_types.hpp>
+#include <llarp/path/pathset.hpp>
+#include <llarp/path/transit_hop.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/util/compare_ptr.hpp>

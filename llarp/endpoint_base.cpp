@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "endpoint_base.hpp"
+#include <llarp/endpoint_base.hpp>
 
-#include "llarp/util/algorithm.hpp"
+#include <llarp/util/algorithm.hpp>
 
 namespace llarp
 {

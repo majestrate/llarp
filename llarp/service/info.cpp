@@ -1,8 +1,8 @@
 #include <llarp/util/alloc.h>
-#include "info.hpp"
+#include <llarp/service/info.hpp>
 
 #include <llarp/crypto/crypto.hpp>
-#include "address.hpp"
+#include <llarp/service/address.hpp>
 #include <llarp/util/buffer.hpp>
 
 #include <cassert>
@@ -29,40 +29,6 @@ namespace llarp::service
       vanity = *nonce;
     }
     return UpdateAddr();
-  }
-
-  bool
-  ServiceInfo::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictEntry("e", enckey, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("s", signkey, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictInt("v", version, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("x", vanity, read, key, val))
-      return false;
-    return read;
-  }
-
-  bool
-  ServiceInfo::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictEntry("e", enckey, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("s", signkey, buf))
-      return false;
-    if (!BEncodeWriteDictInt("v", llarp::constants::proto_version, buf))
-      return false;
-    if (not IsZero(vanity))
-    {
-      if (!BEncodeWriteDictEntry("x", vanity, buf))
-        return false;
-    }
-    return bencode_end(buf);
   }
 
   std::string

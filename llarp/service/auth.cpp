@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "auth.hpp"
+#include <llarp/service/auth.hpp>
 #include <unordered_map>
 
 #include <llarp/router/abstractrouter.hpp>
-#include "protocol.hpp"
+#include <llarp/service/protocol.hpp>
 #include <llarp/util/str.hpp>
 #include <llarp/util/fs.hpp>
 

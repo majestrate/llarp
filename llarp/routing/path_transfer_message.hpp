@@ -2,7 +2,7 @@
 
 #include <llarp/crypto/encrypted.hpp>
 #include <llarp/crypto/types.hpp>
-#include "message.hpp"
+#include <llarp/routing/message.hpp>
 #include <llarp/service/protocol.hpp>
 
 namespace llarp::routing
@@ -20,12 +20,6 @@ namespace llarp::routing
       Randomize(Y);
     }
     ~PathTransferMessage() override = default;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler*, AbstractRouter* r) const override;

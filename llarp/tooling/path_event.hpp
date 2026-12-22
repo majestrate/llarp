@@ -1,4 +1,4 @@
-#include "router_event.hpp"
+#include <llarp/tooling/router_event.hpp>
 
 #include <llarp/path/path_types.hpp>
 #include <llarp/path/path.hpp>
@@ -97,7 +97,7 @@ namespace tooling
     ToString() const
     {
       std::string result = RouterEvent::ToString();
-      result += "---- path rxid: " + oxenc::to_hex(rxid.begin(), rxid.end());
+      result += "---- path rxid: " + llarp::to_hex(rxid.begin(), rxid.end());
       result += ", status: " + std::to_string(status);
 
       return result;
@@ -122,7 +122,7 @@ namespace tooling
     ToString() const
     {
       std::string result = RouterEvent::ToString();
-      result += "---- path rxid: " + oxenc::to_hex(rxid.begin(), rxid.end());
+      result += "---- path rxid: " + llarp::to_hex(rxid.begin(), rxid.end());
       result += ", rejectedBy: " + rejectedBy.ShortString();
 
       return result;

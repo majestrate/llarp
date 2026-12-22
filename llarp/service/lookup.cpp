@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "lookup.hpp"
+#include <llarp/service/lookup.hpp>
 
 #include <llarp/path/path.hpp>
 #include <llarp/util/time.hpp>

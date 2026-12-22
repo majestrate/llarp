@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp/dht/message.hpp>
-#include "message.hpp"
+#include <llarp/routing/message.hpp>
 
 #include <vector>
 
@@ -13,12 +13,6 @@ namespace llarp::routing
     uint64_t V = 0;
 
     ~DHTMessage() override = default;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;

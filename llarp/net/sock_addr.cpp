@@ -1,10 +1,10 @@
 #include <llarp/util/alloc.h>
-#include "sock_addr.hpp"
-#include "ip_range.hpp"
-#include "address_info.hpp"
-#include "ip.hpp"
-#include "net_bits.hpp"
-#include "net.hpp"
+#include <llarp/net/sock_addr.hpp>
+#include <llarp/net/ip_range.hpp>
+#include <llarp/net/address_info.hpp>
+#include <llarp/net/ip.hpp>
+#include <llarp/net/net_bits.hpp>
+#include <llarp/net/net.hpp>
 #include <llarp/util/str.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>

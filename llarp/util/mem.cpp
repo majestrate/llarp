@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "mem.h"
+#include <llarp/util/mem.h>
 #include <cstdlib>
 
 namespace llarp

@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "message.hpp"
-#include <oxenc/endian.h>
+#include <llarp/dns/message.hpp>
+#include <llarp/encoding/endian.hpp>
 
-#include "dns.hpp"
-#include "srv_data.hpp"
+#include <llarp/dns/dns.hpp>
+#include <llarp/dns/srv_data.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/net/ip.hpp>
@@ -204,7 +204,7 @@ namespace llarp::dns
         const auto addr = net::ToHost(net::TruncateV6(net::ToNet(ip)));
         rec.rr_type = qTypeA;
         rec.rData.resize(4);
-        oxenc::write_host_as_big(addr.h, rec.rData.data());
+        llarp::write_host_as_big(addr.h, rec.rData.data());
       }
       answers.emplace_back(std::move(rec));
     }

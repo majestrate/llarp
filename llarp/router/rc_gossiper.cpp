@@ -1,7 +1,8 @@
 #include <llarp/util/alloc.h>
-#include "rc_gossiper.hpp"
+#include <llarp/router/rc_gossiper.hpp>
 #include <llarp/messages/dht_immediate.hpp>
 #include <llarp/dht/messages/gotrouter.hpp>
+#include <llarp/serialize.hpp>
 #include <llarp/util/time.hpp>
 #include <llarp/constants/link_layer.hpp>
 #include <llarp/tooling/rc_event.hpp>
@@ -130,8 +131,14 @@ namespace llarp
     encoded.resize(MAX_LINK_MSG_SIZE / 2);
     auto storage = std::span<byte_t>(encoded);
     auto buf = storage;
-    if (not gossip.BEncode(buf))
+    try
+    {
+      serialize::Encode(buf, gossip);
+    }
+    catch (const std::exception&)
+    {
       co_return;
+    }
     encoded.resize(llarp::span_consumed(storage, buf).size());
 
     std::unordered_set<RouterID> keys;

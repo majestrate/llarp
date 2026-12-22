@@ -1,9 +1,10 @@
-#include "llarp_test.hpp"
-#include "test_util.hpp"
+#include <llarp_test.hpp>
+#include <test_util.hpp>
 #include <llarp/crypto/encrypted_frame.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/crypto/crypto_libsodium.hpp>
 #include <llarp/messages/relay_commit.hpp>
+#include <llarp/serialize.hpp>
 #include <catch2/catch.hpp>
 
 using namespace ::llarp;
@@ -39,7 +40,7 @@ TEST_CASE_METHOD(FrameTest, "Frame crypto")
   auto payload = f.Buffer().subspan(EncryptedFrameOverheadSize);
   auto buf = payload;
 
-  REQUIRE(record.BEncode(buf));
+  REQUIRE_NOTHROW(serialize::Encode(buf, record));
   // encrypt to alice
   REQUIRE(f.EncryptInPlace(alice, bob.toPublic()));
 
@@ -47,8 +48,8 @@ TEST_CASE_METHOD(FrameTest, "Frame crypto")
   REQUIRE(f.DecryptInPlace(bob));
 
   LRCR otherRecord;
-  // Decode from the start of the payload. BEncode advanced `buf` past the record.
+  // Decode from the start of the payload. Encode advanced `buf` past the record.
   auto read = span_const_cast(payload);
-  REQUIRE(otherRecord.BDecode(read));
+  REQUIRE_NOTHROW(serialize::Decode(read, otherRecord));
   REQUIRE(otherRecord == record);
 }

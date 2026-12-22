@@ -1,6 +1,6 @@
 #pragma once
 
-#include "i_outbound_message_handler.hpp"
+#include <llarp/router/i_outbound_message_handler.hpp>
 
 #include <llarp/ev/ev.hpp>
 #include <llarp/link/session.hpp>

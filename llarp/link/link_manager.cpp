@@ -1,8 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "link_manager.hpp"
+#include <llarp/link/link_manager.hpp>
 
-#include <llarp/router/i_outbound_session_maker.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/router/i_outbound_session_maker.hpp>
+#include <llarp/util/logging.hpp>
 
 #include <algorithm>
 #include <set>

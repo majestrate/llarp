@@ -21,13 +21,13 @@ namespace llarp
   //
   struct buffer_printer
   {
-    std::basic_string_view<std::byte> buf;
+    std::span<const std::byte> buf;
 
     // Constructed from any type of string_view<T> for a single-byte T (char, std::byte, uint8_t,
     // etc.)
     template <typename T, typename = std::enable_if_t<sizeof(T) == 1>>
-    explicit buffer_printer(std::basic_string_view<T> buf)
-        : buf{reinterpret_cast<const std::byte*>(buf.data()), buf.size()}
+    explicit buffer_printer(std::basic_string_view<T> view)
+        : buf{reinterpret_cast<const std::byte*>(view.data()), view.size()}
     {}
 
     // Constructed from any type of lvalue string<T> for a single-byte T (char, std::byte, uint8_t,
@@ -45,11 +45,11 @@ namespace llarp
     // Constructable from a (T*, size) argument pair, for byte-sized T's.
     template <typename T, typename = std::enable_if_t<sizeof(T) == 1>>
     explicit buffer_printer(const T* data, size_t size)
-        : buffer_printer(std::basic_string_view<T>{data, size})
+        : buf{reinterpret_cast<const std::byte*>(data), size}
     {}
 
-    explicit buffer_printer(std::span<const byte_t> buf)
-        : buffer_printer(std::basic_string_view<byte_t>{buf.data(), buf.size()})
+    explicit buffer_printer(std::span<const byte_t> view)
+        : buf{reinterpret_cast<const std::byte*>(view.data()), view.size()}
     {}
 
     std::string

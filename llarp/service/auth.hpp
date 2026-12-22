@@ -2,9 +2,9 @@
 #include <optional>
 #include <string>
 #include <functional>
-#include "address.hpp"
-#include "handler.hpp"
-#include "convotag.hpp"
+#include <llarp/service/address.hpp>
+#include <llarp/service/handler.hpp>
+#include <llarp/service/convotag.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/runtime/task.hpp>
 

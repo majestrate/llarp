@@ -1,25 +1,19 @@
 #pragma once
 
-#include "llarp/constants/version.hpp"
-#include "llarp/crypto/types.hpp"
-#include "llarp/net/address_info.hpp"
-#include "llarp/net/exit_info.hpp"
-#include "llarp/util/aligned.hpp"
-#include "llarp/util/bencode.hpp"
-#include "router_version.hpp"
-
-#include "llarp/dns/srv_data.hpp"
+#include <llarp/constants/version.hpp>
+#include <llarp/crypto/types.hpp>
+#include <llarp/dns/srv_data.hpp>
+#include <llarp/net/address_info.hpp>
+#include <llarp/net/exit_info.hpp>
+#include <llarp/router_version.hpp>
+#include <llarp/util/aligned.hpp>
+#include <llarp/util/fs.hpp>
 
 #include <functional>
 #include <vector>
 
 #define MAX_RC_SIZE (1024)
 #define NICKLEN (32)
-
-namespace oxenc
-{
-  class bt_list_consumer;
-}  // namespace oxenc
 
 namespace llarp
 {
@@ -115,12 +109,6 @@ namespace llarp
 
     std::string
     ToString() const;
-
-    bool
-    BEncode(std::span<byte_t>&) const;
-
-    bool
-    BDecode(std::span<const byte_t>&);
   };
 
   template <>
@@ -167,12 +155,6 @@ namespace llarp
     std::string
     ToString() const;
 
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BEncodeSignedSection(std::span<byte_t>& buf) const;
-
     std::string
     ToTXTRecord() const;
 
@@ -204,12 +186,6 @@ namespace llarp
     {
       return false;
     }
-
-    bool
-    BDecode(std::span<const byte_t>& buf);
-
-    bool
-    DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf);
 
     bool
     HasNick() const;
@@ -266,13 +242,6 @@ namespace llarp
 
     bool
     IsObsoleteBootstrap() const;
-
-   private:
-    bool
-    DecodeVersion_0(std::span<const byte_t>& buf);
-
-    bool
-    DecodeVersion_1(oxenc::bt_list_consumer& btlist);
   };
 
   template <>

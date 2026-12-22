@@ -30,17 +30,7 @@ namespace llarp
     llarp_time_t lifetime = 0s;
 
     bool
-    BDecode(std::span<const byte_t>& buf);
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
     operator==(const LR_CommitRecord& other) const;
-
-   private:
-    bool
-    OnKey(std::span<const byte_t>& buffer, const std::span<const byte_t>* key);
   };
 
   struct LR_CommitMessage : public ILinkMessage
@@ -57,12 +47,6 @@ namespace llarp
 
     void
     Clear() override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
 
     runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;

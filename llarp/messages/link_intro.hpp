@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp/crypto/types.hpp>
-#include "link_message.hpp"
+#include <llarp/messages/link_message.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/runtime/task.hpp>
 
@@ -26,12 +26,6 @@ namespace llarp
     KeyExchangeNonce N;
     Signature Z;
     uint64_t P;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
 
     runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;

@@ -23,7 +23,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include <llarp/util/alloc.h>
-#include "ifaddrs.h"
+#include <llarp/android/ifaddrs.h>
 
 #include <string.h>
 #include <stdlib.h>

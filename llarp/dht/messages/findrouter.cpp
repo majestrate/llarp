@@ -1,8 +1,8 @@
 #include <llarp/util/alloc.h>
-#include "findrouter.hpp"
+#include <llarp/dht/messages/findrouter.hpp>
 
 #include <llarp/dht/context.hpp>
-#include "gotrouter.hpp"
+#include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/router/abstractrouter.hpp>
@@ -57,96 +57,6 @@ namespace llarp::dht
   }
 
   FindRouterMessage::~FindRouterMessage() = default;
-
-  bool
-  FindRouterMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-
-    // message type
-    if (!bencode_write_bytestring(buf, "A", 1))
-      return false;
-    if (!bencode_write_bytestring(buf, "R", 1))
-      return false;
-
-    // exploritory or not?
-    if (!bencode_write_bytestring(buf, "E", 1))
-      return false;
-    if (!bencode_write_uint64(buf, exploritory ? 1 : 0))
-      return false;
-
-    // iterative or not?
-    if (!bencode_write_bytestring(buf, "I", 1))
-      return false;
-    if (!bencode_write_uint64(buf, iterative ? 1 : 0))
-      return false;
-
-    // key
-    if (!bencode_write_bytestring(buf, "K", 1))
-      return false;
-    if (!bencode_write_bytestring(buf, targetKey.data(), targetKey.size()))
-      return false;
-
-    // txid
-    if (!bencode_write_bytestring(buf, "T", 1))
-      return false;
-    if (!bencode_write_uint64(buf, txid))
-      return false;
-
-    // version
-    if (!bencode_write_bytestring(buf, "V", 1))
-      return false;
-    if (!bencode_write_uint64(buf, version))
-      return false;
-
-    return bencode_end(buf);
-  }
-
-  bool
-  FindRouterMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
-  {
-    std::span<const byte_t> strbuf;
-
-    if (llarp::span_starts_with(key, "E"))
-    {
-      uint64_t result;
-      if (!bencode_read_integer(val, &result))
-        return false;
-
-      exploritory = result != 0;
-      return true;
-    }
-
-    if (llarp::span_starts_with(key, "I"))
-    {
-      uint64_t result;
-      if (!bencode_read_integer(val, &result))
-        return false;
-
-      iterative = result != 0;
-      return true;
-    }
-    if (llarp::span_starts_with(key, "K"))
-    {
-      if (!bencode_read_string(val, strbuf))
-        return false;
-      if (strbuf.size() != targetKey.size())
-        return false;
-
-      std::ranges::copy(strbuf, targetKey.begin());
-      return true;
-    }
-    if (llarp::span_starts_with(key, "T"))
-    {
-      return bencode_read_integer(val, &txid);
-    }
-    if (llarp::span_starts_with(key, "V"))
-    {
-      return bencode_read_integer(val, &version);
-    }
-    return false;
-  }
 
   runtime::Task<bool>
   FindRouterMessage::HandleMessage(

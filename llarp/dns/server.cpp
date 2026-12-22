@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "server.hpp"
+#include <llarp/dns/server.hpp>
 #include <llarp/constants/platform.hpp>
-#include "dns.hpp"
+#include <llarp/dns/dns.hpp>
 #include <iterator>
 #include <llarp/crypto/crypto.hpp>
 #include <array>
@@ -17,9 +17,9 @@
 #include <unordered_map>
 #include <fmt/core.h>
 #include <llarp/util/logging.hpp>
-#include "sd_platform.hpp"
-#include "nm_platform.hpp"
-#include "apple_platform.hpp"
+#include <llarp/dns/sd_platform.hpp>
+#include <llarp/dns/nm_platform.hpp>
+#include <llarp/dns/apple_platform.hpp>
 #include <algorithm>
 
 namespace llarp::dns

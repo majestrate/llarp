@@ -2,7 +2,7 @@
 
 #include <cstddef>
 #include <llarp/crypto/constants.hpp>
-#include "link_layer.hpp"
+#include <llarp/constants/link_layer.hpp>
 
 namespace llarp::constants
 {

@@ -6,7 +6,7 @@
 #include <condition_variable>
 #include <optional>
 
-#include "annotations.hpp"
+#include <llarp/util/thread/annotations.hpp>
 
 #include <iostream>
 #include <thread>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "crypto.hpp"
+#include <llarp/crypto/crypto.hpp>
 
 namespace llarp::sodium
 {

@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "exit.hpp"
+#include <llarp/handlers/exit.hpp>
 
 #include <llarp/dns/dns.hpp>
 #include <llarp/net/net.hpp>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "task.hpp"
+#include <llarp/runtime/task.hpp>
 
 #include <llarp/util/thread/queue.hpp>
 

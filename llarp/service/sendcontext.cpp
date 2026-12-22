@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "sendcontext.hpp"
+#include <llarp/service/sendcontext.hpp>
 
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
-#include "endpoint.hpp"
+#include <llarp/service/endpoint.hpp>
 #include <utility>
 #include <unordered_set>
 #include <llarp/crypto/crypto.hpp>

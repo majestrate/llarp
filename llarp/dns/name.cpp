@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "name.hpp"
+#include <llarp/dns/name.hpp>
 #include <llarp/net/net.hpp>
 #include <llarp/net/ip.hpp>
 #include <llarp/util/str.hpp>
-#include <oxenc/hex.h>
+#include <llarp/encoding/hex.hpp>
 #include <algorithm>
 
 namespace llarp::dns
@@ -100,8 +100,8 @@ namespace llarp::dns
       auto in_pos = in.data();
       for (size_t i = 0; i < 64; i += 4)
       {
-        if (not(oxenc::is_hex_digit(name[i]) and name[i + 1] == '.'
-                and oxenc::is_hex_digit(name[i + 2]) and name[i + 3] == '.'))
+        if (not(llarp::is_hex_digit(name[i]) and name[i + 1] == '.'
+                and llarp::is_hex_digit(name[i + 2]) and name[i + 3] == '.'))
           return std::nullopt;
 
         // Flip the nybbles because the smallest one is first
@@ -113,10 +113,10 @@ namespace llarp::dns
       static_assert(in.size() == 2 * sizeof(ip.h));
       // our string right now is the little endian representation, so load it as such on little
       // endian, or in reverse on big endian.
-      if constexpr (oxenc::little_endian)
-        oxenc::from_hex(in.begin(), in.end(), reinterpret_cast<uint8_t*>(&ip.h));
+      if constexpr (llarp::little_endian)
+        llarp::from_hex(in.begin(), in.end(), reinterpret_cast<uint8_t*>(&ip.h));
       else
-        oxenc::from_hex(in.rbegin(), in.rend(), reinterpret_cast<uint8_t*>(&ip.h));
+        llarp::from_hex(in.rbegin(), in.rend(), reinterpret_cast<uint8_t*>(&ip.h));
 
       return ip;
     }

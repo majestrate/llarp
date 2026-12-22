@@ -5,15 +5,6 @@
 
 set(LOCAL_MIRROR "" CACHE STRING "local mirror path/URL for lib downloads")
 
-set(OPENSSL_VERSION 3.5.10 CACHE STRING "openssl version")
-set(OPENSSL_MIRROR ${LOCAL_MIRROR}
-  https://www.openssl.org/source
-  https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}
-  CACHE STRING "openssl download mirror(s)")
-set(OPENSSL_SOURCE openssl-${OPENSSL_VERSION}.tar.gz)
-set(OPENSSL_HASH SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
-    CACHE STRING "openssl source hash")
-
 set(SODIUM_VERSION 1.0.22 CACHE STRING "libsodium version")
 set(SODIUM_MIRROR ${LOCAL_MIRROR}
   https://download.libsodium.org/libsodium/releases
@@ -42,61 +33,6 @@ build_external(libuv
   )
 add_static_target(libuv libuv_external libuv.a)
 target_link_libraries(libuv INTERFACE ${CMAKE_DL_LIBS})
-
-
-set(openssl_system_env "")
-set(openssl_arch "")
-set(openssl_configure_command ./config)
-set(openssl_flags "CFLAGS=${deps_CFLAGS}" "LDFLAGS=${deps_LDFLAGS}")
-if(CMAKE_CROSSCOMPILING)
-  if(ANDROID)
-    set(openssl_arch android-${android_machine})
-    set(openssl_system_env LD=${deps_ld} RANLIB=${deps_ranlib} AR=${deps_ar} ANDROID_NDK_ROOT=${CMAKE_ANDROID_NDK} "PATH=${CMAKE_ANDROID_NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin:$ENV{PATH}")
-    list(APPEND openssl_flags "CPPFLAGS=-D__ANDROID_API__=${ANDROID_API}")
-    set(openssl_extra_opts no-asm)
-  elseif(ARCH_TRIPLET STREQUAL mips64-linux-gnuabi64)
-    set(openssl_arch linux-mips64)
-  elseif(ARCH_TRIPLET STREQUAL mips-linux-gnu)
-    set(openssl_arch linux-mips32)
-  elseif(ARCH_TRIPLET STREQUAL mips-openwrt-linux)
-    set(openssl_arch linux-mips32)
-  elseif(ARCH_TRIPLET STREQUAL mipsel-linux-gnu)
-    set(openssl_arch linux-mips)
-  elseif(ARCH_TRIPLET STREQUAL aarch64-linux-gnu OR ARCH_TRIPLET STREQUAL aarch64-openwrt-linux-musl)
-    # cross compile arm64
-    set(openssl_arch linux-aarch64)
-  elseif(ARCH_TRIPLET MATCHES arm-linux)
-    # cross compile armhf
-    set(openssl_arch linux-armv4)
-  elseif(ARCH_TRIPLET MATCHES powerpc64le)
-    # cross compile ppc64le
-    set(openssl_arch linux-ppc64le)
-  endif()
-elseif(CMAKE_C_FLAGS MATCHES "-march=armv7")
-  # Help openssl figure out that we're building from armv7 even if on armv8 hardware:
-  set(openssl_arch linux-armv4)
-endif()
-
-
-build_external(openssl
-  CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env CC=${deps_cc} "AR=${deps_ar}" "RANLIB=${deps_ranlib}" ${openssl_system_env} ${openssl_configure_command}
-    --prefix=${DEPS_DESTDIR} --libdir=lib ${openssl_extra_opts}
-    no-shared no-capieng no-dso no-ec_nistp_64_gcc_128 no-gost no-sctp
-    no-md2 no-rc5 no-rdrand no-rfc3779 no-ssl-trace no-ssl3
-    no-apps no-static-engine no-tests no-weak-ssl-ciphers no-zlib no-zlib-dynamic ${openssl_flags}
-    ${openssl_arch}
-  BUILD_COMMAND ${CMAKE_COMMAND} -E env ${openssl_system_env} ${_make}
-  INSTALL_COMMAND ${_make} install_sw
-  BUILD_BYPRODUCTS
-    ${DEPS_DESTDIR}/lib/libssl.a ${DEPS_DESTDIR}/lib/libcrypto.a
-    ${DEPS_DESTDIR}/include/openssl/ssl.h ${DEPS_DESTDIR}/include/openssl/crypto.h
-)
-add_static_target(OpenSSL::SSL openssl_external libssl.a)
-add_static_target(OpenSSL::Crypto openssl_external libcrypto.a)
-
-set(OPENSSL_INCLUDE_DIR ${DEPS_DESTDIR}/include)
-set(OPENSSL_CRYPTO_LIBRARY ${DEPS_DESTDIR}/lib/libcrypto.a ${DEPS_DESTDIR}/lib/libssl.a)
-set(OPENSSL_ROOT_DIR ${DEPS_DESTDIR})
 
 build_external(sodium CONFIGURE_COMMAND ./configure ${cross_host} ${cross_rc} --prefix=${DEPS_DESTDIR} --disable-shared
           --enable-static --with-pic "CC=${deps_cc}" "CFLAGS=${deps_CFLAGS}" "LDFLAGS=${deps_LDFLAGS}" "AR=${deps_ar}" "RANLIB=${deps_ranlib}")

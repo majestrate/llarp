@@ -7,7 +7,7 @@
 #include <llarp/win32/exec.hpp>
 #include <llarp.hpp>
 
-#include "platform.hpp"
+#include <llarp/vpn/platform.hpp>
 
 namespace llarp::win32
 {

@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
-#include "relay_commit.hpp"
-#include "relay_status.hpp"
+#include <llarp/messages/relay_commit.hpp>
+#include <llarp/messages/relay_status.hpp>
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/nodedb.hpp>
@@ -9,7 +9,7 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/routing/path_confirm_message.hpp>
-#include <llarp/util/bencode.hpp>
+#include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/tooling/path_event.hpp>
@@ -20,46 +20,12 @@
 
 namespace llarp
 {
-  bool
-  LR_CommitMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
-  {
-    if (llarp::span_starts_with(key, "c"))
-    {
-      /// so we dont put it into the shitty queue
-      pathid.Fill('c');
-      return BEncodeReadArray(frames, buf);
-    }
-    bool read = false;
-    if (!BEncodeMaybeVerifyVersion("v", version, llarp::constants::proto_version, read, key, buf))
-      return false;
-
-    return read;
-  }
-
   void
   LR_CommitMessage::Clear()
   {
     for (auto& f : frames)
       f.Clear();
     version = 0;
-  }
-
-  bool
-  LR_CommitMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    // msg type
-    if (!BEncodeWriteDictMsgType(buf, "a", "c"))
-      return false;
-    // frames
-    if (!BEncodeWriteDictArray("c", frames, buf))
-      return false;
-    // version
-    if (!bencode_write_uint64_entry(buf, "v", 1, llarp::constants::proto_version))
-      return false;
-
-    return bencode_end(buf);
   }
 
   runtime::Task<bool>
@@ -76,82 +42,6 @@ namespace llarp
       co_return false;
     }
     co_return co_await AsyncDecrypt(&router->pathContext());
-  }
-
-  bool
-  LR_CommitRecord::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-
-    if (!BEncodeWriteDictEntry("c", commkey, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("i", nextHop, buf))
-      return false;
-    if (lifetime > 10s && lifetime < path::default_lifetime)
-    {
-      if (!BEncodeWriteDictInt("i", lifetime.count(), buf))
-        return false;
-    }
-    if (!BEncodeWriteDictEntry("n", tunnelNonce, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("r", rxid, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("t", txid, buf))
-      return false;
-    if (nextRC)
-    {
-      if (!BEncodeWriteDictEntry("u", *nextRC, buf))
-        return false;
-    }
-
-    if (not bencode_write_uint64_entry(buf, "v", 1, llarp::constants::proto_version))
-      return false;
-
-    return bencode_end(buf);
-  }
-
-  bool
-  LR_CommitRecord::OnKey(std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
-  {
-    if (!key)
-      return true;
-
-    bool read = false;
-
-    if (!BEncodeMaybeReadDictEntry("c", commkey, read, *key, buffer))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("i", nextHop, read, *key, buffer))
-      return false;
-    if (!BEncodeMaybeReadDictInt("l", lifetime, read, *key, buffer))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("n", tunnelNonce, read, *key, buffer))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("r", rxid, read, *key, buffer))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("t", txid, read, *key, buffer))
-      return false;
-    if (llarp::span_starts_with(*key, "u"))
-    {
-      nextRC = std::make_unique<RouterContact>();
-      return nextRC->BDecode(buffer);
-    }
-    if (!BEncodeMaybeVerifyVersion(
-            "v", version, llarp::constants::proto_version, read, *key, buffer))
-      return false;
-    if (static_cast<char>(key->front()) == 'w')
-      return bencode_discard(buffer);
-    return read;
-  }
-
-  bool
-  LR_CommitRecord::BDecode(std::span<const byte_t>& buf)
-  {
-    return bencode_read_dict(
-        [this](std::span<const byte_t>& buffer, const std::span<const byte_t>* key) {
-          return OnKey(buffer, key);
-        },
-        buf);
   }
 
   bool
@@ -360,7 +250,11 @@ namespace llarp
       // successful decrypt
       auto raw = *buf;
       auto cursor = span_const_cast(raw);
-      if (!self->record.BDecode(cursor))
+      try
+      {
+        serialize::Decode(cursor, self->record);
+      }
+      catch (const std::exception&)
       {
         llarp::LogError("malformed frame inside LRCM from ", info.downstream);
         co_return;

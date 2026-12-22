@@ -1,6 +1,6 @@
 #pragma once
 
-#include "message.hpp"
+#include <llarp/routing/message.hpp>
 
 namespace llarp::routing
 {
@@ -12,12 +12,6 @@ namespace llarp::routing
     PathConfirmMessage() = default;
     PathConfirmMessage(llarp_time_t lifetime);
     ~PathConfirmMessage() override = default;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;

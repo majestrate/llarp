@@ -4,9 +4,9 @@
 #include <llarp/constants/proto.hpp>
 #include <llarp/crypto/types.hpp>
 #include <memory>
-#include "info.hpp"
-#include "intro_set.hpp"
-#include "vanity.hpp"
+#include <llarp/service/info.hpp>
+#include <llarp/service/intro_set.hpp>
+#include <llarp/service/vanity.hpp>
 #include <llarp/util/buffer.hpp>
 
 #include <tuple>
@@ -30,9 +30,6 @@ namespace llarp::service
     void
     RegenerateKeys();
 
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
     /// @param needBackup determines whether existing keys will be cycled
     void
     EnsureKeys(fs::path fpath, bool needBackup);
@@ -43,9 +40,6 @@ namespace llarp::service
         SharedSecret& sharedkey,
         const ServiceInfo& other,
         const KeyExchangeNonce& N) const;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
 
     std::optional<EncryptedIntroSet>
     EncryptAndSignIntroSet(const IntroSet& i, llarp_time_t now) const;

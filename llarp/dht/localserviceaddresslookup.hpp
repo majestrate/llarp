@@ -1,5 +1,5 @@
 #pragma once
-#include "serviceaddresslookup.hpp"
+#include <llarp/dht/serviceaddresslookup.hpp>
 
 #include <llarp/path/path_types.hpp>
 

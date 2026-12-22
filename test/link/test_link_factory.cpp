@@ -2,8 +2,8 @@
 
 #include <catch2/catch.hpp>
 
-TEST_CASE("LinkFactory maps dtls dialect")
+TEST_CASE("LinkFactory maps iwp dialect")
 {
-  REQUIRE(llarp::LinkFactory::TypeFromName("dtls") == llarp::LinkFactory::LinkType::eLinkDTLS);
-  REQUIRE(llarp::LinkFactory::NameFromType(llarp::LinkFactory::LinkType::eLinkDTLS) == "dtls");
+  REQUIRE(llarp::LinkFactory::TypeFromName("iwp") == llarp::LinkFactory::LinkType::eLinkIWP);
+  REQUIRE(llarp::LinkFactory::NameFromType(llarp::LinkFactory::LinkType::eLinkIWP) == "iwp");
 }

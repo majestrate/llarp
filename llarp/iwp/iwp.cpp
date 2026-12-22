@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
-#include "iwp.hpp"
-#include "linklayer.hpp"
+#include <llarp/iwp/iwp.hpp>
+#include <llarp/iwp/linklayer.hpp>
 #include <memory>
 #include <llarp/router/abstractrouter.hpp>
 

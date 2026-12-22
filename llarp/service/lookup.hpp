@@ -3,8 +3,8 @@
 #include <llarp/routing/message.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
-#include "address.hpp"
-#include "intro_set.hpp"
+#include <llarp/service/address.hpp>
+#include <llarp/service/intro_set.hpp>
 #include <llarp/path/pathset.hpp>
 
 #include <llarp/endpoint_base.hpp>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "endpoint_types.hpp"
+#include <llarp/service/endpoint_types.hpp>
 #include <llarp/runtime/task.hpp>
 
 namespace llarp::service

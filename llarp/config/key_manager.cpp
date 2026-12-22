@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "key_manager.hpp"
+#include <llarp/config/key_manager.hpp>
 
 #include <system_error>
 #include <llarp/util/logging.hpp>
-#include "config.hpp"
+#include <llarp/config/config.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/crypto/types.hpp>
 

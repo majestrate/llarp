@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "path.hpp"
+#include <llarp/path/path.hpp>
 
 #include <llarp/dht/context.hpp>
 #include <llarp/exit/context.hpp>
@@ -8,15 +8,16 @@
 #include <llarp/messages/discard.hpp>
 #include <llarp/messages/relay_commit.hpp>
 #include <llarp/messages/relay_status.hpp>
-#include "path_context.hpp"
-#include "transit_hop.hpp"
+#include <llarp/serialize.hpp>
+#include <llarp/path/path_context.hpp>
+#include <llarp/path/transit_hop.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/path_latency_message.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/util/buffer.hpp>
 
-#include <oxenc/endian.h>
+#include <llarp/encoding/endian.hpp>
 #include <algorithm>
 
 namespace llarp::path
@@ -86,7 +87,11 @@ namespace llarp::path
     std::array<byte_t, MAX_LINK_MSG_SIZE - 128> tmp{};
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
-    if (!msg.BEncode(buf))
+    try
+    {
+      serialize::Encode(buf, msg);
+    }
+    catch (const std::exception&)
     {
       llarp::LogError("failed to encode routing message");
       return ReadyBool(false);
@@ -500,7 +505,7 @@ namespace llarp::path
         // check short packet buffer
         if (pkt.size() <= 8)
           continue;
-        auto counter = oxenc::load_big_to_host<uint64_t>(pkt.data());
+        auto counter = llarp::load_big_to_host<uint64_t>(pkt.data());
         std::vector<byte_t> buf{pkt.data() + 8, pkt.data() + pkt.size()};
         sent = endpoint->QueueOutboundTraffic(info.rxID, buf, counter, msg.protocol) and sent;
       }

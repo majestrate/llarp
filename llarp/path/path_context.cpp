@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "path_context.hpp"
+#include <llarp/path/path_context.hpp>
 
 #include <llarp/messages/relay_commit.hpp>
-#include "llarp/net/sock_addr.hpp"
-#include "path.hpp"
+#include <llarp/net/sock_addr.hpp>
+#include <llarp/path/path.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <algorithm>

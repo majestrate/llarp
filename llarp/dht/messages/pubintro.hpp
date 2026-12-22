@@ -27,12 +27,6 @@ namespace llarp::dht
 
     ~PublishIntroMessage() override;
 
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
-
     runtime::Task<bool>
     HandleMessage(
         llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const override;

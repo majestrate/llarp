@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "egres_packet_router.hpp"
+#include <llarp/vpn/egres_packet_router.hpp>
 
 namespace llarp::vpn
 {

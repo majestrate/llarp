@@ -1,7 +1,7 @@
 #pragma once
 
+#include <llarp/constants/proto.hpp>
 #include <llarp/crypto/types.hpp>
-#include <llarp/util/bencode.hpp>
 
 #include <iosfwd>
 #include <llarp/net/net_int.hpp>
@@ -24,18 +24,6 @@ namespace llarp
     uint64_t version = llarp::constants::proto_version;
 
     ExitInfo() = default;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      return bencode_decode_dict(*this, buf);
-    }
-
-    bool
-    DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf);
 
     std::string
     ToString() const;

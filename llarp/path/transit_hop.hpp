@@ -8,6 +8,7 @@
 #include <llarp/routing/handler.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/util/compare_ptr.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>

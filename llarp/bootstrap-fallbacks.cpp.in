@@ -1,6 +1,7 @@
 #include <llarp/util/alloc.h>
+#include <llarp/bootstrap.hpp>
+#include <llarp/serialize.hpp>
 #include <initializer_list>
-#include "llarp/bootstrap.hpp"
 
 namespace llarp
 {
@@ -19,7 +20,16 @@ namespace llarp
     {
       auto buf = span_const_cast(bootstrap);
       auto& bsl = fallbacks[network];
-      bsl.BDecode(buf);
+      if (not buf.empty() and buf.front() == 'd')
+      {
+        RouterContact rc;
+        serialize::Decode(buf, rc);
+        bsl.emplace(std::move(rc));
+      }
+      else
+      {
+        serialize::Decode(buf, bsl);
+      }
     }
     return fallbacks;
   }

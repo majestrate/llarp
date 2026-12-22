@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "router_lookup_job.hpp"
+#include <llarp/service/router_lookup_job.hpp>
 
 #include <llarp/nodedb.hpp>
 #include <llarp/runtime/actor.hpp>

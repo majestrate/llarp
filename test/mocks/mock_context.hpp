@@ -1,9 +1,9 @@
 #pragma once
 #include <llarp.hpp>
 
-#include "mock_network.hpp"
-#include "mock_router.hpp"
-#include "mock_vpn.hpp"
+#include <mocks/mock_network.hpp>
+#include <mocks/mock_router.hpp>
+#include <mocks/mock_vpn.hpp>
 
 namespace mocks
 {

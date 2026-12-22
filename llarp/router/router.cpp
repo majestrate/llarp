@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <memory>
-#include "router.hpp"
+#include <llarp/router/router.hpp>
 
 #include <llarp/config/config.hpp>
 #include <llarp/constants/proto.hpp>
@@ -12,6 +12,7 @@
 #include <llarp/iwp/iwp.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/net/net.hpp>
+#include <llarp/serialize.hpp>
 #include <stdexcept>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
@@ -305,7 +306,18 @@ namespace llarp
     LogDebug("verify RC signature");
     if (!_rc.Verify(Now()))
     {
-      Dump<MAX_RC_SIZE>(rc());
+      std::array<byte_t, MAX_RC_SIZE> tmp{};
+      std::span<byte_t> storage{tmp};
+      auto buf = storage;
+      try
+      {
+        serialize::Encode(buf, rc());
+        DumpBuffer(span_consumed(storage, buf));
+      }
+      catch (const std::exception& ex)
+      {
+        LogError("failed to encode RC for dump: ", ex.what());
+      }
       LogError("RC is invalid, not saving");
       return false;
     }

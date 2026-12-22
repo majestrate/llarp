@@ -1,5 +1,5 @@
 #pragma once
-#include "net_int.hpp"
+#include <llarp/net/net_int.hpp>
 
 namespace llarp::net
 {

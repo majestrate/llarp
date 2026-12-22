@@ -1,15 +1,16 @@
 #include <llarp/util/alloc.h>
-#include "path.hpp"
+#include <llarp/path/path.hpp>
 
-#include "path_context.hpp"
+#include <llarp/path/path_context.hpp>
 
 #include <llarp/exit/exit_messages.hpp>
 #include <llarp/link/i_link_manager.hpp>
 #include <llarp/messages/discard.hpp>
 #include <llarp/messages/relay_commit.hpp>
 #include <llarp/messages/relay_status.hpp>
-#include "pathbuilder.hpp"
-#include "transit_hop.hpp"
+#include <llarp/serialize.hpp>
+#include <llarp/path/pathbuilder.hpp>
+#include <llarp/path/transit_hop.hpp>
 
 #include <llarp/nodedb.hpp>
 #include <llarp/profiling.hpp>
@@ -21,7 +22,7 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/tooling/path_event.hpp>
 
-#include <oxenc/endian.h>
+#include <llarp/encoding/endian.hpp>
 
 #include <deque>
 #include <queue>
@@ -168,7 +169,11 @@ namespace llarp::path
 
       LR_StatusRecord record;
       // successful decrypt
-      if (!record.BDecode(buf))
+      try
+      {
+        serialize::Decode(buf, record);
+      }
+      catch (const std::exception&)
       {
         llarp::LogWarn("malformed frame inside LRCM from ", hops[index].rc.pubkey);
         currentStatus = LR_StatusRecord::FAIL_MALFORMED_RECORD;
@@ -749,7 +754,11 @@ namespace llarp::path
     // FIXME: Why would we get uninitialized IMessages?
     if (msg.version != llarp::constants::proto_version)
       return ReadyBool(false);
-    if (!msg.BEncode(buf))
+    try
+    {
+      serialize::Encode(buf, msg);
+    }
+    catch (const std::exception&)
     {
       LogError("Bencode failed");
       DumpBuffer(buf);
@@ -1038,7 +1047,7 @@ namespace llarp::path
     {
       if (pkt.size() <= 8)
         continue;
-      auto counter = oxenc::load_big_to_host<uint64_t>(pkt.data());
+      auto counter = llarp::load_big_to_host<uint64_t>(pkt.data());
       if (parent->HandlePathExitTraffic(
               self, std::span<const byte_t>(pkt.data() + 8, pkt.size() - 8), counter, msg.protocol))
       {

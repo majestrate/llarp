@@ -1,21 +1,20 @@
 #pragma once
 
-#include "path/path.hpp"
-#include "router_id.hpp"
-#include "util/bencode.hpp"
-#include "util/thread/threading.hpp"
+#include <llarp/path/path.hpp>
+#include <llarp/router_id.hpp>
+#include <llarp/util/fs.hpp>
+#include <llarp/util/thread/annotations.hpp>
+#include <llarp/util/thread/threading.hpp>
 
-#include "util/thread/annotations.hpp"
 #include <map>
-
-namespace oxenc
-{
-  class bt_dict_consumer;
-  class bt_dict_producer;
-}  // namespace oxenc
 
 namespace llarp
 {
+  namespace serialize
+  {
+    class BEncode;
+  }
+
   struct RouterProfile
   {
     static constexpr size_t MaxSize = 256;
@@ -29,18 +28,8 @@ namespace llarp
     uint64_t version = llarp::constants::proto_version;
 
     RouterProfile() = default;
-    RouterProfile(oxenc::bt_dict_consumer dict);
 
-    void
-    BEncode(oxenc::bt_dict_producer& dict) const;
-    void
-    BEncode(oxenc::bt_dict_producer&& dict) const
-    {
-      BEncode(dict);
-    }
-
-    void
-    BDecode(oxenc::bt_dict_consumer dict);
+    friend class llarp::serialize::BEncode;
 
     bool
     IsGood(uint64_t chances) const;
@@ -119,11 +108,7 @@ namespace llarp
     Enable();
 
    private:
-    void
-    BEncode(oxenc::bt_dict_producer& dict) const;
-
-    void
-    BDecode(oxenc::bt_dict_consumer dict);
+    friend class llarp::serialize::BEncode;
 
     mutable util::Mutex m_ProfilesMutex;  // protects m_Profiles
     std::map<RouterID, RouterProfile> m_Profiles GUARDED_BY(m_ProfilesMutex);

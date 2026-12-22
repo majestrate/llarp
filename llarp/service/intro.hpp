@@ -1,8 +1,8 @@
 #pragma once
 
+#include <llarp/constants/proto.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/path/path_types.hpp>
-#include <llarp/util/bencode.hpp>
 
 #include <iostream>
 
@@ -30,18 +30,6 @@ namespace llarp::service
 
     std::string
     ToString() const;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      return bencode_decode_dict(*this, buf);
-    }
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf);
 
     void
     Clear();

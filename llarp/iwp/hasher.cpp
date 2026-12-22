@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "hasher.hpp"
+#include <llarp/iwp/hasher.hpp>
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/util/logging.hpp>

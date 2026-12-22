@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "packet_router.hpp"
+#include <llarp/vpn/packet_router.hpp>
 
 namespace llarp::vpn
 {

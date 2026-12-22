@@ -1,14 +1,15 @@
 #include <llarp/util/alloc.h>
-#include "ip_packet.hpp"
-#include "ip.hpp"
+#include <llarp/net/ip_packet.hpp>
+#include <llarp/net/ip.hpp>
 #include <llarp/net/net_int.hpp>
 #include <llarp/constants/net.hpp>
 #include <llarp/util/buffer.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>
 #include <llarp/util/str.hpp>
 #include <netinet/in.h>
 
-#include <oxenc/endian.h>
+#include <llarp/encoding/endian.hpp>
 
 #include <algorithm>
 #include <map>
@@ -644,11 +645,11 @@ namespace llarp::net
       // code 'Destination host unknown error'
       *itr++ = 7;
       // checksum + unused
-      oxenc::write_host_as_big<uint32_t>(0, itr);
+      llarp::write_host_as_big<uint32_t>(0, itr);
       checksum = reinterpret_cast<uint16_t*>(itr);
       itr += 4;
       // next hop mtu is ignored but let's put something here anyways just in case tm
-      oxenc::write_host_as_big<uint16_t>(1500, itr);
+      llarp::write_host_as_big<uint16_t>(1500, itr);
       itr += 2;
 
       // copy ip header and first 8 bytes of datagram for icmp reject
@@ -718,10 +719,10 @@ namespace llarp::net
       ptr += 2;
       std::memcpy(ptr, &dstport.n, 2);
       ptr += 2;
-      oxenc::write_host_as_big(
+      llarp::write_host_as_big(
           static_cast<uint16_t>(udp_data.size() + constants::udp_header_bytes), ptr);
       ptr += 2;
-      oxenc::write_host_as_big(uint16_t{0}, ptr);  // checksum
+      llarp::write_host_as_big(uint16_t{0}, ptr);  // checksum
       ptr += 2;
       std::ranges::copy(udp_data, ptr);
 

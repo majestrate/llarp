@@ -1,12 +1,12 @@
 #include <llarp/util/alloc.h>
-#include "outbound_session_maker.hpp"
+#include <llarp/router/outbound_session_maker.hpp>
 
-#include "abstractrouter.hpp"
+#include <llarp/router/abstractrouter.hpp>
 #include <llarp/tooling/peer_stats_event.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/nodedb.hpp>
-#include "i_rc_lookup_handler.hpp"
+#include <llarp/router/i_rc_lookup_handler.hpp>
 #include <llarp/link/i_link_manager.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/crypto/crypto.hpp>

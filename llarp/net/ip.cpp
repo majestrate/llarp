@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "ip.hpp"
+#include <llarp/net/ip.hpp>
 #include <cstring>
 
 namespace llarp::net

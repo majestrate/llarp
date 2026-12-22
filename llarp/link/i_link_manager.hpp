@@ -1,6 +1,6 @@
 #pragma once
 
-#include "server.hpp"
+#include <llarp/link/server.hpp>
 #include <llarp/util/types.hpp>
 
 #include <functional>

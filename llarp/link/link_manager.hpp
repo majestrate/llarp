@@ -1,10 +1,10 @@
 #pragma once
 
-#include "i_link_manager.hpp"
+#include <llarp/link/i_link_manager.hpp>
 
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/decaying_hashset.hpp>
-#include "server.hpp"
+#include <llarp/link/server.hpp>
 
 #include <llarp/constants/path.hpp>
 

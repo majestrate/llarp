@@ -4,7 +4,7 @@
 #include <unordered_map>
 #include <llarp/net/net.hpp>
 #include <llarp/ev/libuv.hpp>
-#include <oxenc/variant.h>
+#include <llarp/encoding/variant.hpp>
 
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/ev/tcp_handle.hpp>

@@ -1,11 +1,11 @@
 #pragma once
 
-#include <oxenc/endian.h>
+#include <llarp/encoding/endian.hpp>
 #include <cstdint>
 #include <llarp/constants/proto.hpp>
 #include <llarp/ev/ev.hpp>
-#include "net_int.hpp"
-#include "net.hpp"
+#include <llarp/net/net_int.hpp>
+#include <llarp/net/net.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/time.hpp>
 #include <memory>
@@ -50,7 +50,7 @@ namespace llarp::net
     uint32_t daddr;
   };
 
-  using ip_header = std::conditional_t<oxenc::little_endian, ip_header_le, ip_header_be>;
+  using ip_header = std::conditional_t<llarp::little_endian, ip_header_le, ip_header_be>;
 
   static_assert(sizeof(ip_header) == 20);
 
@@ -69,7 +69,7 @@ namespace llarp::net
   };
 
   using ipv6_header_preamble =
-      std::conditional_t<oxenc::little_endian, ipv6_header_preamble_le, ipv6_header_preamble_be>;
+      std::conditional_t<llarp::little_endian, ipv6_header_preamble_le, ipv6_header_preamble_be>;
 
   static_assert(sizeof(ipv6_header_preamble) == 4);
 
@@ -145,8 +145,6 @@ namespace llarp::net
     explicit IPPacket(size_t sz);
     /// create an ip packet from a view
     explicit IPPacket(byte_view_t);
-    explicit IPPacket(std::span<const byte_t> pkt) : IPPacket{byte_view_t{pkt.data(), pkt.size()}}
-    {}
     /// create an ip packet from a vector we then own
     IPPacket(std::vector<byte_t>&&);
 

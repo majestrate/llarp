@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "path_health_tracker.hpp"
+#include <llarp/path/path_health_tracker.hpp>
 
 namespace llarp::path
 {

@@ -1,6 +1,6 @@
 #include <catch2/catch.hpp>
 
-#include "actor_test_util.hpp"
+#include <actor_test_util.hpp>
 
 #include <llarp/config/config.hpp>
 #include <llarp/router_contact.hpp>

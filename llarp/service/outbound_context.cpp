@@ -1,10 +1,10 @@
 #include <llarp/util/alloc.h>
-#include "outbound_context.hpp"
-#include "async_key_exchange.hpp"
-#include "hidden_service_address_lookup.hpp"
-#include "endpoint.hpp"
-#include "endpoint_util.hpp"
-#include "protocol_type.hpp"
+#include <llarp/service/outbound_context.hpp>
+#include <llarp/service/async_key_exchange.hpp>
+#include <llarp/service/hidden_service_address_lookup.hpp>
+#include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_util.hpp>
+#include <llarp/service/protocol_type.hpp>
 
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/nodedb.hpp>

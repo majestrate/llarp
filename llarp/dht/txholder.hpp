@@ -1,8 +1,8 @@
 #ifndef LLARP_DHT_TXHOLDER
 #define LLARP_DHT_TXHOLDER
 
-#include "tx.hpp"
-#include "txowner.hpp"
+#include <llarp/dht/tx.hpp>
+#include <llarp/dht/txowner.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/util/time.hpp>
 

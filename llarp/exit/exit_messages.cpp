@@ -1,96 +1,65 @@
 #include <llarp/util/alloc.h>
-#include "exit_messages.hpp"
+#include <llarp/exit/exit_messages.hpp>
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/routing/handler.hpp>
+#include <llarp/serialize.hpp>
 
 namespace llarp::routing
 {
+  namespace
+  {
+    template <size_t N, typename Msg>
+    bool
+    sign_msg(const Msg& msg, const llarp::SecretKey& sk, Signature& sig)
+    {
+      std::array<byte_t, N> tmp;
+      auto storage = std::span<byte_t>{tmp};
+      auto buf = storage;
+      try
+      {
+        serialize::Encode(buf, msg);
+      }
+      catch (const std::exception&)
+      {
+        return false;
+      }
+      return CryptoManager::instance()->sign(sig, sk, llarp::span_consumed(storage, buf));
+    }
+
+    template <size_t N, typename Msg>
+    bool
+    verify_msg(const Msg& msg, const llarp::PubKey& pk, const Signature& sig)
+    {
+      Msg copy = msg;
+      copy.Z.Zero();
+      std::array<byte_t, N> tmp;
+      auto storage = std::span<byte_t>{tmp};
+      auto buf = storage;
+      try
+      {
+        serialize::Encode(buf, copy);
+      }
+      catch (const std::exception&)
+      {
+        return false;
+      }
+      return CryptoManager::instance()->verify(pk, llarp::span_consumed(storage, buf), sig);
+    }
+  }  // namespace
+
   bool
   ObtainExitMessage::Sign(const llarp::SecretKey& sk)
   {
-    std::array<byte_t, 1024> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
     I = seckey_topublic(sk);
     Z.Zero();
-    if (!BEncode(buf))
-    {
-      return false;
-    }
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->sign(Z, sk, buf);
+    return sign_msg<1024>(*this, sk, Z);
   }
 
   bool
   ObtainExitMessage::Verify() const
   {
-    std::array<byte_t, 1024> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
-    ObtainExitMessage copy;
-    copy = *this;
-    copy.Z.Zero();
-    if (!copy.BEncode(buf))
-    {
-      return false;
-    }
-    // rewind buffer
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->verify(I, buf, Z);
-  }
-
-  bool
-  ObtainExitMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictMsgType(buf, "A", "O"))
-      return false;
-    if (!BEncodeWriteDictArray("B", B, buf))
-      return false;
-    if (!BEncodeWriteDictInt("E", E, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("I", I, buf))
-      return false;
-    if (!BEncodeWriteDictInt("S", S, buf))
-      return false;
-    if (!BEncodeWriteDictInt("T", T, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", version, buf))
-      return false;
-    if (!BEncodeWriteDictArray("W", W, buf))
-      return false;
-    if (!BEncodeWriteDictInt("X", X, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Z", Z, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
-  bool
-  ObtainExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictList("B", B, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("E", E, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("I", I, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("T", T, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("V", version, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictList("W", W, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("X", X, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Z", Z, read, k, buf))
-      return false;
-    return read;
+    return verify_msg<1024>(*this, I, Z);
   }
 
   runtime::Task<bool>
@@ -100,69 +69,17 @@ namespace llarp::routing
   }
 
   bool
-  GrantExitMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictMsgType(buf, "A", "G"))
-      return false;
-    if (!BEncodeWriteDictInt("S", S, buf))
-      return false;
-    if (!BEncodeWriteDictInt("T", T, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", version, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Y", Y, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Z", Z, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
-  bool
-  GrantExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("T", T, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("V", version, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Y", Y, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Z", Z, read, k, buf))
-      return false;
-    return read;
-  }
-
-  bool
   GrantExitMessage::Verify(const llarp::PubKey& pk) const
   {
-    std::array<byte_t, 512> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
-    GrantExitMessage copy;
-    copy = *this;
-    copy.Z.Zero();
-    if (!copy.BEncode(buf))
-      return false;
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->verify(pk, buf, Z);
+    return verify_msg<512>(*this, pk, Z);
   }
 
   bool
   GrantExitMessage::Sign(const llarp::SecretKey& sk)
   {
-    std::array<byte_t, 512> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
     Z.Zero();
     Randomize(Y);
-    if (!BEncode(buf))
-      return false;
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->sign(Z, sk, buf);
+    return sign_msg<512>(*this, sk, Z);
   }
 
   runtime::Task<bool>
@@ -172,77 +89,17 @@ namespace llarp::routing
   }
 
   bool
-  RejectExitMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictMsgType(buf, "A", "J"))
-      return false;
-    if (!BEncodeWriteDictInt("B", B, buf))
-      return false;
-    if (!BEncodeWriteDictList("R", R, buf))
-      return false;
-    if (!BEncodeWriteDictInt("S", S, buf))
-      return false;
-    if (!BEncodeWriteDictInt("T", T, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", version, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Y", Y, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Z", Z, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
-  bool
-  RejectExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictInt("B", B, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictList("R", R, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("T", T, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("V", version, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Y", Y, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Z", Z, read, k, buf))
-      return false;
-    return read;
-  }
-
-  bool
   RejectExitMessage::Sign(const llarp::SecretKey& sk)
   {
-    std::array<byte_t, 512> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
     Z.Zero();
     Randomize(Y);
-    if (!BEncode(buf))
-      return false;
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->sign(Z, sk, buf);
+    return sign_msg<512>(*this, sk, Z);
   }
 
   bool
   RejectExitMessage::Verify(const llarp::PubKey& pk) const
   {
-    std::array<byte_t, 512> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
-    RejectExitMessage copy;
-    copy = *this;
-    copy.Z.Zero();
-    if (!copy.BEncode(buf))
-      return false;
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->verify(pk, buf, Z);
+    return verify_msg<512>(*this, pk, Z);
   }
 
   runtime::Task<bool>
@@ -252,104 +109,23 @@ namespace llarp::routing
   }
 
   bool
-  UpdateExitMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictMsgType(buf, "A", "V"))
-      return false;
-    if (!BEncodeWriteDictEntry("P", P, buf))
-      return false;
-    if (!BEncodeWriteDictInt("S", S, buf))
-      return false;
-    if (!BEncodeWriteDictInt("T", T, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", version, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Z", Z, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
-  bool
-  UpdateExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("T", T, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("V", version, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("P", P, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Z", Z, read, k, buf))
-      return false;
-    return read;
-  }
-
-  bool
   UpdateExitMessage::Verify(const llarp::PubKey& pk) const
-
   {
-    std::array<byte_t, 512> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
-    UpdateExitMessage copy;
-    copy = *this;
-    copy.Z.Zero();
-    if (!copy.BEncode(buf))
-      return false;
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->verify(pk, buf, Z);
+    return verify_msg<512>(*this, pk, Z);
   }
 
   bool
   UpdateExitMessage::Sign(const llarp::SecretKey& sk)
   {
-    std::array<byte_t, 512> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
+    Z.Zero();
     Randomize(Y);
-    if (!BEncode(buf))
-      return false;
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->sign(Z, sk, buf);
+    return sign_msg<512>(*this, sk, Z);
   }
 
   runtime::Task<bool>
   UpdateExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
   {
     co_return co_await h->HandleUpdateExitMessage(*this, r);
-  }
-
-  bool
-  UpdateExitVerifyMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictMsgType(buf, "A", "V"))
-      return false;
-    if (!BEncodeWriteDictInt("S", S, buf))
-      return false;
-    if (!BEncodeWriteDictInt("T", T, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", version, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
-  bool
-  UpdateExitVerifyMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("T", T, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("V", version, read, k, buf))
-      return false;
-    return read;
   }
 
   runtime::Task<bool>
@@ -359,65 +135,17 @@ namespace llarp::routing
   }
 
   bool
-  CloseExitMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictMsgType(buf, "A", "C"))
-      return false;
-    if (!BEncodeWriteDictInt("S", S, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", version, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Y", Y, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Z", Z, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
-  bool
-  CloseExitMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictInt("S", S, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("V", version, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Y", Y, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Z", Z, read, k, buf))
-      return false;
-    return read;
-  }
-
-  bool
   CloseExitMessage::Verify(const llarp::PubKey& pk) const
   {
-    std::array<byte_t, 512> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
-    CloseExitMessage copy;
-    copy = *this;
-    copy.Z.Zero();
-    if (!copy.BEncode(buf))
-      return false;
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->verify(pk, buf, Z);
+    return verify_msg<512>(*this, pk, Z);
   }
 
   bool
   CloseExitMessage::Sign(const llarp::SecretKey& sk)
   {
-    std::array<byte_t, 512> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
     Z.Zero();
     Randomize(Y);
-    if (!BEncode(buf))
-      return false;
-    buf = llarp::span_consumed(buf_storage, buf);
-    return CryptoManager::instance()->sign(Z, sk, buf);
+    return sign_msg<512>(*this, sk, Z);
   }
 
   runtime::Task<bool>

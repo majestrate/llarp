@@ -1,49 +1,11 @@
 #include <llarp/util/alloc.h>
-#include "dht_message.hpp"
+#include <llarp/routing/dht_message.hpp>
 
 #include <llarp/router/abstractrouter.hpp>
-#include "handler.hpp"
+#include <llarp/routing/handler.hpp>
 
 namespace llarp::routing
 {
-  bool
-  DHTMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
-  {
-    if (llarp::span_starts_with(key, "M"))
-    {
-      llarp::dht::Key_t fromKey;
-      fromKey.Zero();
-      return llarp::dht::DecodeMesssageList(fromKey, val, M, true);
-    }
-    if (llarp::span_starts_with(key, "S"))
-    {
-      return bencode_read_integer(val, &S);
-    }
-    if (llarp::span_starts_with(key, "V"))
-    {
-      return bencode_read_integer(val, &V);
-    }
-    return false;
-  }
-
-  bool
-  DHTMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-
-    if (!BEncodeWriteDictMsgType(buf, "A", "M"))
-      return false;
-    if (!BEncodeWriteDictBEncodeList("M", M, buf))
-      return false;
-    if (!BEncodeWriteDictInt("S", S, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", llarp::constants::proto_version, buf))
-      return false;
-
-    return bencode_end(buf);
-  }
-
   /// 'h' here is either TransitHop or Path.
   /// TransitHop chains to dht::Context::RelayRequestForPath and is where the
   /// end of a path handles a client's DHT message Path handles the message

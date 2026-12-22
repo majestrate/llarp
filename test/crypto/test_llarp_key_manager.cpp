@@ -1,5 +1,5 @@
-#include "llarp_test.hpp"
-#include "test_util.hpp"
+#include <llarp_test.hpp>
+#include <test_util.hpp>
 
 #include <llarp/config/key_manager.hpp>
 #include <llarp/config/config.hpp>

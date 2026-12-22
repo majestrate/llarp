@@ -1,9 +1,10 @@
 #include <llarp/util/alloc.h>
-#include "session.hpp"
+#include <llarp/iwp/session.hpp>
 #include <algorithm>
-#include "linklayer.hpp"
-#include "worker.hpp"
+#include <llarp/iwp/linklayer.hpp>
+#include <llarp/iwp/worker.hpp>
 #include <llarp/messages/link_intro.hpp>
+#include <llarp/serialize.hpp>
 
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/router/abstractrouter.hpp>
@@ -218,9 +219,13 @@ namespace llarp::iwp
     ILinkSession::Message_t data(LinkIntroMessage::MaxSize + PacketOverhead);
     auto storage = std::span<byte_t>(data);
     auto buf = storage;
-    if (not msg.BEncode(buf))
+    try
     {
-      LogError("failed to encode LIM for ", m_RemoteAddr);
+      serialize::Encode(buf, msg);
+    }
+    catch (const std::exception& e)
+    {
+      LogError("failed to encode LIM for ", m_RemoteAddr, ": ", e.what());
       co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
     }
     data.resize(llarp::span_consumed(storage, buf).size());
@@ -470,7 +475,7 @@ namespace llarp::iwp
       {
         const auto rxid = m_SendMACKs.top();
         m_SendMACKs.pop();
-        oxenc::write_host_as_big(rxid, ptr);
+        llarp::write_host_as_big(rxid, ptr);
         numAcks--;
         ptr += sizeof(uint64_t);
       }
@@ -1028,7 +1033,7 @@ namespace llarp::iwp
     const auto* ptr = data.data() + CommandOverhead + PacketOverhead + 1;
     while (numAcks > 0)
     {
-      auto acked = oxenc::load_big_to_host<uint64_t>(ptr);
+      auto acked = llarp::load_big_to_host<uint64_t>(ptr);
       LogTrace("mack containing txid=", acked, " from ", m_RemoteAddr);
       auto itr = m_TXMsgs.find(acked);
       if (itr != m_TXMsgs.end())
@@ -1061,7 +1066,7 @@ namespace llarp::iwp
       LogError("short nack from ", m_RemoteAddr);
       co_return;
     }
-    auto txid = oxenc::load_big_to_host<uint64_t>(data.data() + CommandOverhead + PacketOverhead);
+    auto txid = llarp::load_big_to_host<uint64_t>(data.data() + CommandOverhead + PacketOverhead);
     LogTrace("got nack on ", txid, " from ", m_RemoteAddr);
     const auto now = m_Parent->Now();
     auto itr = m_TXMsgs.find(txid);
@@ -1095,9 +1100,9 @@ namespace llarp::iwp
       return;
     }
     auto* pos = data.data() + CommandOverhead + PacketOverhead;
-    auto sz = oxenc::load_big_to_host<uint16_t>(pos);
+    auto sz = llarp::load_big_to_host<uint16_t>(pos);
     pos += sizeof(sz);
-    auto rxid = oxenc::load_big_to_host<uint64_t>(pos);
+    auto rxid = llarp::load_big_to_host<uint64_t>(pos);
     pos += sizeof(rxid);
     auto p2 = pos + SHORTHASHSIZE;
     assert(p2 == data.data() + XMITOverhead);
@@ -1106,7 +1111,7 @@ namespace llarp::iwp
       LogWarn("dropping XMIT with invalid size ", sz, " from ", m_RemoteAddr);
       return;
     }
-    LogTrace("rxid=", rxid, " sz=", sz, " h=", oxenc::to_hex(pos, p2), " from ", m_RemoteAddr);
+    LogTrace("rxid=", rxid, " sz=", sz, " h=", llarp::to_hex(pos, p2), " from ", m_RemoteAddr);
     // check for replay
     if (m_ReplayFilter.Contains(rxid))
     {
@@ -1150,8 +1155,8 @@ namespace llarp::iwp
       LogError("short DATA from ", m_RemoteAddr, " ", data.size());
       co_return;
     }
-    auto sz = oxenc::load_big_to_host<uint16_t>(data.data() + CommandOverhead + PacketOverhead);
-    auto rxid = oxenc::load_big_to_host<uint64_t>(
+    auto sz = llarp::load_big_to_host<uint16_t>(data.data() + CommandOverhead + PacketOverhead);
+    auto rxid = llarp::load_big_to_host<uint64_t>(
         data.data() + CommandOverhead + sizeof(uint16_t) + PacketOverhead);
     auto itr = m_RXMsgs.find(rxid);
     if (itr == m_RXMsgs.end())
@@ -1160,7 +1165,7 @@ namespace llarp::iwp
       {
         LogTrace("no rxid=", rxid, " for ", m_RemoteAddr);
         auto nack = CreatePacket(Command::eNACK, 8);
-        oxenc::write_host_as_big(rxid, nack.data() + PacketOverhead + CommandOverhead);
+        llarp::write_host_as_big(rxid, nack.data() + PacketOverhead + CommandOverhead);
         co_await EncryptAndSend(nack);
       }
       else
@@ -1215,7 +1220,7 @@ namespace llarp::iwp
       co_return;
     }
     const auto now = m_Parent->Now();
-    auto txid = oxenc::load_big_to_host<uint64_t>(data.data() + 2 + PacketOverhead);
+    auto txid = llarp::load_big_to_host<uint64_t>(data.data() + 2 + PacketOverhead);
     auto itr = m_TXMsgs.find(txid);
     if (itr == m_TXMsgs.end())
     {

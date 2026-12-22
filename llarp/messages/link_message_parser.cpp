@@ -1,14 +1,15 @@
 #include <llarp/util/alloc.h>
-#include "link_message_parser.hpp"
+#include <llarp/messages/link_message_parser.hpp>
 
-#include "dht_immediate.hpp"
-#include "discard.hpp"
-#include "link_intro.hpp"
-#include "link_message.hpp"
-#include "relay_commit.hpp"
-#include "relay_status.hpp"
-#include "relay.hpp"
+#include <llarp/messages/dht_immediate.hpp>
+#include <llarp/messages/discard.hpp>
+#include <llarp/messages/link_intro.hpp>
+#include <llarp/messages/link_message.hpp>
+#include <llarp/messages/relay_commit.hpp>
+#include <llarp/messages/relay_status.hpp>
+#include <llarp/messages/relay.hpp>
 #include <llarp/router_contact.hpp>
+#include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
 
@@ -35,74 +36,6 @@ namespace llarp
 
   LinkMessageParser::~LinkMessageParser() = default;
 
-  bool
-  LinkMessageParser::operator()(std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
-  {
-    // we are reading the first key
-    if (firstkey)
-    {
-      std::span<const byte_t> strbuf;
-      // check for empty dict
-      if (!key)
-        return false;
-      // we are expecting the first key to be 'a'
-      if (!llarp::span_starts_with(*key, "a"))
-      {
-        llarp::LogWarn("message has no message type");
-        return false;
-      }
-
-      if (!bencode_read_string(buffer, strbuf))
-      {
-        llarp::LogWarn("could not read value of message type");
-        return false;
-      }
-      // bad key size
-      if (strbuf.size() != 1)
-      {
-        llarp::LogWarn("bad mesage type size: ", strbuf.size());
-        return false;
-      }
-      // create the message to parse based off message type
-      llarp::LogDebug("inbound message ", *strbuf.data());
-      switch (static_cast<char>(*strbuf.data()))
-      {
-        case 'i':
-          msg = &holder->i;
-          break;
-        case 'd':
-          msg = &holder->d;
-          break;
-        case 'u':
-          msg = &holder->u;
-          break;
-        case 'm':
-          msg = &holder->m;
-          break;
-        case 'c':
-          msg = &holder->c;
-          break;
-        case 's':
-          msg = &holder->s;
-          break;
-        case 'x':
-          msg = &holder->x;
-          break;
-        default:
-          return false;
-      }
-
-      msg->session = from;
-      firstkey = false;
-      return true;
-    }
-    // check for last element
-    if (!key)
-      return true;
-
-    return msg->DecodeKey(*key, buffer);
-  }
-
   runtime::Task<bool>
   LinkMessageParser::MessageDone()
   {
@@ -128,9 +61,59 @@ namespace llarp
     // suspended inside HandleMessage cannot clobber shared message storage.
     LinkMessageParser local{router};
     local.from = src;
-    local.firstkey = true;
-    if (not bencode_read_dict(local, buf))
+    try
     {
+      bt_dict_consumer dict{buf};
+      auto [key, type] = bt_dict_consumer{dict}.next_string();
+      if (key != "a" or type.size() != 1)
+      {
+        llarp::LogWarn("message has no message type");
+        co_return false;
+      }
+      switch (type.front())
+      {
+        case 'i':
+          local.msg = &local.holder->i;
+          local.holder->i.session = src;
+          serialize::BEncode::decode(dict, local.holder->i);
+          break;
+        case 'd':
+          local.msg = &local.holder->d;
+          local.holder->d.session = src;
+          serialize::BEncode::decode(dict, local.holder->d);
+          break;
+        case 'u':
+          local.msg = &local.holder->u;
+          local.holder->u.session = src;
+          serialize::BEncode::decode(dict, local.holder->u);
+          break;
+        case 'm':
+          local.msg = &local.holder->m;
+          local.holder->m.session = src;
+          serialize::BEncode::decode(dict, local.holder->m);
+          break;
+        case 'c':
+          local.msg = &local.holder->c;
+          local.holder->c.session = src;
+          serialize::BEncode::decode(dict, local.holder->c);
+          break;
+        case 's':
+          local.msg = &local.holder->s;
+          local.holder->s.session = src;
+          serialize::BEncode::decode(dict, local.holder->s);
+          break;
+        case 'x':
+          local.msg = &local.holder->x;
+          local.holder->x.session = src;
+          serialize::BEncode::decode(dict, local.holder->x);
+          break;
+        default:
+          co_return false;
+      }
+    }
+    catch (const std::exception& e)
+    {
+      llarp::LogWarn("failed to decode link message: ", e.what());
       local.Reset();
       co_return false;
     }

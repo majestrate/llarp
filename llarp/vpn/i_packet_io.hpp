@@ -1,5 +1,5 @@
 #pragma once
-#include "i_packet_sink.hpp"
+#include <llarp/vpn/i_packet_sink.hpp>
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/util/types.hpp>

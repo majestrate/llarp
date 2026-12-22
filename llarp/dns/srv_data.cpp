@@ -1,12 +1,12 @@
 #include <llarp/util/alloc.h>
-#include "srv_data.hpp"
+#include <llarp/dns/srv_data.hpp>
 #include <llarp/util/str.hpp>
 #include <llarp/util/logging.hpp>
 
 #include <limits>
 
-#include <oxenc/bt_serialize.h>
-#include <llarp/util/bencode.h>
+#include <llarp/encoding/bt_serialize.hpp>
+#include <llarp/util/bencode.hpp>
 #include <llarp/util/types.hpp>
 
 namespace llarp::dns
@@ -109,7 +109,7 @@ namespace llarp::dns
   bool
   SRVData::BEncode(std::span<byte_t>& buf) const
   {
-    const std::string data = oxenc::bt_serialize(toTuple());
+    const std::string data = llarp::bt_serialize(toTuple());
     return llarp::span_write(buf, data.begin(), data.end());
   }
 
@@ -126,11 +126,11 @@ namespace llarp::dns
     try
     {
       SRVTuple tuple{};
-      oxenc::bt_deserialize(srvString, tuple);
+      llarp::bt_deserialize(srvString, tuple);
       *this = fromTuple(std::move(tuple));
       return IsValid();
     }
-    catch (const oxenc::bt_deserialize_invalid&)
+    catch (const llarp::bt_deserialize_invalid&)
     {
       return false;
     };

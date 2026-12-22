@@ -1,8 +1,8 @@
 #include <llarp/util/alloc.h>
-#include "pubintro.hpp"
+#include <llarp/dht/messages/pubintro.hpp>
 
 #include <llarp/dht/context.hpp>
-#include "gotintro.hpp"
+#include <llarp/dht/messages/gotintro.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/nodedb.hpp>
@@ -13,42 +13,6 @@ namespace llarp::dht
 {
   const uint64_t PublishIntroMessage::MaxPropagationDepth = 5;
   PublishIntroMessage::~PublishIntroMessage() = default;
-
-  bool
-  PublishIntroMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictEntry("I", introset, read, key, val))
-      return false;
-    if (read)
-      return true;
-
-    if (!BEncodeMaybeReadDictInt("O", relayOrder, read, key, val))
-      return false;
-    if (read)
-      return true;
-
-    uint64_t relayedInt = (relayed ? 1 : 0);
-    if (!BEncodeMaybeReadDictInt("R", relayedInt, read, key, val))
-      return false;
-    if (read)
-    {
-      relayed = relayedInt;
-      return true;
-    }
-
-    if (!BEncodeMaybeReadDictInt("T", txID, read, key, val))
-      return false;
-    if (read)
-      return true;
-
-    if (!BEncodeMaybeReadDictInt("V", version, read, key, val))
-      return false;
-    if (read)
-      return true;
-
-    return false;
-  }
 
   runtime::Task<bool>
   PublishIntroMessage::HandleMessage(
@@ -171,23 +135,4 @@ namespace llarp::dht
     co_return true;
   }
 
-  bool
-  PublishIntroMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictMsgType(buf, "A", "I"))
-      return false;
-    if (!BEncodeWriteDictEntry("I", introset, buf))
-      return false;
-    if (!BEncodeWriteDictInt("O", relayOrder, buf))
-      return false;
-    if (!BEncodeWriteDictInt("R", relayed, buf))
-      return false;
-    if (!BEncodeWriteDictInt("T", txID, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", llarp::constants::proto_version, buf))
-      return false;
-    return bencode_end(buf);
-  }
 }  // namespace llarp::dht

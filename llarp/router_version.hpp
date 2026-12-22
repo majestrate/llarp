@@ -1,13 +1,17 @@
 #pragma once
 
 #include <array>
-#include "util/bencode.hpp"
-#include "constants/version.hpp"
-#include "constants/proto.hpp"
-#include "util/formattable.hpp"
+#include <llarp/constants/proto.hpp>
+#include <llarp/constants/version.hpp>
+#include <llarp/util/formattable.hpp>
 
 namespace llarp
 {
+  namespace serialize
+  {
+    class BEncode;
+  }
+
   struct RouterVersion
   {
     using Version_t = std::array<uint16_t, 3>;
@@ -15,12 +19,6 @@ namespace llarp
     RouterVersion() = default;
 
     explicit RouterVersion(const Version_t& routerVersion, uint64_t protoVersion);
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BDecode(std::span<const byte_t>& buf);
 
     /// return true if this router version is all zeros
     bool
@@ -59,6 +57,8 @@ namespace llarp
    private:
     Version_t m_Version = {{0, 0, 0}};
     int64_t m_ProtoVersion = llarp::constants::proto_version;
+
+    friend class serialize::BEncode;
   };
 
   template <>

@@ -27,7 +27,7 @@
 #include <unordered_map>
 #include <variant>
 #include <vector>
-#include <oxenc/variant.h>
+#include <llarp/encoding/variant.hpp>
 
 #include <llarp/vpn/egres_packet_router.hpp>
 #include <llarp/dns/server.hpp>

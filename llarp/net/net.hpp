@@ -1,15 +1,15 @@
 #pragma once
 
-#include "uint128.hpp"
-#include "address_info.hpp"
-#include "net_int.hpp"
-#include "net.h"
-#include "ip_range.hpp"
-#include "sock_addr.hpp"
+#include <llarp/net/uint128.hpp>
+#include <llarp/net/address_info.hpp>
+#include <llarp/net/net_int.hpp>
+#include <llarp/net/net.h>
+#include <llarp/net/ip_range.hpp>
+#include <llarp/net/sock_addr.hpp>
 #include <llarp/util/mem.hpp>
 #include <llarp/util/bits.hpp>
 
-#include "interface_info.hpp"
+#include <llarp/net/interface_info.hpp>
 
 #include <functional>
 #include <cstdlib>  // for itoa
@@ -22,7 +22,7 @@
 
 #include <arpa/inet.h>
 
-#include "bogon_ranges.hpp"
+#include <llarp/net/bogon_ranges.hpp>
 
 namespace llarp
 {

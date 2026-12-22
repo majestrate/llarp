@@ -1,5 +1,5 @@
 #pragma once
-#include "taglookup.hpp"
+#include <llarp/dht/taglookup.hpp>
 
 namespace llarp::dht
 {

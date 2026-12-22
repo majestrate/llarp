@@ -1,6 +1,6 @@
 #pragma once
 #include <llarp/crypto/types.hpp>
-#include "address.hpp"
+#include <llarp/service/address.hpp>
 
 namespace llarp::service
 {

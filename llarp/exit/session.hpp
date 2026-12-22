@@ -1,6 +1,6 @@
 #pragma once
 
-#include "exit_messages.hpp"
+#include <llarp/exit/exit_messages.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/path/pathbuilder.hpp>
@@ -206,7 +206,6 @@ namespace llarp
 
       std::vector<ReadyWaiter*> m_PendingWaiters;
       const bool m_BundleRC;
-      EndpointBase* const m_Parent;
 
       void
       CallPendingCallbacks(bool success);

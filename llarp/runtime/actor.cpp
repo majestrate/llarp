@@ -1,4 +1,4 @@
-#include "actor.hpp"
+#include <llarp/runtime/actor.hpp>
 
 #include <llarp/util/logging.hpp>
 #include <llarp/util/thread/threading.hpp>

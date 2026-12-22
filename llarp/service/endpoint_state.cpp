@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "endpoint_state.hpp"
+#include <llarp/service/endpoint_state.hpp>
 
 #include <llarp/exit/session.hpp>
-#include "endpoint.hpp"
-#include "outbound_context.hpp"
+#include <llarp/service/endpoint.hpp>
+#include <llarp/service/outbound_context.hpp>
 #include <llarp/util/str.hpp>
 
 namespace llarp::service

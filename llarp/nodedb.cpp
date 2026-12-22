@@ -1,16 +1,17 @@
 #include <llarp/util/alloc.h>
-#include "nodedb.hpp"
+#include <llarp/nodedb.hpp>
 
-#include "crypto/crypto.hpp"
-#include "crypto/types.hpp"
-#include "router_contact.hpp"
-#include "util/buffer.hpp"
-#include "util/fs.hpp"
-#include "util/logging.hpp"
-#include "util/time.hpp"
-#include "util/mem.hpp"
-#include "util/str.hpp"
-#include "dht/kademlia.hpp"
+#include <llarp/crypto/crypto.hpp>
+#include <llarp/crypto/types.hpp>
+#include <llarp/router_contact.hpp>
+#include <llarp/util/buffer.hpp>
+#include <llarp/util/file.hpp>
+#include <llarp/util/fs.hpp>
+#include <llarp/util/logging.hpp>
+#include <llarp/util/time.hpp>
+#include <llarp/util/mem.hpp>
+#include <llarp/util/str.hpp>
+#include <llarp/dht/kademlia.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -109,7 +110,7 @@ namespace llarp
   fs::path
   NodeDB::GetPathForPubkey(RouterID pubkey) const
   {
-    std::string hexString = oxenc::to_hex(pubkey.begin(), pubkey.end());
+    std::string hexString = llarp::to_hex(pubkey.begin(), pubkey.end());
     std::string skiplistDir;
 
     const llarp::RouterID r{pubkey};

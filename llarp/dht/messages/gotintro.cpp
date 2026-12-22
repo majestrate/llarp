@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "gotintro.hpp"
+#include <llarp/dht/messages/gotintro.hpp>
 
 #include <llarp/service/intro.hpp>
 #include <llarp/dht/context.hpp>
@@ -68,49 +68,4 @@ namespace llarp::dht
     co_return false;
   }
 
-  bool
-  GotIntroMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
-  {
-    if (llarp::span_starts_with(key, "I"))
-    {
-      return BEncodeReadList(found, buf);
-    }
-    if (llarp::span_starts_with(key, "K"))
-    {
-      if (closer)  // duplicate key?
-        return false;
-      dht::Key_t K;
-      if (not K.BDecode(buf))
-        return false;
-      closer = K;
-      return true;
-    }
-    bool read = false;
-    if (!BEncodeMaybeReadDictInt("T", txid, read, key, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("V", version, read, key, buf))
-      return false;
-    return read;
-  }
-
-  bool
-  GotIntroMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictMsgType(buf, "A", "G"))
-      return false;
-    if (!BEncodeWriteDictList("I", found, buf))
-      return false;
-    if (closer)
-    {
-      if (!BEncodeWriteDictEntry("K", *closer, buf))
-        return false;
-    }
-    if (!BEncodeWriteDictInt("T", txid, buf))
-      return false;
-    if (!BEncodeWriteDictInt("V", version, buf))
-      return false;
-    return bencode_end(buf);
-  }
 }  // namespace llarp::dht

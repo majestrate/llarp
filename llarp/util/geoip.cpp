@@ -1,6 +1,6 @@
-#include "geoip.hpp"
+#include <llarp/util/geoip.hpp>
 
-#include "str.hpp"
+#include <llarp/util/str.hpp>
 #include <llarp/util/logging.hpp>
 
 #ifdef WITH_GEOIP

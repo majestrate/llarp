@@ -1,7 +1,7 @@
 #pragma once
 #ifdef ENABLE_JEMALLOC
 #ifdef __cplusplus
-#include "alloc.hpp"
+#include <llarp/util/alloc.hpp>
 #else
 #include <jemalloc/jemalloc.h>
 #endif

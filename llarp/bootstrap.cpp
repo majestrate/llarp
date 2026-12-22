@@ -1,9 +1,9 @@
 #include <llarp/util/alloc.h>
-#include "bootstrap.hpp"
+#include <llarp/bootstrap.hpp>
+#include <llarp/serialize.hpp>
+#include <llarp/util/file.hpp>
 #include <llarp/util/fs.hpp>
-#include <llarp/util/bencode.hpp>
 #include <llarp/util/logging.hpp>
-#include <llarp/util/logging/buffer.hpp>
 
 namespace llarp
 {
@@ -11,55 +11,6 @@ namespace llarp
   BootstrapList::Clear()
   {
     clear();
-  }
-
-  static auto logcat = log::Cat("bootstrap-list");
-
-  bool
-  BootstrapList::BDecode(std::span<const byte_t>& buf)
-  {
-    if (buf.empty())
-      return false;
-    std::unique_ptr<RouterContact> rc;
-    switch (static_cast<char>(buf.front()))
-    {
-      case 'l':
-        return bencode_read_list(
-            [&](std::span<const byte_t>& b, bool more) -> bool {
-              if (more)
-              {
-                rc = std::make_unique<RouterContact>();
-                if (not rc->BDecode(b))
-                {
-                  log::error(logcat, "invalid rc in bootstrap list: {}", llarp::buffer_printer{b});
-                  return false;
-                }
-                emplace(std::move(*rc));
-                rc.reset();
-              }
-              return true;
-            },
-            buf);
-      case 'd':
-        rc = std::make_unique<RouterContact>();
-        if (not rc->BDecode(buf))
-        {
-          log::error(logcat, "invalid rc: {}", llarp::buffer_printer{buf});
-          return false;
-        }
-        emplace(std::move(*rc));
-        rc.reset();
-        return true;
-      default:
-        log::error(logcat, "invalid data: {}", llarp::buffer_printer{buf});
-        return false;
-    }
-  }
-
-  bool
-  BootstrapList::BEncode(std::span<byte_t>& buf) const
-  {
-    return BEncodeWriteList(begin(), end(), buf);
   }
 
   template <>
@@ -77,9 +28,19 @@ namespace llarp
     }
     if (isListFile)
     {
-      if (not BDecodeReadFile(fpath, *this))
+      try
       {
-        throw std::runtime_error{fmt::format("failed to read bootstrap list file '{}'", fpath)};
+        const std::string data = util::slurp_file(fpath);
+        auto buf =
+            std::span<const byte_t>{reinterpret_cast<const byte_t*>(data.data()), data.size()};
+        BootstrapList loaded;
+        serialize::Decode(buf, loaded);
+        insert(loaded.begin(), loaded.end());
+      }
+      catch (const std::exception& e)
+      {
+        throw std::runtime_error{
+            fmt::format("failed to read bootstrap list file '{}': {}", fpath, e.what())};
       }
     }
     else

@@ -1,13 +1,13 @@
 #pragma once
 
 #include <llarp/router_id.hpp>
-#include "address.hpp"
-#include "pendingbuffer.hpp"
-#include "router_lookup_job.hpp"
-#include "session.hpp"
-#include "endpoint_types.hpp"
+#include <llarp/service/address.hpp>
+#include <llarp/service/pendingbuffer.hpp>
+#include <llarp/service/router_lookup_job.hpp>
+#include <llarp/service/session.hpp>
+#include <llarp/service/endpoint_types.hpp>
 #include <llarp/util/decaying_hashtable.hpp>
-#include "lns_tracker.hpp"
+#include <llarp/service/lns_tracker.hpp>
 
 #include <memory>
 #include <set>

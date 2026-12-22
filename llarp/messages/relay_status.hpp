@@ -2,7 +2,7 @@
 
 #include <llarp/crypto/encrypted_frame.hpp>
 #include <llarp/crypto/types.hpp>
-#include "link_message.hpp"
+#include <llarp/messages/link_message.hpp>
 #include <llarp/path/path_types.hpp>
 
 #include <array>
@@ -36,17 +36,7 @@ namespace llarp
     uint64_t version = 0;
 
     bool
-    BDecode(std::span<const byte_t>& buf);
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
     operator==(const LR_StatusRecord& other) const;
-
-   private:
-    bool
-    OnKey(std::span<const byte_t>& buffer, const std::span<const byte_t>* key);
   };
 
   std::string
@@ -70,12 +60,6 @@ namespace llarp
 
     void
     Clear() override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
 
     runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;

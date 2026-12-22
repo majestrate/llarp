@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pathset.hpp"
+#include <llarp/path/pathset.hpp>
 #include <llarp/util/decaying_hashset.hpp>
 
 #include <atomic>

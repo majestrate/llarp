@@ -1,12 +1,12 @@
 #include <llarp/util/alloc.h>
-#include "relay_status.hpp"
+#include <llarp/messages/relay_status.hpp>
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/ihophandler.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/path_confirm_message.hpp>
-#include <llarp/util/bencode.hpp>
+#include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/tooling/path_event.hpp>
@@ -16,39 +16,6 @@
 
 namespace llarp
 {
-  bool
-  LR_StatusMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (llarp::span_starts_with(key, "c"))
-    {
-      return BEncodeReadArray(frames, buf);
-    }
-    if (llarp::span_starts_with(key, "p"))
-    {
-      if (!BEncodeMaybeReadDictEntry("p", pathid, read, key, buf))
-      {
-        return false;
-      }
-    }
-    else if (llarp::span_starts_with(key, "s"))
-    {
-      if (!BEncodeMaybeReadDictInt("s", status, read, key, buf))
-      {
-        return false;
-      }
-    }
-    else if (llarp::span_starts_with(key, "v"))
-    {
-      if (!BEncodeMaybeVerifyVersion("v", version, llarp::constants::proto_version, read, key, buf))
-      {
-        return false;
-      }
-    }
-
-    return read;
-  }
-
   void
   LR_StatusMessage::Clear()
   {
@@ -56,30 +23,6 @@ namespace llarp
       f.Clear();
     version = 0;
     status = 0;
-  }
-
-  bool
-  LR_StatusMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    // msg type
-    if (!BEncodeWriteDictMsgType(buf, "a", "s"))
-      return false;
-    // frames
-    if (!BEncodeWriteDictArray("c", frames, buf))
-      return false;
-    // path id
-    if (!BEncodeWriteDictEntry("p", pathid, buf))
-      return false;
-    // status (for now, only success bit is relevant)
-    if (!BEncodeWriteDictInt("s", status, buf))
-      return false;
-    // version
-    if (!bencode_write_uint64_entry(buf, "v", 1, llarp::constants::proto_version))
-      return false;
-
-    return bencode_end(buf);
   }
 
   runtime::Task<bool>
@@ -157,7 +100,11 @@ namespace llarp
 
     auto buf = std::span<byte_t>(frame.data(), frame.size()).subspan(EncryptedFrameOverheadSize);
     // encode record
-    if (!record.BEncode(buf))
+    try
+    {
+      serialize::Encode(buf, record);
+    }
+    catch (const std::exception&)
     {
       // failed to encode?
       LogError(Name(), " Failed to generate Status Record");
@@ -222,41 +169,6 @@ namespace llarp
           "); destroying hop");
       hop->QueueDestroySelf(router);
     }
-  }
-
-  bool
-  LR_StatusRecord::BEncode(std::span<byte_t>& buf) const
-  {
-    return bencode_start_dict(buf) && BEncodeWriteDictInt("s", status, buf)
-        && bencode_write_uint64_entry(buf, "v", 1, llarp::constants::proto_version)
-        && bencode_end(buf);
-  }
-
-  bool
-  LR_StatusRecord::OnKey(std::span<const byte_t>& buffer, const std::span<const byte_t>* key)
-  {
-    if (!key)
-      return true;
-
-    bool read = false;
-
-    if (!BEncodeMaybeReadDictInt("s", status, read, *key, buffer))
-      return false;
-    if (!BEncodeMaybeVerifyVersion(
-            "v", version, llarp::constants::proto_version, read, *key, buffer))
-      return false;
-
-    return read;
-  }
-
-  bool
-  LR_StatusRecord::BDecode(std::span<const byte_t>& buf)
-  {
-    return bencode_read_dict(
-        [this](std::span<const byte_t>& buffer, const std::span<const byte_t>* key) {
-          return OnKey(buffer, key);
-        },
-        buf);
   }
 
   bool

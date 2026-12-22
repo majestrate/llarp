@@ -1,13 +1,13 @@
 #include <llarp/util/alloc.h>
-#include "net.hpp"
-#include "net_if.hpp"
+#include <llarp/net/net.hpp>
+#include <llarp/net/net_if.hpp>
 #include <stdexcept>
 #include <llarp/constants/platform.hpp>
 
 #include <arpa/inet.h>
 
-#include "ip.hpp"
-#include "ip_range.hpp"
+#include <llarp/net/ip.hpp>
+#include <llarp/net/ip_range.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/util/str.hpp>
 

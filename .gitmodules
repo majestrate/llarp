@@ -4,9 +4,6 @@
 [submodule "external/uvw"]
 	path = external/uvw
 	url = https://github.com/jagerman/uvw.git
-[submodule "external/oxen-encoding"]
-	path = external/oxen-encoding
-	url = https://github.com/oxen-io/oxen-encoding.git
 [submodule "external/CLI11"]
 	path = external/CLI11
 	url = https://github.com/CLIUtils/CLI11.git

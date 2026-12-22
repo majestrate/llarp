@@ -1,8 +1,8 @@
 #pragma once
 
 #include <llarp/constants/proto.hpp>
-#include "buffer.hpp"
-#include "common.hpp"
+#include <llarp/util/buffer.hpp>
+#include <llarp/util/common.hpp>
 
 #include <functional>
 #include <span>

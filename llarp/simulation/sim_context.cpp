@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "sim_context.hpp"
+#include <llarp/simulation/sim_context.hpp>
 #include <llarp.hpp>
 
 namespace llarp::simulate

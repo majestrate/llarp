@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "router_hive.hpp"
+#include <llarp/tooling/router_hive.hpp>
 
 #include <llarp.hpp>
 #include <llarp/util/str.hpp>

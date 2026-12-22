@@ -1,7 +1,7 @@
 #ifndef LLARP_DHT_EXPLORENETWORKJOB
 #define LLARP_DHT_EXPLORENETWORKJOB
 
-#include "tx.hpp"
+#include <llarp/dht/tx.hpp>
 #include <llarp/router_id.hpp>
 
 namespace llarp::dht

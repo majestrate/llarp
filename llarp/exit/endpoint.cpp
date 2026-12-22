@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "endpoint.hpp"
+#include <llarp/exit/endpoint.hpp>
 
 #include <llarp/handlers/exit.hpp>
 #include <llarp/path/path_context.hpp>

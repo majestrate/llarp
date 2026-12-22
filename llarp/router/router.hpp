@@ -1,6 +1,6 @@
 #pragma once
 
-#include "abstractrouter.hpp"
+#include <llarp/router/abstractrouter.hpp>
 
 #include <llarp/bootstrap.hpp>
 #include <llarp/config/config.hpp>
@@ -17,11 +17,11 @@
 #include <llarp/path/path_health_tracker.hpp>
 #include <llarp/profiling.hpp>
 #include <llarp/router_contact.hpp>
-#include "outbound_message_handler.hpp"
-#include "outbound_session_maker.hpp"
-#include "rc_gossiper.hpp"
-#include "rc_lookup_handler.hpp"
-#include "route_poker.hpp"
+#include <llarp/router/outbound_message_handler.hpp>
+#include <llarp/router/outbound_session_maker.hpp>
+#include <llarp/router/rc_gossiper.hpp>
+#include <llarp/router/rc_lookup_handler.hpp>
+#include <llarp/router/route_poker.hpp>
 #include <llarp/routing/message_parser.hpp>
 #include <llarp/service/context.hpp>
 #include <llarp/util/buffer.hpp>

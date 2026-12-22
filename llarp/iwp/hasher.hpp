@@ -3,7 +3,7 @@
 #include <llarp/crypto/types.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/runtime/task.hpp>
-#include "message_buffer.hpp"
+#include <llarp/iwp/message_buffer.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <coroutine>
 #include <thread>

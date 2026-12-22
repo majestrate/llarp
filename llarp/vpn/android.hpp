@@ -4,9 +4,9 @@
 #include <unistd.h>
 
 #include <llarp/util/non_blocking.hpp>
-#include "llarp/net/ip_packet.hpp"
-#include "platform.hpp"
-#include "common.hpp"
+#include <llarp/net/ip_packet.hpp>
+#include <llarp/vpn/platform.hpp>
+#include <llarp/vpn/common.hpp>
 #include <llarp.hpp>
 
 namespace llarp::vpn

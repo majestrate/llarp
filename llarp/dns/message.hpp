@@ -1,8 +1,8 @@
 #pragma once
 
-#include "serialize.hpp"
-#include "rr.hpp"
-#include "question.hpp"
+#include <llarp/dns/serialize.hpp>
+#include <llarp/dns/rr.hpp>
+#include <llarp/dns/question.hpp>
 
 namespace llarp
 {

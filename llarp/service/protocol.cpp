@@ -1,11 +1,12 @@
 #include <llarp/util/alloc.h>
-#include "protocol.hpp"
+#include <llarp/service/protocol.hpp>
 #include <algorithm>
 #include <llarp/path/path.hpp>
 #include <llarp/routing/handler.hpp>
+#include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/mem.hpp>
-#include "endpoint.hpp"
+#include <llarp/service/endpoint.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <utility>
 
@@ -44,173 +45,27 @@ namespace llarp::service
       LogWarn("failed to handle data message from ", path->Name());
   }
 
-  bool
-  ProtocolMessage::BDecode(std::span<const byte_t>& buf)
-  {
-    return bencode_decode_dict(*this, buf);
-  }
-
-  bool
-  ProtocolMessage::DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf)
-  {
-    bool read = false;
-    if (!BEncodeMaybeReadDictInt("a", proto, read, k, buf))
-      return false;
-    if (llarp::span_starts_with(k, "d"))
-    {
-      std::span<const byte_t> strbuf;
-      if (!bencode_read_string(buf, strbuf))
-        return false;
-      PutBuffer(strbuf);
-      return true;
-    }
-    if (!BEncodeMaybeReadDictEntry("i", introReply, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("n", seqno, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("s", sender, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("t", tag, read, k, buf))
-      return false;
-    if (!BEncodeMaybeReadDictInt("v", version, read, k, buf))
-      return false;
-    return read;
-  }
-
-  bool
-  ProtocolMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-    if (!BEncodeWriteDictInt("a", proto, buf))
-      return false;
-    if (not payload.empty())
-    {
-      if (!bencode_write_bytestring(buf, "d", 1))
-        return false;
-      if (!bencode_write_bytestring(buf, payload.data(), payload.size()))
-        return false;
-    }
-    if (!BEncodeWriteDictEntry("i", introReply, buf))
-      return false;
-    if (!BEncodeWriteDictInt("n", seqno, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("s", sender, buf))
-      return false;
-    if (!tag.IsZero())
-    {
-      if (!BEncodeWriteDictEntry("t", tag, buf))
-        return false;
-    }
-    if (!BEncodeWriteDictInt("v", version, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
   std::vector<char>
   ProtocolMessage::EncodeAuthInfo() const
   {
-    std::array<byte_t, 1024> info;
-    auto storage = std::span<byte_t>{info};
-    auto buf = storage;
-    if (not bencode_start_dict(buf))
-      throw std::runtime_error("impossibly small buffer");
-    if (not BEncodeWriteDictInt("a", proto, buf))
-      throw std::runtime_error("impossibly small buffer");
-    if (not BEncodeWriteDictEntry("i", introReply, buf))
-      throw std::runtime_error("impossibly small buffer");
-    if (not BEncodeWriteDictEntry("s", sender, buf))
-      throw std::runtime_error("impossibly small buffer");
-    if (not BEncodeWriteDictEntry("t", tag, buf))
-      throw std::runtime_error("impossibly small buffer");
-    if (not BEncodeWriteDictInt("v", version, buf))
-      throw std::runtime_error("impossibly small buffer");
-    if (not bencode_end(buf))
-      throw std::runtime_error("impossibly small buffer");
-    const auto written = llarp::span_consumed(storage, buf);
-    std::vector<char> data;
-    data.resize(written.size());
-    std::ranges::copy(written, data.data());
-    return data;
+    std::array<char, 1024> info;
+    bt_dict_producer out{info.data(), info.size()};
+    out.append("a", static_cast<uint64_t>(proto));
+    {
+      auto nested = out.append_dict("i");
+      serialize::BEncode::encode(nested, introReply);
+    }
+    {
+      auto nested = out.append_dict("s");
+      serialize::BEncode::encode(nested, sender);
+    }
+    out.append_span("t", tag);
+    out.append("v", version);
+    const auto view = out.view();
+    return std::vector<char>{view.begin(), view.end()};
   }
 
   ProtocolFrame::~ProtocolFrame() = default;
-
-  bool
-  ProtocolFrame::BEncode(std::span<byte_t>& buf) const
-  {
-    if (!bencode_start_dict(buf))
-      return false;
-
-    if (!BEncodeWriteDictMsgType(buf, "A", "H"))
-      return false;
-    if (not IsZero(C))
-    {
-      if (!BEncodeWriteDictEntry("C", C, buf))
-        return false;
-    }
-    if (D.size() > 0)
-    {
-      if (!BEncodeWriteDictEntry("D", D, buf))
-        return false;
-    }
-    if (!BEncodeWriteDictEntry("F", F, buf))
-      return false;
-    if (!N.IsZero())
-    {
-      if (!BEncodeWriteDictEntry("N", N, buf))
-        return false;
-    }
-    if (R)
-    {
-      if (!BEncodeWriteDictInt("R", R, buf))
-        return false;
-    }
-    if (!T.IsZero())
-    {
-      if (!BEncodeWriteDictEntry("T", T, buf))
-        return false;
-    }
-    if (!BEncodeWriteDictInt("V", version, buf))
-      return false;
-    if (!BEncodeWriteDictEntry("Z", Z, buf))
-      return false;
-    return bencode_end(buf);
-  }
-
-  bool
-  ProtocolFrame::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
-  {
-    bool read = false;
-    if (llarp::span_starts_with(key, "A"))
-    {
-      std::span<const byte_t> strbuf;
-      if (!bencode_read_string(val, strbuf))
-        return false;
-      if (strbuf.size() != 1)
-        return false;
-      return strbuf.front() == 'H';
-    }
-    if (!BEncodeMaybeReadDictEntry("D", D, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("F", F, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("C", C, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("N", N, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictInt("S", S, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictInt("R", R, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("T", T, read, key, val))
-      return false;
-    if (!BEncodeMaybeVerifyVersion("V", version, llarp::constants::proto_version, read, key, val))
-      return false;
-    if (!BEncodeMaybeReadDictEntry("Z", Z, read, key, val))
-      return false;
-    return read;
-  }
 
   bool
   ProtocolFrame::DecryptPayloadInto(
@@ -218,19 +73,37 @@ namespace llarp::service
   {
     Encrypted_t tmp = D;
     auto buf = tmp.Buffer();
+    if (buf.empty())
+      return false;
     TunnelNonce n{};
     MemWipe wipe{&n};
     static_assert(decltype(N)::SIZE == n.size());
     std::ranges::copy(N, n.begin());
     CryptoManager::instance()->xchacha20(buf, sharedkey, n);
     auto read = span_const_cast(buf);
-    if (buf[0] == 'd')
+    try
     {
-      auto& msg = msgs.emplace_back();
-      return bencode_decode_dict(msg, read);
+      if (buf[0] == 'd')
+      {
+        auto& msg = msgs.emplace_back();
+        serialize::Decode(read, msg);
+        return true;
+      }
+      if (buf[0] == 'l')
+      {
+        bt_list_consumer list{read};
+        while (not list.is_finished())
+        {
+          auto nested = list.consume_dict_consumer();
+          serialize::BEncode::decode(nested, msgs.emplace_back());
+        }
+        return true;
+      }
     }
-    if (buf[0] == 'l')
-      return BEncodeReadList(msgs, read);
+    catch (const std::exception&)
+    {
+      return false;
+    }
     return false;
   }
 
@@ -242,7 +115,11 @@ namespace llarp::service
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     // encode
-    if (!BEncode(buf))
+    try
+    {
+      serialize::Encode(buf, *this);
+    }
+    catch (const std::exception&)
     {
       LogError("message too big to encode");
       return false;
@@ -261,7 +138,11 @@ namespace llarp::service
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     // encode message
-    if (!msg.BEncode(buf))
+    try
+    {
+      serialize::Encode(buf, msg);
+    }
+    catch (const std::exception&)
     {
       LogError("message too big to encode");
       return false;
@@ -283,7 +164,11 @@ namespace llarp::service
     auto buf2_storage = std::span<byte_t>(tmp);
     auto buf2 = buf2_storage;
     // encode frame
-    if (!BEncode(buf2))
+    try
+    {
+      serialize::Encode(buf2, *this);
+    }
+    catch (const std::exception&)
     {
       LogError("frame too big to encode");
       DumpBuffer(buf2);
@@ -306,27 +191,29 @@ namespace llarp::service
   {
     {
       std::array<byte_t, constants::service_proto_message_max_size> tmp{};
-      auto buf_storage = std::span<byte_t>(tmp);
-      auto buf = buf_storage;
-      if (not bencode_start_list(buf))
-        return false;
+      std::array<byte_t, constants::service_proto_message_max_size> item_tmp{};
+      bt_list_producer out{reinterpret_cast<char*>(tmp.data()), tmp.size()};
       while (not msgs.empty())
       {
         auto& msg = msgs.front();
-        // encode message
-        auto saved = buf;
-        if (not msg.BEncode(buf))
+        auto item_storage = std::span<byte_t>{item_tmp};
+        auto item_buf = item_storage;
+        try
         {
-          // too big, stop here.
-          buf = saved;
+          serialize::Encode(item_buf, msg);
+        }
+        catch (const std::exception&)
+        {
           break;
         }
+        const auto encoded = llarp::span_consumed(item_storage, item_buf);
+        if (out.view().size() + encoded.size() > tmp.size())
+          break;
+        out.append_encoded(
+            std::string_view{reinterpret_cast<const char*>(encoded.data()), encoded.size()});
         msgs.pop_front();
       }
-      if (not bencode_end(buf))
-        return false;
-      // rewind
-      buf = llarp::span_consumed(buf_storage, buf);
+      auto buf = std::span<byte_t>{tmp.data(), out.view().size()};
       // encrypt
       {
         TunnelNonce n{};
@@ -345,7 +232,11 @@ namespace llarp::service
       auto buf_storage = std::span<byte_t>(tmp);
       auto buf = buf_storage;
       // encode frame
-      if (!BEncode(buf))
+      try
+      {
+        serialize::Encode(buf, *this);
+      }
+      catch (const std::exception&)
       {
         LogError("frame too big to encode");
         DumpBuffer(buf);
@@ -413,19 +304,29 @@ namespace llarp::service
         crypto->xchacha20(buf, K, n);
       }
       auto read = span_const_cast(buf);
-      if (buf[0] == 'd')
+      try
       {
-        auto& msg = self->msgs.emplace_back();
-        if (not bencode_decode_dict(msg, read))
+        if (buf[0] == 'd')
+        {
+          auto& msg = self->msgs.emplace_back();
+          serialize::Decode(read, msg);
+        }
+        else if (buf[0] == 'l')
+        {
+          bt_list_consumer list{read};
+          while (not list.is_finished())
+          {
+            auto nested = list.consume_dict_consumer();
+            serialize::BEncode::decode(nested, self->msgs.emplace_back());
+          }
+        }
+        else
           return;
       }
-      else if (buf[0] == 'l')
+      catch (const std::exception&)
       {
-        if (not BEncodeReadList(self->msgs, read))
-          return;
-      }
-      else
         return;
+      }
 
       if (self->msgs.empty())
         return;
@@ -660,7 +561,11 @@ namespace llarp::service
     std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
-    if (!copy.BEncode(buf))
+    try
+    {
+      serialize::Encode(buf, copy);
+    }
+    catch (const std::exception&)
     {
       LogError("bencode fail");
       return false;

@@ -3,9 +3,9 @@
 #include <memory_resource>
 #endif
 #include <type_traits>
-#include "common.hpp"
-#include "mem.h"
-#include "types.hpp"
+#include <llarp/util/common.hpp>
+#include <llarp/util/mem.h>
+#include <llarp/util/types.hpp>
 
 #include <cassert>
 #include <iterator>
@@ -23,7 +23,8 @@
 
 namespace llarp
 {
-  using byte_view_t = std::basic_string_view<byte_t>;
+  // libc++ has no std::char_traits<uint8_t>, so this is a span rather than a string_view.
+  using byte_view_t = std::span<const byte_t>;
 
   /// Bytes already consumed from `original`, which must be a prefix of the region `remaining`
   /// still points into (typically `remaining` is `original` after one or more `subspan` advances).

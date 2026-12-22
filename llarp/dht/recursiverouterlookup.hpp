@@ -1,5 +1,5 @@
 #pragma once
-#include "tx.hpp"
+#include <llarp/dht/tx.hpp>
 
 #include <llarp/router_contact.hpp>
 #include <llarp/router_id.hpp>

@@ -1,7 +1,8 @@
 #include <llarp/util/alloc.h>
-#include "message_buffer.hpp"
-#include "session.hpp"
+#include <llarp/iwp/message_buffer.hpp>
+#include <llarp/iwp/session.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/util/logging.hpp>
 
 #include <utility>
 #include <algorithm>
@@ -30,9 +31,9 @@ namespace llarp::iwp
   {
     size_t extra = std::min(m_Data.size(), FragmentSize);
     auto xmit = CreatePacket(Command::eXMIT, 10 + 32 + extra, 0, 0);
-    oxenc::write_host_as_big(
+    llarp::write_host_as_big(
         static_cast<uint16_t>(m_Data.size()), xmit.data() + CommandOverhead + PacketOverhead);
-    oxenc::write_host_as_big(m_MsgID, xmit.data() + 2 + CommandOverhead + PacketOverhead);
+    llarp::write_host_as_big(m_MsgID, xmit.data() + 2 + CommandOverhead + PacketOverhead);
     std::ranges::copy(m_Digest, xmit.data() + 10 + CommandOverhead + PacketOverhead);
     std::ranges::copy(
         std::span{m_Data.data(), extra}, xmit.data() + 10 + CommandOverhead + PacketOverhead + 32);
@@ -96,8 +97,8 @@ namespace llarp::iwp
       {
         const size_t fragsz = idx + FragmentSize < datasz ? FragmentSize : datasz - idx;
         auto frag = CreatePacket(Command::eDATA, fragsz + Overhead, 0, 0);
-        oxenc::write_host_as_big(static_cast<uint16_t>(idx), frag.data() + 2 + PacketOverhead);
-        oxenc::write_host_as_big(m_MsgID, frag.data() + 4 + PacketOverhead);
+        llarp::write_host_as_big(static_cast<uint16_t>(idx), frag.data() + 2 + PacketOverhead);
+        llarp::write_host_as_big(m_MsgID, frag.data() + 4 + PacketOverhead);
         std::ranges::copy(
             std::span{m_Data}.subspan(idx, fragsz), frag.data() + PacketOverhead + Overhead + 2);
         sendpkt(std::move(frag));
@@ -163,7 +164,7 @@ namespace llarp::iwp
   InboundMessage::ACKS() const
   {
     auto acks = CreatePacket(Command::eACKS, 9);
-    oxenc::write_host_as_big(m_MsgID, acks.data() + CommandOverhead + PacketOverhead);
+    llarp::write_host_as_big(m_MsgID, acks.data() + CommandOverhead + PacketOverhead);
     acks[PacketOverhead + 10] = AcksBitmask();
     return acks;
   }

@@ -5,8 +5,8 @@
 
 #include <string_view>
 #include <string>
-#include "net_int.hpp"
-#include <oxenc/variant.h>
+#include <llarp/net/net_int.hpp>
+#include <llarp/encoding/variant.hpp>
 #include <llarp/util/formattable.hpp>
 
 namespace llarp

@@ -4,12 +4,11 @@
 #include <llarp/crypto/types.hpp>
 #include <llarp/dht/message.hpp>
 #include <llarp/routing/message.hpp>
-#include "protocol_type.hpp"
-#include "identity.hpp"
-#include "info.hpp"
-#include "intro.hpp"
-#include "handler.hpp"
-#include <llarp/util/bencode.hpp>
+#include <llarp/service/protocol_type.hpp>
+#include <llarp/service/identity.hpp>
+#include <llarp/service/info.hpp>
+#include <llarp/service/intro.hpp>
+#include <llarp/service/handler.hpp>
 #include <llarp/path/pathset.hpp>
 
 #include <vector>
@@ -45,15 +44,6 @@ namespace llarp
       /// encode metainfo for lmq endpoint auth
       std::vector<char>
       EncodeAuthInfo() const;
-
-      bool
-      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val);
-
-      bool
-      BEncode(std::span<byte_t>& buf) const;
-
-      bool
-      BDecode(std::span<const byte_t>& buf);
 
       void
       PutBuffer(std::span<const byte_t> payload);
@@ -138,18 +128,6 @@ namespace llarp
 
       bool
       DecryptPayloadInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into) const;
-
-      bool
-      DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val) override;
-
-      bool
-      BEncode(std::span<byte_t>& buf) const override;
-
-      bool
-      BDecode(std::span<const byte_t>& buf)
-      {
-        return bencode_decode_dict(*this, buf);
-      }
 
       void
       Clear() override

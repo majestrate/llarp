@@ -1,5 +1,5 @@
 #pragma once
-#include "platform.hpp"
+#include <llarp/constants/platform.hpp>
 
 #include <llarp/util/fs.hpp>
 

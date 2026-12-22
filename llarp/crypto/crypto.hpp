@@ -1,7 +1,7 @@
 #pragma once
 
-#include "constants.hpp"
-#include "types.hpp"
+#include <llarp/crypto/constants.hpp>
+#include <llarp/crypto/types.hpp>
 
 #include <llarp/util/buffer.hpp>
 

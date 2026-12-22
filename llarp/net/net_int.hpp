@@ -5,16 +5,16 @@
 #include <sys/socket.h>
 #include <netdb.h>
 
-#include "net.h"
+#include <llarp/net/net.h>
 
 #include <cstdlib>  // for itoa
 #include <iostream>
 #include <vector>
 
 #include <llarp/util/formattable.hpp>
-#include <oxenc/variant.h>
+#include <llarp/encoding/variant.hpp>
 
-#include "uint128.hpp"
+#include <llarp/net/uint128.hpp>
 
 namespace llarp
 {

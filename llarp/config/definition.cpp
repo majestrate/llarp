@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "definition.hpp"
+#include <llarp/config/definition.hpp>
 #include <llarp/util/logging.hpp>
 
 #include <iterator>

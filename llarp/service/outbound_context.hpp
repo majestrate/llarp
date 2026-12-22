@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp/path/pathbuilder.hpp>
-#include "sendcontext.hpp"
+#include <llarp/service/sendcontext.hpp>
 
 #include <unordered_map>
 #include <unordered_set>

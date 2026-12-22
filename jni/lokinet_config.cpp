@@ -1,8 +1,8 @@
 #include <llarp/util/alloc.h>
-#include "network_loki_lokinet_LokinetConfig.h"
+#include <jni/network_loki_lokinet_LokinetConfig.h>
 #include <llarp.hpp>
 #include <llarp/config/config.hpp>
-#include "lokinet_jni_common.hpp"
+#include <jni/lokinet_jni_common.hpp>
 
 extern "C"
 {

@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "str.hpp"
+#include <llarp/util/str.hpp>
 
 #include <algorithm>
 #include <cctype>

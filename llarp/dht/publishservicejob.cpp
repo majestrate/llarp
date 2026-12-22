@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "publishservicejob.hpp"
+#include <llarp/dht/publishservicejob.hpp>
 
-#include "context.hpp"
+#include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/pubintro.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
 #include <llarp/path/path_context.hpp>

@@ -1,6 +1,6 @@
 #pragma once
-#include "ini.hpp"
-#include "definition.hpp"
+#include <llarp/config/ini.hpp>
+#include <llarp/config/definition.hpp>
 
 #include <chrono>
 

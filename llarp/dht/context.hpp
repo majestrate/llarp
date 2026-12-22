@@ -1,15 +1,15 @@
 #ifndef LLARP_DHT_CONTEXT
 #define LLARP_DHT_CONTEXT
 
-#include "bucket.hpp"
-#include "dht.h"
-#include "key.hpp"
-#include "message.hpp"
+#include <llarp/dht/bucket.hpp>
+#include <llarp/dht/dht.h>
+#include <llarp/dht/key.hpp>
+#include <llarp/dht/message.hpp>
 #include <llarp/dht/messages/findintro.hpp>
-#include "node.hpp"
-#include "tx.hpp"
-#include "txholder.hpp"
-#include "txowner.hpp"
+#include <llarp/dht/node.hpp>
+#include <llarp/dht/tx.hpp>
+#include <llarp/dht/txholder.hpp>
+#include <llarp/dht/txowner.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/service/intro_set.hpp>
 #include <llarp/util/time.hpp>

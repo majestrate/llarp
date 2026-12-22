@@ -2,8 +2,8 @@
 
 #include <llarp/crypto/types.hpp>
 #include <llarp/path/path.hpp>
-#include "info.hpp"
-#include "intro.hpp"
+#include <llarp/service/info.hpp>
+#include <llarp/service/intro.hpp>
 #include <llarp/util/types.hpp>
 
 namespace llarp::service

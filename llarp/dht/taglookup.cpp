@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "taglookup.hpp"
+#include <llarp/dht/taglookup.hpp>
 
-#include "context.hpp"
+#include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
 
 namespace llarp::dht

@@ -2,9 +2,9 @@
 
 #include <llarp/net/ip_range.hpp>
 #include <llarp/net/ip_packet.hpp>
-#include <oxenc/variant.h>
+#include <llarp/encoding/variant.hpp>
 
-#include "i_packet_io.hpp"
+#include <llarp/vpn/i_packet_io.hpp>
 
 #include <set>
 

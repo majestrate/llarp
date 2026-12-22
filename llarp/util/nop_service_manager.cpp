@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "service_manager.hpp"
+#include <llarp/util/service_manager.hpp>
 
 namespace llarp::sys
 {

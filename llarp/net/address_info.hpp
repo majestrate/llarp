@@ -1,14 +1,14 @@
 #pragma once
 
+#include <llarp/constants/proto.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/net/net_int.hpp>
-#include <llarp/util/bencode.hpp>
 #include <llarp/util/mem.h>
 
 #include <string>
 #include <vector>
 
-#include <oxenc/variant.h>
+#include <llarp/encoding/variant.hpp>
 
 /**
  * address_info.hpp
@@ -29,18 +29,6 @@ namespace llarp
     net::ipv6addr_t ip{};
     uint16_t port;
     uint64_t version = llarp::constants::proto_version;
-
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      return bencode_decode_dict(*this, buf);
-    }
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& buf);
 
     /// Updates our ip and port to reflect that of the given SockAddr
     void

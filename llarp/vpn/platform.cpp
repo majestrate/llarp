@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "platform.hpp"
+#include <llarp/vpn/platform.hpp>
 #include <cerrno>
 #include <cstdint>
 #include <stdexcept>
@@ -8,13 +8,13 @@
 
 #ifdef __linux__
 #ifdef ANDROID
-#include "android.hpp"
+#include <llarp/vpn/android.hpp>
 #else
-#include "linux.hpp"
+#include <llarp/vpn/linux.hpp>
 #endif
 #endif
 #ifdef __APPLE__
-#include "apple.hpp"
+#include <llarp/vpn/apple.hpp>
 #endif
 
 #include <exception>

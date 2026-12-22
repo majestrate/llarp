@@ -1,5 +1,5 @@
 #pragma once
-#include "tx.hpp"
+#include <llarp/dht/tx.hpp>
 #include <llarp/service/intro_set.hpp>
 #include <llarp/service/tag.hpp>
 

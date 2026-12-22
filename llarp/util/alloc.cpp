@@ -1,5 +1,5 @@
 #ifdef ENABLE_JEMALLOC
-#include "alloc.hpp"
+#include <llarp/util/alloc.hpp>
 
 // Override global operator new
 void*

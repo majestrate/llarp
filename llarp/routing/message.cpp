@@ -1,16 +1,23 @@
-#include "message.hpp"
+#include <llarp/routing/message.hpp>
+#include <llarp/serialize.hpp>
 
 namespace llarp::routing
 {
   size_t
   IMessage::total_size() const noexcept
   {
-    size_t sz{};
-    std::array<uint8_t, constants::routing_message_max_size> buffer;
-    std::span<byte_t> buf{buffer};
-    if (BEncode(buf))
-      sz = std::distance(buf.data(), buf.data());
-    return sz;
+    std::array<byte_t, constants::routing_message_max_size> buffer;
+    auto storage = std::span<byte_t>{buffer};
+    auto buf = storage;
+    try
+    {
+      serialize::Encode(buf, *this);
+      return llarp::span_consumed(storage, buf).size();
+    }
+    catch (const std::exception&)
+    {
+      return 0;
+    }
   }
 
   size_t

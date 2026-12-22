@@ -1,7 +1,7 @@
 #ifdef WITH_LIBUV
 #include <llarp/util/alloc.h>
-#include "libuv.hpp"
-#include "tcp_handle.hpp"
+#include <llarp/ev/libuv.hpp>
+#include <llarp/ev/tcp_handle.hpp>
 
 #include <system_error>
 #include <uv.h>
@@ -17,6 +17,7 @@
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/vpn/platform.hpp>
 #include <llarp/util/fd.hpp>
+#include <llarp/util/logging.hpp>
 #include <uvw.hpp>
 
 #ifdef __APPLE__

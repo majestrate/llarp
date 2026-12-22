@@ -1,7 +1,7 @@
 #include <llarp/path/path_health_tracker.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/util/time.hpp>
-#include "actor_test_util.hpp"
+#include <actor_test_util.hpp>
 #include <catch2/catch.hpp>
 
 using Tracker_t = llarp::path::PathBuildFailureTracker;

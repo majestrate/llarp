@@ -1,5 +1,5 @@
 #pragma once
-#include "recursiverouterlookup.hpp"
+#include <llarp/dht/recursiverouterlookup.hpp>
 
 #include <llarp/path/path_types.hpp>
 #include <llarp/router_contact.hpp>

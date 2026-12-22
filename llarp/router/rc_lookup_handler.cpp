@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <chrono>
-#include "rc_lookup_handler.hpp"
+#include <llarp/router/rc_lookup_handler.hpp>
 
 #include <llarp/link/i_link_manager.hpp>
 #include <llarp/link/server.hpp>
@@ -11,7 +11,7 @@
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/dht/context.hpp>
-#include "abstractrouter.hpp"
+#include <llarp/router/abstractrouter.hpp>
 
 #include <iterator>
 #include <functional>

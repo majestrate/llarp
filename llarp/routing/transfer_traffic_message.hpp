@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp/crypto/encrypted.hpp>
-#include "message.hpp"
+#include <llarp/routing/message.hpp>
 #include <llarp/service/protocol_type.hpp>
 
 #include <vector>
@@ -35,12 +35,6 @@ namespace llarp::routing
     /// append buffer to X
     bool
     PutBuffer(std::span<const byte_t> buf, uint64_t counter);
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> k, std::span<const byte_t>& val) override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;

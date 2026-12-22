@@ -1,8 +1,8 @@
 #pragma once
 
 #include <llarp/routing/dht_message.hpp>
-#include "intro_set.hpp"
-#include "lookup.hpp"
+#include <llarp/service/intro_set.hpp>
+#include <llarp/service/lookup.hpp>
 
 namespace llarp::service
 {

@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "localtaglookup.hpp"
+#include <llarp/dht/localtaglookup.hpp>
 
-#include "context.hpp"
+#include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/router/abstractrouter.hpp>

@@ -1,15 +1,15 @@
 #pragma once
 
-#include "router_contact.hpp"
-#include "router_id.hpp"
-#include "util/common.hpp"
-#include "util/fs.hpp"
-#include "util/thread/threading.hpp"
-#include "util/thread/annotations.hpp"
-#include "dht/key.hpp"
-#include "crypto/crypto.hpp"
-#include "runtime/actor.hpp"
-#include "runtime/task.hpp"
+#include <llarp/router_contact.hpp>
+#include <llarp/router_id.hpp>
+#include <llarp/util/common.hpp>
+#include <llarp/util/fs.hpp>
+#include <llarp/util/thread/threading.hpp>
+#include <llarp/util/thread/annotations.hpp>
+#include <llarp/dht/key.hpp>
+#include <llarp/crypto/crypto.hpp>
+#include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/task.hpp>
 
 #include <set>
 #include <optional>

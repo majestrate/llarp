@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp/link/server.hpp>
-#include "linklayer.hpp"
+#include <llarp/iwp/linklayer.hpp>
 #include <memory>
 #include <llarp/config/key_manager.hpp>
 

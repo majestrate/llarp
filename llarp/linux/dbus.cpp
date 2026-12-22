@@ -1,6 +1,6 @@
 #ifdef WITH_SYSTEMD
 #include <llarp/util/alloc.h>
-#include "dbus.hpp"
+#include <llarp/linux/dbus.hpp>
 
 namespace llarp::linux
 {

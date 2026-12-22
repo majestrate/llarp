@@ -1,6 +1,6 @@
 #pragma once
 
-#include "path_types.hpp"
+#include <llarp/path/path_types.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/routing/message.hpp>

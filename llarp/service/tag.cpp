@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "tag.hpp"
+#include <llarp/service/tag.hpp>
 
 namespace llarp::service
 {

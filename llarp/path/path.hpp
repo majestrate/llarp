@@ -4,9 +4,9 @@
 #include <llarp/crypto/encrypted_frame.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/messages/relay.hpp>
-#include "ihophandler.hpp"
-#include "path_types.hpp"
-#include "pathset.hpp"
+#include <llarp/path/ihophandler.hpp>
+#include <llarp/path/path_types.hpp>
+#include <llarp/path/pathset.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/service/intro.hpp>

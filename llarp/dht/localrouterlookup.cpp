@@ -1,7 +1,7 @@
 #include <llarp/util/alloc.h>
-#include "localrouterlookup.hpp"
+#include <llarp/dht/localrouterlookup.hpp>
 
-#include "context.hpp"
+#include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/gotrouter.hpp>
 
 #include <llarp/path/path_context.hpp>

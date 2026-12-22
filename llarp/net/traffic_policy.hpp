@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ip_range.hpp"
-#include "ip_packet.hpp"
+#include <llarp/net/ip_range.hpp>
+#include <llarp/net/ip_packet.hpp>
 
 #include <set>
 
@@ -14,12 +14,6 @@ namespace llarp::net
     IPProtocol protocol;
     /// the layer 3 port if applicable
     std::optional<port_t> port;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BDecode(std::span<const byte_t>& buf);
 
     /// returns true if an ip packet looks like it matches this protocol info
     /// returns false otherwise
@@ -47,12 +41,6 @@ namespace llarp::net
 
     /// protocols that are explicity allowed
     std::set<ProtocolInfo> protocols;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const;
-
-    bool
-    BDecode(std::span<const byte_t>& buf);
 
     /// returns true if we allow the traffic in this ip packet
     /// returns false otherwise

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <iterator>
 #include <variant>
-#include "tun.hpp"
+#include <llarp/handlers/tun.hpp>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netdb.h>
@@ -25,7 +25,7 @@
 #include <llarp/constants/net.hpp>
 #include <llarp/constants/platform.hpp>
 
-#include <oxenc/bt.h>
+#include <llarp/encoding/bt.hpp>
 
 namespace llarp::handlers
 {
@@ -379,7 +379,7 @@ namespace llarp::handlers
         {
           std::string_view bdata{data.data(), data.size()};
           LogDebug(Name(), " parsing address map data: ", bdata);
-          const auto parsed = oxenc::bt_deserialize<oxenc::bt_dict>(bdata);
+          const auto parsed = llarp::bt_deserialize<llarp::bt_dict>(bdata);
           for (const auto& [key, value] : parsed)
           {
             net::ipv6addr_t ip{};
@@ -1095,7 +1095,7 @@ namespace llarp::handlers
               addrmap[ip.ToString()] = a.ToString();
           }
         }
-        const auto data = oxenc::bt_serialize(addrmap);
+        const auto data = llarp::bt_serialize(addrmap);
         maybe->write(data.data(), data.size());
       }
     }

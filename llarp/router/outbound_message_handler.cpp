@@ -1,9 +1,10 @@
 #include <llarp/util/alloc.h>
-#include "outbound_message_handler.hpp"
+#include <llarp/router/outbound_message_handler.hpp>
 
 #include <llarp/messages/link_message.hpp>
-#include "router.hpp"
+#include <llarp/router/router.hpp>
 #include <llarp/constants/link_layer.hpp>
+#include <llarp/serialize.hpp>
 #include <algorithm>
 #include <cstdlib>
 
@@ -403,12 +404,16 @@ namespace llarp
   bool
   OutboundMessageHandler::EncodeBuffer(const ILinkMessage& msg, std::span<byte_t>& buf)
   {
-    if (!msg.BEncode(buf))
+    try
     {
-      LogWarn("failed to encode outbound message, buffer size left: ", buf.size());
+      serialize::Encode(buf, msg);
+      return true;
+    }
+    catch (const std::exception& e)
+    {
+      LogWarn("failed to encode outbound message: ", e.what());
       return false;
     }
-    return true;
   }
 
   runtime::Task<void>

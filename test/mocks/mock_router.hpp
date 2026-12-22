@@ -1,7 +1,7 @@
 #pragma once
 #include <llarp/router/router.hpp>
 
-#include "mock_network.hpp"
+#include <mocks/mock_network.hpp>
 
 namespace mocks
 {

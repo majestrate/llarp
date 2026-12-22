@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "address.hpp"
+#include <llarp/service/address.hpp>
 #include <llarp/router_id.hpp>
-#include <oxenc/variant.h>
+#include <llarp/encoding/variant.hpp>
 
 namespace llarp::service
 {

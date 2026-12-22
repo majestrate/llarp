@@ -2,8 +2,8 @@
 
 #include <cstdint>
 #include <llarp/link/session.hpp>
-#include "message_buffer.hpp"
-#include "replay_filter.hpp"
+#include <llarp/iwp/message_buffer.hpp>
+#include <llarp/iwp/replay_filter.hpp>
 
 #include <concepts>
 #include <map>

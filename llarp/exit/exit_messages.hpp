@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp/crypto/types.hpp>
-#include "policy.hpp"
+#include <llarp/exit/policy.hpp>
 #include <llarp/routing/message.hpp>
 
 #include <vector>
@@ -42,12 +42,6 @@ namespace llarp::routing
     bool
     Verify() const;
 
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
-
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
@@ -61,16 +55,10 @@ namespace llarp::routing
     Signature Z;
 
     bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
     Sign(const SecretKey& sk);
 
     bool
     Verify(const PubKey& pk) const;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
@@ -109,12 +97,6 @@ namespace llarp::routing
     bool
     Verify(const llarp::PubKey& pk) const;
 
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
-
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
@@ -136,12 +118,6 @@ namespace llarp::routing
       Z.Zero();
     }
 
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
-
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
@@ -159,12 +135,6 @@ namespace llarp::routing
 
     bool
     Verify(const PubKey& pk) const;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
@@ -185,12 +155,6 @@ namespace llarp::routing
 
     Nonce_t Y;
     Signature Z;
-
-    bool
-    BEncode(std::span<byte_t>& buf) const override;
-
-    bool
-    DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& buf) override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;

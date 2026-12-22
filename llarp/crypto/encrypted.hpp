@@ -2,7 +2,6 @@
 
 #include <llarp/constants/link_layer.hpp>
 #include <llarp/util/aligned.hpp>
-#include <llarp/util/bencode.h>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/mem.hpp>
 
@@ -56,12 +55,6 @@ namespace llarp
     {}
 
     bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), _sz);
-    }
-
-    bool
     operator==(const Encrypted& other) const
     {
       return _sz == other._sz && memcmp(data(), other.data(), _sz) == 0;
@@ -76,7 +69,7 @@ namespace llarp
     Encrypted&
     operator=(const Encrypted& other)
     {
-      return Encrypted::operator=(std::span<const byte_t>{other.data(), other.size()});
+      return Encrypted::operator=(std::span<const byte_t>{other});
     }
 
     Encrypted&
@@ -102,20 +95,6 @@ namespace llarp
     {
       if (_sz)
         randombytes(_buf.data(), _sz);
-    }
-
-    bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> strbuf;
-      if (!bencode_read_string(buf, strbuf))
-        return false;
-      if (strbuf.size() > sizeof(_buf))
-        return false;
-      _sz = strbuf.size();
-      if (_sz)
-        memcpy(_buf.data(), strbuf.data(), _sz);
-      return true;
     }
 
     std::span<byte_t>
@@ -146,6 +125,30 @@ namespace llarp
     data() const
     {
       return _buf.data();
+    }
+
+    byte_t*
+    begin()
+    {
+      return data();
+    }
+
+    byte_t*
+    end()
+    {
+      return data() + size();
+    }
+
+    const byte_t*
+    begin() const
+    {
+      return data();
+    }
+
+    const byte_t*
+    end() const
+    {
+      return data() + size();
     }
 
    protected:

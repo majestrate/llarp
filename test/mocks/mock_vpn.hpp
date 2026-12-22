@@ -1,6 +1,6 @@
 #pragma once
 #include <llarp/vpn/platform.hpp>
-#include "mock_network.hpp"
+#include <mocks/mock_network.hpp>
 
 namespace mocks
 {

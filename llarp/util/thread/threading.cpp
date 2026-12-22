@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include "threading.hpp"
+#include <llarp/util/thread/threading.hpp>
 
 #include <llarp/util/logging.hpp>
 #include <cstring>

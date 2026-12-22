@@ -1,6 +1,6 @@
 #pragma once
 
-#include "router_event.hpp"
+#include <llarp/tooling/router_event.hpp>
 
 #include <llarp/router_contact.hpp>
 

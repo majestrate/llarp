@@ -1,6 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/dht/context.hpp>
-#include "gotrouter.hpp"
+#include <llarp/dht/messages/gotrouter.hpp>
 
 #include <memory>
 #include <llarp/path/path_context.hpp>
@@ -11,72 +11,6 @@
 namespace llarp::dht
 {
   GotRouterMessage::~GotRouterMessage() = default;
-
-  bool
-  GotRouterMessage::BEncode(std::span<byte_t>& buf) const
-  {
-    if (not bencode_start_dict(buf))
-      return false;
-
-    // message type
-    if (not BEncodeWriteDictMsgType(buf, "A", "S"))
-      return false;
-
-    if (closerTarget)
-    {
-      if (not BEncodeWriteDictEntry("K", *closerTarget, buf))
-        return false;
-    }
-
-    // near
-    if (not nearKeys.empty())
-    {
-      if (not BEncodeWriteDictList("N", nearKeys, buf))
-        return false;
-    }
-
-    if (not BEncodeWriteDictList("R", foundRCs, buf))
-      return false;
-
-    // txid
-    if (not BEncodeWriteDictInt("T", txid, buf))
-      return false;
-
-    // version
-    if (not BEncodeWriteDictInt("V", version, buf))
-      return false;
-
-    return bencode_end(buf);
-  }
-
-  bool
-  GotRouterMessage::DecodeKey(std::span<const byte_t> key, std::span<const byte_t>& val)
-  {
-    if (llarp::span_starts_with(key, "K"))
-    {
-      if (closerTarget)  // duplicate key?
-        return false;
-      closerTarget = std::make_unique<dht::Key_t>();
-      return closerTarget->BDecode(val);
-    }
-    if (llarp::span_starts_with(key, "N"))
-    {
-      return BEncodeReadList(nearKeys, val);
-    }
-    if (llarp::span_starts_with(key, "R"))
-    {
-      return BEncodeReadList(foundRCs, val);
-    }
-    if (llarp::span_starts_with(key, "T"))
-    {
-      return bencode_read_integer(val, &txid);
-    }
-    bool read = false;
-    if (!BEncodeMaybeVerifyVersion("V", version, llarp::constants::proto_version, read, key, val))
-      return false;
-
-    return read;
-  }
 
   runtime::Task<bool>
   GotRouterMessage::HandleMessage(
