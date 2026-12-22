@@ -375,19 +375,16 @@ namespace llarp
     RunScheduledPump();
 
     runtime::Task<void>
-    RunPumpLoop();
-
-    runtime::Task<void>
     RunUDPRecvLoop();
 
     runtime::Task<void>
     RunTickLoop();
 
-    thread::Queue<RecvBatch_t> m_RecvQueue{256};
+    thread::Queue<RecvBatch_t> m_RecvQueue{8192};
+    std::atomic<uint64_t> m_RecvQueueDrops{0};
     std::atomic<RecvWaiter*> m_RecvWaiter{nullptr};
 
     std::shared_ptr<EventLoopRepeater> m_TickRepeater;
-    std::shared_ptr<EventLoopWakeup> m_Pumper;
     std::atomic<bool> m_PumpScheduled{false};
     std::atomic<bool> m_PumpDirty{false};
     mutable runtime::Actor m_Actor;

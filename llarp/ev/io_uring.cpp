@@ -604,6 +604,39 @@ namespace llarp::io_uring
                   actual);
           }
         }
+
+        const int sndbuf = m_RecvBufferSize;
+        if (::setsockopt(m_FD, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf)) == -1)
+        {
+          llarp::log::warning(
+              cat,
+              "failed to set SO_SNDBUF={} on udp socket {}: {}",
+              m_RecvBufferSize,
+              m_LocalAddr,
+              strerror(errno));
+        }
+        else
+        {
+          int actual = 0;
+          socklen_t len = sizeof(actual);
+          if (::getsockopt(m_FD, SOL_SOCKET, SO_SNDBUF, &actual, &len) == 0)
+          {
+            if (actual < m_RecvBufferSize)
+              llarp::log::warning(
+                  cat,
+                  "udp socket {} SO_SNDBUF clamped by OS: requested={} actual={}",
+                  m_LocalAddr,
+                  m_RecvBufferSize,
+                  actual);
+            else
+              llarp::log::debug(
+                  cat,
+                  "udp socket {} SO_SNDBUF: requested={} actual={}",
+                  m_LocalAddr,
+                  m_RecvBufferSize,
+                  actual);
+          }
+        }
       }
       if (auto err =
               ::bind(m_FD, m_LocalAddr.operator const sockaddr*(), m_LocalAddr.sockaddr_len());

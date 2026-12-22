@@ -694,3 +694,24 @@ TEST_CASE("OrderedCompletionQueue skips missing ticket once reorder window fills
   queue.Drain([&](int&& v) { delivered.push_back(v); });
   REQUIRE(delivered == std::vector<int>{10, 20, 30});
 }
+
+TEST_CASE("ShardForPointer distributes aligned pointers deterministically")
+{
+  REQUIRE(ShardForPointer(nullptr, 0) == 0);
+  REQUIRE(ShardForPointer(nullptr, 1) == 0);
+
+  constexpr size_t NumShards = 4;
+  std::array<size_t, NumShards> counts{};
+  for (uintptr_t i = 0; i < 256; ++i)
+  {
+    // Simulate 64-byte aligned heap objects where low bits are always zero.
+    const auto* ptr = reinterpret_cast<const void*>((i + 1) * 64);
+    const size_t s1 = ShardForPointer(ptr, NumShards);
+    const size_t s2 = ShardForPointer(ptr, NumShards);
+    REQUIRE(s1 == s2);
+    REQUIRE(s1 < NumShards);
+    ++counts[s1];
+  }
+  for (size_t c : counts)
+    REQUIRE(c > 0);
+}

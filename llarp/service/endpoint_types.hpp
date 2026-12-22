@@ -91,6 +91,13 @@ namespace llarp
         total += total_size_for(t);
       }
 
+      void
+      RecordOverhead(size_t oh, size_t tot)
+      {
+        overhead += oh;
+        total += tot;
+      }
+
       bool
       ShouldReport() const;
 

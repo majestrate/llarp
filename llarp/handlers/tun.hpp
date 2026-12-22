@@ -138,6 +138,10 @@ namespace llarp::handlers
     HandleWriteIPPacket(
         std::span<const byte_t> buf, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno);
 
+    /// handle inbound traffic with an already-parsed IPPacket (avoids duplicate copy)
+    bool
+    WriteIPPacket(net::IPPacket pkt, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno);
+
     /// we got a packet from the user
     void
     HandleGotUserPacket(llarp::net::IPPacket pkt);

@@ -1355,6 +1355,40 @@ namespace llarp::service
     co_return true;
   }
 
+  bool
+  Endpoint::TryFastHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame)
+  {
+    if (frame.R or frame.T.IsZero())
+      return false;
+
+    SharedSecret shared{};
+    ServiceInfo si{};
+    if (not GetCachedSessionKeyFor(frame.T, shared) or shared.IsZero()
+        or not GetSenderFor(frame.T, si) or si.Addr().IsZero())
+    {
+      ResetConvoTag(frame.T, std::move(p), frame.F);
+      return true;
+    }
+
+    const uint64_t ticket = AllocateRecvTicket();
+    ProtocolFrame::SpawnFastDecrypt(
+        Loop(), std::move(p), frame, std::move(shared), std::move(si), this, ticket);
+    return true;
+  }
+
+  bool
+  Endpoint::HandlePathHiddenServiceFrameFast(path::Path_ptr p, const service::ProtocolFrame& msg)
+  {
+    if (not m_Actor.on_actor())
+      return false;
+    if (TryFastHiddenServiceFrame(p, msg))
+      return true;
+    m_Actor.dispatch([self = GetSelf(), this, p = std::move(p), msg]() mutable {
+      return HandleHiddenServiceFrame(std::move(p), std::move(msg));
+    });
+    return true;
+  }
+
   uint64_t
   Endpoint::AllocateRecvTicket()
   {
@@ -1395,13 +1429,14 @@ namespace llarp::service
   Endpoint::FlushOrderedRecv()
   {
     m_OrderedRecv.Drain([this](OrderedRecvBatch&& batch) {
+      if (not batch.fromPath)
+        return;
       for (auto& msg_ptr : batch.msgs)
       {
-        RecvDataEvent ev;
-        ev.fromPath = batch.fromPath;
-        ev.pathid = batch.pathid;
-        ev.msg = std::move(msg_ptr);
-        QueueRecvData(std::move(ev));
+        if (not msg_ptr)
+          continue;
+        if (not HandleDataMessage(batch.fromPath, batch.pathid, std::move(msg_ptr)))
+          log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
       }
     });
   }
@@ -1508,6 +1543,14 @@ namespace llarp::service
          && (m_state->m_ExitEnabled || m_ExitMap.ContainsValue(msg->sender.Addr())))
         || msg->proto == ProtocolType::TrafficV4 || msg->proto == ProtocolType::TrafficV6)
     {
+      if (m_Actor.on_actor() and m_InboundTrafficQueue.empty())
+      {
+        if (HandleInboundPacket(msg->tag, msg->payload, msg->proto, msg->seqno))
+          ConvoTagRX(msg->tag);
+        else
+          log::warning(logcat, "Failed to handle inbound message");
+        return true;
+      }
       m_InboundTrafficQueue.tryPushBack(std::move(msg));
       TriggerPumpFlush();
       return true;
@@ -2468,9 +2511,8 @@ namespace llarp::service
           pending.pop_front();
         }
         const uint64_t ticket = m_OrderedSend.AllocateTicket();
-        m_Actor.dispatch([this, ticket, chunk = std::move(chunk), p, K, replyIntro, tag]() mutable {
-          return FlushPendingTrafficBatchAsync(ticket, std::move(chunk), p, K, replyIntro, tag);
-        });
+        Loop()->spawn(FlushPendingTrafficBatchAsync(
+            GetSelf(), ticket, std::move(chunk), p, K, replyIntro, tag));
       }
     }
 
@@ -2497,20 +2539,40 @@ namespace llarp::service
   void
   Endpoint::FlushOrderedSend()
   {
-    bool pushed_any = false;
-    m_OrderedSend.Drain([this, &pushed_any](std::vector<SendEvent_t>&& batch) {
+    auto* r = Router();
+    m_OrderedSend.Drain([this, r](std::vector<EncodedSendEvent>&& batch) {
       for (auto& ev : batch)
       {
-        if (m_SendQueue.tryPushBack(std::move(ev)) == thread::QueueReturn::Success)
-          pushed_any = true;
+        if (not ev.path or not ev.path->IsReady())
+          continue;
+        const auto overhead = ev.overhead;
+        const auto total_size = ev.total_size;
+        const auto tag = ev.tag;
+        if (&ev.path->owningActor() == &m_Actor)
+        {
+          if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r))
+          {
+            m_Overhead.RecordOverhead(overhead, total_size);
+            ConvoTagTX(tag);
+          }
+        }
+        else
+        {
+          auto path = std::move(ev.path);
+          path->owningActor().dispatch(
+              [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r]() mutable {
+                p->SubmitEncodedUpstream(std::move(payload), nonce, r);
+              });
+          m_Overhead.RecordOverhead(overhead, total_size);
+          ConvoTagTX(tag);
+        }
       }
     });
-    if (pushed_any)
-      Router()->TriggerPump();
   }
 
   runtime::Task<void>
   Endpoint::FlushPendingTrafficBatchAsync(
+      std::shared_ptr<path::PathSet> epRef,
       uint64_t ticket,
       std::deque<ProtocolMessage> msgs,
       path::Path_ptr p,
@@ -2518,9 +2580,8 @@ namespace llarp::service
       Introduction replyIntro,
       ConvoTag tag)
   {
-    auto self = GetSelf();
     co_await Router()->ScheduleWork();
-    std::vector<SendEvent_t> events;
+    std::vector<EncodedSendEvent> events;
     size_t initial_sz = msgs.size();
     size_t iters{};
     while (not msgs.empty())
@@ -2529,27 +2590,35 @@ namespace llarp::service
         break;
       initial_sz = msgs.size();
       ++iters;
-      auto transfer = std::make_shared<routing::PathTransferMessage>();
-      ProtocolFrame& f = transfer->T;
+      routing::PathTransferMessage transfer{};
+      ProtocolFrame& f = transfer.T;
       f.R = 0;
 
       Randomize(f.N);
       Zero(f.C);
       f.R = 0;
-      Randomize(transfer->Y);
+      Randomize(transfer.Y);
       f.T = tag;
       f.S = msgs[0].seqno;
       f.F = p->intro.pathID;
-      transfer->P = replyIntro.pathID;
-      transfer->S = f.S;
-      if (not transfer->T.EncryptAndSign(msgs, K, m_Identity))
+      transfer.P = replyIntro.pathID;
+      transfer.S = p->NextSeqNo();
+      if (not transfer.T.EncryptAndSign(msgs, K, m_Identity))
       {
-        log::error(logcat, "failed to encrypt and sign for session T={}", transfer->T.T);
+        log::error(logcat, "failed to encrypt and sign for session T={}", transfer.T.T);
         continue;
       }
-      events.emplace_back(std::move(transfer), p);
+      EncodedSendEvent ev;
+      ev.overhead = overhead_for(transfer);
+      ev.total_size = total_size_for(transfer);
+      if (not path::Path::EncodeRoutingMessage(transfer, ev.payload, ev.nonce))
+        continue;
+      ev.path = p;
+      ev.tag = tag;
+      events.emplace_back(std::move(ev));
     }
     m_OrderedSend.Complete(ticket, std::move(events), [this]() { TriggerOrderedSendFlush(); });
+    (void)epRef;
   }
 
   runtime::Task<void>

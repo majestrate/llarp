@@ -126,6 +126,10 @@ namespace llarp::service
     runtime::Task<bool>
     HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame) override;
 
+    bool
+    HandlePathHiddenServiceFrameFast(
+        path::Path_ptr p, const service::ProtocolFrame& frame) override;
+
     std::string
     Name() const override;
 

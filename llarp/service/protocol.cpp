@@ -450,7 +450,86 @@ namespace llarp::service
       co_await router->ScheduleWork();
       AsyncFrameDecrypt::Work(std::move(dh));
     }
+
+    runtime::Task<void>
+    RunFastFrameDecrypt(
+        AbstractRouter* router,
+        path::Path_ptr recvPath,
+        ProtocolFrame frame,
+        SharedSecret shared,
+        ServiceInfo si,
+        Endpoint* handler,
+        std::shared_ptr<path::PathSet> epRef,
+        std::weak_ptr<bool> handlerAlive,
+        uint64_t ticket)
+    {
+      co_await router->ScheduleWork();
+
+      bool ok = frame.Verify(si);
+      std::vector<ProtocolMessage> rawMsgs;
+      if (not ok)
+      {
+        log::error(logcat, "Signature failure from {}", si.Addr());
+      }
+      else if (not frame.DecryptPayloadInto(shared, rawMsgs))
+      {
+        log::error(logcat, "failed to decrypt message from {}", si.Addr());
+        ok = false;
+      }
+
+      if (ok)
+      {
+        std::vector<std::shared_ptr<ProtocolMessage>> result;
+        result.reserve(rawMsgs.size());
+        for (auto& msg : rawMsgs)
+        {
+          auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
+          msg_ptr->handler = handler;
+          msg_ptr->tag = frame.T;
+          result.push_back(std::move(msg_ptr));
+        }
+        if (auto alive = handlerAlive.lock())
+          handler->EnqueueOrderedRecv(ticket, std::move(recvPath), frame.F, std::move(result));
+        (void)epRef;
+        co_return;
+      }
+
+      if (auto alive = handlerAlive.lock())
+      {
+        handler->EnqueueOrderedRecv(ticket, recvPath, frame.F, {});
+        if (co_await handler->actor().schedule())
+        {
+          if (auto still_alive = handlerAlive.lock())
+            handler->ResetConvoTag(frame.T, std::move(recvPath), frame.F);
+        }
+      }
+      (void)epRef;
+    }
   }  // namespace
+
+  void
+  ProtocolFrame::SpawnFastDecrypt(
+      const EventLoop_ptr& loop,
+      path::Path_ptr recvPath,
+      ProtocolFrame frame,
+      SharedSecret shared,
+      ServiceInfo si,
+      Endpoint* handler,
+      uint64_t ticket)
+  {
+    auto epRef = handler->GetSelf();
+    auto handlerAlive = handler->AliveToken();
+    loop->spawn(RunFastFrameDecrypt(
+        handler->Router(),
+        std::move(recvPath),
+        std::move(frame),
+        std::move(shared),
+        std::move(si),
+        handler,
+        std::move(epRef),
+        std::move(handlerAlive),
+        ticket));
+  }
 
   runtime::Task<std::optional<std::vector<std::shared_ptr<ProtocolMessage>>>>
   ProtocolFrame::AsyncDecryptAndVerify(

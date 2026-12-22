@@ -221,6 +221,12 @@ namespace llarp::service
     runtime::Task<bool>
     HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& msg) override;
 
+    bool
+    HandlePathHiddenServiceFrameFast(path::Path_ptr p, const service::ProtocolFrame& msg) override;
+
+    bool
+    TryFastHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame);
+
     void
     SetEndpointAuth(std::shared_ptr<IAuthPolicy> policy);
 
@@ -497,6 +503,7 @@ namespace llarp::service
 
     runtime::Task<void>
     FlushPendingTrafficBatchAsync(
+        std::shared_ptr<path::PathSet> epRef,
         uint64_t ticket,
         std::deque<ProtocolMessage> msgs,
         path::Path_ptr p,
@@ -627,6 +634,16 @@ namespace llarp::service
     void
     FlushOrderedRecv();
 
+    struct EncodedSendEvent
+    {
+      std::vector<byte_t> payload;
+      TunnelNonce nonce{};
+      path::Path_ptr path;
+      ConvoTag tag{};
+      size_t overhead = 0;
+      size_t total_size = 0;
+    };
+
     void
     TriggerOrderedSendFlush();
 
@@ -634,7 +651,7 @@ namespace llarp::service
     FlushOrderedSend();
 
     thread::OrderedCompletionQueue<OrderedRecvBatch> m_OrderedRecv;
-    thread::OrderedCompletionQueue<std::vector<SendEvent_t>> m_OrderedSend;
+    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
 
    protected:
     void

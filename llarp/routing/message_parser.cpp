@@ -16,24 +16,40 @@ namespace llarp::routing
 {
   static auto logcat = log::Cat("routing");
 
-  struct InboundMessageParser::MessageHolder
+  namespace
   {
-    DataDiscardMessage D;
-    PathLatencyMessage L;
-    DHTMessage M;
-    PathConfirmMessage P;
-    PathTransferMessage T;
-    service::ProtocolFrame H;
-    TransferTrafficMessage I;
-    GrantExitMessage G;
-    RejectExitMessage J;
-    ObtainExitMessage O;
-    UpdateExitMessage U;
-    CloseExitMessage C;
-  };
+    template <typename MsgT>
+    runtime::Task<bool>
+    DecodeAndHandle(
+        bt_dict_consumer& dict,
+        IMessageHandler* h,
+        const PathID_t& from,
+        AbstractRouter* r,
+        char msgType)
+    {
+      MsgT msg{};
+      try
+      {
+        serialize::BEncode::decode(dict, msg);
+      }
+      catch (const std::exception& e)
+      {
+        log::error(logcat, "failed to decode routing message: {}", e.what());
+        co_return false;
+      }
 
-  InboundMessageParser::InboundMessageParser() : m_Holder(std::make_unique<MessageHolder>())
-  {}
+      msg.from = from;
+      log::debug(logcat, "handle routing message {} from {}", msg.S, from.ToHex());
+      const bool result = co_await msg.HandleMessage(h, r);
+      if (not result)
+      {
+        log::warning(logcat, "Failed to handle inbound routing message {}", msgType);
+      }
+      co_return result;
+    }
+  }  // namespace
+
+  InboundMessageParser::InboundMessageParser() = default;
 
   InboundMessageParser::~InboundMessageParser() = default;
 
@@ -41,15 +57,11 @@ namespace llarp::routing
   InboundMessageParser::ParseMessageBuffer(
       std::span<const byte_t> buf, IMessageHandler* h, const PathID_t& from, AbstractRouter* r)
   {
-    // Parse into a coroutine-local holder so concurrent coroutines
-    // suspended inside HandleMessage cannot clobber shared message storage.
-    MessageHolder holder{};
-    IMessage* msg = nullptr;
+    bt_dict_consumer dict{buf};
     char msgType = '\0';
 
     try
     {
-      bt_dict_consumer dict{buf};
       auto [key, type] = bt_dict_consumer{dict}.next_string();
       if (key != "A" or type.size() != 1)
       {
@@ -58,60 +70,6 @@ namespace llarp::routing
       }
       msgType = type.front();
       log::debug(logcat, "routing message '{}'", msgType);
-      switch (msgType)
-      {
-        case 'D':
-          msg = &holder.D;
-          serialize::BEncode::decode(dict, holder.D);
-          break;
-        case 'L':
-          msg = &holder.L;
-          serialize::BEncode::decode(dict, holder.L);
-          break;
-        case 'M':
-          msg = &holder.M;
-          serialize::BEncode::decode(dict, holder.M);
-          break;
-        case 'P':
-          msg = &holder.P;
-          serialize::BEncode::decode(dict, holder.P);
-          break;
-        case 'T':
-          msg = &holder.T;
-          serialize::BEncode::decode(dict, holder.T);
-          break;
-        case 'H':
-          msg = &holder.H;
-          serialize::BEncode::decode(dict, holder.H);
-          break;
-        case 'I':
-          msg = &holder.I;
-          serialize::BEncode::decode(dict, holder.I);
-          break;
-        case 'G':
-          msg = &holder.G;
-          serialize::BEncode::decode(dict, holder.G);
-          break;
-        case 'J':
-          msg = &holder.J;
-          serialize::BEncode::decode(dict, holder.J);
-          break;
-        case 'O':
-          msg = &holder.O;
-          serialize::BEncode::decode(dict, holder.O);
-          break;
-        case 'U':
-          msg = &holder.U;
-          serialize::BEncode::decode(dict, holder.U);
-          break;
-        case 'C':
-          msg = &holder.C;
-          serialize::BEncode::decode(dict, holder.C);
-          break;
-        default:
-          log::error(logcat, "invalid routing message id: {}", msgType);
-          co_return false;
-      }
     }
     catch (const std::exception& e)
     {
@@ -119,14 +77,35 @@ namespace llarp::routing
       co_return false;
     }
 
-    msg->from = from;
-    log::debug(logcat, "handle routing message {} from {}", msg->S, from.ToHex());
-    const bool result = co_await msg->HandleMessage(h, r);
-    if (not result)
+    switch (msgType)
     {
-      log::warning(logcat, "Failed to handle inbound routing message {}", msgType);
+      case 'H':
+        co_return co_await DecodeAndHandle<service::ProtocolFrame>(dict, h, from, r, msgType);
+      case 'T':
+        co_return co_await DecodeAndHandle<PathTransferMessage>(dict, h, from, r, msgType);
+      case 'I':
+        co_return co_await DecodeAndHandle<TransferTrafficMessage>(dict, h, from, r, msgType);
+      case 'L':
+        co_return co_await DecodeAndHandle<PathLatencyMessage>(dict, h, from, r, msgType);
+      case 'M':
+        co_return co_await DecodeAndHandle<DHTMessage>(dict, h, from, r, msgType);
+      case 'P':
+        co_return co_await DecodeAndHandle<PathConfirmMessage>(dict, h, from, r, msgType);
+      case 'D':
+        co_return co_await DecodeAndHandle<DataDiscardMessage>(dict, h, from, r, msgType);
+      case 'G':
+        co_return co_await DecodeAndHandle<GrantExitMessage>(dict, h, from, r, msgType);
+      case 'J':
+        co_return co_await DecodeAndHandle<RejectExitMessage>(dict, h, from, r, msgType);
+      case 'O':
+        co_return co_await DecodeAndHandle<ObtainExitMessage>(dict, h, from, r, msgType);
+      case 'U':
+        co_return co_await DecodeAndHandle<UpdateExitMessage>(dict, h, from, r, msgType);
+      case 'C':
+        co_return co_await DecodeAndHandle<CloseExitMessage>(dict, h, from, r, msgType);
+      default:
+        log::error(logcat, "invalid routing message id: {}", msgType);
+        co_return false;
     }
-    msg->Clear();
-    co_return result;
   }
 }  // namespace llarp::routing

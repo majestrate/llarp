@@ -21,10 +21,11 @@ namespace llarp::iwp
   }  // namespace
 
   void
-  EncryptWorker::Work()
+  EncryptWorker::Work(size_t shard_idx)
   {
     util::SetThreadName("llarp-encrypt");
-    while (auto maybe = m_WorkQueue.popFrontOrDisabled())
+    auto& queue = *m_Shards[shard_idx];
+    while (auto maybe = queue.popFrontOrDisabled())
     {
       auto session = maybe->session.lock();
       if (not session)
@@ -92,39 +93,56 @@ namespace llarp::iwp
   void
   EncryptWorker::Start(size_t threads)
   {
+    if (m_NumShards.load(std::memory_order_acquire) != 0)
+      return;
     if (threads == 0)
       threads = 1;
-    while (threads > 0)
-    {
-      m_Threads.emplace_back([this]() { Work(); });
-      --threads;
-    }
+    m_Shards.reserve(threads);
+    for (size_t i = 0; i < threads; ++i)
+      m_Shards.emplace_back(std::make_unique<thread::Queue<WorkItem>>(worker_queue_size));
+    m_NumShards.store(m_Shards.size(), std::memory_order_release);
+    m_Threads.reserve(threads);
+    for (size_t i = 0; i < threads; ++i)
+      m_Threads.emplace_back([this, i]() { Work(i); });
   }
 
   void
   EncryptWorker::Enqueue(std::weak_ptr<Session> ptr, SharedSecret key, std::vector<Packet_t> pkts)
   {
-    if (pkts.empty() or not m_WorkQueue.enabled())
+    const size_t num_shards = m_NumShards.load(std::memory_order_acquire);
+    if (pkts.empty() or num_shards == 0)
       return;
-    m_WorkQueue.tryPushBack(
+    auto session = ptr.lock();
+    if (not session)
+      return;
+    auto& queue = *m_Shards[thread::ShardForPointer(session.get(), num_shards)];
+    if (not queue.enabled())
+      return;
+    queue.tryPushBack(
         WorkItem{.session = std::move(ptr), .key = std::move(key), .pkts = std::move(pkts)});
   }
 
   EncryptWorker::~EncryptWorker()
   {
-    m_WorkQueue.disable();
+    m_NumShards.store(0, std::memory_order_release);
+    for (auto& shard : m_Shards)
+      shard->disable();
     for (auto& th : m_Threads)
       th.join();
-    while (m_WorkQueue.tryPopFront().has_value())
+    for (auto& shard : m_Shards)
     {
+      while (shard->tryPopFront().has_value())
+      {
+      }
     }
   }
 
   void
-  DecryptWorker::Work()
+  DecryptWorker::Work(size_t shard_idx)
   {
     util::SetThreadName("llarp-decrypt");
-    while (auto maybe = m_WorkQueue.popFrontOrDisabled())
+    auto& queue = *m_Shards[shard_idx];
+    while (auto maybe = queue.popFrontOrDisabled())
     {
       auto session = maybe->session.lock();
       if (not session)
@@ -150,13 +168,14 @@ namespace llarp::iwp
           continue;
         }
         log::debug(logcat, "decrypted from {}", session->m_RemoteAddr);
-        session->m_PlaintextRecv.tryPushBack(Event_t{cur_seq, std::move(pkt)});
-        decrypted_any = true;
+        if (session->m_PlaintextRecv.tryPushBack(Event_t{cur_seq, std::move(pkt)})
+            == thread::QueueReturn::Success)
+          decrypted_any = true;
       }
       if (decrypted_any)
       {
-        session->m_PlaintextEmpty.clear();
-        session->m_Parent->WakeupPlaintext();
+        session->m_PlaintextEmpty.clear(std::memory_order_release);
+        session->m_Parent->WakeupPlaintext(session);
       }
     }
   }
@@ -164,32 +183,48 @@ namespace llarp::iwp
   void
   DecryptWorker::Start(size_t threads)
   {
+    if (m_NumShards.load(std::memory_order_acquire) != 0)
+      return;
     if (threads == 0)
       threads = 1;
-    while (threads > 0)
-    {
-      m_Threads.emplace_back([this]() { Work(); });
-      --threads;
-    }
+    m_Shards.reserve(threads);
+    for (size_t i = 0; i < threads; ++i)
+      m_Shards.emplace_back(std::make_unique<thread::Queue<WorkItem>>(worker_queue_size));
+    m_NumShards.store(m_Shards.size(), std::memory_order_release);
+    m_Threads.reserve(threads);
+    for (size_t i = 0; i < threads; ++i)
+      m_Threads.emplace_back([this, i]() { Work(i); });
   }
 
   void
   DecryptWorker::Enqueue(std::weak_ptr<Session> ptr, std::vector<Packet_t> pkts)
   {
-    if (pkts.empty() or not m_WorkQueue.enabled())
+    const size_t num_shards = m_NumShards.load(std::memory_order_acquire);
+    if (pkts.empty() or num_shards == 0)
+      return;
+    auto session = ptr.lock();
+    if (not session)
+      return;
+    auto& queue = *m_Shards[thread::ShardForPointer(session.get(), num_shards)];
+    if (not queue.enabled())
       return;
     const auto seq_base = m_Seq.fetch_add(pkts.size(), std::memory_order_relaxed);
-    m_WorkQueue.tryPushBack(
+    queue.tryPushBack(
         WorkItem{.session = std::move(ptr), .pkts = std::move(pkts), .seq_base = seq_base});
   }
 
   DecryptWorker::~DecryptWorker()
   {
-    m_WorkQueue.disable();
+    m_NumShards.store(0, std::memory_order_release);
+    for (auto& shard : m_Shards)
+      shard->disable();
     for (auto& th : m_Threads)
       th.join();
-    while (m_WorkQueue.tryPopFront().has_value())
+    for (auto& shard : m_Shards)
     {
+      while (shard->tryPopFront().has_value())
+      {
+      }
     }
   }
 

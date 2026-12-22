@@ -17,7 +17,7 @@ namespace llarp::thread
   /// owning actor thread drains completions via Drain() and invokes the caller's
   /// delivery callback in ticket order. If a gap exceeds MaxReorderWindow entries,
   /// the missing ticket is skipped so a dropped completion can never stall delivery.
-  template <typename T, size_t QueueCapacity = 4096, size_t MaxReorderWindow = 64>
+  template <typename T, size_t QueueCapacity = 4096, size_t MaxReorderWindow = 512>
   class OrderedCompletionQueue
   {
     static_assert(QueueCapacity > 0, "QueueCapacity must be positive");
@@ -90,9 +90,7 @@ namespace llarp::thread
     {
       if (m_Completed.tryPushBack(Entry{.ticket = ticket, .value = std::move(value)})
           != QueueReturn::Success)
-      {
         return;
-      }
       if (not m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
         scheduleFlush();
     }

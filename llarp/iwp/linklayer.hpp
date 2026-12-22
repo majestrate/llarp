@@ -43,6 +43,9 @@ namespace llarp::iwp
     void
     WakeupPlaintext();
 
+    void
+    WakeupPlaintext(std::weak_ptr<Session> session);
+
     std::string
     PrintableName() const;
 
@@ -66,12 +69,6 @@ namespace llarp::iwp
 
    private:
     runtime::Task<void>
-    RunWakeupLoop();
-
-    runtime::Task<void>
-    RunHashingLoop();
-
-    runtime::Task<void>
     RunScheduledWakeup();
 
     runtime::Task<void>
@@ -83,10 +80,10 @@ namespace llarp::iwp
     runtime::Task<void>
     FlushHashing();
 
-    const std::shared_ptr<EventLoopWakeup> m_Wakeup, m_HashingWakeup;
     std::atomic<bool> m_PlaintextScheduled{false};
     std::atomic<bool> m_PlaintextDirty{false};
     std::atomic<bool> m_HashingScheduled{false};
+    thread::Queue<std::weak_ptr<Session>> m_PlaintextReady{4096};
     std::unordered_set<std::shared_ptr<Session>, SessionAddrHash> m_CollectHash;
 
     const bool m_Inbound;

@@ -58,7 +58,7 @@ namespace llarp
 
     bool m_blockBogons = false;
 
-    int m_workerThreads = 1;
+    int m_workerThreads = 0;
     int m_numNetThreads = -1;
 
     size_t m_JobQueueSize = 0;

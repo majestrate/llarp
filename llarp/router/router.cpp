@@ -118,7 +118,7 @@ namespace llarp
   }
 
   runtime::Task<void>
-  Router::HandleRecvLinkMessageBatch(
+  Router::HandleLinkMessages(
       std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs)
   {
     if (msgs.empty())
@@ -1199,6 +1199,22 @@ namespace llarp
         return false;
       }
     }
+    {
+      size_t num_threads = m_Config->router.m_workerThreads;
+      if (num_threads <= 0)
+        num_threads = std::thread::hardware_concurrency();
+      if (num_threads > 128)
+        num_threads = 128;
+      m_PathWorker.Start(num_threads, num_threads);
+      if (IsServiceNode())
+        m_TransitWorker.Start(num_threads, num_threads);
+
+      if (m_LinkWorker)
+        m_LinkWorker->Start(num_threads);
+      if (m_LinkHasher)
+        m_LinkHasher->start(num_threads);
+    }
+
     _outboundSessionMaker.SetOurRouter(PublicKey());
     if (!_linkManager.StartLinks())
     {
@@ -1234,21 +1250,6 @@ namespace llarp
         log::error(logcat, "failed to regenerate keys and sign RC");
         return false;
       }
-    }
-    {
-      size_t num_threads = m_Config->router.m_workerThreads;
-      if (num_threads <= 0)
-        num_threads = std::thread::hardware_concurrency();
-      if (num_threads > 128)
-        num_threads = 128;
-      m_PathWorker.Start(num_threads, num_threads);
-      if (IsServiceNode())
-        m_TransitWorker.Start(num_threads, num_threads);
-
-      if (m_LinkWorker)
-        m_LinkWorker->Start(num_threads);
-      if (m_LinkHasher)
-        m_LinkHasher->start(num_threads);
     }
     log::info(logcat, "starting hidden service context...");
     if (!hiddenServiceContext().StartAll())

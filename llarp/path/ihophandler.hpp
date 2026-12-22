@@ -10,6 +10,7 @@
 #include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
 
+#include <atomic>
 #include <memory>
 
 namespace llarp
@@ -34,6 +35,8 @@ namespace llarp::path
     RXID() const = 0;
 
     virtual void DecayFilters(llarp_time_t){};
+
+    virtual void DecayDownstreamFilter(llarp_time_t){};
 
     virtual bool
     Expired(llarp_time_t now) const = 0;
@@ -62,7 +65,7 @@ namespace llarp::path
     uint64_t
     NextSeqNo()
     {
-      return m_SequenceNum++;
+      return m_SequenceNum.fetch_add(1, std::memory_order_relaxed);
     }
 
     // return the actor which owns this hop handler
@@ -71,7 +74,7 @@ namespace llarp::path
     owningActor() const noexcept = 0;
 
    protected:
-    uint64_t m_SequenceNum = 0;
+    std::atomic<uint64_t> m_SequenceNum{0};
 
     virtual runtime::Task<void>
     HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) = 0;

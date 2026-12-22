@@ -163,6 +163,14 @@ namespace llarp
         co_return false;
       }
 
+      /// Synchronous fast path for inbound hidden service ProtocolFrames when already on
+      /// the path's owning actor. Returns true if handled.
+      virtual bool
+      HandlePathHiddenServiceFrameFast(Path_ptr, const service::ProtocolFrame&)
+      {
+        return false;
+      }
+
       /// called when a path receives exit traffic
       virtual bool
       HandlePathExitTraffic(Path_ptr, std::span<const byte_t>, uint64_t, service::ProtocolType)

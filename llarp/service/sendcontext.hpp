@@ -64,6 +64,16 @@ namespace llarp::service
     using Msg_ptr = std::shared_ptr<routing::PathTransferMessage>;
     using SendEvent_t = std::pair<Msg_ptr, path::Path_ptr>;
 
+    struct EncodedSendEvent
+    {
+      std::vector<byte_t> payload;
+      TunnelNonce nonce{};
+      path::Path_ptr path;
+      ConvoTag tag{};
+      size_t overhead = 0;
+      size_t total_size = 0;
+    };
+
     thread::Queue<SendEvent_t> m_SendQueue;
 
     struct AuthWaiter
@@ -129,6 +139,8 @@ namespace llarp::service
 
     runtime::Task<void>
     EncryptAndSendAsync(
+        std::shared_ptr<void> selfRef,
+        std::shared_ptr<path::PathSet> epRef,
         uint64_t ticket,
         uint64_t firstSeqNo,
         Introduction introReply,
@@ -143,7 +155,7 @@ namespace llarp::service
     void
     FlushOrderedSend();
 
-    thread::OrderedCompletionQueue<std::vector<SendEvent_t>> m_OrderedSend;
+    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
 
     virtual bool
     IntroGenerated() const = 0;

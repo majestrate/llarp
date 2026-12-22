@@ -16,7 +16,6 @@
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/util/buffer.hpp>
-
 #include <llarp/encoding/endian.hpp>
 #include <algorithm>
 
@@ -112,9 +111,10 @@ namespace llarp::path
   }
 
   void
-  TransitWorker::RunDownstream()
+  TransitWorker::RunDownstream(size_t shard_idx)
   {
     util::SetThreadName("llarp-down");
+    auto& queue = *m_DownstreamShards[shard_idx];
     auto process = [this](auto& item) -> bool {
       auto& ev = item.second;
       auto transit_hop_ptr = item.first.lock();
@@ -130,20 +130,28 @@ namespace llarp::path
           == thread::QueueReturn::Success;
     };
 
-    while (auto maybe = m_DownstreamSubmit.popFrontOrDisabled())
+    while (auto maybe = queue.popFrontOrDisabled())
     {
       bool pushed = process(*maybe);
-      while (auto next = m_DownstreamSubmit.tryPopFront())
+      size_t count = 1;
+      while (count < 64)
+      {
+        auto next = queue.tryPopFront();
+        if (not next)
+          break;
         pushed = process(*next) or pushed;
+        ++count;
+      }
       if (pushed)
         TriggerGather();
     }
   }
 
   void
-  TransitWorker::RunUpstream()
+  TransitWorker::RunUpstream(size_t shard_idx)
   {
     util::SetThreadName("llarp-up");
+    auto& queue = *m_UpstreamShards[shard_idx];
     auto process = [this](auto& item) -> bool {
       auto transit_hop_ptr = item.first.lock();
       if (not transit_hop_ptr)
@@ -159,11 +167,18 @@ namespace llarp::path
           == thread::QueueReturn::Success;
     };
 
-    while (auto maybe = m_UpstreamSubmit.popFrontOrDisabled())
+    while (auto maybe = queue.popFrontOrDisabled())
     {
       bool pushed = process(*maybe);
-      while (auto next = m_UpstreamSubmit.tryPopFront())
+      size_t count = 1;
+      while (count < 64)
+      {
+        auto next = queue.tryPopFront();
+        if (not next)
+          break;
         pushed = process(*next) or pushed;
+        ++count;
+      }
       if (pushed)
         TriggerGather();
     }
@@ -219,71 +234,60 @@ namespace llarp::path
   void
   TransitWorker::SubmitDownstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev)
   {
-    if (m_Actor.on_actor())
-    {
-      if (auto transit_hop_ptr = hop.lock())
-      {
-        RelayDownstreamMessage msg{};
-        const std::span<byte_t> buf(ev.first);
-        msg.pathid = PathID_t{transit_hop_ptr->info.rxID};
-        msg.Y = ev.second ^ transit_hop_ptr->nonceXOR;
-        CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
-        msg.X = buf;
-        if (m_DownstreamGather.tryPushBack(std::make_pair(std::move(hop), std::move(msg)))
-            == thread::QueueReturn::Success)
-          TriggerGather();
-      }
+    const size_t num_shards = m_NumDownstreamShards.load(std::memory_order_acquire);
+    if (num_shards == 0)
       return;
-    }
-    m_DownstreamSubmit.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
+    auto locked = hop.lock();
+    if (not locked)
+      return;
+    auto& queue = *m_DownstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+    queue.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
   }
 
   void
   TransitWorker::SubmitUpstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev)
   {
-    if (m_Actor.on_actor())
-    {
-      if (auto transit_hop_ptr = hop.lock())
-      {
-        const std::span<byte_t> buf(ev.first);
-        RelayUpstreamMessage msg{};
-        CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
-        msg.pathid = PathID_t{transit_hop_ptr->info.txID};
-        msg.Y = ev.second ^ TunnelNonce{transit_hop_ptr->nonceXOR};
-        msg.X = buf;
-        if (m_UpstreamGather.tryPushBack(std::make_pair(std::move(hop), std::move(msg)))
-            == thread::QueueReturn::Success)
-          TriggerGather();
-      }
+    const size_t num_shards = m_NumUpstreamShards.load(std::memory_order_acquire);
+    if (num_shards == 0)
       return;
-    }
-    m_UpstreamSubmit.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
+    auto locked = hop.lock();
+    if (not locked)
+      return;
+    auto& queue = *m_UpstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+    queue.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
   }
 
   void
   TransitWorker::Start(size_t upstream_threads, size_t downstream_threads)
   {
+    if (m_NumUpstreamShards.load(std::memory_order_acquire) != 0
+        or m_NumDownstreamShards.load(std::memory_order_acquire) != 0)
+      return;
     if (upstream_threads == 0)
       upstream_threads = 1;
     if (downstream_threads == 0)
       downstream_threads = 1;
 
-    while (upstream_threads > 0)
-    {
-      m_Threads.emplace_back([self = this]() { self->RunUpstream(); });
-      upstream_threads--;
-    }
-    while (downstream_threads > 0)
-    {
-      m_Threads.emplace_back([self = this]() { self->RunDownstream(); });
-      downstream_threads--;
-    }
+    m_UpstreamShards.reserve(upstream_threads);
+    for (size_t i = 0; i < upstream_threads; ++i)
+      m_UpstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_length));
+
+    m_DownstreamShards.reserve(downstream_threads);
+    for (size_t i = 0; i < downstream_threads; ++i)
+      m_DownstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_length));
+
+    m_NumUpstreamShards.store(m_UpstreamShards.size(), std::memory_order_release);
+    m_NumDownstreamShards.store(m_DownstreamShards.size(), std::memory_order_release);
+
+    m_Threads.reserve(upstream_threads + downstream_threads);
+    for (size_t i = 0; i < upstream_threads; ++i)
+      m_Threads.emplace_back([self = this, i]() { self->RunUpstream(i); });
+    for (size_t i = 0; i < downstream_threads; ++i)
+      m_Threads.emplace_back([self = this, i]() { self->RunDownstream(i); });
   }
 
   TransitWorker::TransitWorker(PathContext& ctx, runtime::Actor& actor)
-      : m_UpstreamSubmit{queue_length}
-      , m_UpstreamGather{queue_length}
-      , m_DownstreamSubmit{queue_length}
+      : m_UpstreamGather{queue_length}
       , m_DownstreamGather{queue_length}
       , m_PathContext{ctx}
       , m_Actor{actor}
@@ -317,8 +321,12 @@ namespace llarp::path
 
   TransitWorker::~TransitWorker()
   {
-    m_UpstreamSubmit.disable();
-    m_DownstreamSubmit.disable();
+    m_NumUpstreamShards.store(0, std::memory_order_release);
+    m_NumDownstreamShards.store(0, std::memory_order_release);
+    for (auto& shard : m_UpstreamShards)
+      shard->disable();
+    for (auto& shard : m_DownstreamShards)
+      shard->disable();
     for (auto& th : m_Threads)
       th.join();
   }

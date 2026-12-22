@@ -373,6 +373,9 @@ namespace llarp::path
       co_await m_Router->outboundMessageHandler().RemovePath(pathid);
 
     for (auto& hop : hopsToDecay)
+      hop->DecayDownstreamFilter(now);
+
+    for (auto& hop : hopsToDecay)
     {
       if (not co_await hop->owningActor().schedule())
         continue;

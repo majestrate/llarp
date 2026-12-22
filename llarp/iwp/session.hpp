@@ -10,6 +10,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <llarp/util/priority_queue.hpp>
@@ -121,6 +122,24 @@ namespace llarp::iwp
     Close() override;
 
     runtime::Task<bool> Recv_LL(ILinkSession::Packet_t) override;
+
+    void
+    RecvEstablished(ILinkSession::Packet_t data);
+
+    void
+    FlushCryptoQueues();
+
+    bool
+    TryMarkPlaintextQueued()
+    {
+      return not m_PlaintextQueued.exchange(true, std::memory_order_acq_rel);
+    }
+
+    void
+    ClearPlaintextQueued()
+    {
+      m_PlaintextQueued.store(false, std::memory_order_release);
+    }
 
     runtime::Task<bool>
     SendKeepAlive() override;
@@ -246,17 +265,17 @@ namespace llarp::iwp
     uint64_t m_RXRate = 0;
 
     llarp_time_t m_ResetRatesAt = 0s;
+    llarp_time_t m_LastResendScan = 0s;
 
     uint64_t m_TXID = 0;
-
     bool
     ShouldResetRates(llarp_time_t now) const;
 
     void
     ResetRates();
 
-    std::map<uint64_t, InboundMessage> m_RXMsgs;
-    std::map<uint64_t, OutboundMessage> m_TXMsgs;
+    std::unordered_map<uint64_t, InboundMessage> m_RXMsgs;
+    std::unordered_map<uint64_t, OutboundMessage> m_TXMsgs;
 
     /// sliding-window replay filter for completed/timed-out rxids
     ReplayFilter<> m_ReplayFilter;
@@ -269,6 +288,7 @@ namespace llarp::iwp
     CryptoQueue_t m_DecryptNext;
 
     std::atomic_flag m_PlaintextEmpty;
+    std::atomic<bool> m_PlaintextQueued{false};
 
     llarp::thread::Queue<PlaintextEvent_t> m_PlaintextRecv;
     std::set<uint64_t> m_ToHash;

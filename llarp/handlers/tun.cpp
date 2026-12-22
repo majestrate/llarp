@@ -461,7 +461,7 @@ namespace llarp::handlers
     auto self = shared_from_this();
     if (not co_await actor().schedule())
       co_return;
-    // flush network to user
+    // flush any packets queued prior to Pump
     while (not m_NetworkToUserPktQueue.empty())
     {
       m_NetIf->WritePacket(m_NetworkToUserPktQueue.top().pkt);
@@ -469,6 +469,16 @@ namespace llarp::handlers
     }
 
     co_await Endpoint::Pump(now);
+
+    // flush any packets produced during Endpoint::Pump so we don't trigger a second Pump cycle
+    if (actor().on_actor())
+    {
+      while (not m_NetworkToUserPktQueue.empty())
+      {
+        m_NetIf->WritePacket(m_NetworkToUserPktQueue.top().pkt);
+        m_NetworkToUserPktQueue.pop();
+      }
+    }
   }
 
   static bool
@@ -1410,21 +1420,14 @@ namespace llarp::handlers
       src = ObtainIPForAddr(addr);
       dst = m_OurIP;
     }
-    HandleWriteIPPacket(buf, src, dst, seqno);
+    WriteIPPacket(std::move(pkt), src, dst, seqno);
     return true;
   }
 
   bool
-  TunEndpoint::HandleWriteIPPacket(
-      std::span<const byte_t> b, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
+  TunEndpoint::WriteIPPacket(
+      net::IPPacket pkt, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
   {
-    WritePacket write;
-    write.seqno = seqno;
-    auto& pkt = write.pkt;
-    if (!pkt.Load(b))
-    {
-      return false;
-    }
     if (pkt.IsV4())
     {
       pkt.UpdateIPv4Address(net::TruncateV6(src), net::TruncateV6(dst));
@@ -1433,10 +1436,30 @@ namespace llarp::handlers
     {
       pkt.UpdateIPv6Address(src, dst);
     }
+    if (actor().on_actor() and m_NetIf and m_NetworkToUserPktQueue.empty())
+    {
+      m_NetIf->WritePacket(pkt);
+      return true;
+    }
+    WritePacket write;
+    write.seqno = seqno;
+    write.pkt = std::move(pkt);
     m_NetworkToUserPktQueue.push(std::move(write));
     // wake up so we ensure that all packets are written to user
     TriggerPumpFlush();
     return true;
+  }
+
+  bool
+  TunEndpoint::HandleWriteIPPacket(
+      std::span<const byte_t> b, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
+  {
+    net::IPPacket pkt;
+    if (!pkt.Load(b))
+    {
+      return false;
+    }
+    return WriteIPPacket(std::move(pkt), src, dst, seqno);
   }
 
   net::ipv6addr_t

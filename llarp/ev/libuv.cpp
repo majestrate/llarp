@@ -1930,6 +1930,39 @@ namespace llarp::uv
                 actual);
         }
       }
+
+      const int sndbuf = m_RecvBufferSize;
+      if (::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf)) == -1)
+      {
+        log::warning(
+            logcat,
+            "UDPHandle failed to set SO_SNDBUF={} on {}: {}",
+            m_RecvBufferSize,
+            addr,
+            strerror(errno));
+      }
+      else
+      {
+        int actual = 0;
+        socklen_t len = sizeof(actual);
+        if (::getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &actual, &len) == 0)
+        {
+          if (actual < m_RecvBufferSize)
+            log::warning(
+                logcat,
+                "UDPHandle SO_SNDBUF on {} clamped by OS: requested={} actual={}",
+                addr,
+                m_RecvBufferSize,
+                actual);
+          else
+            log::debug(
+                logcat,
+                "UDPHandle SO_SNDBUF on {}: requested={} actual={}",
+                addr,
+                m_RecvBufferSize,
+                actual);
+        }
+      }
     }
 
     if (::bind(fd, addr.operator const sockaddr*(), addr.sockaddr_len()) == -1)

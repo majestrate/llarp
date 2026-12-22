@@ -9,7 +9,6 @@
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/crypto/crypto.hpp>
-
 #include <queue>
 #include <utility>
 
@@ -373,7 +372,7 @@ namespace llarp::iwp
     if (m_HasQueuedTX)
     {
       m_HasQueuedTX = false;
-      TriggerPump();
+      FlushCryptoQueues();
     }
     if (not m_ToHash.empty())
       m_Parent->TriggerHashing(shared_from_this());
@@ -404,7 +403,7 @@ namespace llarp::iwp
     }
     m_ToHash.clear();
     if (hashed_any)
-      TriggerPump();
+      FlushCryptoQueues();
   }
 
   runtime::Task<void>
@@ -422,7 +421,7 @@ namespace llarp::iwp
     {
       self->RecvHashed(msg);
     }
-    self->TriggerPump();
+    self->FlushCryptoQueues();
   }
 
   runtime::Task<void>
@@ -485,7 +484,10 @@ namespace llarp::iwp
     }
 
     if (not self->m_SendMACKs.empty())
-      self->TriggerPump();
+    {
+      self->QueueMACKs();
+      self->FlushCryptoQueues();
+    }
 
     if (not toDeliver.empty())
       co_await link->Events().HandleLinkMessages(self, std::move(toDeliver));
@@ -587,7 +589,7 @@ namespace llarp::iwp
     if (m_SendMACKs.empty())
       co_return;
     QueueMACKs();
-    TriggerPump();
+    FlushCryptoQueues();
     co_return;
   }
 
@@ -597,41 +599,68 @@ namespace llarp::iwp
     m_Parent->TriggerPump();
   }
 
+  void
+  Session::FlushCryptoQueues()
+  {
+    if (not m_EncryptNext.empty())
+    {
+      auto toEncrypt = std::exchange(m_EncryptNext, {});
+      if (auto* worker = m_Parent->Router()->linkWorker().get())
+        worker->Encrypt(weak_from_this(), m_SessionKey, std::move(toEncrypt));
+    }
+
+    if (not m_DecryptNext.empty())
+    {
+      auto toDecrypt = std::exchange(m_DecryptNext, {});
+      if (auto* worker = m_Parent->Router()->linkWorker().get())
+        worker->Decrypt(weak_from_this(), std::move(toDecrypt));
+    }
+  }
+
   runtime::Task<void>
   Session::Pump()
   {
     auto keepalive = weak_from_this().lock();
     const auto now = m_Parent->Now();
+    static constexpr auto ResendScanInterval = 20ms;
     std::vector<ILinkSession::Packet_t> pkts;
     bool need_ping = false;
     if (m_State == State::Ready || m_State == State::LinkIntro)
     {
       need_ping = ShouldPing();
-      for (auto& [id, msg] : m_RXMsgs)
+    }
+
+    if (now >= m_LastResendScan + ResendScanInterval)
+    {
+      m_LastResendScan = now;
+      if (m_State == State::Ready || m_State == State::LinkIntro)
       {
-        if (msg.ShouldSendACKS(now))
+        for (auto& [id, msg] : m_RXMsgs)
         {
-          msg.SendACKS(
-              [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
+          if (msg.ShouldSendACKS(now))
+          {
+            msg.SendACKS(
+                [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
+          }
         }
       }
-    }
-    std::priority_queue<
-        OutboundMessage*,
-        std::vector<OutboundMessage*>,
-        ComparePtr<OutboundMessage*, std::greater<>>>
-        to_resend;
-    for (auto& [id, msg] : m_TXMsgs)
-    {
-      if (msg.ShouldFlush(now))
-        to_resend.push(&msg);
-    }
-    while (not to_resend.empty())
-    {
-      auto* msg = to_resend.top();
-      to_resend.pop();
-      msg->FlushUnAcked(
-          [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now, true);
+      std::priority_queue<
+          OutboundMessage*,
+          std::vector<OutboundMessage*>,
+          ComparePtr<OutboundMessage*, std::greater<>>>
+          to_resend;
+      for (auto& [id, msg] : m_TXMsgs)
+      {
+        if (msg.ShouldFlush(now))
+          to_resend.push(&msg);
+      }
+      while (not to_resend.empty())
+      {
+        auto* msg = to_resend.top();
+        to_resend.pop();
+        msg->FlushUnAcked(
+            [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now, true);
+      }
     }
 
     if (need_ping)
@@ -648,19 +677,7 @@ namespace llarp::iwp
       QueueMACKs();
     }
 
-    if (not m_EncryptNext.empty())
-    {
-      auto toEncrypt = std::exchange(m_EncryptNext, {});
-      if (auto* worker = m_Parent->Router()->linkWorker().get())
-        worker->Encrypt(weak_from_this(), m_SessionKey, std::move(toEncrypt));
-    }
-
-    if (not m_DecryptNext.empty())
-    {
-      auto toDecrypt = std::exchange(m_DecryptNext, {});
-      if (auto* worker = m_Parent->Router()->linkWorker().get())
-        worker->Decrypt(weak_from_this(), std::move(toDecrypt));
-    }
+    FlushCryptoQueues();
     co_return;
   }
 
@@ -1033,7 +1050,14 @@ namespace llarp::iwp
   Session::HandleSessionData(Packet_t pkt)
   {
     m_DecryptNext.emplace_back(std::move(pkt));
-    TriggerPump();
+  }
+
+  void
+  Session::RecvEstablished(ILinkSession::Packet_t data)
+  {
+    m_RXRate += data.size();
+    m_Stats.totalPacketsRX++;
+    m_DecryptNext.emplace_back(std::move(data));
   }
 
   runtime::Task<void>
@@ -1113,8 +1137,8 @@ namespace llarp::iwp
       if (not m_SendMACKs.empty())
       {
         QueueMACKs();
-        TriggerPump();
       }
+      FlushCryptoQueues();
       if (not m_VerifiedDeliverBatch.empty())
       {
         auto toDeliver = std::exchange(m_VerifiedDeliverBatch, {});
@@ -1132,7 +1156,7 @@ namespace llarp::iwp
         });
       }
       if (not m_PlaintextRecv.empty())
-        m_Parent->WakeupPlaintext();
+        m_Parent->WakeupPlaintext(weak_from_this());
     }
   }
 
@@ -1207,8 +1231,6 @@ namespace llarp::iwp
       {
         QueueEncryptPacket(pkt);
       }
-      if (not pkts.empty())
-        TriggerPump();
     }
     co_return;
   }
@@ -1258,7 +1280,6 @@ namespace llarp::iwp
         ShortHash h{};
         std::ranges::copy(std::span{pos, h.size()}, h.begin());
         itr = m_RXMsgs.emplace(rxid, InboundMessage{rxid, sz, std::move(h), m_Parent->Now()}).first;
-        TriggerPump();
 
         sz = std::min(sz, uint16_t{FragmentSize});
         if ((data.size() - XMITOverhead) == sz)
@@ -1331,7 +1352,10 @@ namespace llarp::iwp
     if (auto itr = m_PendingHash.find(rxid); itr != m_PendingHash.end())
       m_PendingHash.erase(itr);
     if (not m_SendMACKs.empty())
-      TriggerPump();
+    {
+      QueueMACKs();
+      FlushCryptoQueues();
+    }
     if (toDeliver)
       co_await DeliverMessage(std::move(*toDeliver));
   }
@@ -1376,8 +1400,6 @@ namespace llarp::iwp
       {
         QueueEncryptPacket(pkt);
       }
-      if (not pkts.empty())
-        TriggerPump();
     }
     co_return;
   }

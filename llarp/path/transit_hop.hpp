@@ -12,6 +12,8 @@
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>
+#include <memory>
+#include <vector>
 
 namespace llarp
 {
@@ -68,12 +70,15 @@ namespace llarp
     {
       using Hop_ptr = std::weak_ptr<TransitHop>;
       using Traffic_t = IHopHandler::TrafficEvent_t;
+      using SubmitQueue_t = thread::Queue<std::pair<Hop_ptr, Traffic_t>>;
 
       static constexpr size_t queue_length = 2048;
 
-      thread::Queue<std::pair<Hop_ptr, Traffic_t>> m_UpstreamSubmit;
+      std::vector<std::unique_ptr<SubmitQueue_t>> m_UpstreamShards;
+      std::atomic<size_t> m_NumUpstreamShards{0};
       thread::Queue<std::pair<Hop_ptr, RelayUpstreamMessage>> m_UpstreamGather;
-      thread::Queue<std::pair<Hop_ptr, Traffic_t>> m_DownstreamSubmit;
+      std::vector<std::unique_ptr<SubmitQueue_t>> m_DownstreamShards;
+      std::atomic<size_t> m_NumDownstreamShards{0};
       thread::Queue<std::pair<Hop_ptr, RelayDownstreamMessage>> m_DownstreamGather;
       std::vector<std::jthread> m_Threads;
       PathContext& m_PathContext;
@@ -81,10 +86,10 @@ namespace llarp
       std::atomic<bool> m_GatherScheduled{false};
 
       void
-      RunUpstream();
+      RunUpstream(size_t shard_idx);
 
       void
-      RunDownstream();
+      RunDownstream(size_t shard_idx);
 
       void
       TriggerGather();

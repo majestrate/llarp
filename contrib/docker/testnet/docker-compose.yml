@@ -1,12 +1,14 @@
 # Local Docker Compose test network for llarpd:
 #   - 1 bootstrap (seed) node started first
 #   - Variable number of relays (default: 10; override via RELAY_COUNT=N or --scale relay=N)
-#   - 2 clients (client1, client2) with TUN interfaces and reachable .loki addresses
+#   - 1 inbound client (client-inbound) with a TUN interface and reachable .loki service
+#   - Variable number of outbound clients (client-outbound, default: 2; override via
+#     CLIENT_OUTBOUND_COUNT=N or --scale client-outbound=N) connecting to client-inbound
 #
 # Usage:
 #   docker compose up
-#   RELAY_COUNT=50 docker compose up
-#   docker compose up --scale relay=8
+#   RELAY_COUNT=50 CLIENT_OUTBOUND_COUNT=4 docker compose up
+#   docker compose up --scale relay=8 --scale client-outbound=4
 #   LLARP_IMAGE=ghcr.io/majestrate/llarp:stable RELAY_COUNT=6 docker compose up
 #
 # Note: non-TESTNET builds exclude the bootstrap node from first-hop selection, and
@@ -56,7 +58,7 @@ services:
       - ./entrypoint.sh:/scripts/entrypoint.sh:ro
       - bootstrap-data:/bootstrap:ro
 
-  client1:
+  client-inbound:
     <<: *llarp-common
     depends_on:
       bootstrap:
@@ -68,14 +70,12 @@ services:
       - /dev/net/tun:/dev/net/tun
     environment:
       LLARP_ROLE: client
-      LLARP_CLIENT_NAME: client1
-      LLARP_PEER_CLIENT: client2
-      LLARP_PING_INTERVAL: ${LLARP_PING_INTERVAL:-5}
+      LLARP_CLIENT_NAME: client-inbound
       LLARP_NETID: ${LLARP_NETID:-docknet}
       LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
       LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-1}
       LLARP_IFNAME: ${LLARP_IFNAME:-llarp0}
-      LLARP_IFADDR: ${LLARP_CLIENT1_IFADDR:-10.200.0.1/16}
+      LLARP_IFADDR: ${LLARP_CLIENT_INBOUND_IFADDR:-10.200.0.1/16}
       LLARP_PATH_LEN: ${LLARP_PATH_LEN:-4}
       LLARP_PATH_COUNT: ${LLARP_PATH_COUNT:-6}
       LLARP_UNIQUE_RANGE_SIZE: ${LLARP_UNIQUE_RANGE_SIZE:-32}
@@ -84,11 +84,13 @@ services:
       - bootstrap-data:/bootstrap:ro
       - client-addrs:/clients
 
-  client2:
+  client-outbound:
     <<: *llarp-common
     depends_on:
       bootstrap:
         condition: service_healthy
+    deploy:
+      replicas: ${CLIENT_OUTBOUND_COUNT:-2}
     cap_add:
       - NET_ADMIN
       - NET_RAW
@@ -96,14 +98,13 @@ services:
       - /dev/net/tun:/dev/net/tun
     environment:
       LLARP_ROLE: client
-      LLARP_CLIENT_NAME: client2
-      LLARP_PEER_CLIENT: client1
+      LLARP_PEER_CLIENT: client-inbound
       LLARP_PING_INTERVAL: ${LLARP_PING_INTERVAL:-5}
       LLARP_NETID: ${LLARP_NETID:-docknet}
       LLARP_LOG_LEVEL: ${LLARP_LOG_LEVEL:-info}
       LLARP_WORKER_THREADS: ${LLARP_WORKER_THREADS:-1}
       LLARP_IFNAME: ${LLARP_IFNAME:-llarp0}
-      LLARP_IFADDR: ${LLARP_CLIENT2_IFADDR:-10.200.0.1/16}
+      LLARP_IFADDR: ${LLARP_CLIENT_OUTBOUND_IFADDR:-10.200.0.1/16}
       LLARP_PATH_LEN: ${LLARP_PATH_LEN:-4}
       LLARP_PATH_COUNT: ${LLARP_PATH_COUNT:-6}
       LLARP_UNIQUE_RANGE_SIZE: ${LLARP_UNIQUE_RANGE_SIZE:-32}

@@ -385,10 +385,9 @@ namespace llarp::path
       co_return;
 
     m_LastRXRate = m_RXRate;
-    m_LastTXRate = m_TXRate;
+    m_LastTXRate = m_TXRate.exchange(0, std::memory_order_relaxed);
 
     m_RXRate = 0;
-    m_TXRate = 0;
 
     if (_status == ePathBuilding)
     {
@@ -447,21 +446,22 @@ namespace llarp::path
   Path::HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    if (not co_await owningActor().schedule())
-      co_return;
     std::vector<const ILinkMessage*> batch;
     batch.reserve(msgs.size());
+    uint64_t tx_bytes = 0;
     for (const auto& msg : msgs)
     {
-      m_TXRate += msg.X.size();
+      tx_bytes += msg.X.size();
       batch.push_back(&msg);
     }
+    m_TXRate.fetch_add(tx_bytes, std::memory_order_relaxed);
     co_await r->QueueManyToOrQueue(Upstream(), batch);
   }
 
   void
-  PathWorker::UpstreamWork()
+  PathWorker::UpstreamWork(size_t shard_idx)
   {
+    auto& queue = *m_UpstreamShards[shard_idx];
     auto process = [this](auto& item) -> bool {
       auto& ev = item.second;
       auto path = item.first.lock();
@@ -483,11 +483,18 @@ namespace llarp::path
           == thread::QueueReturn::Success;
     };
 
-    while (auto maybe = m_UpstreamSubmit.popFrontOrDisabled())
+    while (auto maybe = queue.popFrontOrDisabled())
     {
       bool pushed = process(*maybe);
-      while (auto next = m_UpstreamSubmit.tryPopFront())
+      size_t count = 1;
+      while (count < 64)
+      {
+        auto next = queue.tryPopFront();
+        if (not next)
+          break;
         pushed = process(*next) or pushed;
+        ++count;
+      }
       if (pushed)
         TriggerWakeup();
     }
@@ -496,19 +503,31 @@ namespace llarp::path
   void
   PathWorker::SubmitUpstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev)
   {
-    m_UpstreamSubmit.tryPushBack(std::make_pair(std::move(path), std::move(ev)));
+    const size_t num_shards = m_NumUpstreamShards.load(std::memory_order_acquire);
+    if (num_shards == 0)
+      return;
+    auto locked = path.lock();
+    if (not locked)
+      return;
+    auto& queue = *m_UpstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+    queue.tryPushBack(std::make_pair(std::move(path), std::move(ev)));
   }
 
   void
   PathWorker::SubmitDownstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev)
   {
-    m_DownstreamSubmit.tryPushBack(std::make_pair(std::move(path), std::move(ev)));
+    const size_t num_shards = m_NumDownstreamShards.load(std::memory_order_acquire);
+    if (num_shards == 0)
+      return;
+    auto locked = path.lock();
+    if (not locked)
+      return;
+    auto& queue = *m_DownstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+    queue.tryPushBack(std::make_pair(std::move(path), std::move(ev)));
   }
 
   PathWorker::PathWorker(PathContext& ctx, runtime::Actor& actor)
-      : m_UpstreamSubmit{queue_size}
-      , m_UpstreamGather{queue_size}
-      , m_DownstreamSubmit{queue_size}
+      : m_UpstreamGather{queue_size}
       , m_DownstreamGather{queue_size}
       , m_PathContext{ctx}
       , m_Actor{actor}
@@ -537,8 +556,12 @@ namespace llarp::path
 
   PathWorker::~PathWorker()
   {
-    m_UpstreamSubmit.disable();
-    m_DownstreamSubmit.disable();
+    m_NumUpstreamShards.store(0, std::memory_order_release);
+    m_NumDownstreamShards.store(0, std::memory_order_release);
+    for (auto& shard : m_UpstreamShards)
+      shard->disable();
+    for (auto& shard : m_DownstreamShards)
+      shard->disable();
     for (auto& th : m_Workers)
       th.join();
   }
@@ -546,26 +569,39 @@ namespace llarp::path
   void
   PathWorker::Start(size_t upstream_threads, size_t downstream_threads)
   {
+    if (m_NumUpstreamShards.load(std::memory_order_acquire) != 0
+        or m_NumDownstreamShards.load(std::memory_order_acquire) != 0)
+      return;
     if (upstream_threads == 0)
       upstream_threads = 1;
     if (downstream_threads == 0)
       downstream_threads = 1;
 
-    while (upstream_threads > 0)
+    m_UpstreamShards.reserve(upstream_threads);
+    for (size_t i = 0; i < upstream_threads; ++i)
+      m_UpstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_size));
+
+    m_DownstreamShards.reserve(downstream_threads);
+    for (size_t i = 0; i < downstream_threads; ++i)
+      m_DownstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_size));
+
+    m_NumUpstreamShards.store(m_UpstreamShards.size(), std::memory_order_release);
+    m_NumDownstreamShards.store(m_DownstreamShards.size(), std::memory_order_release);
+
+    m_Workers.reserve(upstream_threads + downstream_threads);
+    for (size_t i = 0; i < upstream_threads; ++i)
     {
-      m_Workers.emplace_back([self = this]() {
+      m_Workers.emplace_back([self = this, i]() {
         util::SetThreadName("llarp-up");
-        self->UpstreamWork();
+        self->UpstreamWork(i);
       });
-      upstream_threads--;
     }
-    while (downstream_threads > 0)
+    for (size_t i = 0; i < downstream_threads; ++i)
     {
-      m_Workers.emplace_back([self = this]() {
+      m_Workers.emplace_back([self = this, i]() {
         util::SetThreadName("llarp-down");
-        self->DownstreamWork();
+        self->DownstreamWork(i);
       });
-      downstream_threads--;
     }
   }
 
@@ -573,6 +609,11 @@ namespace llarp::path
   Path::DecayFilters(llarp_time_t now)
   {
     m_UpstreamReplayFilter.Decay(now);
+  }
+
+  void
+  Path::DecayDownstreamFilter(llarp_time_t now)
+  {
     m_DownstreamReplayFilter.Decay(now);
   }
 
@@ -593,7 +634,8 @@ namespace llarp::path
   Path::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    co_await owningActor().schedule();
+    if (not r->logicActor().on_actor())
+      co_await r->logicActor().schedule();
     if (not m_DownstreamReplayFilter.Insert(Y))
       co_return false;
     TrafficEvent_t pkt{std::move(X), Y};
@@ -629,8 +671,9 @@ namespace llarp::path
   }
 
   void
-  PathWorker::DownstreamWork()
+  PathWorker::DownstreamWork(size_t shard_idx)
   {
+    auto& queue = *m_DownstreamShards[shard_idx];
     auto process = [this](auto& item) -> bool {
       auto& ev = item.second;
       auto path = item.first.lock();
@@ -651,11 +694,18 @@ namespace llarp::path
       return m_DownstreamGather.tryPushBack(std::move(pair)) == thread::QueueReturn::Success;
     };
 
-    while (auto maybe = m_DownstreamSubmit.popFrontOrDisabled())
+    while (auto maybe = queue.popFrontOrDisabled())
     {
       bool pushed = process(*maybe);
-      while (auto next = m_DownstreamSubmit.tryPopFront())
+      size_t count = 1;
+      while (count < 64)
+      {
+        auto next = queue.tryPopFront();
+        if (not next)
+          break;
         pushed = process(*next) or pushed;
+        ++count;
+      }
       if (pushed)
         TriggerWakeup();
     }
@@ -685,9 +735,12 @@ namespace llarp::path
     {
       co_await path->HandleAllUpstream(std::move(msgs), m_PathContext.Router());
     }
+    auto* router = m_PathContext.Router();
     for (auto& [path, msgs] : downstreams)
     {
-      co_await path->HandleAllDownstream(std::move(msgs), m_PathContext.Router());
+      path->owningActor().dispatch([p = path, batch = std::move(msgs), router]() mutable {
+        return p->HandleAllDownstream(std::move(batch), router);
+      });
     }
   }
 
@@ -746,16 +799,17 @@ namespace llarp::path
     co_return false;
   }
 
-  runtime::Task<bool>
-  Path::SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r)
+  bool
+  Path::EncodeRoutingMessage(
+      const routing::IMessage& msg, std::vector<byte_t>& payload, TunnelNonce& nonce)
   {
-    std::array<byte_t, MAX_LINK_MSG_SIZE / 2> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
     // should help prevent bad paths with uninitialized members
     // FIXME: Why would we get uninitialized IMessages?
     if (msg.version != llarp::constants::proto_version)
-      return ReadyBool(false);
+      return false;
+    std::array<byte_t, MAX_LINK_MSG_SIZE / 2> tmp;
+    auto buf_storage = std::span<byte_t>(tmp);
+    auto buf = buf_storage;
     try
     {
       serialize::Encode(buf, msg);
@@ -764,11 +818,10 @@ namespace llarp::path
     {
       log::error(logcat, "Bencode failed");
       DumpBuffer(buf);
-      return ReadyBool(false);
+      return false;
     }
     // make nonce
-    TunnelNonce N{};
-    Randomize(N);
+    Randomize(nonce);
     buf = llarp::span_consumed(buf_storage, buf);
     // pad smaller messages
     if (buf.size() < pad_size)
@@ -776,13 +829,34 @@ namespace llarp::path
       CryptoManager::instance()->randbytes(buf_storage.data() + buf.size(), pad_size - buf.size());
       buf = buf_storage.first(pad_size);
     }
+    payload.assign(buf.begin(), buf.end());
+    return true;
+  }
+
+  bool
+  Path::SubmitEncodedUpstream(std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r)
+  {
+    if (not IsReady())
+      return false;
+    if (not m_UpstreamReplayFilter.Insert(nonce))
+      return false;
+    r->pathWorker().SubmitUpstream(weak_from_this(), TrafficEvent_t{std::move(payload), nonce});
+    return true;
+  }
+
+  runtime::Task<bool>
+  Path::SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r)
+  {
+    std::vector<byte_t> payload;
+    TunnelNonce N{};
+    if (not EncodeRoutingMessage(msg, payload, N))
+      return ReadyBool(false);
     log::debug(
         logcat,
         "send routing message {} with {} bytes to endpoint {}",
         msg.S,
-        buf.size(),
+        payload.size(),
         Endpoint());
-    std::vector<byte_t> payload(buf.begin(), buf.end());
     return HandleUpstream(std::move(payload), N, r);
   }
 
@@ -839,7 +913,10 @@ namespace llarp::path
     if (auto parent = m_PathSet.lock())
     {
       MarkActive(parent->Now());
-      co_return co_await parent->HandlePathHiddenServiceFrame(shared_from_this(), frame);
+      auto self = shared_from_this();
+      if (owningActor().on_actor())
+        co_return parent->HandlePathHiddenServiceFrameFast(std::move(self), frame);
+      co_return co_await parent->HandlePathHiddenServiceFrame(std::move(self), frame);
     }
     co_return false;
   }

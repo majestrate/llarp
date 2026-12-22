@@ -182,23 +182,16 @@ namespace llarp::service
       }
       const uint64_t ticket = m_OrderedSend.AllocateTicket();
       const uint64_t first_seq = sequenceNo.fetch_add(1, std::memory_order_relaxed) + 1;
-      m_Endpoint->actor().dispatch([this,
-                                    ticket,
-                                    first_seq,
-                                    introReply,
-                                    chunk = std::move(chunk),
-                                    shared,
-                                    path,
-                                    ident]() mutable {
-        return EncryptAndSendAsync(
-            ticket,
-            first_seq,
-            std::move(introReply),
-            std::move(chunk),
-            std::move(shared),
-            std::move(path),
-            std::move(ident));
-      });
+      m_Endpoint->Loop()->spawn(EncryptAndSendAsync(
+          SelfRef(),
+          m_Endpoint->GetSelf(),
+          ticket,
+          first_seq,
+          introReply,
+          std::move(chunk),
+          shared,
+          path,
+          ident));
     }
   }
 
@@ -222,21 +215,53 @@ namespace llarp::service
   void
   SendContext::FlushOrderedSend()
   {
-    bool queued_any = false;
-    m_OrderedSend.Drain([this, &queued_any](std::vector<SendEvent_t>&& batch) {
+    auto* r = m_Endpoint->Router();
+    auto rttRMS = 0ms;
+    size_t num{};
+    m_OrderedSend.Drain([this, r, &rttRMS, &num](std::vector<EncodedSendEvent>&& batch) {
       for (auto& ev : batch)
       {
-        if (ev.second->IsReady()
-            and m_SendQueue.tryPushBack(std::move(ev)) == thread::QueueReturn::Success)
-          queued_any = true;
+        if (not ev.path or not ev.path->IsReady())
+          continue;
+        const auto overhead = ev.overhead;
+        const auto total_size = ev.total_size;
+        const auto tag = ev.tag;
+        const auto rtt = (ev.path->intro.latency + remoteIntro.latency) * 2;
+        if (&ev.path->owningActor() == &m_Endpoint->actor())
+        {
+          if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r))
+          {
+            m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
+            lastGoodSend = r->Now();
+            m_Endpoint->ConvoTagTX(tag);
+            rttRMS += rtt * rtt.count();
+            ++num;
+          }
+        }
+        else
+        {
+          auto path = std::move(ev.path);
+          path->owningActor().dispatch(
+              [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r]() mutable {
+                p->SubmitEncodedUpstream(std::move(payload), nonce, r);
+              });
+          m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
+          lastGoodSend = r->Now();
+          m_Endpoint->ConvoTagTX(tag);
+          rttRMS += rtt * rtt.count();
+          ++num;
+        }
       }
     });
-    if (queued_any)
-      m_Endpoint->TriggerPump();
+    if (num > 0)
+      estimatedRTT =
+          std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
   }
 
   runtime::Task<void>
   SendContext::EncryptAndSendAsync(
+      std::shared_ptr<void> selfRef,
+      std::shared_ptr<path::PathSet> epRef,
       uint64_t ticket,
       uint64_t firstSeqNo,
       Introduction introReply,
@@ -245,11 +270,10 @@ namespace llarp::service
       path::Path_ptr path,
       Identity ident)
   {
-    auto self_ref = SelfRef();
     const auto dest_path = remoteIntro.pathID;
     const auto tag = currentConvoTag;
     co_await m_Endpoint->Router()->ScheduleWork();
-    std::vector<SendEvent_t> events;
+    std::vector<EncodedSendEvent> events;
     bool used_first_seq = false;
     size_t prev_sz = msgs.size();
     size_t iters = 0;
@@ -259,24 +283,34 @@ namespace llarp::service
         break;
       prev_sz = msgs.size();
       ++iters;
-      auto f = std::make_shared<ProtocolFrame>();
-      f->R = 0;
-      Randomize(f->N);
-      f->T = tag;
-      f->S = used_first_seq ? (sequenceNo.fetch_add(1, std::memory_order_relaxed) + 1) : firstSeqNo;
+      ProtocolFrame f{};
+      f.R = 0;
+      Randomize(f.N);
+      f.T = tag;
+      f.S = used_first_seq ? (sequenceNo.fetch_add(1, std::memory_order_relaxed) + 1) : firstSeqNo;
       used_first_seq = true;
-      f->F = introReply.pathID;
-      if (not f->EncryptAndSign(msgs, shared, ident))
+      f.F = introReply.pathID;
+      if (not f.EncryptAndSign(msgs, shared, ident))
       {
         log::error(logcat, "{} failed to sign message", m_PathSet->Name());
         break;
       }
-      events.emplace_back(std::make_shared<routing::PathTransferMessage>(*f, dest_path), path);
+      routing::PathTransferMessage ptm{f, dest_path};
+      ptm.S = path->NextSeqNo();
+      EncodedSendEvent ev;
+      ev.overhead = overhead_for(ptm);
+      ev.total_size = total_size_for(ptm);
+      if (not path::Path::EncodeRoutingMessage(ptm, ev.payload, ev.nonce))
+        continue;
+      ev.path = path;
+      ev.tag = tag;
+      events.emplace_back(std::move(ev));
     }
     m_OrderedSend.Complete(
-        ticket, std::move(events), [this, self_ref = std::move(self_ref)]() mutable {
+        ticket, std::move(events), [this, self_ref = std::move(selfRef)]() mutable {
           TriggerOrderedSendFlush(std::move(self_ref));
         });
+    (void)epRef;
   }
 
   void

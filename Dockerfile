@@ -11,7 +11,7 @@ RUN mkdir -p llarp/build && cd llarp && cmake -B build -S . -DNATIVE_BUILD=OFF -
 FROM debian:stable-slim
 
 RUN apt update -q -y && apt upgrade -q -y
-RUN apt install -q -y libuv1-dev libsodium-dev libjemalloc-dev
+RUN apt install -q -y --no-install-recommends libuv1-dev libsodium-dev libjemalloc-dev iputils-ping bind9-host iproute2 iperf3
 RUN mkdir -p /var/lib/llarpd/
 RUN mkdir -p /data/
 COPY ./contrib/docker/entrypoint.sh /entrypoint.sh

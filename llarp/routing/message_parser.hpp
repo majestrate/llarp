@@ -26,11 +26,6 @@ namespace llarp
           IMessageHandler* handler,
           const PathID_t& from,
           AbstractRouter* r);
-
-     private:
-      struct MessageHolder;
-
-      std::unique_ptr<MessageHolder> m_Holder;
     };
   }  // namespace routing
 }  // namespace llarp

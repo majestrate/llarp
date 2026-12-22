@@ -130,6 +130,17 @@ namespace llarp
           Endpoint* handler,
           bool returnOnActor = true) const;
 
+      /// Detached fast path for established-session frames already validated on the endpoint actor.
+      static void
+      SpawnFastDecrypt(
+          const EventLoop_ptr& loop,
+          path::Path_ptr recvPath,
+          ProtocolFrame frame,
+          SharedSecret shared,
+          ServiceInfo si,
+          Endpoint* handler,
+          uint64_t ticket);
+
       bool
       DecryptPayloadInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into) const;
 

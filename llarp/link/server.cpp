@@ -30,33 +30,13 @@ namespace llarp
       , m_Worker(worker)
       , m_RouterEncSecret(keyManager->encryptionKey)
       , m_SecretKey(keyManager->transportKey)
-  {
-    m_Pumper = m_Loop->make_waker();
-    m_Loop->spawn(RunPumpLoop());
-  }
-
-  runtime::Task<void>
-  ILinkLayer::RunPumpLoop()
-  {
-    auto waker = m_Pumper;
-    while (waker && co_await waker->Wait())
-    {
-      co_await Pump();
-      if (not m_Loop->running())
-        co_return;
-      co_await m_Loop->schedule();
-    }
-  }
+  {}
 
   void
   ILinkLayer::TriggerPump()
   {
     if (not m_Actor.running())
-    {
-      if (not m_Actor.started())
-        m_Pumper->Trigger();
       return;
-    }
     m_PumpDirty.store(true, std::memory_order_release);
     if (m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
       return;
@@ -512,8 +492,18 @@ namespace llarp
   {
     if (batch.empty())
       return;
+    const size_t batch_size = batch.size();
     if (m_RecvQueue.tryPushBack(std::move(batch)) != thread::QueueReturn::Success)
+    {
+      auto dropped = m_RecvQueueDrops.fetch_add(1, std::memory_order_relaxed) + 1;
+      if (dropped == 1 or (dropped % 100) == 0)
+        log::warning(
+            logcat,
+            "link recv queue full, dropped batch of {} packets (total dropped batches={})",
+            batch_size,
+            dropped);
       return;
+    }
     if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel); w and w->handle)
     {
       if (m_Actor.running())
@@ -610,8 +600,6 @@ namespace llarp
       m_TickRepeater->stop();
       m_TickRepeater.reset();
     }
-    if (m_Pumper)
-      m_Pumper->Stop();
     std::vector<std::shared_ptr<ILinkSession>> sessions;
     {
       Lock_t l(m_AuthedLinksMutex);

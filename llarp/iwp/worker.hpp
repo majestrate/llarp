@@ -23,10 +23,6 @@ namespace llarp::iwp
 
   class EncryptWorker
   {
-    std::vector<std::jthread> m_Threads;
-    void
-    Work();
-
    public:
     using Packet_t = std::vector<byte_t>;
     EncryptWorker() = default;
@@ -46,7 +42,12 @@ namespace llarp::iwp
       std::vector<Packet_t> pkts;
     };
 
-    thread::Queue<WorkItem> m_WorkQueue{worker_queue_size};
+    void
+    Work(size_t shard_idx);
+
+    std::vector<std::unique_ptr<thread::Queue<WorkItem>>> m_Shards;
+    std::atomic<size_t> m_NumShards{0};
+    std::vector<std::jthread> m_Threads;
 
     static void
     EncryptAndSendPackets(
@@ -55,11 +56,6 @@ namespace llarp::iwp
 
   class DecryptWorker
   {
-    std::vector<std::jthread> m_Threads;
-
-    void
-    Work();
-
    public:
     using Packet_t = std::vector<byte_t>;
     DecryptWorker() = default;
@@ -79,8 +75,13 @@ namespace llarp::iwp
       uint64_t seq_base = 0;
     };
 
+    void
+    Work(size_t shard_idx);
+
     using Event_t = std::pair<uint64_t, Packet_t>;
-    thread::Queue<WorkItem> m_WorkQueue{worker_queue_size};
+    std::vector<std::unique_ptr<thread::Queue<WorkItem>>> m_Shards;
+    std::atomic<size_t> m_NumShards{0};
+    std::vector<std::jthread> m_Threads;
     std::atomic<uint64_t> m_Seq{0};
   };
 

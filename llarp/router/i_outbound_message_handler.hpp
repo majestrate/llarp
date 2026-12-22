@@ -41,9 +41,9 @@ namespace llarp
   struct ILinkMessage;
   struct RouterID;
 
-  static const size_t MAX_PATH_QUEUE_SIZE = 512;
-  static const size_t MAX_OUTBOUND_QUEUE_SIZE = 4096;
-  static const size_t MAX_OUTBOUND_MESSAGES_PER_TICK = 1024;
+  static const size_t MAX_PATH_QUEUE_SIZE = 4096;
+  static const size_t MAX_OUTBOUND_QUEUE_SIZE = 8192;
+  static const size_t MAX_OUTBOUND_MESSAGES_PER_TICK = 2048;
 
   struct IOutboundMessageHandler
   {

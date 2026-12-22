@@ -18,6 +18,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <unordered_set>
 #include <vector>
 
@@ -72,9 +73,12 @@ namespace llarp
     class PathWorker
     {
       using Ptr_t = std::weak_ptr<Path>;
-      thread::Queue<std::pair<Ptr_t, IHopHandler::TrafficEvent_t>> m_UpstreamSubmit;
+      using SubmitQueue_t = thread::Queue<std::pair<Ptr_t, IHopHandler::TrafficEvent_t>>;
+      std::vector<std::unique_ptr<SubmitQueue_t>> m_UpstreamShards;
+      std::atomic<size_t> m_NumUpstreamShards{0};
       thread::Queue<std::pair<Ptr_t, RelayUpstreamMessage>> m_UpstreamGather;
-      thread::Queue<std::pair<Ptr_t, IHopHandler::TrafficEvent_t>> m_DownstreamSubmit;
+      std::vector<std::unique_ptr<SubmitQueue_t>> m_DownstreamShards;
+      std::atomic<size_t> m_NumDownstreamShards{0};
       thread::Queue<std::pair<Ptr_t, RelayDownstreamMessage>> m_DownstreamGather;
       std::vector<std::jthread> m_Workers;
       PathContext& m_PathContext;
@@ -82,10 +86,10 @@ namespace llarp
       std::atomic<bool> m_WakeupScheduled{false};
 
       void
-      UpstreamWork();
+      UpstreamWork(size_t shard_idx);
 
       void
-      DownstreamWork();
+      DownstreamWork(size_t shard_idx);
 
       void
       TriggerWakeup();
@@ -286,6 +290,16 @@ namespace llarp
       runtime::Task<void>
       Tick(llarp_time_t now, AbstractRouter* r);
 
+      /// Encode and pad a routing message off-actor for later SubmitEncodedUpstream().
+      static bool
+      EncodeRoutingMessage(
+          const routing::IMessage& msg, std::vector<byte_t>& payload, TunnelNonce& nonce);
+
+      /// Submit a pre-encoded routing message directly to the path worker.
+      /// Must be called on owningActor().
+      bool
+      SubmitEncodedUpstream(std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r);
+
       runtime::Task<bool>
       SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
 
@@ -374,6 +388,9 @@ namespace llarp
       void
       DecayFilters(llarp_time_t now) override;
 
+      void
+      DecayDownstreamFilter(llarp_time_t now) override;
+
      protected:
       runtime::Task<void>
       HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) override;
@@ -407,7 +424,7 @@ namespace llarp
       uint64_t m_LastRXRate = 0;
       uint64_t m_RXRate = 0;
       uint64_t m_LastTXRate = 0;
-      uint64_t m_TXRate = 0;
+      std::atomic<uint64_t> m_TXRate{0};
       std::deque<llarp_time_t> m_LatencySamples;
       const std::string m_shortName;
       runtime::Actor& m_Actor;

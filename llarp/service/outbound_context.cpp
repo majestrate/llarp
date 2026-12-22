@@ -207,6 +207,22 @@ namespace llarp::service
     co_return true;
   }
 
+  bool
+  OutboundContext::HandlePathHiddenServiceFrameFast(
+      path::Path_ptr p, const service::ProtocolFrame& frame)
+  {
+    if (not m_Endpoint->actor().on_actor())
+      return false;
+    m_LastInboundTraffic = m_Endpoint->Now();
+    m_GotInboundTraffic = true;
+    if (m_AuthWaiter == nullptr and m_Endpoint->TryFastHiddenServiceFrame(p, frame))
+      return true;
+    m_Endpoint->actor().dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
+      return self->HandleHiddenServiceFrame(std::move(p), std::move(frame));
+    });
+    return true;
+  }
+
   void
   OutboundContext::HandlePathBuilt(path::Path_ptr p)
   {
