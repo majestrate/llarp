@@ -46,36 +46,9 @@ namespace llarp::service
     runtime::Task<void>
     FlushUpstreamAsync();
 
-    SharedSecret sharedKey;
-    ServiceInfo remoteIdent;
-    Introduction remoteIntro;
-    ConvoTag currentConvoTag;
     path::PathSet* const m_PathSet;
     IDataHandler* const m_DataHandler;
     Endpoint* const m_Endpoint;
-    std::atomic<uint64_t> sequenceNo{0};
-    llarp_time_t lastGoodSend = 0s;
-    const llarp_time_t createdAt;
-    llarp_time_t sendTimeout = path::build_timeout;
-    llarp_time_t connectTimeout = path::build_timeout * 2;
-    llarp_time_t shiftTimeout = (path::build_timeout * 5) / 2;
-    llarp_time_t estimatedRTT = 0s;
-    bool markedBad = false;
-    using Msg_ptr = std::shared_ptr<routing::PathTransferMessage>;
-    using SendEvent_t = std::pair<Msg_ptr, path::Path_ptr>;
-
-    struct EncodedSendEvent
-    {
-      std::vector<byte_t> payload;
-      TunnelNonce nonce{};
-      path::Path_ptr path;
-      ConvoTag tag{};
-      size_t overhead = 0;
-      size_t total_size = 0;
-    };
-
-    thread::Queue<SendEvent_t> m_SendQueue;
-
     struct AuthWaiter
     {
       SendContext& owner;
@@ -100,6 +73,38 @@ namespace llarp::service
     };
 
     AuthWaiter* m_AuthWaiter = nullptr;
+    std::atomic<uint64_t> sequenceNo{0};
+    llarp_time_t lastGoodSend = 0s;
+    const llarp_time_t createdAt;
+
+    using Msg_ptr = std::shared_ptr<routing::PathTransferMessage>;
+    using SendEvent_t = std::pair<Msg_ptr, path::Path_ptr>;
+
+    struct EncodedSendEvent
+    {
+      std::vector<byte_t> payload;
+      TunnelNonce nonce{};
+      path::Path_ptr path;
+      ConvoTag tag{};
+      size_t overhead = 0;
+      size_t total_size = 0;
+    };
+
+    thread::Queue<SendEvent_t> m_SendQueue;
+
+   private:
+    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
+
+   public:
+    ServiceInfo remoteIdent;
+    Introduction remoteIntro;
+    llarp_time_t sendTimeout = path::build_timeout;
+    llarp_time_t connectTimeout = path::build_timeout * 2;
+    llarp_time_t shiftTimeout = (path::build_timeout * 5) / 2;
+    llarp_time_t estimatedRTT = 0s;
+    SharedSecret sharedKey;
+    ConvoTag currentConvoTag;
+    bool markedBad = false;
 
     void
     ResolveAuth(AuthResult result)
@@ -154,8 +159,6 @@ namespace llarp::service
 
     void
     FlushOrderedSend();
-
-    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
 
     virtual bool
     IntroGenerated() const = 0;

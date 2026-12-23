@@ -32,11 +32,12 @@ namespace llarp
     };
     using NodeMap = std::unordered_map<RouterID, Entry>;
 
+    mutable runtime::Actor m_DefaultActor;
+
     NodeMap m_Entries;
 
     const fs::path m_Root;
 
-    mutable runtime::Actor m_DefaultActor;
     runtime::Actor& m_DiskActor;
 
     llarp_time_t m_NextFlushAt;

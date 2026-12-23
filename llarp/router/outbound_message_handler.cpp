@@ -17,7 +17,7 @@ namespace llarp
   using namespace std::chrono_literals;
 
   OutboundMessageHandler::OutboundMessageHandler(size_t maxQueueSize)
-      : outboundQueue(maxQueueSize), recentlyRemovedPaths(5s), removedSomePaths(false)
+      : outboundQueue(maxQueueSize), recentlyRemovedPaths(5s)
   {}
 
   runtime::Task<void>
@@ -55,18 +55,6 @@ namespace llarp
   }
 
   runtime::Task<SendStatus>
-  OutboundMessageHandler::ImmediateStatus(SendStatus status)
-  {
-    co_return status;
-  }
-
-  runtime::Task<bool>
-  OutboundMessageHandler::ImmediateBool(bool value)
-  {
-    co_return value;
-  }
-
-  runtime::Task<SendStatus>
   OutboundMessageHandler::QueueMessage(const RouterID& remote, const ILinkMessage& msg)
   {
     // ILinkMessage is only valid for the duration of this call, so encode first.
@@ -82,7 +70,7 @@ namespace llarp
 
     if (!EncodeBuffer(msg, buf))
     {
-      return ImmediateStatus(SendStatus::Congestion);
+      return runtime::make_ready_task(SendStatus::Congestion);
     }
 
     auto written = llarp::span_consumed(buf_storage, buf);
@@ -103,7 +91,7 @@ namespace llarp
       const RouterID& remote, std::span<const ILinkMessage* const> msgs)
   {
     if (msgs.empty())
-      return ImmediateBool(true);
+      return runtime::make_ready_task(true);
 
     std::vector<MessageQueueEntry> entries;
     entries.reserve(msgs.size());
@@ -129,7 +117,7 @@ namespace llarp
     }
 
     if (entries.empty())
-      return ImmediateBool(false);
+      return runtime::make_ready_task(false);
 
     return QueueEncodedMessagesNoWait(remote, std::move(entries));
   }

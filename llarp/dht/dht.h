@@ -41,9 +41,9 @@ struct llarp_router_lookup_job
   llarp_router_lookup_handler hook;
   struct llarp_dht_context* dht;
   llarp::PubKey target;
-  bool found;
   // make sure you initialize addr and exits
   llarp::RouterContact result;
+  bool found;
   bool iterative;
 };
 // end dns requirement

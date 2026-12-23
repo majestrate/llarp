@@ -185,10 +185,10 @@ namespace llarp
 
     Builder::Builder(AbstractRouter* p_router, size_t pathNum, size_t hops, runtime::Actor& actor)
         : path::PathSet{pathNum}
-        , _run{true}
         , m_BuilderActor{actor}
         , m_router{p_router}
         , numHops{hops}
+        , _run{true}
     {
       CryptoManager::instance()->encryption_keygen(enckey);
     }

@@ -15,7 +15,7 @@ namespace llarp::path
   static constexpr auto DefaultPathBuildLimit = 500ms;
 
   PathContext::PathContext(AbstractRouter* router)
-      : m_Router(router), m_AllowTransit(false), m_PathLimits(DefaultPathBuildLimit)
+      : m_Router(router), m_PathLimits(DefaultPathBuildLimit)
   {}
 
   void

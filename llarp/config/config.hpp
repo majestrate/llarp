@@ -38,8 +38,8 @@ namespace llarp
     ConfigGenParameters(const ConfigGenParameters&) = delete;
     ConfigGenParameters(ConfigGenParameters&&) = delete;
 
-    bool isRelay = false;
     fs::path defaultDataDir;
+    bool isRelay = false;
 
     /// get network platform (virtual for unit test mocks)
     virtual const llarp::net::Platform*
@@ -50,29 +50,29 @@ namespace llarp
   {
     size_t m_minConnectedRouters = 0;
     size_t m_maxConnectedRouters = 0;
+    size_t m_JobQueueSize = 0;
 
     std::string m_netId;
     std::string m_nickname;
 
     fs::path m_dataDir;
 
-    bool m_blockBogons = false;
-
-    int m_workerThreads = 0;
-    int m_numNetThreads = -1;
-
-    size_t m_JobQueueSize = 0;
-
     std::string m_routerContactFile;
     std::string m_encryptionKeyFile;
     std::string m_identityKeyFile;
     std::string m_transportKeyFile;
 
-    bool m_isRelay = false;
     /// deprecated
     std::optional<net::ipaddr_t> PublicIP;
+
+    int m_workerThreads = 0;
+    int m_numNetThreads = -1;
+
     /// deprecated
     std::optional<net::port_t> PublicPort;
+
+    bool m_blockBogons = false;
+    bool m_isRelay = false;
 
     inline fs::path
     data_dir_file(const fs::path& file) const
@@ -90,13 +90,13 @@ namespace llarp
   /// config for path hop selection
   struct PeerSelectionConfig
   {
+    /// set of countrys to exclude from path building (2 char country code)
+    std::unordered_set<std::string> m_ExcludeCountries;
+
     /// in our hops what netmask will we use for unique ips for hops
     /// i.e. 32 for every hop unique ip, 24 unique /24 per hop, etc
     ///
     int m_UniqueHopsNetmaskSize;
-
-    /// set of countrys to exclude from path building (2 char country code)
-    std::unordered_set<std::string> m_ExcludeCountries;
 
     void
     defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);
@@ -108,18 +108,12 @@ namespace llarp
 
   struct NetworkConfig
   {
-    std::optional<bool> m_enableProfiling;
-    bool m_saveProfiles;
     std::set<RouterID> m_strictConnect;
     std::string m_ifname;
     IPRange m_ifaddr;
 
     std::optional<fs::path> m_keyfile;
     std::string m_endpointType;
-    bool m_reachable = false;
-    std::optional<int> m_Hops;
-    std::optional<int> m_Paths;
-    bool m_AllowExit = false;
     std::set<RouterID> m_snodeBlacklist;
     net::IPRangeMap<service::Address> m_ExitMap;
     net::IPRangeMap<std::string> m_LNSExitMap;
@@ -129,8 +123,6 @@ namespace llarp
 
     std::unordered_map<net::ipv6addr_t, service::Address> m_mapAddrs;
 
-    service::AuthType m_AuthType = service::AuthType::eAuthTypeNone;
-    service::AuthFileType m_AuthFileType = service::AuthFileType::eAuthFileHashes;
     std::optional<std::string> m_AuthUrl;
     std::optional<std::string> m_AuthMethod;
     std::unordered_set<service::Address> m_AuthWhitelist;
@@ -148,10 +140,18 @@ namespace llarp
 
     std::optional<fs::path> m_AddrMapPersistFile;
 
+    std::optional<int> m_Hops;
+    std::optional<int> m_Paths;
+    int m_RecvBufferSize = 4 * 1024 * 1024;
+
+    std::optional<bool> m_enableProfiling;
+    service::AuthType m_AuthType = service::AuthType::eAuthTypeNone;
+    service::AuthFileType m_AuthFileType = service::AuthFileType::eAuthFileHashes;
+    bool m_saveProfiles;
+    bool m_reachable = false;
+    bool m_AllowExit = false;
     bool m_EnableRoutePoker;
     bool m_BlackholeRoutes;
-
-    int m_RecvBufferSize = 4 * 1024 * 1024;
 
     void
     defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);
@@ -159,9 +159,9 @@ namespace llarp
 
   struct DnsConfig
   {
-    bool m_raw_dns;
     std::vector<SockAddr> m_bind;
     std::vector<SockAddr> m_upstreamDNS;
+    bool m_raw_dns;
 
     void
     defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);
@@ -170,9 +170,9 @@ namespace llarp
   struct LinksConfig
   {
     std::optional<net::ipaddr_t> PublicAddress;
-    std::optional<net::port_t> PublicPort;
     std::vector<SockAddr> OutboundLinks;
     std::vector<SockAddr> InboundListenAddrs;
+    std::optional<net::port_t> PublicPort;
 
     void
     defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);
@@ -188,8 +188,8 @@ namespace llarp
 
   struct ApiConfig
   {
-    bool m_enableRPCServer = false;
     std::vector<std::string> m_rpcBindAddresses;
+    bool m_enableRPCServer = false;
 
     void
     defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);
@@ -206,8 +206,8 @@ namespace llarp
 
   struct LoggingConfig
   {
-    log::Level m_logLevel = log::Level::off;
     std::string m_logFile;
+    log::Level m_logLevel = log::Level::off;
 
     void
     defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);

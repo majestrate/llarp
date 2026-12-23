@@ -74,13 +74,13 @@ namespace llarp
     {
       using Ptr_t = std::weak_ptr<Path>;
       using SubmitQueue_t = thread::Queue<std::pair<Ptr_t, IHopHandler::TrafficEvent_t>>;
-      std::vector<std::unique_ptr<SubmitQueue_t>> m_UpstreamShards;
-      std::atomic<size_t> m_NumUpstreamShards{0};
       thread::Queue<std::pair<Ptr_t, RelayUpstreamMessage>> m_UpstreamGather;
-      std::vector<std::unique_ptr<SubmitQueue_t>> m_DownstreamShards;
-      std::atomic<size_t> m_NumDownstreamShards{0};
       thread::Queue<std::pair<Ptr_t, RelayDownstreamMessage>> m_DownstreamGather;
+      std::vector<std::unique_ptr<SubmitQueue_t>> m_UpstreamShards;
+      std::vector<std::unique_ptr<SubmitQueue_t>> m_DownstreamShards;
       std::vector<std::jthread> m_Workers;
+      std::atomic<size_t> m_NumUpstreamShards{0};
+      std::atomic<size_t> m_NumDownstreamShards{0};
       PathContext& m_PathContext;
       runtime::Actor& m_Actor;
       std::atomic<bool> m_WakeupScheduled{false};
@@ -439,11 +439,11 @@ namespace std
   template <>
   struct hash<llarp::path::Path>
   {
-    std::hash<llarp::PathID_t> m_hasher{};
     size_t
     operator()(const llarp::path::Path& path) const
     {
-      return m_hasher(path.RXID()) ^ m_hasher(path.TXID());
+      constexpr std::hash<llarp::PathID_t> hasher{};
+      return hasher(path.RXID()) ^ hasher(path.TXID());
     }
   };
 }  // namespace std

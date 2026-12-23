@@ -197,8 +197,8 @@ namespace llarp
       AbstractRouter* m_Router;
       SyncTransitMap_t m_TransitPaths;
       SyncOwnedPathsMap_t m_OurPaths;
-      bool m_AllowTransit;
       util::DecayingHashSet<net::ipaddr_t> m_PathLimits;
+      bool m_AllowTransit{false};
     };
   }  // namespace path
 }  // namespace llarp

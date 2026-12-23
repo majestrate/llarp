@@ -317,13 +317,13 @@ namespace llarp::runtime
     void
     run();
 
+    thread::Queue<std::coroutine_handle<>> m_Queue;
     std::string m_Name;
+    std::shared_ptr<std::atomic<size_t>> m_ActiveTasks = std::make_shared<std::atomic<size_t>>(0);
+    std::atomic<std::thread::id> m_ThreadId{};
+    std::atomic<std::chrono::microseconds::rep> m_WaitIntervalUs{DefaultWaitInterval.count()};
     std::jthread m_Thread;
     std::atomic<bool> m_Started{false};
     std::atomic<bool> m_Running{false};
-    std::atomic<std::thread::id> m_ThreadId{};
-    std::atomic<std::chrono::microseconds::rep> m_WaitIntervalUs{DefaultWaitInterval.count()};
-    thread::Queue<std::coroutine_handle<>> m_Queue;
-    std::shared_ptr<std::atomic<size_t>> m_ActiveTasks = std::make_shared<std::atomic<size_t>>(0);
   };
 }  // namespace llarp::runtime

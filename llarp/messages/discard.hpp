@@ -26,7 +26,7 @@ namespace llarp
     runtime::Task<bool>
     HandleMessage(AbstractRouter* /*router*/) const override
     {
-      co_return true;
+      return runtime::make_ready_task(true);
     }
   };
 

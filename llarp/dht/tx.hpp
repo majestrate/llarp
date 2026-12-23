@@ -60,9 +60,9 @@ namespace llarp::dht
     SendReply() = 0;
 
    private:
+    std::coroutine_handle<> m_Waiter{};
     bool m_Completed{false};
     bool m_Cancelled{false};
-    std::coroutine_handle<> m_Waiter{};
   };
 
   template <typename K, typename V>

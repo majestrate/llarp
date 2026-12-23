@@ -307,6 +307,15 @@ namespace llarp::handlers
     runtime::Task<void>
     EnsureAndSendPacketAsync(std::variant<service::Address, RouterID> to);
 
+    /// our ip address
+    net::ipv6addr_t m_OurIP;
+    /// our network interface's ipv6 address
+    net::ipv6addr_t m_OurIPv6;
+    /// how long to wait for path alignment
+    llarp_time_t m_PathAlignmentTimeout;
+
+    thread::Queue<net::IPPacket> m_PendingUserPackets{1024};
+
     std::unordered_map<service::Address, PendingExitSend> m_PendingExitSends;
     std::unordered_map<std::variant<service::Address, RouterID>, std::deque<PendingEnsureSend>>
         m_PendingEnsureSends;
@@ -318,10 +327,6 @@ namespace llarp::handlers
 
     /// maps ip address to timestamp last active
     std::unordered_map<net::ipv6addr_t, llarp_time_t> m_IPActivity;
-    /// our ip address
-    net::ipv6addr_t m_OurIP;
-    /// our network interface's ipv6 address
-    net::ipv6addr_t m_OurIPv6;
 
     /// next ip address to allocate (host byte order)
     huint128_t m_NextIP;
@@ -331,8 +336,6 @@ namespace llarp::handlers
     llarp::IPRange m_OurRange;
     /// list of strict connect addresses for hooks
     std::vector<SockAddr> m_StrictConnectAddrs;
-    /// use v6?
-    bool m_UseV6;
     std::string m_IfName;
 
     std::optional<net::ipv6addr_t> m_BaseV6Address;
@@ -340,9 +343,6 @@ namespace llarp::handlers
     std::shared_ptr<vpn::NetworkInterface> m_NetIf;
 
     std::shared_ptr<vpn::PacketRouter> m_PacketRouter;
-
-    thread::Queue<net::IPPacket> m_PendingUserPackets{1024};
-    std::atomic<bool> m_UserPacketDrainScheduled{false};
 
     void
     QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt);
@@ -353,14 +353,16 @@ namespace llarp::handlers
     std::optional<net::TrafficPolicy> m_TrafficPolicy;
     /// ranges we advetise as reachable
     std::set<IPRange> m_OwnedRanges;
-    /// how long to wait for path alignment
-    llarp_time_t m_PathAlignmentTimeout;
 
     /// a file to load / store the ephemeral address map to
     std::optional<fs::path> m_PersistAddrMapFile;
 
     /// for raw packet dns
     std::shared_ptr<vpn::I_Packet_IO> m_RawDNS;
+
+    /// use v6?
+    bool m_UseV6;
+    std::atomic<bool> m_UserPacketDrainScheduled{false};
   };
 
 }  // namespace llarp::handlers

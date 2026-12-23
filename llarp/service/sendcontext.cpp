@@ -16,13 +16,13 @@ namespace llarp::service
 
   SendContext::SendContext(
       ServiceInfo ident, const Introduction& intro, path::PathSet* send, Endpoint* ep)
-      : remoteIdent(std::move(ident))
-      , remoteIntro(intro)
-      , m_PathSet(send)
+      : m_PathSet(send)
       , m_DataHandler(ep)
       , m_Endpoint(ep)
       , createdAt(ep->Now())
       , m_SendQueue(SendContextQueueSize)
+      , remoteIdent(std::move(ident))
+      , remoteIntro(intro)
   {}
 
   bool

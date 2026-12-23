@@ -43,14 +43,14 @@ namespace llarp
   static auto logcat = log::Cat("router");
 
   Router::Router(EventLoop_ptr loop, std::shared_ptr<vpn::Platform> vpnPlatform)
-      : _loop{std::move(loop)}
-      , _vpnPlatform{std::move(vpnPlatform)}
-      , m_PathBuildFailures{m_LogicActor}
+      : _dht{llarp_dht_context_new(this)}
       , paths{this}
+      , _loop{std::move(loop)}
       , m_TransitWorker{paths, m_LogicActor}
       , m_PathWorker{paths, m_LogicActor}
+      , _vpnPlatform{std::move(vpnPlatform)}
+      , m_PathBuildFailures{m_LogicActor}
       , _exitContext{this}
-      , _dht{llarp_dht_context_new(this)}
       , inbound_link_msg_parser{this}
       , _hiddenServiceContext{this}
       , m_RoutePoker{std::make_shared<RoutePoker>()}

@@ -1225,11 +1225,10 @@ namespace std
   template <>
   struct hash<llarp::PubKey>
   {
-    hash<array<byte_t, llarp::PubKey::SIZE>> m_hasher;
     size_t
     operator()(const llarp::PubKey& pk) const noexcept
     {
-      return m_hasher(pk.as_array());
+      return hash<array<byte_t, llarp::PubKey::SIZE>>{}(pk.as_array());
     }
   };
 };  // namespace std

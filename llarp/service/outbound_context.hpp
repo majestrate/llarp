@@ -12,9 +12,9 @@ namespace llarp::service
   struct Endpoint;
 
   /// context needed to initiate an outbound hidden service session
-  struct OutboundContext : public path::Builder,
-                           public SendContext,
-                           public std::enable_shared_from_this<OutboundContext>
+  struct OutboundContext : public SendContext,
+                           public std::enable_shared_from_this<OutboundContext>,
+                           public path::Builder
   {
     OutboundContext(const IntroSet& introSet, Endpoint* parent);
 
@@ -175,10 +175,7 @@ namespace llarp::service
     IntroSet currentIntroSet;
     Introduction m_NextIntro;
     llarp_time_t lastShift = 0s;
-    uint16_t m_LookupFails = 0;
-    uint16_t m_BuildFails = 0;
     llarp_time_t m_LastInboundTraffic = 0s;
-    bool m_GotInboundTraffic = false;
     struct ReadyWaiter
     {
       std::coroutine_handle<> handle{};
@@ -189,13 +186,16 @@ namespace llarp::service
     void
     ResolveReadyWaiters(OutboundContext* result);
 
-    bool generatedIntro = false;
-    bool sentIntro = false;
     std::vector<ReadyWaiter*> m_ReadyWaiters;
     llarp_time_t m_LastIntrosetUpdateAt = 0s;
     llarp_time_t m_LastKeepAliveAt = 0s;
 
     std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
+    uint16_t m_LookupFails = 0;
+    uint16_t m_BuildFails = 0;
+    bool m_GotInboundTraffic = false;
+    bool generatedIntro = false;
+    bool sentIntro = false;
     std::atomic<bool> m_SendScheduled{false};
 
     static runtime::Task<void>

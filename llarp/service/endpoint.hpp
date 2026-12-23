@@ -549,25 +549,10 @@ namespace llarp::service
     path::Path::UniqueEndpointSet_t
     GetUniqueEndpointsForLookup() const;
 
-    IDataHandler* m_DataHandler = nullptr;
-    Identity m_Identity;
-    net::IPRangeMap<service::Address> m_ExitMap;
-    bool m_PublishIntroSet = true;
-    std::unique_ptr<EndpointState> m_state;
-    std::shared_ptr<IAuthPolicy> m_AuthPolicy;
-    std::unordered_map<Address, AuthInfo> m_RemoteAuthInfos;
-
-    /// (lns name, optional exit range, optional auth info) for looking up on startup
-    std::unordered_map<std::string, std::pair<std::optional<IPRange>, std::optional<AuthInfo>>>
-        m_StartupLNSMappings;
-
     RecvPacketQueue_t m_InboundTrafficQueue;
 
    public:
     SendMessageQueue_t m_SendQueue;
-
-   private:
-    llarp_time_t m_LastIntrosetRegenAttempt = 0s;
 
    protected:
     void
@@ -585,6 +570,43 @@ namespace llarp::service
     // clang-format on
     thread::Queue<RecvDataEvent> m_RecvQueue;
 
+   private:
+    struct OrderedRecvBatch
+    {
+      path::Path_ptr fromPath;
+      PathID_t pathid;
+      std::vector<std::shared_ptr<ProtocolMessage>> msgs;
+    };
+
+    struct EncodedSendEvent
+    {
+      std::vector<byte_t> payload;
+      TunnelNonce nonce{};
+      path::Path_ptr path;
+      ConvoTag tag{};
+      size_t overhead = 0;
+      size_t total_size = 0;
+    };
+
+    thread::OrderedCompletionQueue<OrderedRecvBatch> m_OrderedRecv;
+    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
+
+   protected:
+    IDataHandler* m_DataHandler = nullptr;
+    Identity m_Identity;
+    net::IPRangeMap<service::Address> m_ExitMap;
+    std::unique_ptr<EndpointState> m_state;
+    std::shared_ptr<IAuthPolicy> m_AuthPolicy;
+    std::unordered_map<Address, AuthInfo> m_RemoteAuthInfos;
+
+    /// (lns name, optional exit range, optional auth info) for looking up on startup
+    std::unordered_map<std::string, std::pair<std::optional<IPRange>, std::optional<AuthInfo>>>
+        m_StartupLNSMappings;
+
+   private:
+    llarp_time_t m_LastIntrosetRegenAttempt = 0s;
+
+   protected:
     /// for rate limiting introset lookups
     util::DecayingHashSet<Address> m_IntrosetLookupFilter;
 
@@ -621,37 +643,17 @@ namespace llarp::service
 
     std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
 
-    struct OrderedRecvBatch
-    {
-      path::Path_ptr fromPath;
-      PathID_t pathid;
-      std::vector<std::shared_ptr<ProtocolMessage>> msgs;
-    };
-
     void
     TriggerOrderedRecvFlush();
 
     void
     FlushOrderedRecv();
 
-    struct EncodedSendEvent
-    {
-      std::vector<byte_t> payload;
-      TunnelNonce nonce{};
-      path::Path_ptr path;
-      ConvoTag tag{};
-      size_t overhead = 0;
-      size_t total_size = 0;
-    };
-
     void
     TriggerOrderedSendFlush();
 
     void
     FlushOrderedSend();
-
-    thread::OrderedCompletionQueue<OrderedRecvBatch> m_OrderedRecv;
-    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
 
    protected:
     void
@@ -663,11 +665,12 @@ namespace llarp::service
     void
     TriggerPumpFlush();
 
+    OverheadStats m_Overhead{};
+    bool m_PublishIntroSet = true;
     std::atomic<bool> m_RecvFlushScheduled{false};
     std::atomic<bool> m_TrafficFlushScheduled{false};
     std::atomic<bool> m_PumpFlushScheduled{false};
     std::atomic<bool> m_PumpFlushDirty{false};
-    OverheadStats m_Overhead{};
     mutable runtime::Actor m_Actor;
 
    public:

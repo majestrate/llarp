@@ -74,13 +74,13 @@ namespace llarp
 
       static constexpr size_t queue_length = 2048;
 
-      std::vector<std::unique_ptr<SubmitQueue_t>> m_UpstreamShards;
-      std::atomic<size_t> m_NumUpstreamShards{0};
       thread::Queue<std::pair<Hop_ptr, RelayUpstreamMessage>> m_UpstreamGather;
-      std::vector<std::unique_ptr<SubmitQueue_t>> m_DownstreamShards;
-      std::atomic<size_t> m_NumDownstreamShards{0};
       thread::Queue<std::pair<Hop_ptr, RelayDownstreamMessage>> m_DownstreamGather;
+      std::vector<std::unique_ptr<SubmitQueue_t>> m_UpstreamShards;
+      std::vector<std::unique_ptr<SubmitQueue_t>> m_DownstreamShards;
       std::vector<std::jthread> m_Threads;
+      std::atomic<size_t> m_NumUpstreamShards{0};
+      std::atomic<size_t> m_NumDownstreamShards{0};
       PathContext& m_PathContext;
       runtime::Actor& m_Actor;
       std::atomic<bool> m_GatherScheduled{false};
@@ -133,8 +133,9 @@ namespace llarp
       llarp_time_t started = 0s;
       // 10 minutes default
       llarp_time_t lifetime = default_lifetime;
-      llarp_proto_version_t version;
       llarp_time_t m_LastActivity = 0s;
+      llarp_proto_version_t version;
+      bool destroy = false;
 
       PathID_t
       RXID() const override
@@ -144,8 +145,6 @@ namespace llarp
 
       void
       Stop();
-
-      bool destroy = false;
 
       bool
       operator<(const TransitHop& other) const
@@ -233,7 +232,7 @@ namespace llarp
       {
         /// TODO: implement me
         log::warning(logcat, "Got hidden service data on transit hop");
-        co_return false;
+        return runtime::make_ready_task(false);
       }
 
       bool

@@ -144,12 +144,6 @@ namespace llarp
 
     using MessageQueue = util::descending_priority_queue<MessageQueueEntry>;
 
-    static runtime::Task<SendStatus>
-    ImmediateStatus(SendStatus status);
-
-    static runtime::Task<bool>
-    ImmediateBool(bool value);
-
     static runtime::Task<void>
     ResumeOnLoop(EventLoop_ptr loop, std::coroutine_handle<> coro);
 
@@ -238,21 +232,16 @@ namespace llarp
     void
     FinalizeSessionRequest(const RouterID& router, SendStatus status) EXCLUDES(_mutex);
 
+    mutable util::Mutex _mutex;  // protects pendingSessionMessageQueues
+
     llarp::thread::Queue<MessageQueueEntry> outboundQueue;
     llarp::util::DecayingHashSet<PathID_t> recentlyRemovedPaths;
-    bool removedSomePaths;
-
-    mutable util::Mutex _mutex;  // protects pendingSessionMessageQueues
 
     std::unordered_map<RouterID, MessageQueue> pendingSessionMessageQueues GUARDED_BY(_mutex);
 
     std::unordered_map<PathID_t, MessageQueue> outboundMessageQueues;
 
     std::queue<PathID_t> roundRobinOrder;
-
-    AbstractRouter* _router;
-    runtime::Actor m_Actor;
-    runtime::Actor* m_ActorPtr{&m_Actor};
 
     struct CachedSession
     {
@@ -261,16 +250,21 @@ namespace llarp
     };
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
 
+    MessageQueueStats m_queueStats;
     util::ContentionKiller m_Killer;
+    AbstractRouter* _router;
+    std::atomic<uint64_t> m_NextSeqNo{0};
+
+    runtime::Actor m_Actor;
+    runtime::Actor* m_ActorPtr{&m_Actor};
+
+    bool removedSomePaths{false};
+    std::atomic<bool> m_PumpDirty{false};
+    std::atomic<bool> m_PumpScheduled{false};
 
     // paths cannot have pathid "0", so it can be used as the "pathid"
     // for non-traffic (control) messages, so they can be prioritized.
     static const PathID_t zeroID;
-
-    MessageQueueStats m_queueStats;
-    std::atomic<uint64_t> m_NextSeqNo{0};
-    std::atomic<bool> m_PumpDirty{false};
-    std::atomic<bool> m_PumpScheduled{false};
   };
 
 }  // namespace llarp

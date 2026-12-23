@@ -157,11 +157,10 @@ namespace std
   template <>
   struct hash<llarp::PathID_t>
   {
-    hash<llarp::AlignedBuffer<llarp::PathID_t::SIZE>> m_hasher;
     size_t
     operator()(const llarp::PathID_t& id) const noexcept
     {
-      return m_hasher(id.as_array());
+      return hash<llarp::AlignedBuffer<llarp::PathID_t::SIZE>>{}(id.as_array());
     }
   };
 }  // namespace std

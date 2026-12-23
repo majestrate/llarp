@@ -66,7 +66,7 @@ namespace llarp::service
   };
 
   /// what kind of backend to use for auth
-  enum class AuthType
+  enum class AuthType : uint8_t
   {
     /// no authentication
     eAuthTypeNone,
@@ -79,7 +79,7 @@ namespace llarp::service
   };
 
   /// how to interpret an file for auth
-  enum class AuthFileType
+  enum class AuthFileType : uint8_t
   {
     eAuthFilePlain,
     eAuthFileHashes,

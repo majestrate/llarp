@@ -28,8 +28,8 @@ namespace tooling
     enableGossiping();
 
    protected:
-    bool m_disableGossiping = false;
     RouterHive* m_hive = nullptr;
+    bool m_disableGossiping = false;
 
     virtual void
     HandleRouterEvent(RouterEventPtr event) const override;

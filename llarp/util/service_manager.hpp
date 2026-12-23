@@ -24,8 +24,8 @@ namespace llarp::sys
   class I_SystemLayerManager
   {
    protected:
-    bool m_disable{false};
     llarp::Context* m_Context{nullptr};
+    bool m_disable{false};
 
     /// change our state and report it to the system layer
     virtual void

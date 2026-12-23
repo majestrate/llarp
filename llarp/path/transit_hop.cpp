@@ -21,15 +21,6 @@
 
 namespace llarp::path
 {
-  namespace
-  {
-    runtime::Task<bool>
-    ReadyBool(bool v)
-    {
-      co_return v;
-    }
-  }  // namespace
-
   std::string
   TransitHopInfo::ToString() const
   {
@@ -81,7 +72,7 @@ namespace llarp::path
   TransitHop::SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r)
   {
     if (!IsEndpoint(r->PublicKey()))
-      return ReadyBool(false);
+      return runtime::make_ready_task(false);
 
     std::array<byte_t, MAX_LINK_MSG_SIZE - 128> tmp{};
     auto buf_storage = std::span<byte_t>(tmp);
@@ -93,7 +84,7 @@ namespace llarp::path
     catch (const std::exception&)
     {
       log::error(logcat, "failed to encode routing message");
-      return ReadyBool(false);
+      return runtime::make_ready_task(false);
     }
     TunnelNonce N;
     Randomize(N);

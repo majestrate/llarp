@@ -160,7 +160,7 @@ namespace llarp
       virtual runtime::Task<bool>
       HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&)
       {
-        co_return false;
+        return runtime::make_ready_task(false);
       }
 
       /// Synchronous fast path for inbound hidden service ProtocolFrames when already on

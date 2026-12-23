@@ -32,15 +32,6 @@ namespace llarp::path
 {
   static auto logcat = log::Cat("path");
 
-  namespace
-  {
-    runtime::Task<bool>
-    ReadyBool(bool v)
-    {
-      co_return v;
-    }
-  }  // namespace
-
   Path::Path(
       const std::vector<RouterContact>& h,
       std::weak_ptr<PathSet> pathset,
@@ -850,7 +841,7 @@ namespace llarp::path
     std::vector<byte_t> payload;
     TunnelNonce N{};
     if (not EncodeRoutingMessage(msg, payload, N))
-      return ReadyBool(false);
+      return runtime::make_ready_task(false);
     log::debug(
         logcat,
         "send routing message {} with {} bytes to endpoint {}",
@@ -865,7 +856,7 @@ namespace llarp::path
       const routing::PathTransferMessage& /*msg*/, AbstractRouter* /*r*/)
   {
     log::warning(logcat, "unwarranted path transfer message on tx={} rx={}", TXID(), RXID());
-    co_return false;
+    return runtime::make_ready_task(false);
   }
 
   runtime::Task<bool>

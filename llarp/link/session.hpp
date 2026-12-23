@@ -103,7 +103,7 @@ namespace llarp
     virtual runtime::Task<bool>
     Recv_LL(Packet_t)
     {
-      co_return true;
+      return runtime::make_ready_task(true);
     }
 
     /// send a keepalive to the remote endpoint
@@ -143,7 +143,7 @@ namespace llarp
     HandleLIM(const LinkIntroMessage& msg)
     {
       (void)msg;
-      co_return false;
+      return runtime::make_ready_task(false);
     }
 
     /// send queue current blacklog

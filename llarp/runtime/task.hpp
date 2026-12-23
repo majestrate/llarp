@@ -1,12 +1,14 @@
 #pragma once
 
 #include <atomic>
+#include <concepts>
 #include <coroutine>
 #include <exception>
 #include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace llarp::runtime
 {
@@ -155,19 +157,35 @@ namespace llarp::runtime
 
     Task() = default;
 
-    explicit Task(handle_type h) : m_Handle{h}
+    explicit Task(handle_type h) noexcept : m_State{std::in_place_index<0>, h}
     {}
 
-    Task(Task&& other) noexcept : m_Handle{std::exchange(other.m_Handle, {})}
-    {}
+    /// Construct an immediately-ready Task<T> in-place without allocating a coroutine frame.
+    template <typename... Args>
+      requires std::constructible_from<T, Args...>
+    static Task
+    ready(Args&&... args) noexcept(std::is_nothrow_constructible_v<T, Args...>)
+    {
+      return Task{std::in_place_index<1>, std::forward<Args>(args)...};
+    }
+
+    Task(Task&& other) noexcept(std::is_nothrow_move_constructible_v<T>)
+        : m_State{std::move(other.m_State)}
+    {
+      if (auto* h = std::get_if<0>(&other.m_State))
+        *h = {};
+    }
 
     Task&
-    operator=(Task&& other) noexcept
+    operator=(Task&& other) noexcept(
+        std::is_nothrow_move_constructible_v<T> and std::is_nothrow_move_assignable_v<T>)
     {
       if (this != &other)
       {
         destroy();
-        m_Handle = std::exchange(other.m_Handle, {});
+        m_State = std::move(other.m_State);
+        if (auto* h = std::get_if<0>(&other.m_State))
+          *h = {};
       }
       return *this;
     }
@@ -184,47 +202,69 @@ namespace llarp::runtime
     bool
     await_ready() const noexcept
     {
-      return not m_Handle or m_Handle.done();
+      if (m_State.index() == 1)
+        return true;
+      const auto* h = std::get_if<0>(&m_State);
+      return not h or not *h or h->done();
     }
 
     std::coroutine_handle<>
     await_suspend(std::coroutine_handle<> cont) noexcept
     {
-      m_Handle.promise().continuation = cont;
-      return m_Handle;
+      auto* h = std::get_if<0>(&m_State);
+      if (not h or not *h)
+        return cont;
+      h->promise().continuation = cont;
+      return *h;
     }
 
     T
     await_resume()
     {
-      m_Handle.promise().rethrow_if_needed();
-      return std::move(m_Handle.promise().value.value());
+      if (auto* v = std::get_if<1>(&m_State))
+        return std::move(*v);
+      auto h = std::get<0>(m_State);
+      h.promise().rethrow_if_needed();
+      auto& val = h.promise().value;
+      if (not val.has_value())
+        throw std::bad_optional_access{};
+      return std::move(*val);
     }
 
     handle_type
     release() noexcept
     {
-      return std::exchange(m_Handle, {});
+      if (auto* h = std::get_if<0>(&m_State))
+        return std::exchange(*h, {});
+      return {};
     }
 
     handle_type
     handle() const noexcept
     {
-      return m_Handle;
+      if (const auto* h = std::get_if<0>(&m_State))
+        return *h;
+      return {};
     }
 
    private:
+    template <typename... Args>
+    explicit Task(std::in_place_index_t<1>, Args&&... args) noexcept(
+        std::is_nothrow_constructible_v<T, Args...>)
+        : m_State{std::in_place_index<1>, std::forward<Args>(args)...}
+    {}
+
     void
     destroy()
     {
-      if (m_Handle)
+      if (auto* h = std::get_if<0>(&m_State); h and *h)
       {
-        m_Handle.destroy();
-        m_Handle = {};
+        h->destroy();
+        *h = {};
       }
     }
 
-    handle_type m_Handle{};
+    std::variant<handle_type, T> m_State{std::in_place_index<0>, handle_type{}};
   };
 
   template <>
@@ -248,8 +288,15 @@ namespace llarp::runtime
 
     Task() = default;
 
-    explicit Task(handle_type h) : m_Handle{h}
+    explicit Task(handle_type h) noexcept : m_Handle{h}
     {}
+
+    /// Construct an immediately-ready Task<void> without allocating a coroutine frame.
+    static Task
+    ready() noexcept
+    {
+      return Task{};
+    }
 
     Task(Task&& other) noexcept : m_Handle{std::exchange(other.m_Handle, {})}
     {}
@@ -290,7 +337,8 @@ namespace llarp::runtime
     void
     await_resume()
     {
-      m_Handle.promise().rethrow_if_needed();
+      if (m_Handle)
+        m_Handle.promise().rethrow_if_needed();
     }
 
     handle_type
@@ -318,6 +366,21 @@ namespace llarp::runtime
 
     handle_type m_Handle{};
   };
+
+  /// Create an immediately-ready Task<T> without allocating a coroutine frame.
+  template <typename T>
+  Task<std::decay_t<T>>
+  make_ready_task(T&& value) noexcept(std::is_nothrow_constructible_v<std::decay_t<T>, T&&>)
+  {
+    return Task<std::decay_t<T>>::ready(std::forward<T>(value));
+  }
+
+  /// Create an immediately-ready Task<void> without allocating a coroutine frame.
+  inline Task<void>
+  make_ready_task() noexcept
+  {
+    return Task<void>::ready();
+  }
 
   template <typename T>
   struct is_task : std::false_type

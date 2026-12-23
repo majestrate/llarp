@@ -44,9 +44,6 @@ namespace llarp::path
     llarp_time_t m_LastWarn = 0s;
 
    protected:
-    /// flag for PathSet::Stop()
-    std::atomic<bool> _run;
-
     virtual bool
     UrgentBuild(llarp_time_t now) const;
 
@@ -70,6 +67,11 @@ namespace llarp::path
     llarp_time_t lastBuild = 0s;
     llarp_time_t buildIntervalLimit = MIN_PATH_BUILD_INTERVAL;
 
+   protected:
+    /// flag for PathSet::Stop()
+    std::atomic<bool> _run;
+
+   public:
     /// construct
     Builder(
         AbstractRouter* p_router, size_t numDesiredPaths, size_t numHops, runtime::Actor& actor);

@@ -23,12 +23,12 @@ namespace llarp
 
   struct AddressInfo
   {
-    uint16_t rank;
     std::string dialect;
-    llarp::PubKey pubkey;
     net::ipv6addr_t ip{};
-    uint16_t port;
     uint64_t version = llarp::constants::proto_version;
+    llarp::PubKey pubkey;
+    uint16_t rank;
+    uint16_t port;
 
     /// Updates our ip and port to reflect that of the given SockAddr
     void

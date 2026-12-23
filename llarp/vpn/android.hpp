@@ -81,8 +81,8 @@ namespace llarp::vpn
 
   class AndroidPlatform : public Platform
   {
-    const int fd;
     AndroidRouteManager _routeManager{};
+    const int fd;
 
    public:
     AndroidPlatform(llarp::Context* ctx) : fd{ctx->androidFD}

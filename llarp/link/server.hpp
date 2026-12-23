@@ -69,7 +69,7 @@ namespace llarp
     OnBeforeConnect(RouterContact rc)
     {
       (void)rc;
-      co_return;
+      return runtime::make_ready_task();
     }
 
     /// called when a session handshake completes
@@ -327,6 +327,7 @@ namespace llarp
     ILinkEventHandler& m_Events;
     runtime::Actor& m_Worker;
     const SecretKey& m_RouterEncSecret;
+    thread::Queue<RecvBatch_t> m_RecvQueue{8192};
 
    protected:
     using Lock_t = util::NullLock;
@@ -380,7 +381,6 @@ namespace llarp
     runtime::Task<void>
     RunTickLoop();
 
-    thread::Queue<RecvBatch_t> m_RecvQueue{8192};
     std::atomic<uint64_t> m_RecvQueueDrops{0};
     std::atomic<RecvWaiter*> m_RecvWaiter{nullptr};
 

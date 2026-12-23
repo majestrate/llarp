@@ -33,8 +33,8 @@ namespace llarp::iwp
     runtime::Task<void>
     schedule();
 
-    thread::Queue<std::coroutine_handle<>> m_WorkQueue{1024};
     std::vector<std::thread> m_Threads;
+    thread::Queue<std::coroutine_handle<>> m_WorkQueue{1024};
 
    public:
     explicit Hasher(EventLoop_ptr ev);

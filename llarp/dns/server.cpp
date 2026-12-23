@@ -141,10 +141,7 @@ namespace llarp::dns
     {
       std::weak_ptr<EventLoop> m_Loop;
       std::shared_ptr<llarp::UDPHandle> m_upstream_udp;
-      std::optional<SockAddr> m_LocalAddr;
       size_t m_next_upstream{0};
-      uint16_t m_next_msg_id{0};
-      bool m_up{false};
 
       // Pending queries keyed by DNS message ID
       struct PendingQuery
@@ -152,14 +149,17 @@ namespace llarp::dns
         std::shared_ptr<Query> query;
         SockAddr upstream;
         llarp::OwnedBuffer raw_query;
-        bool tcp_inflight{false};
         std::weak_ptr<TCPConnection> tcp_conn{};
+        bool tcp_inflight{false};
       };
       std::unordered_map<uint16_t, PendingQuery> m_Pending;
 
       runtime::Actor& m_Actor;
 
       llarp::DnsConfig m_conf;
+      std::optional<SockAddr> m_LocalAddr;
+      uint16_t m_next_msg_id{0};
+      bool m_up{false};
 
       static runtime::Task<void>
       CloseTCPAfterTimeout(

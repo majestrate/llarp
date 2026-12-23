@@ -39,6 +39,23 @@ namespace llarp
   struct Router : public AbstractRouter, public ILinkEventHandler
   {
     llarp_time_t _lastPump = 0s;
+    std::unique_ptr<iwp::Worker> m_LinkWorker;
+    std::unique_ptr<iwp::Hasher> m_LinkHasher;
+    llarp_dht_context* _dht = nullptr;
+
+    runtime::Actor m_LogicActor;
+    runtime::Actor m_WorkerActor;
+    runtime::Actor m_DiskActor;
+    OutboundMessageHandler _outboundMessageHandler;
+
+    path::PathContext paths;
+    std::shared_ptr<EventLoopWakeup> m_Pump;
+    std::shared_ptr<EventLoopTicker> m_Ticker;
+    EventLoop_ptr _loop;
+    llarp_time_t _startedAt;
+
+    path::TransitWorker m_TransitWorker;
+    path::PathWorker m_PathWorker;
 
     // transient iwp encryption key
     fs::path transport_keyfile;
@@ -55,11 +72,6 @@ namespace llarp
     RouterContact _rc;
 
     path::BuildLimiter m_PathBuildLimiter;
-
-    std::shared_ptr<EventLoopWakeup> m_Pump;
-    std::shared_ptr<EventLoopTicker> m_Ticker;
-    std::unique_ptr<iwp::Worker> m_LinkWorker;
-    std::unique_ptr<iwp::Hasher> m_LinkHasher;
 
     const std::unique_ptr<iwp::Worker>&
     linkWorker() const override
@@ -241,23 +253,12 @@ namespace llarp
     bool
     ShouldTestOtherRouters() const;
 
-    std::optional<SockAddr> _ourAddress;
-
-    EventLoop_ptr _loop;
     std::shared_ptr<vpn::Platform> _vpnPlatform;
-    runtime::Actor m_LogicActor;
-    runtime::Actor m_WorkerActor;
-    runtime::Actor m_DiskActor;
     mutable path::PathBuildFailureTracker m_PathBuildFailures;
-    path::PathContext paths;
-    path::TransitWorker m_TransitWorker;
-    path::PathWorker m_PathWorker;
     exit::Context _exitContext;
     SecretKey _identity;
     SecretKey _encryption;
-    llarp_dht_context* _dht = nullptr;
     std::shared_ptr<NodeDB> _nodedb;
-    llarp_time_t _startedAt;
 
     llarp_time_t
     Uptime() const override;
@@ -270,7 +271,7 @@ namespace llarp
     llarp_time_t rcRegenInterval = 1h;
 
     LinkMessageParser inbound_link_msg_parser;
-    routing::InboundMessageParser inbound_routing_msg_parser;
+    [[no_unique_address]] routing::InboundMessageParser inbound_routing_msg_parser;
 
     service::Context _hiddenServiceContext;
 
@@ -316,7 +317,6 @@ namespace llarp
 
     Profiling _routerProfiling;
     fs::path _profilesFile;
-    OutboundMessageHandler _outboundMessageHandler;
     OutboundSessionMaker _outboundSessionMaker;
     LinkManager _linkManager;
     RCLookupHandler _rcLookupHandler;
@@ -578,15 +578,18 @@ namespace llarp
       return m_Config;
     }
 
-    int m_OutboundUDPSocket = -1;
-
    private:
     llarp_time_t m_LastStatsReport = 0s;
     std::shared_ptr<llarp::KeyManager> m_keyManager;
 
-    uint32_t path_build_count = 0;
-
     consensus::reachability_testing m_routerTesting;
+
+   public:
+    std::optional<SockAddr> _ourAddress;
+    int m_OutboundUDPSocket = -1;
+
+   private:
+    uint32_t path_build_count = 0;
 
     bool
     ShouldReportStats(llarp_time_t now) const;

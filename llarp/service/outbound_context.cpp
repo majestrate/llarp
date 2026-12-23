@@ -55,8 +55,8 @@ namespace llarp::service
   constexpr auto OutboundContextNumPaths = 4;
 
   OutboundContext::OutboundContext(const IntroSet& introset, Endpoint* parent)
-      : path::Builder{parent->Router(), OutboundContextNumPaths, parent->numHops, parent->actor()}
-      , SendContext{introset.addressKeys, {}, this, parent}
+      : SendContext{introset.addressKeys, {}, this, parent}
+      , path::Builder{parent->Router(), OutboundContextNumPaths, parent->numHops, parent->actor()}
       , location{introset.addressKeys.Addr().ToKey()}
       , addr{introset.addressKeys.Addr()}
       , currentIntroSet{introset}

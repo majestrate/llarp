@@ -80,12 +80,12 @@ namespace llarp::iwp
     runtime::Task<void>
     FlushHashing();
 
-    std::atomic<bool> m_PlaintextScheduled{false};
-    std::atomic<bool> m_PlaintextDirty{false};
-    std::atomic<bool> m_HashingScheduled{false};
     thread::Queue<std::weak_ptr<Session>> m_PlaintextReady{4096};
     std::unordered_set<std::shared_ptr<Session>, SessionAddrHash> m_CollectHash;
 
+    std::atomic<bool> m_PlaintextScheduled{false};
+    std::atomic<bool> m_PlaintextDirty{false};
+    std::atomic<bool> m_HashingScheduled{false};
     const bool m_Inbound;
 
     std::shared_ptr<Session>

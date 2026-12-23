@@ -175,11 +175,10 @@ namespace std
   template <>
   struct hash<llarp::RouterID>
   {
-    hash<array<uint8_t, llarp::RouterID::SIZE>> m_hasher;
     size_t
     operator()(const llarp::RouterID& id) const noexcept
     {
-      return m_hasher(id.as_array());
+      return hash<array<uint8_t, llarp::RouterID::SIZE>>{}(id.as_array());
     }
   };
 }  // namespace std

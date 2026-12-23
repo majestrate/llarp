@@ -187,11 +187,10 @@ namespace std
   template <>
   struct hash<llarp::service::Tag>
   {
-    hash<llarp::AlignedBuffer<llarp::service::Tag::SIZE>> m_hasher;
     size_t
     operator()(const llarp::service::Tag& tag) const noexcept
     {
-      return m_hasher(tag.as_array());
+      return hash<llarp::AlignedBuffer<llarp::service::Tag::SIZE>>{}(tag.as_array());
     }
   };
 }  // namespace std

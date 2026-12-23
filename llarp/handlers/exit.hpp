@@ -201,9 +201,7 @@ namespace llarp
 
       AbstractRouter* m_Router;
       std::shared_ptr<dns::Server> m_Resolver;
-      bool m_ShouldInitTun;
       std::string m_Name;
-      bool m_PermitExit;
       std::unordered_map<PathID_t, PubKey> m_Paths;
 
       std::unordered_map<PubKey, exit::Endpoint*> m_ChosenExits;
@@ -243,9 +241,11 @@ namespace llarp
 
       /// internet to llarp packet queue
       PacketQueue_t m_InetToNetwork;
-      bool m_UseV6;
       DnsConfig m_DNSConf;
       std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
+      bool m_ShouldInitTun;
+      bool m_PermitExit;
+      bool m_UseV6;
     };
   }  // namespace handlers
 }  // namespace llarp

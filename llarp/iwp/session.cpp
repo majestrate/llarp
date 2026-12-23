@@ -37,15 +37,15 @@ namespace llarp::iwp
   constexpr size_t PlaintextQueueSize = 2048;
 
   Session::Session(LinkLayer* p, const RouterContact& rc, const AddressInfo& ai)
-      : m_State{State::Initial}
-      , m_Inbound{false}
-      , m_Parent(p)
+      : m_Parent(p)
       , m_CreatedAt{p->Now()}
-      , m_RemoteAddr{ai}
+      , m_LastTX{m_CreatedAt.count()}
+      , m_State{State::Initial}
+      , m_PlaintextRecv{PlaintextQueueSize}
       , m_ChosenAI(ai)
       , m_RemoteRC(rc)
-      , m_LastTX{m_CreatedAt.count()}
-      , m_PlaintextRecv{PlaintextQueueSize}
+      , m_RemoteAddr{ai}
+      , m_Inbound{false}
   {
     Zero(token);
     m_PlaintextEmpty.test_and_set();
@@ -59,13 +59,13 @@ namespace llarp::iwp
   }
 
   Session::Session(LinkLayer* p, const SockAddr& from)
-      : m_State{State::Initial}
-      , m_Inbound{true}
-      , m_Parent(p)
+      : m_Parent(p)
       , m_CreatedAt{p->Now()}
-      , m_RemoteAddr{from}
       , m_LastTX{m_CreatedAt.count()}
+      , m_State{State::Initial}
       , m_PlaintextRecv{PlaintextQueueSize}
+      , m_RemoteAddr{from}
+      , m_Inbound{true}
   {
     Randomize(token);
     m_PlaintextEmpty.test_and_set();

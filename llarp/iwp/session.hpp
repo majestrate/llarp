@@ -233,32 +233,30 @@ namespace llarp::iwp
       /// we are closed now
       Closed
     };
+    enum class LimState
+    {
+      Inbound,
+      Outbound,
+      Reneg,
+    };
     static std::string_view
     StateToString(State state);
-    State m_State;
-    SessionStats m_Stats;
 
-    /// are we inbound session ?
-    const bool m_Inbound;
     /// parent link layer
     LinkLayer* const m_Parent;
     const llarp_time_t m_CreatedAt;
-    const SockAddr m_RemoteAddr;
+    std::atomic<llarp_time_t::rep> m_LastTX{0};
+    llarp_time_t m_LastRX = 0s;
+    State m_State;
+    LimState m_LimState{LimState::Outbound};
+
+    llarp::thread::Queue<PlaintextEvent_t> m_PlaintextRecv;
+
+    SessionStats m_Stats;
 
     AddressInfo m_ChosenAI;
     /// remote rc
     RouterContact m_RemoteRC;
-    /// session key
-    SharedSecret m_SessionKey;
-    /// session token
-    AlignedBuffer<24> token;
-
-    PubKey m_ExpectedIdent;
-    PubKey m_RemoteOnionKey;
-
-    std::atomic<llarp_time_t::rep> m_LastTX{0};
-    llarp_time_t m_LastRX = 0s;
-    uint32_t m_ConsecutiveTXTimeouts = 0;
 
     // accumulate for periodic rate calculation
     std::atomic<uint64_t> m_TXRate{0};
@@ -287,15 +285,27 @@ namespace llarp::iwp
     CryptoQueue_t m_EncryptNext;
     CryptoQueue_t m_DecryptNext;
 
-    std::atomic_flag m_PlaintextEmpty;
-    std::atomic<bool> m_PlaintextQueued{false};
-
-    llarp::thread::Queue<PlaintextEvent_t> m_PlaintextRecv;
     std::set<uint64_t> m_ToHash;
-    bool m_HasQueuedTX{false};
     std::unordered_set<uint64_t> m_PendingHash;
     std::vector<ILinkSession::Message_t> m_VerifiedDeliverBatch;
     std::vector<std::pair<uint64_t, InboundMessage>> m_PendingVerifyBatch;
+
+    const SockAddr m_RemoteAddr;
+    uint32_t m_ConsecutiveTXTimeouts = 0;
+
+    /// session key
+    SharedSecret m_SessionKey;
+    /// session token
+    AlignedBuffer<24> token;
+
+    PubKey m_ExpectedIdent;
+    PubKey m_RemoteOnionKey;
+
+    /// are we inbound session ?
+    const bool m_Inbound;
+    std::atomic_flag m_PlaintextEmpty;
+    std::atomic<bool> m_PlaintextQueued{false};
+    bool m_HasQueuedTX{false};
     std::atomic_flag m_SentClosed;
 
     template <typename Iter_t>
@@ -331,15 +341,6 @@ namespace llarp::iwp
 
     runtime::Task<void>
     GenerateAndSendIntro();
-
-    enum class LimState
-    {
-      Inbound,
-      Outbound,
-      Reneg,
-    };
-
-    LimState m_LimState{LimState::Outbound};
 
     runtime::Task<void>
     HandleInboundLIM(LinkIntroMessage msg);

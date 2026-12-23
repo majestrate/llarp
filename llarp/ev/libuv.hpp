@@ -125,8 +125,8 @@ namespace llarp::uv
 
     std::shared_ptr<uvw::AsyncHandle> m_WakeUp;
     std::shared_ptr<uvw::CheckHandle> m_Check;
-    bool m_IOCycleDirty{false};
-    std::atomic<bool> m_Run;
+    std::shared_ptr<TCPConnectionPool> m_ConnectionPool;
+    std::vector<std::weak_ptr<llarp::UDPHandle>> m_UDPHandles;
     using CoroQueue_t = llarp::thread::Queue<std::coroutine_handle<>>;
 
     CoroQueue_t m_LogicCalls;
@@ -134,18 +134,17 @@ namespace llarp::uv
     CoroQueue_t m_WorkCalls;
     std::unique_ptr<std::thread> m_DiskThread;
     std::vector<std::thread> m_WorkThreads;
-    std::vector<std::weak_ptr<llarp::UDPHandle>> m_UDPHandles;
     std::vector<std::weak_ptr<EventLoopPoller>> m_Pollers;
     std::vector<std::weak_ptr<UVTicker>> m_tickers;
-    std::shared_ptr<TCPConnectionPool> m_ConnectionPool;
 
 #ifdef LOKINET_DEBUG
     uint64_t last_time;
     uint64_t loop_run_count;
 #endif
-    std::atomic<uint32_t> m_nextID;
-
     std::unordered_map<int, std::shared_ptr<uvw::PollHandle>> m_Polls;
+    std::atomic<uint32_t> m_nextID;
+    bool m_IOCycleDirty{false};
+    std::atomic<bool> m_Run;
 
     void
     wakeup() override;

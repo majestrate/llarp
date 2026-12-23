@@ -389,11 +389,11 @@ namespace llarp::uv
   class TCPAcceptorImpl : public TCPAcceptor
   {
     uv_tcp_t* m_Handle{nullptr};
-    bool m_Closing{false};
     std::shared_ptr<TCPAcceptorImpl> m_Self;
-    std::optional<SockAddr> m_LocalAddr;
     std::deque<AcceptResult> m_AcceptQueue;
     std::coroutine_handle<> m_AcceptWaiter{};
+    std::optional<SockAddr> m_LocalAddr;
+    bool m_Closing{false};
 
     void
     PushAccept(AcceptResult res)
