@@ -140,7 +140,7 @@ namespace llarp::uv
       }
       if (nread == 0)
         return;
-      const size_t sz = static_cast<size_t>(nread);
+      const auto sz = static_cast<size_t>(nread);
       self->PushRecv(
           {OwnedBuffer{reinterpret_cast<const byte_t*>(ptr.get()), sz}, std::error_code{}});
     }
@@ -679,7 +679,7 @@ namespace llarp::uv
     };
 
     Loop& m_Loop;
-    std::shared_ptr<uvw::AsyncHandle> async;
+    std::atomic<std::shared_ptr<uvw::AsyncHandle>> async;
     std::atomic<bool> m_Stopped{false};
     std::atomic<bool> m_Pending{false};
     std::atomic<Waiter*> m_Waiter{nullptr};
@@ -687,16 +687,15 @@ namespace llarp::uv
     void
     OnAsync()
     {
-      if (m_Stopped.load(std::memory_order_acquire))
+      if (m_Stopped.load(std::memory_order_seq_cst))
       {
-        if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_acq_rel))
+        if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_seq_cst))
         {
           w->ok = false;
           w->handle.resume();
         }
-        if (async)
+        if (auto h = async.exchange(nullptr, std::memory_order_acq_rel))
         {
-          auto h = std::move(async);
           h->clear();
           if (not h->closing())
             h->close();
@@ -704,7 +703,7 @@ namespace llarp::uv
         return;
       }
       m_Loop.mark_io_cycle();
-      if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_acq_rel))
+      if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_seq_cst))
       {
         m_Pending.store(false, std::memory_order_release);
         w->ok = true;
@@ -720,11 +719,12 @@ namespace llarp::uv
     UVWakeup(Loop& loop, uvw::Loop& uvloop)
         : m_Loop{loop}, async{uvloop.resource<uvw::AsyncHandle>()}
     {
-      async->on<uvw::AsyncEvent>([this](auto&, auto&) { OnAsync(); });
-      async->on<uvw::CloseEvent>([this](auto&, auto&) {
-        m_Stopped.store(true, std::memory_order_release);
-        async.reset();
-        if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_acq_rel))
+      auto handle = async.load(std::memory_order_acquire);
+      handle->on<uvw::AsyncEvent>([this](auto&, auto&) { OnAsync(); });
+      handle->on<uvw::CloseEvent>([this](auto&, auto&) {
+        m_Stopped.store(true, std::memory_order_seq_cst);
+        async.store(nullptr, std::memory_order_release);
+        if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_seq_cst))
         {
           w->ok = false;
           w->handle.resume();
@@ -735,42 +735,41 @@ namespace llarp::uv
     void
     Trigger() override
     {
-      if (m_Stopped.load(std::memory_order_acquire))
+      if (m_Stopped.load(std::memory_order_seq_cst))
         return;
-      if (async)
-        async->send();
+      if (auto h = async.load(std::memory_order_acquire))
+        h->send();
     }
 
     void
     Stop() override
     {
-      if (m_Stopped.exchange(true, std::memory_order_acq_rel))
+      if (m_Stopped.exchange(true, std::memory_order_seq_cst))
         return;
       if (m_Loop.inEventLoop())
       {
-        if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_acq_rel))
+        if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_seq_cst))
         {
           w->ok = false;
           w->handle.resume();
         }
-        if (async)
+        if (auto h = async.exchange(nullptr, std::memory_order_acq_rel))
         {
-          auto h = std::move(async);
           h->clear();
           if (not h->closing())
             h->close();
         }
       }
-      else if (async and not async->closing())
+      else if (auto h = async.load(std::memory_order_acquire); h and not h->closing())
       {
-        async->send();
+        h->send();
       }
     }
 
     runtime::Task<bool>
     Wait() override
     {
-      if (m_Stopped.load(std::memory_order_acquire))
+      if (m_Stopped.load(std::memory_order_seq_cst))
         co_return false;
       if (m_Loop.inEventLoop() and m_Pending.exchange(false, std::memory_order_acq_rel))
         co_return true;
@@ -790,10 +789,10 @@ namespace llarp::uv
         await_suspend(std::coroutine_handle<> h) noexcept
         {
           waiter.handle = h;
-          self.m_Waiter.store(&waiter, std::memory_order_release);
-          if (self.m_Stopped.load(std::memory_order_acquire))
+          self.m_Waiter.store(&waiter, std::memory_order_seq_cst);
+          if (self.m_Stopped.load(std::memory_order_seq_cst))
           {
-            if (self.m_Waiter.exchange(nullptr, std::memory_order_acq_rel) == &waiter)
+            if (self.m_Waiter.exchange(nullptr, std::memory_order_seq_cst) == &waiter)
             {
               waiter.ok = false;
               return false;
@@ -803,7 +802,7 @@ namespace llarp::uv
               self.m_Loop.inEventLoop()
               and self.m_Pending.exchange(false, std::memory_order_acq_rel))
           {
-            if (self.m_Waiter.exchange(nullptr, std::memory_order_acq_rel) == &waiter)
+            if (self.m_Waiter.exchange(nullptr, std::memory_order_seq_cst) == &waiter)
             {
               waiter.ok = true;
               return false;
@@ -824,15 +823,14 @@ namespace llarp::uv
 
     ~UVWakeup() override
     {
-      m_Stopped.store(true, std::memory_order_release);
-      if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_acq_rel))
+      m_Stopped.store(true, std::memory_order_seq_cst);
+      if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_seq_cst))
       {
         w->ok = false;
         w->handle.resume();
       }
-      if (async)
+      if (auto h = async.exchange(nullptr, std::memory_order_acq_rel))
       {
-        auto h = std::move(async);
         h->clear();
         if (not h->closing())
           h->close();
@@ -1973,7 +1971,7 @@ namespace llarp::uv
 
     const timeval timeout{
         .tv_sec = 0,
-        .tv_usec = 100 * 1000,
+        .tv_usec = static_cast<suseconds_t>(100) * 1000,
     };
 
     if (::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == -1)
@@ -1983,7 +1981,7 @@ namespace llarp::uv
     }
 
     sockaddr_storage sas{};
-    sockaddr* sa = reinterpret_cast<sockaddr*>(&sas);
+    auto* sa = reinterpret_cast<sockaddr*>(&sas);
     socklen_t sa_len = sizeof(sas);
     if (::getsockname(fd, sa, &sa_len) != 0)
     {

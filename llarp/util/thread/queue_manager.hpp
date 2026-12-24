@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <iostream>
@@ -69,12 +70,12 @@ namespace llarp::thread
     AtomicIndex m_pushIndex;  // Index in the buffer that the next
                               // element will be added to.
 
-    char m_pushPadding[Alignment - sizeof(AtomicIndex)];
+    std::array<char, Alignment - sizeof(AtomicIndex)> m_pushPadding;
 
     AtomicIndex m_popIndex;  // Index in the buffer that the next
                              // element will be removed from.
 
-    char m_popPadding[Alignment - sizeof(AtomicIndex)];
+    std::array<char, Alignment - sizeof(AtomicIndex)> m_popPadding;
 
     const size_t m_capacity;  // max size of the manager.
 

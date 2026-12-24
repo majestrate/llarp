@@ -672,7 +672,7 @@ namespace llarp
     bool sendPadding = false;
 
    protected:
-    virtual void
+    void
     HandleRouterEvent(tooling::RouterEventPtr event) const override;
 
     virtual bool

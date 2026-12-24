@@ -1831,7 +1831,7 @@ namespace llarp
             "String deserialization failed: encoded string length is longer than the "
             "serialized data"};
 
-      val = {s.data(), len};
+      val = s.substr(0, len);
       s.remove_prefix(len);
     }
 

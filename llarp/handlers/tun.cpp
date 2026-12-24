@@ -129,7 +129,7 @@ namespace llarp::handlers
    public:
     std::shared_ptr<dns::PacketSource_Base> PacketSource;
 
-    virtual ~TunDNS() = default;
+    ~TunDNS() override = default;
 
     explicit TunDNS(TunEndpoint* ep, const llarp::DnsConfig& conf)
         : dns::Server{ep->Router()->loop(), ep->Router()->logicActor(), conf, 0}
@@ -586,7 +586,7 @@ namespace llarp::handlers
     std::string qname = msg.questions[0].Name();
     const auto nameparts = split(qname, ".");
     std::string lnsName;
-    if (nameparts.size() >= 2 and ends_with(qname, ".loki"))
+    if (nameparts.size() >= 2 and qname.ends_with(".loki"))
     {
       lnsName = nameparts[nameparts.size() - 2];
       lnsName += ".loki"sv;
@@ -940,7 +940,7 @@ namespace llarp::handlers
   TunEndpoint::QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt)
   {
     m_PendingUserPackets.tryPushBack(std::move(pkt));
-    if (not m_UserPacketDrainScheduled.exchange(true, std::memory_order_acq_rel))
+    if (not m_UserPacketDrainScheduled.exchange(true, std::memory_order_seq_cst))
     {
       actor().dispatch([this, router = std::move(pkt_router)]() mutable {
         return DrainUserPacketsAsync(std::move(router));
@@ -958,10 +958,10 @@ namespace llarp::handlers
       while (auto maybe = m_PendingUserPackets.tryPopFront())
         pkt_router->HandleIPPacket(std::move(*maybe));
 
-      m_UserPacketDrainScheduled.store(false, std::memory_order_release);
+      m_UserPacketDrainScheduled.store(false, std::memory_order_seq_cst);
       if (m_PendingUserPackets.empty())
         co_return;
-      if (m_UserPacketDrainScheduled.exchange(true, std::memory_order_acq_rel))
+      if (m_UserPacketDrainScheduled.exchange(true, std::memory_order_seq_cst))
         co_return;
     }
   }

@@ -55,7 +55,7 @@ namespace llarp::net
     {
       return static_cast<IPProtocol>(ent->p_proto);
     }
-    if (starts_with(data, "0x"))
+    if (data.starts_with("0x"))
     {
       if (const int intVal = std::stoi(data.substr(2), nullptr, 16); intVal > 0)
         return static_cast<IPProtocol>(intVal);

@@ -53,7 +53,7 @@ namespace llarp::service
     {
       SendContext& owner;
       std::span<const byte_t> authdata{};
-      AuthResult result{AuthResultCode::eAuthFailed, "unknown reason"};
+      AuthResult result{.code = AuthResultCode::eAuthFailed, .reason = "unknown reason"};
       std::coroutine_handle<> handle{};
 
       bool

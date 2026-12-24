@@ -543,7 +543,8 @@ namespace llarp
   {
     // Set netid before anything else
     log::debug(logcat, "Network ID set to {}", conf.router.m_netId);
-    if (!conf.router.m_netId.empty() && strcmp(conf.router.m_netId.c_str(), llarp::DEFAULT_NETID))
+    if (!conf.router.m_netId.empty()
+        && strcmp(conf.router.m_netId.c_str(), llarp::DEFAULT_NETID) != 0)
     {
       const auto& netid = conf.router.m_netId;
       log::warning(
@@ -1441,6 +1442,8 @@ namespace llarp
   void
   Router::StopLinks()
   {
+    if (m_LinkWorker)
+      m_LinkWorker->Stop();
     _linkManager.Stop();
   }
 
@@ -1734,9 +1737,9 @@ namespace llarp
       server->Bind(this, bind_addr);
       _linkManager.AddLink(std::move(server), true);
       if (m_LinkWorker == nullptr)
-        m_LinkWorker.reset(new iwp::Worker{});
+        m_LinkWorker = std::make_unique<iwp::Worker>();
       if (m_LinkHasher == nullptr)
-        m_LinkHasher.reset(new iwp::Hasher{_loop});
+        m_LinkHasher = std::make_unique<iwp::Hasher>(_loop);
     }
   }
 
@@ -1774,9 +1777,9 @@ namespace llarp
 
       _linkManager.AddLink(std::move(link), false);
       if (m_LinkWorker == nullptr)
-        m_LinkWorker.reset(new iwp::Worker{});
+        m_LinkWorker = std::make_unique<iwp::Worker>();
       if (m_LinkHasher == nullptr)
-        m_LinkHasher.reset(new iwp::Hasher{_loop});
+        m_LinkHasher = std::make_unique<iwp::Hasher>(_loop);
     }
   }
 

@@ -37,7 +37,7 @@ namespace llarp::uv
     Loop(size_t queue_size, size_t worker_num_threads);
     ~Loop() override;
 
-    virtual void
+    void
     run() override;
 
     bool
@@ -76,7 +76,7 @@ namespace llarp::uv
     std::shared_ptr<EventLoopRepeater>
     make_repeater() override;
 
-    virtual std::shared_ptr<llarp::UDPHandle>
+    std::shared_ptr<llarp::UDPHandle>
     make_udp() override;
 
     std::shared_ptr<EventLoopPoller>

@@ -77,7 +77,7 @@ namespace llarp
       total_size() const noexcept override;
 
       ProtocolFrame(const ProtocolFrame& other)
-          : IMessage{}
+          : IMessage{other}
           , C(other.C)
           , D(other.D)
           , R(other.R)

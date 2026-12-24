@@ -435,7 +435,7 @@ namespace llarp::service
     runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuildWithEndpoint(RouterID endpoint);
 
-    virtual void
+    void
     PathBuildStarted(path::Path_ptr path) override;
 
     virtual void

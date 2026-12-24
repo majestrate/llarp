@@ -158,7 +158,7 @@ namespace llarp::service
       // unsigned long but zero-extends this on LLP64 systems
       // 2Jan19: reeee someone undid the patch
       std::ranges::copy(
-          std::string_view{str}.substr(0, std::min(std::string::size_type(16), str.size())),
+          std::string_view{str}.substr(0, std::min(std::string::size_type{16}, str.size())),
           begin());
     }
 
@@ -166,7 +166,7 @@ namespace llarp::service
     operator=(const std::string& str)
     {
       std::ranges::copy(
-          std::string_view{str}.substr(0, std::min(std::string::size_type(16), str.size())),
+          std::string_view{str}.substr(0, std::min(std::string::size_type{16}, str.size())),
           begin());
       return *this;
     }

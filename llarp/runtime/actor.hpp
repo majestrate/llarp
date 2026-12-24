@@ -260,8 +260,15 @@ namespace llarp::runtime
 
       ~ActorScopeGuard() noexcept
       {
-        m_PreviousActor.dispatch(
-            [actor = &m_PreviousActor]() noexcept -> Task<void> { co_await actor->schedule(); });
+        try
+        {
+          m_PreviousActor.dispatch(
+              [actor = &m_PreviousActor]() noexcept -> Task<void> { co_await actor->schedule(); });
+        }
+        catch (...)
+        {
+          // destructor must not propagate exceptions during shutdown
+        }
       }
 
       operator bool() const noexcept
@@ -271,7 +278,7 @@ namespace llarp::runtime
     };
 
     ActorScopeGuard
-    EnterScope(Actor& actor) noexcept
+    EnterScope(Actor& actor)
     {
       return ActorScopeGuard{*this, actor};
     }
@@ -280,9 +287,14 @@ namespace llarp::runtime
     void
     throw_if_not_running() const;
 
+    std::string
+    name_copy() const;
+
     /// Take ownership of and launch a root Task<void> on this actor.
+    /// When `throw_on_failure` is false, silently destroys the task if the actor
+    /// stops or its queue rejects the post concurrently.
     void
-    spawn(Task<void> task)
+    spawn(Task<void> task, bool throw_on_failure = false)
     {
       auto h = task.release();
       if (not h)
@@ -305,12 +317,13 @@ namespace llarp::runtime
       {
         try_post(h);
       }
-      catch (const ActorNotRunning&)
+      catch (...)
       {
         m_ActiveTasks->fetch_sub(1, std::memory_order_release);
         h.promise().owner_active.reset();
         h.destroy();
-        throw;
+        if (throw_on_failure)
+          throw;
       }
     }
 
@@ -318,7 +331,7 @@ namespace llarp::runtime
     run();
 
     thread::Queue<std::coroutine_handle<>> m_Queue;
-    std::string m_Name;
+    std::atomic<std::shared_ptr<const std::string>> m_Name;
     std::shared_ptr<std::atomic<size_t>> m_ActiveTasks = std::make_shared<std::atomic<size_t>>(0);
     std::atomic<std::thread::id> m_ThreadId{};
     std::atomic<std::chrono::microseconds::rep> m_WaitIntervalUs{DefaultWaitInterval.count()};

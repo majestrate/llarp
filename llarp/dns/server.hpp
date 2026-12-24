@@ -126,7 +126,7 @@ namespace llarp::dns
 
   /// non complex implementation of QueryJob_Base for use in things that
   /// only ever called on the mainloop thread
-  class QueryJob : public QueryJob_Base, std::enable_shared_from_this<QueryJob>
+  class QueryJob : public QueryJob_Base, public std::enable_shared_from_this<QueryJob>
   {
     std::shared_ptr<PacketSource_Base> src;
     const SockAddr resolver;

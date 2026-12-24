@@ -60,7 +60,7 @@ namespace llarp
       return "RelayCommit";
     }
 
-    virtual uint16_t
+    uint16_t
     Priority() const override
     {
       return 5;

@@ -27,7 +27,7 @@ namespace llarp
   {
     struct ILookupHolder;
 
-    constexpr size_t MaxConcurrentLookups = size_t(16);
+    constexpr size_t MaxConcurrentLookups = size_t{16};
 
     using LookupResponse_t = std::variant<std::set<EncryptedIntroSet>, std::optional<Address>>;
 

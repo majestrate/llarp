@@ -3,7 +3,9 @@
 #include <llarp/util/thread/queue_manager.hpp>
 #include <llarp/util/thread/threading.hpp>
 
+#include <new>
 #include <optional>
+#include <array>
 #include <atomic>
 #include <tuple>
 
@@ -23,7 +25,7 @@ namespace llarp::thread
 
    private:
     Type* m_data;
-    const char m_dataPadding[Alignment - sizeof(Type*)];
+    const std::array<char, Alignment - sizeof(Type*)> m_dataPadding;
 
     QueueManager m_manager;
 
@@ -154,7 +156,11 @@ namespace llarp::thread
   template <typename Type>
   Queue<Type>::Queue(size_t capacity) : m_data(nullptr), m_dataPadding(), m_manager(capacity)
   {
-    m_data = static_cast<Type*>(::operator new(capacity * sizeof(Type)));
+    if constexpr (alignof(Type) > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+      m_data = static_cast<Type*>(
+          ::operator new(capacity * sizeof(Type), std::align_val_t{alignof(Type)}));
+    else
+      m_data = static_cast<Type*>(::operator new(capacity * sizeof(Type)));
   }
 
   template <typename Type>
@@ -163,7 +169,10 @@ namespace llarp::thread
     removeAll();
 
     // We have already deleted the queue members above, free as (void *)
-    ::operator delete(static_cast<void*>(m_data));
+    if constexpr (alignof(Type) > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+      ::operator delete(static_cast<void*>(m_data), std::align_val_t{alignof(Type)});
+    else
+      ::operator delete(static_cast<void*>(m_data));
   }
 
   template <typename Type>

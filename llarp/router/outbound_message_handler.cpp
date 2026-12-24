@@ -295,8 +295,8 @@ namespace llarp
   {
     if (not actor().running())
       return;
-    m_PumpDirty.store(true, std::memory_order_release);
-    if (m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
+    m_PumpDirty.store(true, std::memory_order_seq_cst);
+    if (m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
       return;
     actor().dispatch([this] { return RunScheduledPump(); });
   }
@@ -306,18 +306,18 @@ namespace llarp
   {
     if (not co_await actor().defer())
     {
-      m_PumpScheduled.store(false, std::memory_order_release);
+      m_PumpScheduled.store(false, std::memory_order_seq_cst);
       co_return;
     }
-    while (m_PumpDirty.exchange(false, std::memory_order_acq_rel))
+    while (m_PumpDirty.exchange(false, std::memory_order_seq_cst))
     {
       co_await Pump();
       if (not co_await actor().schedule())
         break;
     }
-    m_PumpScheduled.store(false, std::memory_order_release);
-    if (m_PumpDirty.load(std::memory_order_acquire) and actor().running()
-        and not m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
+    m_PumpScheduled.store(false, std::memory_order_seq_cst);
+    if (m_PumpDirty.load(std::memory_order_seq_cst) and actor().running()
+        and not m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
     {
       actor().dispatch([this] { return RunScheduledPump(); });
     }
@@ -395,11 +395,10 @@ namespace llarp
     if (m_ActorPtr == &m_Actor)
       m_Actor.stop();
     m_SessionCache.clear();
-    while (not outboundQueue.empty())
+    while (auto maybe = outboundQueue.tryPopFront())
     {
-      MessageQueueEntry entry = outboundQueue.popFront();
-      if (entry.waiter)
-        entry.waiter->ResolveDirect(SendStatus::NoLink);
+      if (maybe->waiter)
+        maybe->waiter->ResolveDirect(SendStatus::NoLink);
     }
     for (auto& [pathid, mq] : outboundMessageQueues)
     {
@@ -677,7 +676,8 @@ namespace llarp
         }
       }
 
-      m_queueStats.perTickMax = std::max((uint32_t)consecutive_empty, m_queueStats.perTickMax);
+      m_queueStats.perTickMax =
+          std::max(static_cast<uint32_t>(consecutive_empty), m_queueStats.perTickMax);
       has_more = consecutive_empty != num_queues;
     }
 

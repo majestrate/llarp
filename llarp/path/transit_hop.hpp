@@ -81,6 +81,8 @@ namespace llarp
       std::vector<std::jthread> m_Threads;
       std::atomic<size_t> m_NumUpstreamShards{0};
       std::atomic<size_t> m_NumDownstreamShards{0};
+      std::atomic<size_t> m_UpstreamInFlight{0};
+      std::atomic<size_t> m_DownstreamInFlight{0};
       PathContext& m_PathContext;
       runtime::Actor& m_Actor;
       std::atomic<bool> m_GatherScheduled{false};

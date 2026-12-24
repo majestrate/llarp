@@ -62,8 +62,7 @@ namespace llarp::iwp
     return 2;
   }
 
-  LinkLayer::~LinkLayer()
-  {}
+  LinkLayer::~LinkLayer() = default;
 
   Hasher*
   LinkLayer::hasher()
@@ -179,8 +178,8 @@ namespace llarp::iwp
   {
     if (not actor().running())
       return;
-    m_PlaintextDirty.store(true, std::memory_order_release);
-    if (m_PlaintextScheduled.exchange(true, std::memory_order_acq_rel))
+    m_PlaintextDirty.store(true, std::memory_order_seq_cst);
+    if (m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
       return;
     actor().dispatch([this] { return RunScheduledWakeup(); });
   }
@@ -190,18 +189,18 @@ namespace llarp::iwp
   {
     if (not co_await actor().defer())
     {
-      m_PlaintextScheduled.store(false, std::memory_order_release);
+      m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
       co_return;
     }
-    while (m_PlaintextDirty.exchange(false, std::memory_order_acq_rel))
+    while (m_PlaintextDirty.exchange(false, std::memory_order_seq_cst))
     {
       co_await HandleWakeupPlaintext();
       if (not co_await actor().schedule())
         break;
     }
-    m_PlaintextScheduled.store(false, std::memory_order_release);
-    if (m_PlaintextDirty.load(std::memory_order_acquire) and actor().running()
-        and not m_PlaintextScheduled.exchange(true, std::memory_order_acq_rel))
+    m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
+    if (m_PlaintextDirty.load(std::memory_order_seq_cst) and actor().running()
+        and not m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
     {
       actor().dispatch([this] { return RunScheduledWakeup(); });
     }

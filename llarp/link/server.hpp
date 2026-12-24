@@ -352,7 +352,7 @@ namespace llarp
    private:
     struct RecvWaiter
     {
-      ILinkLayer* owner = nullptr;
+      ILinkLayer& owner;
       std::coroutine_handle<> handle{};
 
       bool

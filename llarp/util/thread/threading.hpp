@@ -87,7 +87,7 @@ namespace llarp::util
   using Mutex = std::shared_timed_mutex;
 
   /// Basic RAII lock type for the default mutex type.
-  using Lock = std::lock_guard<Mutex>;
+  using Lock = std::scoped_lock<Mutex>;
 
   /// Obtains multiple unique locks simultaneously and atomically.  Returns a
   /// tuple of all the held locks.
@@ -114,7 +114,7 @@ namespace llarp::util
     notify() EXCLUDES(m_mutex)
     {
       {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        std::scoped_lock<std::mutex> lock(m_mutex);
         m_count++;
       }
       m_cv.notify_one();

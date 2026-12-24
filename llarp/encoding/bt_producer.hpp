@@ -822,7 +822,8 @@ namespace llarp
     data = parent;
   }
 
-  inline bt_list_producer::bt_list_producer(bt_list_producer&& other)
+  inline bt_list_producer::bt_list_producer(
+      bt_list_producer&& other)  // NOLINT(bugprone-exception-escape)
       : data{std::move(other.data)}, out{other.out}, from{other.from}, next{other.next}
   {
     if (other.has_child)

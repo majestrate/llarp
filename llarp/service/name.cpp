@@ -21,7 +21,7 @@ namespace llarp::service
   NameIsValid(std::string_view lnsName)
   {
     // make sure it ends with .loki because no fucking shit right?
-    if (not ends_with(lnsName, ".loki"))
+    if (not lnsName.ends_with(".loki"))
       return false;
     // strip off .loki suffix
     lnsName = lnsName.substr(0, lnsName.find_last_of('.'));

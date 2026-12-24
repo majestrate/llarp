@@ -11,12 +11,20 @@ namespace llarp::runtime
 {
   static auto logcat = log::Cat("actor");
 
+  std::string
+  Actor::name_copy() const
+  {
+    if (auto p = m_Name.load(std::memory_order_acquire); p and not p->empty())
+      return *p;
+    return "<unnamed>";
+  }
+
   void
   Actor::start(std::string name)
   {
     if (m_Running.load(std::memory_order_acquire))
       return;
-    m_Name = std::move(name);
+    m_Name.store(std::make_shared<const std::string>(std::move(name)), std::memory_order_release);
     m_Queue.enable();
     m_Started.store(true, std::memory_order_release);
     m_Running.store(true, std::memory_order_release);
@@ -48,9 +56,9 @@ namespace llarp::runtime
         joined = true;
       }
     }
-    m_ThreadId.store({}, std::memory_order_release);
     if (joined)
     {
+      m_ThreadId.store({}, std::memory_order_release);
       while (auto maybe = m_Queue.tryPopFront())
       {
         if (*maybe)
@@ -64,34 +72,34 @@ namespace llarp::runtime
   {
     if (running())
       return;
-    throw ActorNotRunning{fmt::format(
-        "cannot schedule on actor that is not running ({})",
-        m_Name.empty() ? "<unnamed>" : m_Name)};
+    throw ActorNotRunning{
+        fmt::format("cannot schedule on actor that is not running ({})", name_copy())};
   }
 
   void
   Actor::try_post(std::coroutine_handle<> handle)
   {
     if (not handle)
-      throw std::invalid_argument{fmt::format(
-          "cannot post empty coroutine to actor ({})", m_Name.empty() ? "<unnamed>" : m_Name)};
+      throw std::invalid_argument{
+          fmt::format("cannot post empty coroutine to actor ({})", name_copy())};
     throw_if_not_running();
     if (m_Queue.tryPushBack(std::move(handle)) != thread::QueueReturn::Success)
     {
-      log::error(logcat, "actor {} failed to queue coroutine", m_Name);
-      throw std::runtime_error{
-          fmt::format("actor {} failed to queue coroutine", m_Name.empty() ? "<unnamed>" : m_Name)};
+      const auto name = name_copy();
+      log::error(logcat, "actor {} failed to queue coroutine", name);
+      throw std::runtime_error{fmt::format("actor {} failed to queue coroutine", name)};
     }
   }
 
   void
   Actor::run()
   {
+    const auto name = name_copy();
     m_ThreadId.store(std::this_thread::get_id(), std::memory_order_release);
-    util::SetThreadName(m_Name);
-    log::info(logcat, "started actor {}", m_Name);
+    util::SetThreadName(name);
+    log::info(logcat, "started actor {}", name);
 
-    auto resume_coro = [this](std::coroutine_handle<> handle) {
+    auto resume_coro = [&name](std::coroutine_handle<> handle) {
       assert(bool{handle});
       try
       {
@@ -99,11 +107,11 @@ namespace llarp::runtime
       }
       catch (const std::exception& ex)
       {
-        log::error(logcat, "actor {} coroutine threw: {}", m_Name, ex.what());
+        log::error(logcat, "actor {} coroutine threw: {}", name, ex.what());
       }
       catch (...)
       {
-        log::error(logcat, "actor {} coroutine threw a non-standard exception", m_Name);
+        log::error(logcat, "actor {} coroutine threw a non-standard exception", name);
       }
     };
 
@@ -112,6 +120,6 @@ namespace llarp::runtime
       resume_coro(std::move(*maybe));
     }
 
-    log::info(logcat, "stopped actor {}", m_Name);
+    log::info(logcat, "stopped actor {}", name);
   }
 }  // namespace llarp::runtime

@@ -98,7 +98,7 @@ namespace llarp
     {
       return "RelayStatus";
     }
-    virtual uint16_t
+    uint16_t
     Priority() const override
     {
       return 6;

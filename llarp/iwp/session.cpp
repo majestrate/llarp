@@ -246,7 +246,8 @@ namespace llarp::iwp
   void
   Session::QueueEncryptPacket(std::span<const byte_t> data)
   {
-    if (m_State == State::LinkIntro or m_State == State::Ready)
+    if ((m_State == State::LinkIntro or m_State == State::Ready)
+        and data.size() >= PacketOverhead + CommandOverhead)
       log::debug(
           logcat, "Command {} to {}", static_cast<int>(data[PacketOverhead + 1]), m_RemoteAddr);
     m_EncryptNext.emplace_back(data.begin(), data.end());
@@ -337,7 +338,7 @@ namespace llarp::iwp
     };
 
     auto self = shared_from_this();
-    co_return co_await SendAwaiter{this, std::move(buf), priority};
+    co_return co_await SendAwaiter{.session = this, .buf = std::move(buf), .priority = priority};
   }
 
   bool
@@ -719,8 +720,7 @@ namespace llarp::iwp
   SessionStats
   Session::GetSessionStats() const
   {
-    // TODO: thread safety
-    return m_Stats;
+    return m_Stats.Snapshot();
   }
 
   bool
@@ -747,8 +747,9 @@ namespace llarp::iwp
   void
   Session::ResetRates()
   {
-    m_Stats.currentRateTX = m_TXRate.exchange(0, std::memory_order_relaxed);
-    m_Stats.currentRateRX = m_RXRate;
+    m_Stats.currentRateTX.store(
+        m_TXRate.exchange(0, std::memory_order_relaxed), std::memory_order_relaxed);
+    m_Stats.currentRateRX.store(m_RXRate, std::memory_order_relaxed);
     m_RXRate = 0;
   }
 
@@ -1027,7 +1028,7 @@ namespace llarp::iwp
           H,
           expected,
           m_RemoteAddr,
-          static_cast<int>(m_State),
+          static_cast<int>(m_State.load(std::memory_order_relaxed)),
           buf.size());
       return false;
     }
@@ -1078,7 +1079,14 @@ namespace llarp::iwp
       auto [seq, result] = std::move(const_cast<PlaintextEvent_t&>(queue.top()));
       queue.pop();
 
-      log::debug(logcat, "Command {} from {}", int(result[PacketOverhead + 1]), m_RemoteAddr);
+      if (result.size() < PacketOverhead + CommandOverhead)
+      {
+        log::error(logcat, "short plaintext command packet from {}", m_RemoteAddr);
+        continue;
+      }
+
+      log::debug(
+          logcat, "Command {} from {}", static_cast<int>(result[PacketOverhead + 1]), m_RemoteAddr);
       switch (result[PacketOverhead + 1])
       {
         case Command::eXMIT:

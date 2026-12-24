@@ -14,8 +14,8 @@ namespace llarp::bits
   constexpr std::size_t
   count_bits(Int_t i)
   {
-    static_assert(std::is_integral<Int_t>::value, "Int_t should be an integer");
-    static_assert(std::is_unsigned<Int_t>::value, "Int_t should be unsigned");
+    static_assert(std::is_integral_v<Int_t>, "Int_t should be an integer");
+    static_assert(std::is_unsigned_v<Int_t>, "Int_t should be unsigned");
     return std::bitset<std::numeric_limits<Int_t>::digits>(i).count();
   }
 

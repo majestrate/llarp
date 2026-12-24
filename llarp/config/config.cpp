@@ -941,7 +941,7 @@ namespace llarp
           SockAddr addr{arg};
           // set dns port if no explicit port specified
           // explicit :0 allowed
-          if (not addr.getPort() and not ends_with(arg, ":0"))
+          if (not addr.getPort() and not arg.ends_with(":0"))
             addr.setPort(53);
           m_bind.emplace_back(addr);
         });

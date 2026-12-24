@@ -71,7 +71,7 @@ namespace llarp::dns
   bool
   Question::IsLocalhost() const
   {
-    return (qname == "localhost.loki." or llarp::ends_with(qname, ".localhost.loki."));
+    return (qname == "localhost.loki." or qname.ends_with(".localhost.loki."));
   }
 
   bool

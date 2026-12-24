@@ -247,12 +247,35 @@ namespace llarp::iwp
     const llarp_time_t m_CreatedAt;
     std::atomic<llarp_time_t::rep> m_LastTX{0};
     llarp_time_t m_LastRX = 0s;
-    State m_State;
+    std::atomic<State> m_State;
     LimState m_LimState{LimState::Outbound};
 
     llarp::thread::Queue<PlaintextEvent_t> m_PlaintextRecv;
 
-    SessionStats m_Stats;
+    struct AtomicSessionStats
+    {
+      std::atomic<uint64_t> currentRateRX{0};
+      std::atomic<uint64_t> currentRateTX{0};
+      std::atomic<uint64_t> totalPacketsRX{0};
+      std::atomic<uint64_t> totalAckedTX{0};
+      std::atomic<uint64_t> totalDroppedTX{0};
+      std::atomic<uint64_t> totalInFlightTX{0};
+
+      SessionStats
+      Snapshot() const noexcept
+      {
+        return SessionStats{
+            .currentRateRX = currentRateRX.load(std::memory_order_relaxed),
+            .currentRateTX = currentRateTX.load(std::memory_order_relaxed),
+            .totalPacketsRX = totalPacketsRX.load(std::memory_order_relaxed),
+            .totalAckedTX = totalAckedTX.load(std::memory_order_relaxed),
+            .totalDroppedTX = totalDroppedTX.load(std::memory_order_relaxed),
+            .totalInFlightTX = totalInFlightTX.load(std::memory_order_relaxed),
+        };
+      }
+    };
+
+    AtomicSessionStats m_Stats;
 
     AddressInfo m_ChosenAI;
     /// remote rc

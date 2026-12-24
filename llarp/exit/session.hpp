@@ -228,7 +228,7 @@ namespace llarp
       std::string
       Name() const override;
 
-      virtual void
+      void
       SendPacketToRemote(std::span<const byte_t> pkt, service::ProtocolType t) override;
 
      protected:
@@ -257,7 +257,7 @@ namespace llarp
       std::string
       Name() const override;
 
-      virtual void
+      void
       SendPacketToRemote(std::span<const byte_t> pkt, service::ProtocolType t) override;
 
      protected:

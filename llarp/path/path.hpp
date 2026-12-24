@@ -81,6 +81,8 @@ namespace llarp
       std::vector<std::jthread> m_Workers;
       std::atomic<size_t> m_NumUpstreamShards{0};
       std::atomic<size_t> m_NumDownstreamShards{0};
+      std::atomic<size_t> m_UpstreamInFlight{0};
+      std::atomic<size_t> m_DownstreamInFlight{0};
       PathContext& m_PathContext;
       runtime::Actor& m_Actor;
       std::atomic<bool> m_WakeupScheduled{false};
@@ -194,7 +196,7 @@ namespace llarp
         bool
         operator()(const Path_ptr& left, const Path_ptr& right) const
         {
-          return left && right && left->Endpoint() == left->Endpoint();
+          return left && right && left->Endpoint() == right->Endpoint();
         }
       };
 

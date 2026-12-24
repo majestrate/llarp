@@ -122,19 +122,29 @@ namespace llarp::iwp
         WorkItem{.session = std::move(ptr), .key = std::move(key), .pkts = std::move(pkts)});
   }
 
-  EncryptWorker::~EncryptWorker()
+  void
+  EncryptWorker::Stop()
   {
     m_NumShards.store(0, std::memory_order_release);
     for (auto& shard : m_Shards)
       shard->disable();
     for (auto& th : m_Threads)
-      th.join();
+    {
+      if (th.joinable())
+        th.join();
+    }
+    m_Threads.clear();
     for (auto& shard : m_Shards)
     {
       while (shard->tryPopFront().has_value())
       {
       }
     }
+  }
+
+  EncryptWorker::~EncryptWorker()
+  {
+    Stop();
   }
 
   void
@@ -156,6 +166,11 @@ namespace llarp::iwp
         if (not session->DecryptMessageInPlace(pkt))
         {
           log::error(logcat, "failed to decrypt session data from {}", session->m_RemoteAddr);
+          continue;
+        }
+        if (pkt.size() < PacketOverhead + CommandOverhead)
+        {
+          log::error(logcat, "decrypted packet too short from {}", session->m_RemoteAddr);
           continue;
         }
         if (pkt[PacketOverhead] != llarp::constants::proto_version)
@@ -213,19 +228,29 @@ namespace llarp::iwp
         WorkItem{.session = std::move(ptr), .pkts = std::move(pkts), .seq_base = seq_base});
   }
 
-  DecryptWorker::~DecryptWorker()
+  void
+  DecryptWorker::Stop()
   {
     m_NumShards.store(0, std::memory_order_release);
     for (auto& shard : m_Shards)
       shard->disable();
     for (auto& th : m_Threads)
-      th.join();
+    {
+      if (th.joinable())
+        th.join();
+    }
+    m_Threads.clear();
     for (auto& shard : m_Shards)
     {
       while (shard->tryPopFront().has_value())
       {
       }
     }
+  }
+
+  DecryptWorker::~DecryptWorker()
+  {
+    Stop();
   }
 
   void
@@ -246,6 +271,13 @@ namespace llarp::iwp
   {
     m_Encrypt.Start(threads);
     m_Decrypt.Start(threads);
+  }
+
+  void
+  Worker::Stop()
+  {
+    m_Encrypt.Stop();
+    m_Decrypt.Stop();
   }
 
 }  // namespace llarp::iwp

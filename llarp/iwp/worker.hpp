@@ -32,6 +32,9 @@ namespace llarp::iwp
     Start(size_t threads);
 
     void
+    Stop();
+
+    void
     Enqueue(std::weak_ptr<Session> ptr, SharedSecret key, std::vector<Packet_t> pkts);
 
    private:
@@ -65,6 +68,9 @@ namespace llarp::iwp
     Start(size_t threads);
 
     void
+    Stop();
+
+    void
     Enqueue(std::weak_ptr<Session> ptr, std::vector<Packet_t> pkts);
 
    private:
@@ -96,6 +102,9 @@ namespace llarp::iwp
 
     void
     Start(size_t threads);
+
+    void
+    Stop();
 
     void
     Encrypt(

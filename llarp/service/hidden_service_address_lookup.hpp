@@ -36,7 +36,7 @@ namespace llarp::service
 
     ~HiddenServiceAddressLookup() override = default;
 
-    virtual bool
+    bool
     IsFor(EndpointBase::AddressVariant_t addr) const override
     {
       if (const auto* ptr = std::get_if<Address>(&addr))

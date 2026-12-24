@@ -104,8 +104,8 @@ namespace llarp::service
   {
     if (not m_Actor.running())
       return;
-    m_PumpFlushDirty.store(true, std::memory_order_release);
-    if (not m_PumpFlushScheduled.exchange(true, std::memory_order_acq_rel))
+    m_PumpFlushDirty.store(true, std::memory_order_seq_cst);
+    if (not m_PumpFlushScheduled.exchange(true, std::memory_order_seq_cst))
     {
       m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
         auto keepalive = weak.lock();
@@ -113,17 +113,17 @@ namespace llarp::service
           co_return;
         if (not co_await self->m_Actor.defer())
         {
-          self->m_PumpFlushScheduled.store(false, std::memory_order_release);
+          self->m_PumpFlushScheduled.store(false, std::memory_order_seq_cst);
           co_return;
         }
-        while (self->m_PumpFlushDirty.exchange(false, std::memory_order_acq_rel))
+        while (self->m_PumpFlushDirty.exchange(false, std::memory_order_seq_cst))
         {
           co_await self->Pump(self->Router()->Now());
           if (not co_await self->m_Actor.schedule())
             break;
         }
-        self->m_PumpFlushScheduled.store(false, std::memory_order_release);
-        if (self->m_PumpFlushDirty.load(std::memory_order_acquire) and self->m_Actor.running())
+        self->m_PumpFlushScheduled.store(false, std::memory_order_seq_cst);
+        if (self->m_PumpFlushDirty.load(std::memory_order_seq_cst) and self->m_Actor.running())
           self->TriggerPumpFlush();
       });
     }
@@ -2068,7 +2068,11 @@ namespace llarp::service
 
     auto session = itr->second;
     if (session->IsReady())
-      co_return {session, ConvoTag{session->CurrentPath()->as_array()}};
+    {
+      if (auto cur = session->CurrentPath())
+        co_return {session, ConvoTag{cur->as_array()}};
+      co_return {nullptr, ConvoTag{}};
+    }
 
     if (not session->BuildCooldownHit(Now()))
     {
@@ -2078,7 +2082,10 @@ namespace llarp::service
     auto ready = co_await session->WaitReady();
     co_await m_Actor.schedule();
     if (ready)
-      co_return {ready, ConvoTag{ready->CurrentPath()->as_array()}};
+    {
+      if (auto cur = ready->CurrentPath())
+        co_return {ready, ConvoTag{cur->as_array()}};
+    }
     co_return {nullptr, ConvoTag{}};
   }
 
@@ -2580,6 +2587,7 @@ namespace llarp::service
       Introduction replyIntro,
       ConvoTag tag)
   {
+    const auto origin_path_id = p->intro.pathID;
     co_await Router()->ScheduleWork();
     std::vector<EncodedSendEvent> events;
     size_t initial_sz = msgs.size();
@@ -2600,7 +2608,7 @@ namespace llarp::service
       Randomize(transfer.Y);
       f.T = tag;
       f.S = msgs[0].seqno;
-      f.F = p->intro.pathID;
+      f.F = origin_path_id;
       transfer.P = replyIntro.pathID;
       transfer.S = p->NextSeqNo();
       if (not transfer.T.EncryptAndSign(msgs, K, m_Identity))

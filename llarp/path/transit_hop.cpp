@@ -225,27 +225,33 @@ namespace llarp::path
   void
   TransitWorker::SubmitDownstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev)
   {
-    const size_t num_shards = m_NumDownstreamShards.load(std::memory_order_acquire);
-    if (num_shards == 0)
-      return;
-    auto locked = hop.lock();
-    if (not locked)
-      return;
-    auto& queue = *m_DownstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
-    queue.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
+    m_DownstreamInFlight.fetch_add(1, std::memory_order_seq_cst);
+    const size_t num_shards = m_NumDownstreamShards.load(std::memory_order_seq_cst);
+    if (num_shards != 0)
+    {
+      if (auto locked = hop.lock())
+      {
+        auto& queue = *m_DownstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+        queue.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
+      }
+    }
+    m_DownstreamInFlight.fetch_sub(1, std::memory_order_release);
   }
 
   void
   TransitWorker::SubmitUpstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev)
   {
-    const size_t num_shards = m_NumUpstreamShards.load(std::memory_order_acquire);
-    if (num_shards == 0)
-      return;
-    auto locked = hop.lock();
-    if (not locked)
-      return;
-    auto& queue = *m_UpstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
-    queue.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
+    m_UpstreamInFlight.fetch_add(1, std::memory_order_seq_cst);
+    const size_t num_shards = m_NumUpstreamShards.load(std::memory_order_seq_cst);
+    if (num_shards != 0)
+    {
+      if (auto locked = hop.lock())
+      {
+        auto& queue = *m_UpstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+        queue.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
+      }
+    }
+    m_UpstreamInFlight.fetch_sub(1, std::memory_order_release);
   }
 
   void
@@ -287,7 +293,7 @@ namespace llarp::path
   void
   TransitWorker::TriggerGather()
   {
-    if (not m_GatherScheduled.exchange(true, std::memory_order_acq_rel))
+    if (not m_GatherScheduled.exchange(true, std::memory_order_seq_cst))
       m_Actor.dispatch([this] { return GatherLoop(); });
   }
 
@@ -296,24 +302,29 @@ namespace llarp::path
   {
     if (not co_await m_Actor.defer())
     {
-      m_GatherScheduled.store(false, std::memory_order_release);
+      m_GatherScheduled.store(false, std::memory_order_seq_cst);
       co_return;
     }
     while (true)
     {
       co_await Gather();
-      m_GatherScheduled.store(false, std::memory_order_release);
+      m_GatherScheduled.store(false, std::memory_order_seq_cst);
       if (m_UpstreamGather.empty() and m_DownstreamGather.empty())
         co_return;
-      if (m_GatherScheduled.exchange(true, std::memory_order_acq_rel))
+      if (m_GatherScheduled.exchange(true, std::memory_order_seq_cst))
         co_return;
     }
   }
 
   TransitWorker::~TransitWorker()
   {
-    m_NumUpstreamShards.store(0, std::memory_order_release);
-    m_NumDownstreamShards.store(0, std::memory_order_release);
+    m_NumUpstreamShards.store(0, std::memory_order_seq_cst);
+    m_NumDownstreamShards.store(0, std::memory_order_seq_cst);
+    while (m_UpstreamInFlight.load(std::memory_order_seq_cst) != 0
+           or m_DownstreamInFlight.load(std::memory_order_seq_cst) != 0)
+    {
+      std::this_thread::yield();
+    }
     for (auto& shard : m_UpstreamShards)
       shard->disable();
     for (auto& shard : m_DownstreamShards)

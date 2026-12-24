@@ -121,7 +121,7 @@ namespace llarp::path
     runtime::Actor&
     BuilderActor() const noexcept;
 
-    virtual runtime::Task<void>
+    runtime::Task<void>
     Tick(llarp_time_t now) override;
 
     runtime::Task<void>
@@ -140,7 +140,7 @@ namespace llarp::path
     runtime::Task<std::optional<RouterContact>>
     SelectFirstHop(std::set<RouterID> exclude = {}) const;
 
-    virtual runtime::Task<std::optional<std::vector<RouterContact>>>
+    runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;
 
     runtime::Task<void>
@@ -149,13 +149,13 @@ namespace llarp::path
     virtual const SecretKey&
     GetTunnelEncryptionSecretKey() const;
 
-    virtual void
+    void
     HandlePathBuilt(Path_ptr p) override;
 
-    virtual void
+    void
     HandlePathBuildTimeout(Path_ptr p) override;
 
-    virtual void
+    void
     HandlePathBuildFailedAt(Path_ptr p, RouterID hop) override;
   };
 

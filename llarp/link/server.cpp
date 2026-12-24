@@ -37,8 +37,8 @@ namespace llarp
   {
     if (not m_Actor.running())
       return;
-    m_PumpDirty.store(true, std::memory_order_release);
-    if (m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
+    m_PumpDirty.store(true, std::memory_order_seq_cst);
+    if (m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
       return;
     m_Actor.dispatch([this] { return RunScheduledPump(); });
   }
@@ -48,18 +48,18 @@ namespace llarp
   {
     if (not co_await m_Actor.defer())
     {
-      m_PumpScheduled.store(false, std::memory_order_release);
+      m_PumpScheduled.store(false, std::memory_order_seq_cst);
       co_return;
     }
-    while (m_PumpDirty.exchange(false, std::memory_order_acq_rel))
+    while (m_PumpDirty.exchange(false, std::memory_order_seq_cst))
     {
       co_await Pump();
       if (not co_await m_Actor.schedule())
         break;
     }
-    m_PumpScheduled.store(false, std::memory_order_release);
-    if (m_PumpDirty.load(std::memory_order_acquire) and m_Actor.running()
-        and not m_PumpScheduled.exchange(true, std::memory_order_acq_rel))
+    m_PumpScheduled.store(false, std::memory_order_seq_cst);
+    if (m_PumpDirty.load(std::memory_order_seq_cst) and m_Actor.running()
+        and not m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
     {
       m_Actor.dispatch([this] { return RunScheduledPump(); });
     }
@@ -477,11 +477,11 @@ namespace llarp
   ILinkLayer::RecvWaiter::await_suspend(std::coroutine_handle<> h)
   {
     handle = h;
-    owner->m_RecvWaiter.store(this, std::memory_order_release);
-    if (not owner->m_RecvQueue.empty() or not owner->m_RecvQueue.enabled())
+    owner.m_RecvWaiter.store(this, std::memory_order_seq_cst);
+    if (not owner.m_RecvQueue.empty() or not owner.m_RecvQueue.enabled())
     {
       RecvWaiter* expected = this;
-      if (owner->m_RecvWaiter.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel))
+      if (owner.m_RecvWaiter.compare_exchange_strong(expected, nullptr, std::memory_order_seq_cst))
         return false;
     }
     return true;
@@ -504,10 +504,19 @@ namespace llarp
             dropped);
       return;
     }
-    if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel); w and w->handle)
+    if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_seq_cst); w and w->handle)
     {
       if (m_Actor.running())
-        m_Actor.try_post(w->handle);
+      {
+        try
+        {
+          m_Actor.try_post(w->handle);
+        }
+        catch (const std::runtime_error& e)
+        {
+          log::debug(logcat, "link actor stopped before waking recv waiter: {}", e.what());
+        }
+      }
     }
   }
 
@@ -522,7 +531,7 @@ namespace llarp
         co_return std::move(*maybe);
       if (not m_RecvQueue.enabled())
         co_return RecvBatch_t{};
-      co_await RecvWaiter{this};
+      co_await RecvWaiter{.owner = *this};
     }
   }
 
@@ -660,8 +669,20 @@ namespace llarp
   ILinkLayer::Stop()
   {
     m_RecvQueue.disable();
-    if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_acq_rel); w and w->handle)
-      m_Actor.try_post(w->handle);
+    if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_seq_cst); w and w->handle)
+    {
+      if (m_Actor.running())
+      {
+        try
+        {
+          m_Actor.try_post(w->handle);
+        }
+        catch (const std::runtime_error& e)
+        {
+          log::debug(logcat, "link actor stopped before waking recv waiter: {}", e.what());
+        }
+      }
+    }
     m_Actor.dispatch([this] { return CloseAllSessions(); });
     m_Actor.stop();
     if (m_udp)
@@ -839,6 +860,8 @@ namespace llarp
   std::optional<int>
   ILinkLayer::GetUDPFD() const
   {
+    if (not m_udp)
+      return std::nullopt;
     return m_udp->file_descriptor();
   }
 
