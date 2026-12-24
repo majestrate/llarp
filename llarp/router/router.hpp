@@ -532,18 +532,11 @@ namespace llarp
 
     std::atomic<bool> _stopping;
     std::atomic<bool> _running;
-    bool ready = false;
-
-    // use file based logging?
-    bool m_UseFileLogging = false;
 
     /// should we obey the service node whitelist?
     bool whitelistRouters = false;
 
     bool m_isServiceNode = false;
-
-    // should we be sending padded messages every interval?
-    bool sendPadding = false;
   };
 
 }  // namespace llarp
