@@ -3,9 +3,11 @@
 #include <llarp/util/thread/queue_manager.hpp>
 #include <llarp/util/thread/threading.hpp>
 
+#include <array>
+#include <limits>
 #include <new>
 #include <optional>
-#include <array>
+#include <vector>
 
 namespace llarp::thread
 {
@@ -75,6 +77,17 @@ namespace llarp::thread
 
     std::optional<Type>
     tryPopFront();
+
+    // Drain up to `maxItems` elements currently in the queue into `out` via emplace_back().
+    // Note this is not atomic: if other threads push during this call, the queue is not
+    // guaranteed to be empty afterwards.
+    template <typename Container>
+    size_t
+    drainTo(Container& out, size_t maxItems = std::numeric_limits<size_t>::max());
+
+    // Drain up to `maxItems` elements currently in the queue into a vector, reserving up front.
+    std::vector<Type>
+    drain(size_t maxItems = std::numeric_limits<size_t>::max());
 
     // Remove all elements from the queue. Note this is not atomic, and if
     // other threads `pushBack` onto the queue during this call, the `size` of
@@ -268,6 +281,43 @@ namespace llarp::thread
 
     QueuePopGuard<Type> popGuard(*this, generation, index);
     return std::optional<Type>(std::move(m_data[index]));
+  }
+
+  template <typename Type>
+  template <typename Container>
+  size_t
+  Queue<Type>::drainTo(Container& out, size_t maxItems)
+  {
+    if (maxItems == 0)
+      return 0;
+    if constexpr (requires {
+                    out.reserve(size_t{});
+                    out.size();
+                  })
+    {
+      const size_t approx = size();
+      if (approx > 0)
+        out.reserve(out.size() + (approx < maxItems ? approx : maxItems));
+    }
+    size_t count = 0;
+    while (count < maxItems)
+    {
+      auto maybe = tryPopFront();
+      if (not maybe)
+        break;
+      out.emplace_back(std::move(*maybe));
+      ++count;
+    }
+    return count;
+  }
+
+  template <typename Type>
+  std::vector<Type>
+  Queue<Type>::drain(size_t maxItems)
+  {
+    std::vector<Type> out;
+    drainTo(out, maxItems);
+    return out;
   }
 
   template <typename Type>

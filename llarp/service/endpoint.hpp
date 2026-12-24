@@ -541,8 +541,11 @@ namespace llarp::service
       size_t total_size = 0;
     };
 
-    thread::OrderedCompletionQueue<OrderedRecvBatch> m_OrderedRecv;
-    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
+    thread::KeyedOrderedCompletionQueue<ConvoTag, OrderedRecvBatch> m_OrderedRecv;
+    thread::KeyedOrderedCompletionQueue<ConvoTag, std::vector<EncodedSendEvent>> m_OrderedSend;
+    size_t m_InboundDrainCursor{0};
+    size_t m_SendDrainCursor{0};
+    size_t m_PendingFlushCursor{0};
 
    protected:
     IDataHandler* m_DataHandler = nullptr;
@@ -628,10 +631,11 @@ namespace llarp::service
 
    public:
     uint64_t
-    AllocateRecvTicket();
+    AllocateRecvTicket(const ConvoTag& tag);
 
     void
     EnqueueOrderedRecv(
+        const ConvoTag& tag,
         uint64_t ticket,
         path::Path_ptr fromPath,
         PathID_t pathid,

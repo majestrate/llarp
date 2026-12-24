@@ -643,6 +643,24 @@ TEST_CASE("popFrontWithTimeout times out and wakes on push")
   REQUIRE(*val == 42);
 }
 
+TEST_CASE("Queue drain and drainTo respect bounds and preserve FIFO order")
+{
+  Queue<int> queue(8);
+  REQUIRE(queue.drain().empty());
+
+  for (int i = 1; i <= 5; ++i)
+    REQUIRE(queue.tryPushBack(i) == QueueReturn::Success);
+
+  std::vector<int> partial{0};
+  REQUIRE(queue.drainTo(partial, 2) == 2);
+  REQUIRE(partial == std::vector<int>{0, 1, 2});
+
+  auto rest = queue.drain();
+  REQUIRE(rest == std::vector<int>{3, 4, 5});
+  REQUIRE(queue.empty());
+  REQUIRE(queue.drainTo(partial, 0) == 0);
+}
+
 TEST_CASE("OrderedCompletionQueue reorders completions and coalesces flush triggers")
 {
   OrderedCompletionQueue<int, 32, 4> queue;
@@ -693,6 +711,122 @@ TEST_CASE("OrderedCompletionQueue skips missing ticket once reorder window fills
   std::vector<int> delivered;
   queue.Drain([&](int&& v) { delivered.push_back(v); });
   REQUIRE(delivered == std::vector<int>{10, 20, 30});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue isolates flows and avoids cross-flow HOL blocking")
+{
+  KeyedOrderedCompletionQueue<int, std::pair<int, int>, 64, 4> queue;
+  const uint64_t a0 = queue.AllocateTicket(1);
+  const uint64_t a1 = queue.AllocateTicket(1);
+  const uint64_t b0 = queue.AllocateTicket(2);
+  const uint64_t b1 = queue.AllocateTicket(2);
+
+  int scheduled = 0;
+  auto schedule = [&]() { ++scheduled; };
+
+  // Flow 1 stalls on a0 while a1 finishes; flow 2 completes out of order.
+  queue.Complete(1, a1, {1, 1}, schedule);
+  queue.Complete(2, b1, {2, 1}, schedule);
+  queue.Complete(2, b0, {2, 0}, schedule);
+  REQUIRE(scheduled == 1);
+
+  std::vector<std::pair<int, int>> delivered;
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<std::pair<int, int>>{{2, 0}, {2, 1}});
+
+  // Once a0 arrives, flow 1 delivers a0 then a1 in order.
+  queue.Complete(1, a0, {1, 0}, schedule);
+  REQUIRE(scheduled == 2);
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<std::pair<int, int>>{{2, 0}, {2, 1}, {1, 0}, {1, 1}});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue delivers round-robin across ready flows")
+{
+  KeyedOrderedCompletionQueue<int, std::pair<int, int>, 64, 8> queue;
+  const uint64_t a0 = queue.AllocateTicket(1);
+  const uint64_t a1 = queue.AllocateTicket(1);
+  const uint64_t b0 = queue.AllocateTicket(2);
+  const uint64_t b1 = queue.AllocateTicket(2);
+  const uint64_t c0 = queue.AllocateTicket(3);
+  const uint64_t c1 = queue.AllocateTicket(3);
+
+  auto noop = []() {};
+  // Complete all of flow 1 first, then flow 2, then flow 3.
+  queue.Complete(1, a0, {1, 0}, noop);
+  queue.Complete(1, a1, {1, 1}, noop);
+  queue.Complete(2, b0, {2, 0}, noop);
+  queue.Complete(2, b1, {2, 1}, noop);
+  queue.Complete(3, c0, {3, 0}, noop);
+  queue.Complete(3, c1, {3, 1}, noop);
+
+  std::vector<std::pair<int, int>> delivered;
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  // Pass 1: 1, 2, 3; Pass 2: 1, 2, 3.
+  REQUIRE(
+      delivered
+      == std::vector<std::pair<int, int>>{{1, 0}, {2, 0}, {3, 0}, {1, 1}, {2, 1}, {3, 1}});
+
+  // Next drain rotates starting flow so flow 2 goes first.
+  const uint64_t a2 = queue.AllocateTicket(1);
+  const uint64_t b2 = queue.AllocateTicket(2);
+  const uint64_t c2 = queue.AllocateTicket(3);
+  queue.Complete(1, a2, {1, 2}, noop);
+  queue.Complete(2, b2, {2, 2}, noop);
+  queue.Complete(3, c2, {3, 2}, noop);
+
+  delivered.clear();
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<std::pair<int, int>>{{2, 2}, {3, 2}, {1, 2}});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue scopes reorder window skips and handles EraseKey/PruneKeys")
+{
+  KeyedOrderedCompletionQueue<int, std::pair<int, int>, 64, 3> queue;
+  const uint64_t a0 = queue.AllocateTicket(1);
+  const uint64_t a1 = queue.AllocateTicket(1);
+  const uint64_t a2 = queue.AllocateTicket(1);
+  const uint64_t a3 = queue.AllocateTicket(1);
+  const uint64_t b0 = queue.AllocateTicket(2);
+  const uint64_t b1 = queue.AllocateTicket(2);
+  (void)a0;  // dropped for flow 1 only
+
+  auto noop = []() {};
+  queue.Complete(1, a1, {1, 1}, noop);
+  queue.Complete(1, a2, {1, 2}, noop);
+  queue.Complete(1, a3, {1, 3}, noop);
+  // Flow 2 only has b1 completed (b0 still in flight); must NOT be skipped by flow 1's window.
+  queue.Complete(2, b1, {2, 1}, noop);
+
+  std::vector<std::pair<int, int>> delivered;
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<std::pair<int, int>>{{1, 1}, {1, 2}, {1, 3}});
+
+  // Re-entrant EraseKey during Drain and stale completion after EraseKey must be safe.
+  const uint64_t c0 = queue.AllocateTicket(3);
+  const uint64_t c1 = queue.AllocateTicket(3);
+  queue.Complete(2, b0, {2, 0}, noop);
+  queue.Complete(3, c0, {3, 0}, noop);
+  queue.Complete(3, c1, {3, 1}, noop);
+
+  delivered.clear();
+  queue.Drain([&](std::pair<int, int>&& v) {
+    delivered.push_back(v);
+    if (v == std::pair<int, int>{3, 0})
+      queue.EraseKey(3);
+  });
+  // Flow 2 delivers both b0 and b1; flow 3 stops after c0 once erased.
+  REQUIRE(std::ranges::count(delivered, std::pair<int, int>{2, 0}) == 1);
+  REQUIRE(std::ranges::count(delivered, std::pair<int, int>{2, 1}) == 1);
+  REQUIRE(std::ranges::count(delivered, std::pair<int, int>{3, 0}) == 1);
+  REQUIRE(std::ranges::count(delivered, std::pair<int, int>{3, 1}) == 0);
+
+  // Stale completion for erased key 3 is ignored; PruneKeys removes idle key 1.
+  queue.Complete(3, c1, {3, 1}, noop);
+  queue.PruneKeys([](int key) { return key == 2; });
+  delivered.clear();
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered.empty());
 }
 
 TEST_CASE("ShardForPointer distributes aligned pointers deterministically")

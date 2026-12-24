@@ -94,9 +94,7 @@ namespace llarp::service
   void
   SendContext::FlushUpstream()
   {
-    std::vector<SendEvent_t> batch;
-    while (auto maybe = m_SendQueue.tryPopFront())
-      batch.emplace_back(std::move(*maybe));
+    auto batch = m_SendQueue.drain();
     if (batch.empty())
       return;
 
@@ -111,9 +109,7 @@ namespace llarp::service
   runtime::Task<void>
   SendContext::FlushUpstreamAsync()
   {
-    std::vector<SendEvent_t> batch;
-    while (auto maybe = m_SendQueue.tryPopFront())
-      batch.emplace_back(std::move(*maybe));
+    auto batch = m_SendQueue.drain();
     if (batch.empty())
       co_return;
     co_await FlushBatch(SelfRef(), m_Endpoint->GetSelf(), std::move(batch));

@@ -490,14 +490,15 @@ namespace llarp::service
           result.push_back(std::move(msg_ptr));
         }
         if (auto alive = handlerAlive.lock())
-          handler->EnqueueOrderedRecv(ticket, std::move(recvPath), frame.F, std::move(result));
+          handler->EnqueueOrderedRecv(
+              frame.T, ticket, std::move(recvPath), frame.F, std::move(result));
         (void)epRef;
         co_return;
       }
 
       if (auto alive = handlerAlive.lock())
       {
-        handler->EnqueueOrderedRecv(ticket, recvPath, frame.F, {});
+        handler->EnqueueOrderedRecv(frame.T, ticket, recvPath, frame.F, {});
         if (co_await handler->actor().schedule())
         {
           if (auto still_alive = handlerAlive.lock())
@@ -578,7 +579,7 @@ namespace llarp::service
     auto epRef = handler->GetSelf();
     auto handlerAlive = handler->AliveToken();
     auto* router = handler->Router();
-    const uint64_t ticket = handler->AllocateRecvTicket();
+    const uint64_t ticket = handler->AllocateRecvTicket(frame.T);
     co_await router->ScheduleWork();
 
     bool ok = frame.Verify(si);
@@ -609,7 +610,8 @@ namespace llarp::service
     if (ok and not returnOnActor)
     {
       if (auto alive = handlerAlive.lock())
-        handler->EnqueueOrderedRecv(ticket, std::move(recvPath), frame.F, std::move(result));
+        handler->EnqueueOrderedRecv(
+            frame.T, ticket, std::move(recvPath), frame.F, std::move(result));
       (void)epRef;
       co_return std::vector<std::shared_ptr<ProtocolMessage>>{};
     }
@@ -617,7 +619,7 @@ namespace llarp::service
     if (auto alive = handlerAlive.lock())
     {
       auto queued = result;
-      handler->EnqueueOrderedRecv(ticket, std::move(recvPath), frame.F, std::move(queued));
+      handler->EnqueueOrderedRecv(frame.T, ticket, std::move(recvPath), frame.F, std::move(queued));
     }
 
     co_await handler->actor().schedule();

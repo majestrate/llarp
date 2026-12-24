@@ -1,12 +1,16 @@
 #pragma once
 
+#include <llarp/util/fair_queue.hpp>
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace llarp::thread
 {
@@ -111,6 +115,153 @@ namespace llarp::thread
         if (m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
           return;
       }
+    }
+
+    /// Release the scheduled-flush flag if dispatching onto the owning actor was skipped
+    /// (for example, because the actor is no longer running).
+    void
+    CancelScheduledFlush()
+    {
+      m_FlushScheduled.store(false, std::memory_order_seq_cst);
+    }
+  };
+
+  /// Lock-free producer -> actor-thread keyed ordered completion queue.
+  ///
+  /// Each key maintains its own independent monotonic ticket sequence and reorder window,
+  /// eliminating cross-flow head-of-line blocking when multiple conversations share a
+  /// single worker pool and owning actor. Completions from all flows still funnel through
+  /// one lock-free ring buffer with a single coalesced flush trigger, and ready items across
+  /// flows are delivered in rotating round-robin order while preserving strict ticket order
+  /// within each flow.
+  template <typename Key, typename T, size_t QueueCapacity = 4096, size_t MaxReorderWindow = 512>
+  class KeyedOrderedCompletionQueue
+  {
+    static_assert(QueueCapacity > 0, "QueueCapacity must be positive");
+    static_assert(MaxReorderWindow > 0, "MaxReorderWindow must be positive");
+
+    struct Entry
+    {
+      Key key{};
+      uint64_t ticket{0};
+      T value;
+    };
+
+    struct FlowState
+    {
+      uint64_t nextTicket{0};
+      uint64_t nextDeliverTicket{0};
+      std::map<uint64_t, T> pending;
+    };
+
+    std::unordered_map<Key, FlowState> m_Flows;
+    size_t m_DrainCursor{0};
+    Queue<Entry> m_Completed{QueueCapacity};
+    std::atomic<bool> m_FlushScheduled{false};
+
+   public:
+    KeyedOrderedCompletionQueue() = default;
+    KeyedOrderedCompletionQueue(const KeyedOrderedCompletionQueue&) = delete;
+    KeyedOrderedCompletionQueue&
+    operator=(const KeyedOrderedCompletionQueue&) = delete;
+
+    /// Allocate the next monotonic ticket for `key` (must be called on the owning actor thread).
+    uint64_t
+    AllocateTicket(const Key& key)
+    {
+      auto& flow = m_Flows[key];
+      return flow.nextTicket++;
+    }
+
+    /// Submit a completed value for `key` from any worker thread and invoke scheduleFlush()
+    /// at most once while a flush is already scheduled or running.
+    template <typename ScheduleFn>
+    void
+    Complete(const Key& key, uint64_t ticket, T value, ScheduleFn&& scheduleFlush)
+    {
+      if (m_Completed.tryPushBack(Entry{.key = key, .ticket = ticket, .value = std::move(value)})
+          != QueueReturn::Success)
+        return;
+      if (not m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
+        scheduleFlush();
+    }
+
+    /// Drain all currently completed items and deliver ready entries in ticket order per key,
+    /// interleaving across ready keys in round-robin order. Must be called on the owning actor
+    /// thread from the scheduled flush callback.
+    template <typename DeliverFn>
+    void
+    Drain(DeliverFn&& deliver)
+    {
+      std::vector<Key> readyKeys;
+      while (true)
+      {
+        while (auto maybe = m_Completed.tryPopFront())
+        {
+          auto it = m_Flows.find(maybe->key);
+          if (it == m_Flows.end())
+            continue;
+          auto& flow = it->second;
+          flow.pending.emplace(maybe->ticket, std::move(maybe->value));
+          if (flow.pending.size() >= MaxReorderWindow
+              and flow.pending.begin()->first > flow.nextDeliverTicket)
+          {
+            flow.nextDeliverTicket = flow.pending.begin()->first;
+          }
+        }
+
+        readyKeys.clear();
+        for (const auto& [key, flow] : m_Flows)
+        {
+          if (not flow.pending.empty() and flow.pending.begin()->first <= flow.nextDeliverTicket)
+          {
+            readyKeys.push_back(key);
+          }
+        }
+
+        if (not readyKeys.empty())
+        {
+          util::DrainRoundRobinBuckets(
+              readyKeys, m_DrainCursor, std::less<Key>{}, [&](const Key& key) {
+                auto it = m_Flows.find(key);
+                if (it == m_Flows.end())
+                  return false;
+                auto& flow = it->second;
+                if (flow.pending.empty() or flow.pending.begin()->first > flow.nextDeliverTicket)
+                  return false;
+                auto node = flow.pending.extract(flow.pending.begin());
+                if (node.key() == flow.nextDeliverTicket)
+                  ++flow.nextDeliverTicket;
+                deliver(std::move(node.mapped()));
+                it = m_Flows.find(key);
+                return it != m_Flows.end() and not it->second.pending.empty()
+                    and it->second.pending.begin()->first <= it->second.nextDeliverTicket;
+              });
+        }
+
+        m_FlushScheduled.store(false, std::memory_order_seq_cst);
+        if (m_Completed.empty())
+          return;
+        if (m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
+          return;
+      }
+    }
+
+    /// Remove per-key state for an expired or reset flow (owning actor thread only).
+    void
+    EraseKey(const Key& key)
+    {
+      m_Flows.erase(key);
+    }
+
+    /// Remove idle flow entries for which keepKey(key) returns false (owning actor thread only).
+    template <typename KeepPred>
+    void
+    PruneKeys(KeepPred&& keepKey)
+    {
+      std::erase_if(m_Flows, [&](const auto& kv) {
+        return kv.second.pending.empty() and not keepKey(kv.first);
+      });
     }
 
     /// Release the scheduled-flush flag if dispatching onto the owning actor was skipped

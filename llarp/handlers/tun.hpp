@@ -168,15 +168,17 @@ namespace llarp::handlers
    protected:
     struct WritePacket
     {
-      uint64_t seqno;
+      net::ipv6addr_t src{};
+      uint64_t seqno{0};
       net::IPPacket pkt;
-
-      bool
-      operator>(const WritePacket& other) const;
     };
 
-    /// queue for sending packets to user from network
-    util::descending_priority_queue<WritePacket> m_NetworkToUserPktQueue;
+    /// queue for sending packets to user from network (drained round-robin per source IP)
+    std::vector<WritePacket> m_NetworkToUserPktQueue;
+    size_t m_NetworkToUserDrainCursor{0};
+
+    void
+    FlushNetworkToUserPktQueue();
 
     runtime::Task<void>
     Pump(llarp_time_t now) override;
