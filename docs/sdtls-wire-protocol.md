@@ -257,7 +257,7 @@ If outer KeyUpdate cannot be implemented correctly, disable sending KeyUpdate an
 | Transport signatures | Ed448 on the outer DTLS handshake |
 | Classical KEX | X448. Use all 56 public-key bytes. Reject all-zero output. |
 | PQ KEM | sntrup761 from a maintained implementation |
-| Hybrid IKM | `sntrup761_ss \|\| x448_ss` (88 bytes) |
+| Hybrid IKM | `x448_ss \|\| sntrup761_ss` (88 bytes) |
 | Transcript hash | BLAKE2b-512 |
 | KDF | HKDF with HMAC-BLAKE2b-512 |
 | AEAD | XChaCha20-Poly1305 with a random 24-byte nonce |
@@ -303,12 +303,12 @@ sntrup761 wire objects are 1158-byte public keys, 1039-byte ciphertexts, and 32-
 
 There is no classical-only fallback and no KEM-only fallback. There is no ML-KEM substitution for sntrup761. There is no ML-DSA in v1. If ML-DSA is added later, it is acceptable only when paired with X25519 or X448 in a hybrid scheme.
 
-Hybrid shares concatenate sntrup761 first, then X448. RFC 9954’s concatenation method is used; the component order is the `sdtls` order, not the RFC’s illustrative classical-then-PQ example:
+Hybrid shares concatenate the fixed-size X448 value first, then sntrup761. RFC 9954’s concatenation method is used:
 
 ```
-client_share = sntrup761_pk || x448_pk     // 1214
-server_share = sntrup761_ct || x448_pk     // 1095
-IKM          = sntrup761_ss || x448_ss     // 88
+client_share = x448_pk || sntrup761_pk     // 1214
+server_share = x448_pk || sntrup761_ct     // 1095
+IKM          = x448_ss || sntrup761_ss     // 88
 ```
 
 IKM is fed to HKDF-Extract directly. There is no additional BLAKE2b pre-hash of the two secrets.
@@ -321,12 +321,14 @@ The inner handshake starts only after the outer DTLS handshake has completed and
 
 Stream 0 is ordered and reliable. The first stream-0 user message from the initiator MUST be a LIM v1 carrying the client hybrid share. The first stream-0 user message from the responder MUST be a LIM v1 carrying the server hybrid share.
 
+LIM field `h` is the hybrid handshake share.
+
 ### Client hybrid share
 
 Initiator LIM field `h`, 1214 bytes:
 
 ```
-client_share(1214) = sntrup761_pk(1158) || x448_pk(56)
+client_share(1214) = x448_pk(56) || sntrup761_pk(1158)
 ```
 
 ### Server hybrid share
@@ -334,7 +336,7 @@ client_share(1214) = sntrup761_pk(1158) || x448_pk(56)
 Responder LIM field `h`, 1095 bytes:
 
 ```
-server_share(1095) = sntrup761_ct(1039) || x448_pk(56)
+server_share(1095) = x448_pk(56) || sntrup761_ct(1039)
 ```
 
 The responder MUST verify the initiator LIM, including `h` length, perform sntrup761 encapsulation and X448, reject an all-zero X448 shared secret, then send its LIM. The initiator MUST verify the responder LIM, including `h` length, perform sntrup761 decapsulation and X448, and reject an all-zero X448 shared secret.
@@ -422,18 +424,20 @@ After the corresponding handshake or application keys are in use, every inner SC
 [ciphertext]
 ```
 
-The 64-byte header is the sequence number, a random 24-byte XChaCha20 nonce, the Poly1305 tag, and a 16-byte replay tag. Overhead is 64 bytes. Application plaintext is at most 8192 bytes, so the maximum inner SCTP user message is 8256 bytes. A frame shorter than 65 bytes is malformed.
+The 64-byte header is the sequence number, a random 24-byte XChaCha20 nonce, the Poly1305 tag, and a 16-byte uniform-random replay tag. Overhead is 64 bytes. Application plaintext is at most 8192 bytes, so the maximum inner SCTP user message is 8256 bytes. A frame shorter than 65 bytes is malformed.
 
 Encrypt:
 
 1. Choose a fresh random 24-byte nonce.
 2. Encrypt the plaintext with XChaCha20 under the stream write key and that nonce.
-3. Set `replaytag` to the first 16 bytes of `BLAKE2b-512(write_key || seq_be(8) || nonce)`.
+3. Choose a uniform-random 16-byte `replaytag`.
 4. Assemble the message with the Poly1305 tag field set to 16 zero bytes.
 5. Compute the Poly1305 tag over the entire assembled message, keyed to the Poly1305 one-time key derived from the same XChaCha20 key and nonce.
 6. Write the tag into the header.
 
-Decrypt MUST recompute `replaytag` and the Poly1305 tag, reject a mismatch, then decrypt. The Poly1305 key is the XChaCha20-Poly1305 one-time key for that nonce, not a separately published secret.
+Each transmission, including a retransmission, MUST generate a new `replaytag` and MUST recompute the Poly1305 tag. Sequence number, nonce, and ciphertext MAY be reused on retransmission of the same logical message.
+
+Decrypt MUST recompute the Poly1305 tag and reject a mismatch. The Poly1305 key is the XChaCha20-Poly1305 one-time key for that nonce, not a separately published secret. After the tag verifies, the receiver checks `replaytag` against that stream’s replay filter. A filter miss adds the tag and continues. A filter hit drops the message. Then decrypt.
 
 ### Keys, sequence numbers, and nonces
 
@@ -443,11 +447,11 @@ Each direction and each stream has its own write key and sequence counter.
 * Application epoch, streams 0–15: counters start at 0 under application keys
 * The sender increments the counter by 1 for each new logical inner message on that stream
 * Each new logical message MUST use a fresh random 24-byte nonce
-* Sequence numbers MUST NOT wrap
-* Retransmission of the same SCTP user message MUST reuse the same inner frame bytes
+* Sequence numbers MUST NOT wrap. If a stream sequence counter would overflow `2^64-1`, negotiate the next unused SCTP stream currently registered to discard so that stream takes the overflowing stream’s type, and start the new stream’s sequence at 0. If no unused discard stream remains, close the session.
+* Retransmission of the same logical message MUST reuse the same sequence number, nonce, and ciphertext, and MUST use a new `replaytag` and a recomputed Poly1305 tag
 * The inner layer MUST NOT encrypt different plaintext under a reused key and nonce
 
-SCTP retransmission therefore repeats ciphertext. It does not create a new inner record.
+SCTP retransmission therefore repeats ciphertext with a new `replaytag`. It does not create a new logical inner message.
 
 `stream_id` is the SCTP stream on which the message was delivered. After decrypt, the message type is the value of key `a` in the bencoded dict, so successful deprotection authenticates the type.
 
@@ -460,14 +464,23 @@ After decrypt:
 
 ### Replay rejection and unordered delivery
 
-Each receiver maintains a replay window per peer direction, key epoch, and stream.
+Each receiver maintains one replay filter per peer direction, key epoch, and stream, and a sequence replay window with the same scope.
+
+The replay filter stores `replaytag` values seen on that stream:
+
+* After Poly1305 verification, if `replaytag` is already in the filter, drop the message
+* If `replaytag` is not in the filter, add it and continue
+* Filter capacity is 8192 tags. When the filter is full, evict the oldest tag
+* A retransmission carries a new `replaytag`, so it is a filter miss unless that exact tag was already seen
+
+The sequence window:
 
 * Window size: 8192
 * Accept a sequence number if it has not already been accepted and it is not more than 8191 behind the highest accepted sequence number on that stream
 * After accept, mark the sequence number seen and update the highest value if needed
 * Reject duplicates
 * Reject sequence numbers older than the window
-* An exact SCTP retransmission of an already accepted frame is a duplicate and MUST NOT be delivered to the application a second time
+* A retransmission of an already accepted sequence number is a duplicate and MUST NOT be delivered to the application a second time
 
 Streams 1–6 use unordered reliable SCTP delivery. A later sequence number MAY arrive before an earlier one. The receiver MUST accept both if both are inside the window and neither is a duplicate. A highest-sequence-only filter MUST NOT be used.
 
@@ -477,7 +490,7 @@ Stream 0 is ordered. The same window still applies, so duplicates are rejected.
 
 v1 defines no inner KeyUpdate. Inner keys are independent of outer DTLS KeyUpdate.
 
-A session SHOULD rekey before inner sequence numbers approach wrap. Prefer a new inner handshake on the existing DTLS session over a full reconnect when the implementation can do that safely. A full reconnect creates a new outer DTLS connection, a new SCTP association, and a new inner handshake with fresh ephemeral keys.
+A session SHOULD rekey before inner sequence numbers approach wrap. If a stream sequence counter would overflow, negotiate the next unused discard stream as specified above. Prefer a new inner handshake on the existing DTLS session over a full reconnect when the implementation can do that safely. A full reconnect creates a new outer DTLS connection, a new SCTP association, and a new inner handshake with fresh ephemeral keys.
 
 ## SCTP profile
 
@@ -520,7 +533,7 @@ Profile constraints:
 
 Stream 0 is the ordered, reliable control channel. Handshake LIMs are the first stream-0 user messages. After both Finished messages verify, stream 0 carries later renegotiation LIMs, Link Close, and other stateful control messages.
 
-Allocated unused channels expect discard. Streams 6 and up carry discard messages unless a type is negotiated on stream 0.
+Allocated unused channels expect discard. Streams 6 and up carry discard messages unless a type is negotiated on stream 0. If a stream sequence counter or the LIM counter would overflow, stream 0 negotiates the next unused discard stream to take the overflowing stream’s role.
 
 Messages on streams 1–15 MUST NOT be dispatched before Ready. If they arrive before Ready because of cross-stream reordering, buffer them. The pre-Ready buffer size is an implementation default and MAY be tuned locally. If the buffer is full, drop further messages. If Ready is not reached before the non-ready timeout, discard the buffer and close the session.
 
@@ -550,14 +563,14 @@ LIM field encoding extends IWP. The `sdtls` size limit is the link-layer message
 | Key | Type |
 | --- | --- |
 | `a` | `"i"` |
-| `h` | hybrid share: 1214 bytes from the initiator, 1095 bytes from the responder |
+| `h` | hybrid handshake share. Initiator: `x448_pk \|\| sntrup761_pk` (1214 bytes). Responder: `x448_pk \|\| sntrup761_ct` (1095 bytes) |
 | `n` | 32 bytes |
 | `p` | integer, current nodes send `60000` |
 | `r` | RC |
 | `v` | `1` |
 | `z` | 64-byte Ed25519 signature |
 
-`v` is 1 because the post-quantum hybrid share is in the LIM. Decode requires those keys in sorted order and MUST fail if the encoding does not match that contract. Maximum encoded `sdtls` LIM size is whatever fits in the link-layer message limit, 8192 bytes. IWP LIM remains limited to 1280 bytes.
+`v` is 1 because the post-quantum hybrid handshake share is in LIM field `h`. Decode requires those keys in sorted order and MUST fail if the encoding does not match that contract. Maximum encoded `sdtls` LIM size is whatever fits in the link-layer message limit, 8192 bytes. IWP LIM remains limited to 1280 bytes.
 
 Sign and verify:
 
@@ -571,17 +584,18 @@ On the initiator, `r.k` MUST equal the identity public key from the RC used to d
 Handshake LIMs are sent before inner keys exist, so their `n` is random, as in IWP. After Ready, renegotiation `n` is not random:
 
 ```
-context = sender_role(1) || message_counter(8, big-endian)
+context = sender_role(1) || control_stream_id(2, big-endian) || message_counter(8, big-endian)
 LIM.n = InnerExporter("EXPORTER-LLARP-LIM-v1", context, 32)
 ```
 
 * Initiator `sender_role` = `0x01`
 * Responder `sender_role` = `0x02`
+* `control_stream_id` is the SCTP stream currently used for control; it starts at 0
 * Each direction has its own counter, starting at 0
 * The counter advances by 1 only when a new logical LIM is generated for this connection
 * SCTP retransmission of the same LIM MUST reuse the same `n` and MUST NOT advance the counter
 * Renegotiation generates a new LIM with the next counter
-* If a counter would overflow `2^64-1`, close the session
+* If a counter would overflow `2^64-1`, negotiate the next unused SCTP stream currently registered to discard so that stream takes the control-stream role, reset that direction’s LIM counter to 0, and continue. If no unused discard stream remains, close the session. This overflow is not expected in normal operation.
 
 The receiver MUST derive the expected renegotiation `n` from the inner session and reject any other value, in addition to validating the Ed25519 signature and embedded RC. An exporter taken from outer DTLS alone MUST NOT be accepted. IWP continues to randomize `n`.
 
@@ -599,7 +613,7 @@ Handshake LIMs are sent on stream 0 after SCTP is Established, protected by oute
 
 SCTP acknowledgement of a LIM does not by itself make either role Ready. The responder LIM is the authenticated acceptance of the initiator identity.
 
-A node that claims to be a public routing node is recognized only after both an inbound session and an outbound session exist. Before accepting a LIM from a claimed public node, dial the advertised `sdtls` address and complete a reachability test. Skip that extra test if an outbound session to that identity is already partially established and waiting for LIM acknowledgement, and the inbound LIM is from the same identity.
+A node is recognized as a routing node only when both ends have both an inbound session and an outbound session with each other open at the same time. That simultaneous pair is the reachability test. When an inbound session arrives from a node claiming to be publicly reachable, establish an outbound session to that node’s advertised `sdtls` address before accepting the inbound LIM. If this node is the initiator of an outbound session to that identity and is waiting for that LIM to be acknowledged, and an inbound LIM arrives from the same identity, accept the inbound LIM without a new test, because the outbound session is already partially established.
 
 `MapAddr` and replacement of an existing authenticated session happen only after that role's LIM verification. Ordinary link messages MUST NOT be dispatched before Ready.
 
@@ -666,6 +680,7 @@ PMTU discovery follows RFC 8899. Probe size is a candidate UDP payload budget. K
 | Handshake-pending sessions per source prefix | 8, counted only after the cookie exchange |
 | Global pending outer handshakes | 1024, counted only after the cookie exchange |
 | Handshake LIM `h` | exact sizes 1214 / 1095 |
+| Replay filter per stream | 8192 tags |
 | Concurrent sntrup761 operations | 32 |
 | Buffered SCTP messages before inner Finished | 16 |
 | Streams 1–15 messages buffered before Ready | implementation default; further messages dropped when full |
@@ -791,16 +806,16 @@ The 64-byte key is used as-is, then zero-padded to 128 bytes. The 32-byte, 128-b
 
 ### Dummy handshake shares
 
-Dummy client share uses sntrup761 public key = 1158 bytes of `0x11` and X448 public key = 56 bytes of `0x22`:
+Dummy client share uses X448 public key = 56 bytes of `0x22` and sntrup761 public key = 1158 bytes of `0x11`:
 
 ```
-1158 bytes of 0x11 || 56 bytes of 0x22
+56 bytes of 0x22 || 1158 bytes of 0x11
 ```
 
-Dummy server share uses sntrup761 ciphertext = 1039 bytes of `0x33` and X448 public key = 56 bytes of `0x44`:
+Dummy server share uses X448 public key = 56 bytes of `0x44` and sntrup761 ciphertext = 1039 bytes of `0x33`:
 
 ```
-1039 bytes of 0x33 || 56 bytes of 0x44
+56 bytes of 0x44 || 1039 bytes of 0x33
 ```
 
 ### Synthetic inner schedule
@@ -810,47 +825,47 @@ outer_bind = BLAKE2b-512("outer-dtls-exporter") =
 078dc0e3777cfb326b5713785367ed45a7a271c188dc06d25233cee271e9c5fc
 e1704f878d22aa964247170c0367854ccc911698fa8763534e4665e61a91d47a
 
-sntrup_ss = 000102...1f
 x448_ss   = 000102...37
-IKM       = sntrup_ss || x448_ss
+sntrup_ss = 000102...1f
+IKM       = x448_ss || sntrup_ss
 
 Inner Secret =
-ab851ec126600ff244eeaa138907bcc75e88a2c86d06d581967901050155697c
-7174d450c2027f686f71fda6f2b8b83280d49e50e97a5a47b91be047ada47006
+09112a7e885b9c59abbdbc24b96faca973eb9e8cc2247b02fcf17e605c754329
+1ff0fcd4eaaf5bfaa9258bd18d233ec4f341eb434f9beed500327888850bbc12
 ```
 
 ```
 transcript_hs = BLAKE2b-512(outer_bind || client_share || server_share) =
-5aad8a2077e75ac4a9b78f33406b20e381e3798a207bfc3ebf6e780b92bfe5a5
-7fa167cd155ab19121e48972a779d8b99abec9987e0b2c4c99693dbbb4ffba02
+02e8c4be93eea24f1055561f1d8cc25ad17462a11b6d1f34f9084ec804eb95a9
+570a026c9752a46eb310c26aeb9f01e68184373517bd5bf7595bc802a14e3786
 
 client_inner_handshake_traffic_secret =
-46189a30b57a6585ddf49500675639e167d05a71df70c13d214998becd0adc2a
-c25f019af8ff31d156c9283250db5103678c9d9418558e6a6fa1eb20296e2449
+51e1f398da3c9695d1965c061ed534eaa6b220c57c6c994c02c831b61fce5627
+a578b450e5b271357f11e2dbf2266f3be631f56d1683afb5bd7b38a087fc742d
 
 server_inner_handshake_traffic_secret =
-d57910bb49c038d9a9f2414a2966b80de46b0e0dbbd2cfe81bc13a21c3eed5d8
-4d1eb2220ecd5414714b7544654fd792621ec4274c30bb82cab474a099cef7a2
+a97fa88834923ee8c74c33551f3d0d4a33d6c72567d887bca14f74e2722f6a45
+8c40cb04348eecdd32a8fe57aa1c45d9725d318be7c72f2b5dd971e2ad861027
 ```
 
 Handshake stream-0 keys:
 
 ```
 client hs stream 0 key =
-ebcbde626287459cdb284eb7a3dbb1005b8bdbb70f812144501108e3bb07c884
+807e962c7cf382e4d26ecd04967fd9368a0e494062277f692bde62849ead32df
 
 server hs stream 0 key =
-44f83d483840e08c17fe0889085bed081ef15fa0f83712c3c8633aa86644920e
+664f039f5715d356112a1fb65b4e947353e73052fed83b67329ae26d97f4555c
 ```
 
 ```
 client verify_data =
-56a5b5349000d63cf2c6d47c2bc09fb8c52781048586d0d2c0a8320ae301d118
-90d2ca7823c3c44ebea96474a0270be9f3511477f76e422827ce49104068c6fa
+805cd1a11b9e849045af85e67459b192889a1f9a31690447faccf5886dca757c
+721ec157017af39e5b23e69deee0fdacf3e60046df2b9ce20688a35c45353e15
 
 server verify_data =
-64cc3f97d5cc228586f65cb5cf7660ac30c09c1216416310567b67f71f7ca809
-8db2112bb8d0fdbe10712071ffe34127264ac9a4a1bef6d7b0718dc6fec90ef7
+7fd72514c3d1dfa97d3876e4e1624a0978fa16e3cead0534532b343353b94c6a
+4270d9a08b99bf6fe08d4661c830160d9a5bc2e6f55ac7473e06f89884569c91
 ```
 
 Dummy nonce for these frame examples:
@@ -859,84 +874,90 @@ Dummy nonce for these frame examples:
 000102030405060708090a0b0c0d0e0f1011121314151617
 ```
 
+Dummy `replaytag` for these frame examples. Real tags are uniform random:
+
+```
+101112131415161718191a1b1c1d1e1f
+```
+
 Server Finished frame, seq 0:
 
 ```
 0000000000000000000102030405060708090a0b0c0d0e0f1011121314151617
-8c5805d07005e91bae8d56ce7c2a836c6370d5cf0699ef9245cd17631bc42c8e
-ce6143503d8652bf1691dc3d797409ba22c97f180423b528b8cb6493c4c5684d
-da5aaa0179582734be46990250944281cf8e97ccccfb5e9792e1fec3bef6b037
-ba
+a272db2fd5f4ebc988adc47176e86f0a101112131415161718191a1b1c1d1e1f
+14ef5084ef429f04896e5a451966664ec5805957491ccf17711ad42c4ba62a0e
+00647d8a3b809e6dea07780ed7194b4e4d922b4512781b87e5ddf7afe3f436dc
+91
 ```
 
 Client Finished frame, seq 0:
 
 ```
 0000000000000000000102030405060708090a0b0c0d0e0f1011121314151617
-54e1118ff3265a266ccb2a989ef92805999332a7c1d0c2e782f934ef90f2b0d3
-207381f34bae00b8da0ae5a7e0cfabd53363f7e34f44e1787d24f141f312de58
-ce5e0160f0f8cd4d51b7cbde1dbdd8e0a47594e0aaa0da9e34ea91459493ab66
-8f
+b89e45c75ebde8234f5e0ba6704459ec101112131415161718191a1b1c1d1e1f
+293708e979fe3e33d04047a3d1e01b5c110929c872a3ffd65aa3b0e2824ee95b
+d1822abfc0e8b2b9d88ae1505c2506ca728c1340ee3a39b136f57e05decdf285
+3f
 ```
 
 ```
 Inner Master Secret =
-bf17cc2d02c25c832f89dc9ffcbb510475224e6df9285ed5bcba55c471c7e942
-86db55cd413459a3011e7f9afdb8a6c2b738f7a271856308e5c687569c213414
+c87af4a7d3f2692cdf63188a3644e39759f7982c305172499f0ec94e686b6f68
+085242539f37b81683c05b17d4b3faf976da6f6600db8851cd6e44483856e82b
 
 transcript_fin =
-23600e2e217117ef45286e1e238cf72542dbce91cddf58e036d4fc187dc31bc1
-4799f8b69245d179cb7f986fbb0b3d64cee0ff298c20a12ea6273268908da245
+d891eb4cc007909d9f081ec39880d359a45e3d8bcc506304402e7559e2a434d0
+0228172d3b38e5cbbab035bd203fea8bb32095250cb2c854b83e75201204c8a1
 
 client_inner_application_traffic_secret =
-c34556a8a284ebf1df0ec1872c5ce9a69ddbbd51e94204c8a21091834e3fc427
-16a336d24da2e6a702f2214dc55832f76819fe6c3b79b452a1cb34f0958c6407
+97c4b9368e43d21d52e6c0c96a63d312491836c7736d70292e606ba92d8ccaf3
+7e7720c076553c657b553bd478246f5003e976cbad7c7f9c1c73632ff3bc0e65
 
 server_inner_application_traffic_secret =
-e121b7895e4c0fa51278499cf455b325a520659989a6b95284a5e530ceeae735
-b13cb39e423ae305a490ac526d9a1f86615fb9f439fa0c3150e038a81ecc84a1
+68e11ab8ef8de16bf01f557fb42ab4fecf26206b0d8cf4429ce6a87172cee1c6
+0c9b496f3e2c37600a6e66c61105e02fa26b92c3aab8c6c4268eb0bddc02aea4
 ```
 
 Client application stream keys:
 
 ```
-stream 0 key = 4e5abc8409899686308a8e594875d4033a29eeb79028e60b88567ee224c9161c
-stream 1 key = aa83b934b0a6991e02ca908365dece0733683c8edb6de00c735d4cfeb11558de
-stream 2 key = 4e698d6e3275264da9784f7ae24d2f5e6ad1d98ece9ebfacaf9d44cb94e1b1c5
-stream 3 key = b387d45c95bef9bf6dfe951db8c78714ba17caa7ced61030d21152c02343f8f9
-stream 4 key = 0114adf772e49ca4d896cfe299ef90f005c651f47286f558f08edb4347ea2ef9
-stream 5 key = 01e9b67fbd5a10ee1cb0f1a18854f6d6896cd565e4e8009ef49398b1d7b6b64f
-stream 6 key = e8b0baf18bbeda0c88e1a6bb6b363edcb8bb76fc41b3af5deb6f11421aaba757
+stream 0 key = 6443f4f8f5052a511a62b5647f0fee97b6688970e95918fd8074839f306d904f
+stream 1 key = 45c74c85f7167a0e54f976c078e262145d2d6e5a7465fe114ca62b92dd60a337
+stream 2 key = 8a19eadb22c4d099b2474dd45180beba4b02269798af17dcaf97fbfbb0b79e96
+stream 3 key = a5bb2386b3cf9c954bfd97fa36c1362cf822b06f1babc8f3104af9dbd96cd3c7
+stream 4 key = efdacd5a596f250064a3df516ad8e9a3701de1d31b8e011fcc411cc869e90204
+stream 5 key = 16dd9d7f39aa57c8d27e68bb38c24d6e5d527ba09bc33494d2c23ad84b2f8006
+stream 6 key = c1fbd46af986917263b30bdc07817f5e6b7364bcf51585c919950b0b44fa19a7
 ```
 
 Server application stream keys:
 
 ```
-stream 0 key = a365d62a1cf0b96631913bd43e83e19cad7e659b04dfd5ee5a529a651cf8f113
-stream 1 key = e19420bfb0ecb13d1892512a6fcf62526cded178006c964b2e8a3ce7cc986ccb
-stream 2 key = 1524fa35a7195d792cf0e6ba8151958dd900093a86b8a815d7f767c59999a4a6
-stream 3 key = dc8149c3bf21ade5a5e17ac83f1bd7c2f97faebe64fec8520671fee382a6172c
-stream 4 key = 4114687be67740d6f77888464b787c3c404e6250d0b130d7f96ee8823ecd3c73
-stream 5 key = 31ac3bbf25622d592321a5f5719debba46447760c1766843616bf218f3489759
-stream 6 key = 991e06920a313d963ad4448d4f476e5f0265c315c7991d2c7d91683b0773d67e
+stream 0 key = 4b620c629ddc628e182c166a06170b31bc534e8811ff11ad45503ca2910b74f5
+stream 1 key = b136d76ee5f70a1ddd4f6b4ebd26109b9ad6add751139b22b39b0e96ab61084b
+stream 2 key = 713454677a96aa28b9710def1998041940517d1e11fd221fbb6ca41523540ffb
+stream 3 key = 90a4f03db7b2efc39244d83c6d206aef3201a2d0f221148201b2c144165cecaf
+stream 4 key = 9528b688d64bd4344c81042ae1a5d5718fa93d1f4ae6a0a39cffc98ca256cf08
+stream 5 key = 79a6d9d3cd271b29da1243661115184ac5228c4731cb64db61d08fac347be970
+stream 6 key = d87f8f9bcec00160df90ac7033d8fd19307d2156b0b2fa21e9336e0036840276
 ```
 
 ### Application frame example
 
-Initiator application keys, stream 1, seq 0, dummy nonce above, plaintext `d1:a1:de` (a minimal dict, not a complete relay message):
+Initiator application keys, stream 1, seq 0, dummy nonce and dummy `replaytag` above, plaintext `d1:a1:de` (a minimal dict, not a complete relay message):
 
 ```
 0000000000000000000102030405060708090a0b0c0d0e0f1011121314151617
-beebfbec58b6e36636d52a84e74a0aa051b43ea2a36c26050151fe5e30a19426
-0510f3e4383954b0
+aa0f5d7763d61c55b2b5e4660f17506c101112131415161718191a1b1c1d1e1f
+be9e88bcc42382ec
 ```
 
-Initiator application keys, stream 0, seq 0, dummy nonce above, plaintext `d1:a1:ie`:
+Initiator application keys, stream 0, seq 0, dummy nonce and dummy `replaytag` above, plaintext `d1:a1:ie`:
 
 ```
 0000000000000000000102030405060708090a0b0c0d0e0f1011121314151617
-d2c7cfd83bacf89a2c52dcef16284340b924d496e82d070335d67b76655b0473
-fd34ab1e40eaa73b
+48c731dde48027a89b963ad7fb2de0f2101112131415161718191a1b1c1d1e1f
+c28fa2d80f8f71c4
 ```
 
 Discard encoding:
@@ -976,20 +997,20 @@ The AddressInfo belongs in RC v2 list `a`, as shown in the RC schematic above.
 
 ```
 inner_exporter_master_secret =
-63eb86d71a4db68a5bcd62a5131613879f53b9c2de26a22a84c989e07fded4ef
-6fb1579fc52938a17a7f89275b4f387e5f8edaaebe89dfa586173515010fd748
+53b91a9ae954c5ed350971dd6284cbcb436346ffc88a6258168b8c197a04b2ba
+eb1c63995adf55807117948c6208a16274653ee86ce1195d5f9875383adcbf1a
 
-initiator n, counter 0 =
-fb93fd245192c8029e14cc85ef51fba526e10169ff6e1a18b76853714ba6fc72
+initiator n, stream 0, counter 0 =
+fff2c5d23b2ec98a0bf66db15883574b11cf19f34699102fbf2227ed6f157d8c
 
-responder n, counter 0 =
-618b18138bad2337cfb81b32f47af15a6a7a2d8295b0803e47aa4071bd8089ec
+responder n, stream 0, counter 0 =
+b533294e1717be21dc0468fa561cffcfcdf4b3690ccbe446dba3c0eb9ac381a0
 
-initiator n, counter 1 =
-9c6beb1a3a711349521fc2a179f088fd3d0f20be80be22404eb19ad1d1e6cdc9
+initiator n, stream 0, counter 1 =
+f265c7c18cbfed93f92425ce04878ddb365f55a961030843bcb6124bcb975bb3
 ```
 
-Initiator and responder values differ for the same counter because `sender_role` differs.
+Initiator and responder values differ for the same counter because `sender_role` differs. These values use control stream 0.
 
 ### CRC32c
 
@@ -1032,12 +1053,16 @@ These cases MUST fail as specified. They are requirements, not a report that the
 | `sdtls` LIM larger than the link-layer message limit | Reject |
 | Bencode that does not match the structure contract | Reject, except discard extra fields after `a`=`x` |
 | Duplicate inner seq on the same stream | Drop; do not deliver twice |
+| Duplicate `replaytag` on the same stream | Drop |
+| Retransmission with a new `replaytag` of an already accepted seq | Drop; do not deliver twice |
 | Unordered stream delivers seq 2 before seq 0, both unseen | Accept both |
 | Seq more than 8191 behind the highest accepted seq | Reject |
 | Same stream key and nonce used for two different plaintexts | Forbidden; implementation MUST NOT emit this |
 | Inner frame shorter than 65 bytes | Reject |
 | Inner frame with truncated tag | Reject |
-| Inner frame with wrong `replaytag` | Reject |
+| Inner frame with a modified `replaytag` | Reject; Poly1305 fails |
+| Inner sequence or LIM counter overflow with an unused discard stream | Negotiate that stream to take the overflowing stream’s role |
+| Inner sequence or LIM counter overflow with no unused discard stream | Close |
 | 8193-byte link plaintext | Drop / fail send |
 | Reassembly that cannot hold a complete 8256-byte inner frame | Abort association |
 | Gap ACK only, later reneged | Do not report irreversible delivery success |
@@ -1059,8 +1084,8 @@ These cases MUST fail as specified. They are requirements, not a report that the
 | IWP AddressInfo decoded with `sdtls` v1 rules | Reject; IWP stays on its existing version |
 | MapAddr before LIM verification | Forbidden |
 | Send queue full | Send fails; upper layer sees a dropped delivery |
-| Claimed public node without inbound and outbound sessions | Do not recognize as a public routing node |
-| LIM from a claimed public node before reachability, with no partial outbound session | Do not accept |
+| Claimed public node without simultaneous inbound and outbound sessions at both ends | Do not recognize as a routing node |
+| LIM from a claimed public node before outbound reachability, with no partial outbound session | Do not accept |
 
 ## Implementation checklist
 
@@ -1076,14 +1101,15 @@ These cases MUST fail as specified. They are requirements, not a report that the
 * [ ] Wipe IKM, `Inner Secret`, `derived`, `Inner Master Secret`, and `outer_bind` once their outputs exist
 * [ ] No outer-only fallback and no classical-only or KEM-only inner fallback
 * [ ] HMAC keys that are not 64 bytes are replaced with BLAKE2b-512(key)
-* [ ] Handshake hybrid shares are in LIM `h`; renegotiation LIM `n` is the inner exporter; initiator sends first LIM
+* [ ] Handshake hybrid shares are in LIM `h` as `x448` then sntrup761; renegotiation LIM `n` is the inner exporter; initiator sends first LIM
 * [ ] MapAddr only after inner handshake and LIM verification
 * [ ] Directional Ready-session rule; newer same-direction Ready session replaces the older one
 * [ ] Fresh local UDP port per outbound session
 * [ ] Stream 0 is control; streams 1–5 carry `d`/`u`/`m`/`c`/`s`; streams 6–15 are discard unless negotiated
 * [ ] Discard parse accepts extra fields after `a`=`x` and discards them; nesting not deeper than 2
 * [ ] `sdtls` LIM may be up to the link-layer message limit; IWP LIM remains 1280
-* [ ] Per-direction-and-stream keys; replay window 8192 accepts unordered delivery
+* [ ] Per-direction-and-stream keys; uniform-random `replaytag` on each transmission; one replay filter per stream; sequence window 8192 accepts unordered delivery
+* [ ] Sequence or LIM counter overflow negotiates the next unused discard stream to take the overflowing stream’s role
 * [ ] Prefer DTLS session rekeying over a full reconnect near usage limits
 * [ ] SCTP via RFC 8261 / RFC 9260; restart chunks discarded after establishment; keepalive uses discard
 * [ ] Send queue 64 KiB default, 256 KiB maximum; delivery success is Cumulative TSN Ack
