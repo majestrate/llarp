@@ -8,7 +8,6 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/dht_message.hpp>
 
-#include <llarp/tooling/dht_event.hpp>
 #include <algorithm>
 
 namespace llarp::dht
@@ -88,4 +87,19 @@ namespace llarp::dht
     co_await dht.LookupRouterRelayed(From, txid, k, !iterative, replies);
     co_return true;
   }
+
+  FindRouterMessage::FindRouterMessage(const Key_t& from) : IMessage(from)
+  {}
+
+  FindRouterMessage::FindRouterMessage(uint64_t id, const RouterID& target)
+      : IMessage({}), targetKey(target), txid(id)
+  {}
+
+  FindRouterMessage::FindRouterMessage(uint64_t id) : IMessage({}), exploritory(true), txid(id)
+  {
+    Randomize(targetKey);
+  }
+
+  RelayedFindRouterMessage::RelayedFindRouterMessage(const Key_t& from) : FindRouterMessage(from)
+  {}
 }  // namespace llarp::dht

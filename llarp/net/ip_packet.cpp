@@ -1082,4 +1082,21 @@ namespace llarp::net
     return reply_pkt;
   }
 
+  void
+  IPPacket::bounds_check(size_t start_offset, size_t access_size) const
+  {
+    if (start_offset > _buf.size() || access_size > _buf.size() - start_offset)
+      throw std::range_error{fmt::format(
+          "IPacket::bounds_check(): {} + {} > {}", start_offset, access_size, _buf.size())};
+  }
+
+  IPPacket::IPPacket() : IPPacket{size_t{}}
+  {}
+
+  IPPacket
+  IPPacket::make_udp(SockAddr src, SockAddr dst, std::span<const byte_t> udp_body)
+  {
+    return make_udp(src.getIP(), src.port(), dst.getIP(), dst.port(), udp_body);
+  }
+
 }  // namespace llarp::net

@@ -100,4 +100,12 @@ namespace llarp::vpn
     }
   }
 
+  void
+  EgresLayer4Handler::AddSubHandler(nuint16_t, EgresPacketHandlerFunc)
+  {}
+
+  void
+  EgresLayer4Handler::RemoveSubHandler(nuint16_t)
+  {}
+
 }  // namespace llarp::vpn

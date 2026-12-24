@@ -16,4 +16,12 @@ namespace llarp::routing
     co_return h&& co_await h->HandlePathConfirmMessage(*this, r);
   }
 
+  void
+  PathConfirmMessage::Clear()
+  {
+    pathLifetime = 0s;
+    pathCreated = 0s;
+    version = 0;
+  }
+
 }  // namespace llarp::routing

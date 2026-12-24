@@ -94,16 +94,10 @@ namespace llarp::path
 
     /// get roles for this path builder
     virtual PathRole
-    GetRoles() const
-    {
-      return ePathRoleAny;
-    }
+    GetRoles() const;
 
     BuildStats
-    CurrentBuildStats() const
-    {
-      return m_BuildStats;
-    }
+    CurrentBuildStats() const;
 
     bool
     Stop() override;

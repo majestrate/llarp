@@ -745,4 +745,18 @@ namespace llarp
     }
   }
 
+  runtime::Actor&
+  OutboundMessageHandler::actor()
+  {
+    return *m_ActorPtr;
+  }
+
+  bool
+  OutboundMessageHandler::MessageQueueEntry::operator>(const MessageQueueEntry& other) const
+  {
+    if (priority != other.priority)
+      return priority < other.priority;
+    return seqno > other.seqno;
+  }
+
 }  // namespace llarp

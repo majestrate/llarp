@@ -72,10 +72,7 @@ namespace llarp
     operator==(const SockAddr& other) const;
 
     bool
-    operator!=(const SockAddr& other) const
-    {
-      return not(*this == other);
-    };
+    operator!=(const SockAddr& other) const;
 
     void
     fromString(std::string_view str, bool allow_port = true);
@@ -88,13 +85,8 @@ namespace llarp
     std::string
     hostString(bool ipv6_brackets = true) const;
 
-    inline int
-    Family() const
-    {
-      if (isIPv6())
-        return AF_INET6;
-      return AF_INET;
-    }
+    int
+    Family() const;
 
     /// Returns true if this is an empty SockAddr, defined by having no IP address set. An empty IP
     /// address with a valid port is still considered empty.
@@ -106,14 +98,8 @@ namespace llarp
     void
     setIPv4(uint8_t a, uint8_t b, uint8_t c, uint8_t d);
 
-    inline void
-    setIP(std::variant<nuint32_t, nuint128_t> ip)
-    {
-      if (auto* v4 = std::get_if<nuint32_t>(&ip))
-        setIPv4(*v4);
-      if (auto* v6 = std::get_if<nuint128_t>(&ip))
-        setIPv6(*v6);
-    }
+    void
+    setIP(std::variant<nuint32_t, nuint128_t> ip);
 
     void
     setIPv4(nuint32_t ip);
@@ -135,21 +121,15 @@ namespace llarp
 
     // Port is a native (host) value
     void
-    setPort(uint16_t port)
-    {
-      setPort(huint16_t{port});
-    }
+    setPort(uint16_t port);
 
     /// get the port of this sockaddr in network order
     net::port_t
     port() const;
 
     /// port is always returned in host order
-    inline uint16_t
-    getPort() const
-    {
-      return net::ToHost(port()).h;
-    }
+    uint16_t
+    getPort() const;
 
     /// True if this stores an IPv6 address, false if IPv4.
     bool

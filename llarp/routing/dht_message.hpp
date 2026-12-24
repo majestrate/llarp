@@ -18,10 +18,6 @@ namespace llarp::routing
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
 
     void
-    Clear() override
-    {
-      M.clear();
-      V = 0;
-    }
+    Clear() override;
   };
 }  // namespace llarp::routing

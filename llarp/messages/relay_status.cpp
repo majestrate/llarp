@@ -9,7 +9,6 @@
 #include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
-#include <llarp/tooling/path_event.hpp>
 
 #include <functional>
 #include <utility>
@@ -202,6 +201,22 @@ namespace llarp
     }
     s += ']';
     return s;
+  }
+
+  LR_StatusMessage::LR_StatusMessage(std::array<EncryptedFrame, 8> _frames)
+      : ILinkMessage(), frames(std::move(_frames))
+  {}
+
+  const char*
+  LR_StatusMessage::Name() const
+  {
+    return "RelayStatus";
+  }
+
+  uint16_t
+  LR_StatusMessage::Priority() const
+  {
+    return 6;
   }
 
 }  // namespace llarp

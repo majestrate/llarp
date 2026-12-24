@@ -454,4 +454,16 @@ namespace llarp
     co_return nullptr;
   }
 
+  size_t
+  LinkManager::CachedConnectedRouters() const
+  {
+    return m_CachedConnectedRouters.load(std::memory_order_relaxed);
+  }
+
+  size_t
+  LinkManager::CachedConnectedClients() const
+  {
+    return m_CachedConnectedClients.load(std::memory_order_relaxed);
+  }
+
 }  // namespace llarp

@@ -11,12 +11,7 @@ namespace llarp::routing
     PathLatencyMessage();
 
     void
-    Clear() override
-    {
-      T = 0;
-      L = 0;
-      version = 0;
-    }
+    Clear() override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;

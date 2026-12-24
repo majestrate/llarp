@@ -82,16 +82,10 @@ namespace llarp
     NumberOfConnectedClients() const override;
 
     size_t
-    CachedConnectedRouters() const override
-    {
-      return m_CachedConnectedRouters.load(std::memory_order_relaxed);
-    }
+    CachedConnectedRouters() const override;
 
     size_t
-    CachedConnectedClients() const override
-    {
-      return m_CachedConnectedClients.load(std::memory_order_relaxed);
-    }
+    CachedConnectedClients() const override;
 
     runtime::Task<size_t>
     NumberOfPendingConnections() const override;

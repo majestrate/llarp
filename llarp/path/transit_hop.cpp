@@ -643,4 +643,24 @@ namespace llarp::path
   {
     owningActor().dispatch([self = shared_from_this()] { self->SetSelfDestruct(); });
   }
+
+  bool
+  operator==(const TransitHopInfo& lhs, const TransitHopInfo& rhs)
+  {
+    return std::tie(lhs.txID, lhs.rxID, lhs.upstream, lhs.downstream)
+        == std::tie(rhs.txID, rhs.rxID, rhs.upstream, rhs.downstream);
+  }
+
+  bool
+  operator!=(const TransitHopInfo& lhs, const TransitHopInfo& rhs)
+  {
+    return !(lhs == rhs);
+  }
+
+  bool
+  operator<(const TransitHopInfo& lhs, const TransitHopInfo& rhs)
+  {
+    return std::tie(lhs.txID, lhs.rxID, lhs.upstream, lhs.downstream)
+        < std::tie(rhs.txID, rhs.rxID, rhs.upstream, rhs.downstream);
+  }
 }  // namespace llarp::path

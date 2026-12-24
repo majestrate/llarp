@@ -19,16 +19,10 @@ namespace llarp::service
   struct SendContext
   {
     SendContext(ServiceInfo ident, const Introduction& intro, path::PathSet* send, Endpoint* ep);
-    virtual ~SendContext()
-    {
-      ResolveAuth(AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "context destroyed"});
-    }
+    virtual ~SendContext();
 
     virtual std::shared_ptr<void>
-    SelfRef()
-    {
-      return {};
-    }
+    SelfRef();
 
     void
     AsyncEncryptAndSendTo(std::vector<std::vector<byte_t>> payloads, ProtocolType t);
@@ -57,19 +51,13 @@ namespace llarp::service
       std::coroutine_handle<> handle{};
 
       bool
-      await_ready() const noexcept
-      {
-        return false;
-      }
+      await_ready() const noexcept;
 
       void
       await_suspend(std::coroutine_handle<> h);
 
       AuthResult
-      await_resume() noexcept
-      {
-        return std::move(result);
-      }
+      await_resume() noexcept;
     };
 
     AuthWaiter* m_AuthWaiter = nullptr;
@@ -107,21 +95,10 @@ namespace llarp::service
     bool markedBad = false;
 
     void
-    ResolveAuth(AuthResult result)
-    {
-      if (auto* w = std::exchange(m_AuthWaiter, nullptr))
-      {
-        w->result = std::move(result);
-        w->handle.resume();
-      }
-    }
+    ResolveAuth(AuthResult result);
 
     virtual bool
-    ShiftIntroduction(bool rebuild = true)
-    {
-      (void)rebuild;
-      return true;
-    }
+    ShiftIntroduction(bool rebuild = true);
 
     virtual void
     ShiftIntroRouter(const RouterID) = 0;

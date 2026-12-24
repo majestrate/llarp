@@ -33,4 +33,10 @@ namespace llarp
     }
     co_return true;
   }
+
+  const char*
+  DHTImmediateMessage::Name() const
+  {
+    return "DHTImmediate";
+  }
 }  // namespace llarp

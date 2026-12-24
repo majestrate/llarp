@@ -5,7 +5,6 @@
 #include <llarp/serialize.hpp>
 #include <llarp/util/time.hpp>
 #include <llarp/constants/link_layer.hpp>
-#include <llarp/tooling/rc_event.hpp>
 
 namespace llarp
 {

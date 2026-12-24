@@ -179,4 +179,10 @@ namespace llarp::log
     }
   }
 
+  void
+  set_log_level(std::string lvl)
+  {
+    set_log_level(level_from_string(lowercase_ascii_string(std::move(lvl))));
+  }
+
 }  // namespace llarp::log

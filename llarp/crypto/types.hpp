@@ -156,22 +156,6 @@ namespace llarp
     {
       return llarp::to_hex(begin(), end());
     }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
     inline void
     Zero()
     {
@@ -244,16 +228,9 @@ namespace llarp
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -275,10 +252,7 @@ namespace llarp
       return as_array() < other.as_array();
     }
     PubKey&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     constexpr PubKey
@@ -293,10 +267,7 @@ namespace llarp
 
    public:
     PubKey() = default;
-    explicit PubKey(const byte_t* buf)
-    {
-      *this = buf;
-    }
+    explicit PubKey(const byte_t* buf);
     template <typename Kind_t>
       requires llarp::is_aligned_buffer<Kind_t>
     explicit PubKey(const Kind_t& data)
@@ -306,37 +277,12 @@ namespace llarp
     }
 
    public:
-    inline std::string
-    ToHex() const noexcept
-    {
-      return llarp::to_hex(begin(), end());
-    }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
-    inline void
-    Zero()
-    {
-      llarp::Zero(data(), size());
-    }
-    inline bool
-    IsZero() const
-    {
-      return ::sodium_is_zero(data(), size());
-    }
+    std::string
+    ToHex() const noexcept;
+    void
+    Zero();
+    bool
+    IsZero() const;
 
     std::string
     ToString() const;
@@ -344,16 +290,10 @@ namespace llarp
     bool
     FromString(const std::string& str);
 
-    operator RouterID() const
-    {
-      return RouterID{data()};
-    }
+    operator RouterID() const;
 
     bool
-    operator==(const RouterID& rid) const
-    {
-      return as_array() == rid.as_array();
-    }
+    operator==(const RouterID& rid) const;
   };
 
   inline auto
@@ -427,16 +367,9 @@ namespace llarp
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -458,10 +391,7 @@ namespace llarp
       return as_array() < other.as_array();
     }
     SecretKey&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     SecretKey
@@ -476,10 +406,7 @@ namespace llarp
 
    public:
     SecretKey() = default;
-    explicit SecretKey(const byte_t* buf)
-    {
-      *this = buf;
-    }
+    explicit SecretKey(const byte_t* buf);
     template <typename Kind_t>
       requires llarp::is_aligned_buffer<Kind_t>
     explicit SecretKey(const Kind_t& data)
@@ -489,37 +416,12 @@ namespace llarp
     }
 
    public:
-    inline std::string
-    ToHex() const noexcept
-    {
-      return llarp::to_hex(begin(), end());
-    }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
-    inline void
-    Zero()
-    {
-      llarp::Zero(data(), size());
-    }
-    inline bool
-    IsZero() const
-    {
-      return ::sodium_is_zero(data(), size());
-    }
+    std::string
+    ToHex() const noexcept;
+    void
+    Zero();
+    bool
+    IsZero() const;
 
    public:
     ~SecretKey();
@@ -534,16 +436,10 @@ namespace llarp
     Recalculate();
 
     std::string_view
-    ToString() const
-    {
-      return "[secretkey]";
-    }
+    ToString() const;
 
     PubKey
-    toPublic() const
-    {
-      return PubKey(data() + 32);
-    }
+    toPublic() const;
 
     /// Computes the private key from the secret key (which is actually the
     /// seed)
@@ -612,16 +508,9 @@ namespace llarp
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -643,10 +532,7 @@ namespace llarp
       return as_array() < other.as_array();
     }
     PrivateKey&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     PrivateKey
@@ -661,10 +547,7 @@ namespace llarp
 
    public:
     PrivateKey() = default;
-    explicit PrivateKey(const byte_t* buf)
-    {
-      *this = buf;
-    }
+    explicit PrivateKey(const byte_t* buf);
     template <typename Kind_t>
       requires llarp::is_aligned_buffer<Kind_t>
     explicit PrivateKey(const Kind_t& data)
@@ -674,37 +557,12 @@ namespace llarp
     }
 
    public:
-    inline std::string
-    ToHex() const noexcept
-    {
-      return llarp::to_hex(begin(), end());
-    }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
-    inline void
-    Zero()
-    {
-      llarp::Zero(data(), size());
-    }
-    inline bool
-    IsZero() const
-    {
-      return ::sodium_is_zero(data(), size());
-    }
+    std::string
+    ToHex() const noexcept;
+    void
+    Zero();
+    bool
+    IsZero() const;
 
    public:
     ~PrivateKey();
@@ -728,10 +586,7 @@ namespace llarp
     }
 
     std::string_view
-    ToString() const
-    {
-      return "[privatekey]";
-    }
+    ToString() const;
 
     /// Computes the public key
     bool
@@ -787,16 +642,9 @@ namespace llarp
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -818,10 +666,7 @@ namespace llarp
       return as_array() < other.as_array();
     }
     IdentitySecret&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     IdentitySecret
@@ -850,10 +695,7 @@ namespace llarp
     LoadFromFile(const fspath_t& fname);
 
     std::string_view
-    ToString() const
-    {
-      return "[IdentitySecret]";
-    }
+    ToString() const;
   };
 
   template <>
@@ -916,16 +758,9 @@ namespace llarp
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -947,10 +782,7 @@ namespace llarp
       return as_array() < other.as_array();
     }
     Signature&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     constexpr Signature
@@ -965,10 +797,7 @@ namespace llarp
 
    public:
     Signature() = default;
-    explicit Signature(const byte_t* buf)
-    {
-      *this = buf;
-    }
+    explicit Signature(const byte_t* buf);
     template <typename Kind_t>
       requires llarp::is_aligned_buffer<Kind_t>
     explicit Signature(const Kind_t& data)
@@ -978,37 +807,12 @@ namespace llarp
     }
 
    public:
-    inline std::string
-    ToHex() const noexcept
-    {
-      return llarp::to_hex(begin(), end());
-    }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
-    inline void
-    Zero()
-    {
-      llarp::Zero(data(), size());
-    }
-    inline bool
-    IsZero() const
-    {
-      return ::sodium_is_zero(data(), size());
-    }
+    std::string
+    ToHex() const noexcept;
+    void
+    Zero();
+    bool
+    IsZero() const;
 
    public:
     byte_t*
@@ -1024,13 +828,7 @@ namespace llarp
     Lo() const;
 
     bool
-    FromBytestring(std::span<const byte_t> buf)
-    {
-      if (buf.size() != size())
-        return false;
-      std::ranges::copy(buf, data());
-      return true;
-    }
+    FromBytestring(std::span<const byte_t> buf);
   };
 
   using TunnelNonce = AlignedBuffer<TUNNONCESIZE>;
@@ -1088,16 +886,9 @@ namespace llarp
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -1119,10 +910,7 @@ namespace llarp
       return as_array() < other.as_array();
     }
     PQKeyPair&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     PQKeyPair
@@ -1137,10 +925,7 @@ namespace llarp
 
    public:
     PQKeyPair() = default;
-    explicit PQKeyPair(const byte_t* buf)
-    {
-      *this = buf;
-    }
+    explicit PQKeyPair(const byte_t* buf);
     template <typename Kind_t>
       requires llarp::is_aligned_buffer<Kind_t>
     explicit PQKeyPair(const Kind_t& data)
@@ -1150,37 +935,12 @@ namespace llarp
     }
 
    public:
-    inline std::string
-    ToHex() const noexcept
-    {
-      return llarp::to_hex(begin(), end());
-    }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
-    inline void
-    Zero()
-    {
-      llarp::Zero(data(), size());
-    }
-    inline bool
-    IsZero() const
-    {
-      return ::sodium_is_zero(data(), size());
-    }
+    std::string
+    ToHex() const noexcept;
+    void
+    Zero();
+    bool
+    IsZero() const;
 
    public:
     ~PQKeyPair();

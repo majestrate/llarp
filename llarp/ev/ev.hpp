@@ -142,15 +142,7 @@ namespace llarp
     // event loop thread this completes immediately without suspending; otherwise it suspends via
     // `schedule_soon()` to resume on the next event loop iteration.
     runtime::Task<void>
-    schedule()
-    {
-      if (inEventLoop())
-      {
-        wakeup();
-        co_return;
-      }
-      co_await schedule_soon();
-    }
+    schedule();
 
     // Suspends the calling coroutine and resumes it on the next event loop cycle; can be called
     // from any thread. Unlike `schedule()`, this always suspends even when called from the event
@@ -208,10 +200,7 @@ namespace llarp
     // Returns the uvw::Loop *if* this event loop is backed by a uvw event loop (i.e. the default),
     // nullptr otherwise.  (This base class default always returns nullptr).
     virtual std::shared_ptr<uvw::Loop>
-    MaybeGetUVWLoop()
-    {
-      return nullptr;
-    }
+    MaybeGetUVWLoop();
 
     // Triggers an event loop wakeup; use when something has been done that requires the event loop
     // to wake up (e.g. adding to queues).  This is called implicitly by schedule() and
@@ -235,21 +224,10 @@ namespace llarp
 
     /// Take ownership of and launch a root Task<void> on this event loop.
     void
-    spawn(runtime::Task<void> task)
-    {
-      auto h = task.release();
-      if (not h)
-        return;
-      m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
-      h.promise().owner_active = m_ActiveTasks;
-      h.resume();
-    }
+    spawn(runtime::Task<void> task);
 
     size_t
-    active_tasks() const noexcept
-    {
-      return m_ActiveTasks->load(std::memory_order_acquire);
-    }
+    active_tasks() const noexcept;
 
    private:
     std::shared_ptr<std::atomic<size_t>> m_ActiveTasks = std::make_shared<std::atomic<size_t>>(0);

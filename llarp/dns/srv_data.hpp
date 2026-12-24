@@ -55,12 +55,6 @@ namespace llarp::dns
       return toTupleRef() == other.toTupleRef();
     }
 
-    bool
-    BEncode(std::span<byte_t>&) const;
-
-    bool
-    BDecode(std::span<const byte_t>&);
-
     static SRVData
     fromTuple(SRVTuple tuple);
 

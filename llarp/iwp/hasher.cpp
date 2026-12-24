@@ -137,4 +137,10 @@ namespace llarp::iwp
     co_return msgs;
   }
 
+  bool
+  Hasher::VerifyResult::operator>(const VerifyResult& other) const
+  {
+    return msgid > other.msgid;
+  }
+
 }  // namespace llarp::iwp

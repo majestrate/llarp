@@ -17,22 +17,12 @@ namespace llarp
 
   struct EncryptedFrame : public Encrypted<EncryptedFrameSize>
   {
-    EncryptedFrame() : EncryptedFrame(EncryptedFrameBodySize)
-    {}
+    EncryptedFrame();
 
-    EncryptedFrame(size_t sz)
-        : Encrypted<EncryptedFrameSize>(
-              std::min(sz, EncryptedFrameBodySize) + EncryptedFrameOverheadSize)
-    {}
+    EncryptedFrame(size_t sz);
 
     void
-    Resize(size_t sz)
-    {
-      if (sz <= EncryptedFrameSize)
-      {
-        _sz = sz;
-      }
-    }
+    Resize(size_t sz);
 
     bool
     DoEncrypt(const SharedSecret& shared, bool noDH = false);
@@ -49,20 +39,12 @@ namespace llarp
 
   struct AsyncFrameDecrypter
   {
-    explicit AsyncFrameDecrypter(const SecretKey& secretkey) : seckey(secretkey)
-    {}
+    explicit AsyncFrameDecrypter(const SecretKey& secretkey);
 
     const SecretKey& seckey;
     EncryptedFrame target;
 
     runtime::Task<std::optional<std::span<byte_t>>>
-    AsyncDecrypt(const EncryptedFrame& frame, runtime::Actor& worker)
-    {
-      target = frame;
-      co_await worker.schedule();
-      if (target.DecryptInPlace(seckey))
-        co_return target.Buffer().subspan(EncryptedFrameOverheadSize);
-      co_return std::nullopt;
-    }
+    AsyncDecrypt(const EncryptedFrame& frame, runtime::Actor& worker);
   };
 }  // namespace llarp

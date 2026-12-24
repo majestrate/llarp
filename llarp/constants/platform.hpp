@@ -48,14 +48,6 @@ namespace llarp::platform
 #endif
       ;
 
-  /// are we running with pybind simulation mode enabled?
-  inline constexpr bool is_simulation =
-#ifdef LOKINET_HIVE
-      true
-#else
-      false
-#endif
-      ;
   /// do we have systemd support ?
   // on cross compiles sometimes weird permutations of target and host make this value not correct,
   // this ensures it always is

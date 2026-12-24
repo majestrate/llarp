@@ -2,7 +2,6 @@
 #include <llarp/config/config.hpp>  // for ensure_config
 #include <llarp/constants/version.hpp>
 #include <llarp.hpp>
-#include <llarp/util/lokinet_init.h>
 #include <llarp/util/exceptions.hpp>
 #include <llarp/util/fs.hpp>
 #include <llarp/util/str.hpp>

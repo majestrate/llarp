@@ -77,4 +77,20 @@ namespace llarp::dht
     }
     co_return true;
   }
+
+  FindIntroMessage::FindIntroMessage(const Key_t& from, bool relay, uint64_t order) : IMessage(from)
+  {
+    relayed = relay;
+    relayOrder = order;
+  }
+
+  FindIntroMessage::FindIntroMessage(const llarp::service::Tag& tag, uint64_t txid)
+      : IMessage({}), tagName(tag), txID(txid)
+  {}
+
+  FindIntroMessage::FindIntroMessage(uint64_t txid, const Key_t& addr, uint64_t order)
+      : IMessage({}), location(addr), txID(txid), relayOrder(order)
+  {
+    tagName.Zero();
+  }
 }  // namespace llarp::dht

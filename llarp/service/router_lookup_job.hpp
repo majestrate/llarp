@@ -43,12 +43,7 @@ namespace llarp::service
     llarp_time_t started;
 
     bool
-    IsExpired(llarp_time_t now) const
-    {
-      if (now < started)
-        return false;
-      return now - started > 30s;
-    }
+    IsExpired(llarp_time_t now) const;
 
     void
     InformResult(std::vector<RouterContact> result);

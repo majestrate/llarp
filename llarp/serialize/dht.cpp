@@ -30,20 +30,20 @@ namespace llarp::serialize
   BEncode::decode(bt_dict_consumer& in, service::EncryptedIntroSet& intro)
   {
     if (in.skip_until("d"))
-      load_fixed(intro.derivedSigningKey, in.consume_span());
+      load_fixed(intro.derivedSigningKey, in.consume_bytespan());
     if (in.skip_until("n"))
-      load_fixed(intro.nounce, in.consume_span());
+      load_fixed(intro.nounce, in.consume_bytespan());
     if (in.skip_until("s"))
       intro.signedAt = llarp_time_t{in.consume_integer<uint64_t>()};
     if (in.skip_until("x"))
     {
-      auto bytes = in.consume_span();
+      auto bytes = in.consume_bytespan();
       if (bytes.size() > service::MAX_INTROSET_SIZE)
         throw bt_deserialize_invalid{"introset payload too large"};
       intro.introsetPayload.assign(bytes.begin(), bytes.end());
     }
     if (in.skip_until("z"))
-      load_fixed(intro.sig, in.consume_span());
+      load_fixed(intro.sig, in.consume_bytespan());
   }
 
   void
@@ -168,11 +168,11 @@ namespace llarp::serialize
     if (in.skip_until("A") and in.consume_string() != "F")
       throw bt_deserialize_invalid{"unexpected find intro type"};
     if (in.skip_until("N"))
-      load_fixed(msg.tagName, in.consume_span());
+      load_fixed(msg.tagName, in.consume_bytespan());
     if (in.skip_until("O"))
       msg.relayOrder = in.consume_integer<uint64_t>();
     if (in.skip_until("S"))
-      load_fixed(msg.location, in.consume_span());
+      load_fixed(msg.location, in.consume_bytespan());
     if (in.skip_until("T"))
       msg.txID = in.consume_integer<uint64_t>();
     if (in.skip_until("V"))
@@ -193,7 +193,7 @@ namespace llarp::serialize
     if (in.skip_until("I"))
       msg.iterative = in.consume_integer<uint64_t>() != 0;
     if (in.skip_until("K"))
-      load_fixed(msg.targetKey, in.consume_span());
+      load_fixed(msg.targetKey, in.consume_bytespan());
     if (in.skip_until("T"))
       msg.txid = in.consume_integer<uint64_t>();
     if (in.skip_until("V"))
@@ -217,7 +217,7 @@ namespace llarp::serialize
     if (in.skip_until("K"))
     {
       dht::Key_t closer;
-      load_fixed(closer, in.consume_span());
+      load_fixed(closer, in.consume_bytespan());
       msg.closer = closer;
     }
     if (in.skip_until("T"))
@@ -234,7 +234,7 @@ namespace llarp::serialize
     if (in.skip_until("K"))
     {
       msg.closerTarget = std::make_unique<dht::Key_t>();
-      load_fixed(*msg.closerTarget, in.consume_span());
+      load_fixed(*msg.closerTarget, in.consume_bytespan());
     }
     if (in.skip_until("N"))
     {
@@ -242,7 +242,7 @@ namespace llarp::serialize
       while (not list.is_finished())
       {
         RouterID id;
-        load_fixed(id, list.consume_span());
+        load_fixed(id, list.consume_bytespan());
         msg.nearKeys.emplace_back(id);
       }
     }
@@ -302,7 +302,7 @@ namespace llarp::serialize
     if (in.skip_until("A") and in.consume_string() != "N")
       throw bt_deserialize_invalid{"unexpected find name type"};
     if (in.skip_until("H"))
-      load_fixed(msg.NameHash, in.consume_span());
+      load_fixed(msg.NameHash, in.consume_bytespan());
     if (in.skip_until("T"))
       msg.TxID = in.consume_integer<uint64_t>();
   }
@@ -314,13 +314,13 @@ namespace llarp::serialize
       throw bt_deserialize_invalid{"unexpected got name type"};
     if (in.skip_until("D"))
     {
-      auto bytes = in.consume_span();
+      auto bytes = in.consume_bytespan();
       if (bytes.size() > 128)
         throw bt_deserialize_invalid{"name data too big"};
       msg.result.ciphertext.assign(bytes.begin(), bytes.end());
     }
     if (in.skip_until("N"))
-      load_fixed(msg.result.nonce, in.consume_span());
+      load_fixed(msg.result.nonce, in.consume_bytespan());
     if (in.skip_until("T"))
       msg.TxID = in.consume_integer<uint64_t>();
   }

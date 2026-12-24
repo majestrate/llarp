@@ -43,25 +43,14 @@ namespace llarp::path
     ToString() const;
   };
 
-  inline bool
-  operator==(const TransitHopInfo& lhs, const TransitHopInfo& rhs)
-  {
-    return std::tie(lhs.txID, lhs.rxID, lhs.upstream, lhs.downstream)
-        == std::tie(rhs.txID, rhs.rxID, rhs.upstream, rhs.downstream);
-  }
+  bool
+  operator==(const TransitHopInfo& lhs, const TransitHopInfo& rhs);
 
-  inline bool
-  operator!=(const TransitHopInfo& lhs, const TransitHopInfo& rhs)
-  {
-    return !(lhs == rhs);
-  }
+  bool
+  operator!=(const TransitHopInfo& lhs, const TransitHopInfo& rhs);
 
-  inline bool
-  operator<(const TransitHopInfo& lhs, const TransitHopInfo& rhs)
-  {
-    return std::tie(lhs.txID, lhs.rxID, lhs.upstream, lhs.downstream)
-        < std::tie(rhs.txID, rhs.rxID, rhs.upstream, rhs.downstream);
-  }
+  bool
+  operator<(const TransitHopInfo& lhs, const TransitHopInfo& rhs);
 
   struct PathContext;
   struct TransitHop;

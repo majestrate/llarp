@@ -90,10 +90,7 @@ namespace llarp
     stopActor();
 
     runtime::Actor&
-    actor()
-    {
-      return *m_ActorPtr;
-    }
+    actor();
 
    private:
     struct SendWaiter
@@ -122,13 +119,8 @@ namespace llarp
       RouterID router;
       LinkLayer_ptr link;
 
-      inline bool
-      operator>(const MessageQueueEntry& other) const
-      {
-        if (priority != other.priority)
-          return priority < other.priority;
-        return seqno > other.seqno;
-      }
+      bool
+      operator>(const MessageQueueEntry& other) const;
     };
 
     struct MessageQueueStats

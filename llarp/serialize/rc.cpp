@@ -3,7 +3,6 @@
 #include <llarp/bootstrap.hpp>
 #include <llarp/constants/proto.hpp>
 #include <llarp/dns/srv_data.hpp>
-#include <llarp/encoding/bt_serialize.hpp>
 #include <llarp/net/address_info.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/router_version.hpp>
@@ -46,7 +45,7 @@ namespace llarp::serialize
     if (in.skip_until("d"))
       addr.dialect = in.consume_string();
     if (in.skip_until("e"))
-      load_fixed(addr.pubkey, in.consume_span());
+      load_fixed(addr.pubkey, in.consume_bytespan());
     if (in.skip_until("i"))
     {
       const auto ipstr = in.consume_string();
@@ -93,6 +92,48 @@ namespace llarp::serialize
   }
 
   void
+  BEncode::encode(std::span<byte_t>& buf, const RouterContact& rc)
+  {
+    if (rc.version == 0)
+    {
+      bt_dict_producer out{reinterpret_cast<char*>(buf.data()), buf.size()};
+      encode(out, rc);
+      buf = buf.subspan(out.view().size());
+    }
+    else if (rc.version == 1)
+    {
+      bt_list_producer out{reinterpret_cast<char*>(buf.data()), buf.size()};
+      encode(out, rc);
+      buf = buf.subspan(out.view().size());
+    }
+    else
+      throw std::invalid_argument{"unsupported version"};
+  }
+
+  void
+  BEncode::decode(std::span<const byte_t>& buf, RouterContact& rc)
+  {
+    if (buf.empty())
+      throw bt_deserialize_invalid{"empty buffer"};
+    if (buf.front() == 'd')
+    {
+      bt_dict_consumer in{buf};
+      decode(in, rc);
+      in.consume_end();
+      buf = buf.subspan(in.consumed_bytes());
+    }
+    else if (buf.front() == 'l')
+    {
+      bt_list_consumer in{buf};
+      decode(in, rc);
+      in.consume_end();
+      buf = buf.subspan(in.consumed_bytes());
+    }
+    else
+      throw bt_deserialize_invalid{"expected dict or list"};
+  }
+
+  void
   BEncode::encode(bt_dict_producer& out, const RouterContact& rc)
   {
     {
@@ -130,7 +171,10 @@ namespace llarp::serialize
     {
       auto srvs = out.append_list("s");
       for (const auto& srv : rc.srvRecords)
-        srvs.append_encoded(llarp::bt_serialize(srv.toTuple()));
+      {
+        auto nested = srvs.append_list();
+        encode(nested, srv);
+      }
     }
 
     out.append("u", rc.last_updated.count());
@@ -159,23 +203,23 @@ namespace llarp::serialize
     if (in.skip_until("i"))
     {
       rc.netID.Fill(0);
-      auto bytes = in.consume_span();
+      auto bytes = in.consume_bytespan();
       if (bytes.size() > rc.netID.size())
         throw bt_deserialize_invalid{"netid too long"};
       std::ranges::copy(bytes, rc.netID.begin());
     }
     if (in.skip_until("k"))
-      load_fixed(rc.pubkey, in.consume_span());
+      load_fixed(rc.pubkey, in.consume_bytespan());
     if (in.skip_until("n"))
     {
-      auto bytes = in.consume_span();
+      auto bytes = in.consume_bytespan();
       if (bytes.size() > rc.nickname.size())
         throw bt_deserialize_invalid{"nickname too long"};
       rc.nickname.fill(0);
       std::ranges::copy(bytes, rc.nickname.begin());
     }
     if (in.skip_until("p"))
-      load_fixed(rc.enckey, in.consume_span());
+      load_fixed(rc.enckey, in.consume_bytespan());
     if (in.skip_until("r"))
     {
       auto nested = in.consume_list_consumer();
@@ -188,10 +232,8 @@ namespace llarp::serialize
       auto list = in.consume_list_consumer();
       while (not list.is_finished())
       {
-        auto encoded = list.consume_list_data();
-        dns::SRVTuple tuple{};
-        llarp::bt_deserialize(encoded, tuple);
-        rc.srvRecords.emplace_back(dns::SRVData::fromTuple(std::move(tuple)));
+        auto nested = list.consume_list_consumer();
+        decode(nested, rc.srvRecords.emplace_back());
       }
     }
     if (in.skip_until("u"))
@@ -201,7 +243,7 @@ namespace llarp::serialize
     if (in.skip_until("x") and RouterContact::serializeExit)
       in.consume_list_data();
     if (in.skip_until("z"))
-      load_fixed(rc.signature, in.consume_span());
+      load_fixed(rc.signature, in.consume_bytespan());
   }
 
   void
@@ -222,7 +264,7 @@ namespace llarp::serialize
       throw bt_deserialize_invalid{"unknown router contact version"};
 
     Signature sig{};
-    load_fixed(sig, in.consume_span());
+    load_fixed(sig, in.consume_bytespan());
     auto signed_dict = std::string{in.consume_dict_data()};
     if (not in.is_finished())
       throw bt_deserialize_invalid{"router contact list too long"};

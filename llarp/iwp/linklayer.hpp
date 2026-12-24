@@ -61,10 +61,7 @@ namespace llarp::iwp
       hash(const std::shared_ptr<Session>& s) const;
 
       size_t
-      operator()(const std::shared_ptr<Session>& s) const
-      {
-        return hash(s);
-      }
+      operator()(const std::shared_ptr<Session>& s) const;
     };
 
    private:

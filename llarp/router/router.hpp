@@ -229,8 +229,6 @@ namespace llarp
     runtime::Task<void>
     PumpLL();
 
-    const llarp_time_t _randomStartDelay;
-
     Profiling _routerProfiling;
     fs::path _profilesFile;
     OutboundSessionMaker _outboundSessionMaker;
@@ -352,9 +350,6 @@ namespace llarp
 
     bool
     EnsureIdentity();
-
-    bool
-    EnsureEncryptionKey();
 
     bool
     SessionToRouterAllowed(const RouterID& router) const override;
@@ -549,13 +544,6 @@ namespace llarp
 
     // should we be sending padded messages every interval?
     bool sendPadding = false;
-
-   protected:
-    void
-    HandleRouterEvent(tooling::RouterEventPtr event) const override;
-
-    virtual bool
-    disableGossipingRC_TestingOnly();
   };
 
 }  // namespace llarp

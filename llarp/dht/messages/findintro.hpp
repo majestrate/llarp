@@ -15,21 +15,11 @@ namespace llarp::dht
     bool relayed = false;
     uint64_t relayOrder = 0;
 
-    FindIntroMessage(const Key_t& from, bool relay, uint64_t order) : IMessage(from)
-    {
-      relayed = relay;
-      relayOrder = order;
-    }
+    FindIntroMessage(const Key_t& from, bool relay, uint64_t order);
 
-    FindIntroMessage(const llarp::service::Tag& tag, uint64_t txid)
-        : IMessage({}), tagName(tag), txID(txid)
-    {}
+    FindIntroMessage(const llarp::service::Tag& tag, uint64_t txid);
 
-    explicit FindIntroMessage(uint64_t txid, const Key_t& addr, uint64_t order)
-        : IMessage({}), location(addr), txID(txid), relayOrder(order)
-    {
-      tagName.Zero();
-    }
+    explicit FindIntroMessage(uint64_t txid, const Key_t& addr, uint64_t order);
 
     ~FindIntroMessage() override;
 

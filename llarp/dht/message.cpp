@@ -109,4 +109,7 @@ namespace llarp::dht
       return false;
     }
   }
+
+  IMessage::IMessage(const Key_t& from) : From(from)
+  {}
 }  // namespace llarp::dht

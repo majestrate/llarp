@@ -105,8 +105,6 @@ namespace llarp
     check_passwd_hash(std::string pwhash, std::string challenge) = 0;
   };
 
-  inline Crypto::~Crypto() = default;
-
   /// return random 64bit unsigned interger
   uint64_t
   randint();
@@ -128,29 +126,12 @@ namespace llarp
     Crypto* m_prevCrypto;
 
    public:
-    explicit CryptoManager(Crypto* crypto) : m_prevCrypto(m_crypto)
-    {
-      m_crypto = crypto;
-    }
+    explicit CryptoManager(Crypto* crypto);
 
-    ~CryptoManager()
-    {
-      m_crypto = m_prevCrypto;
-    }
+    ~CryptoManager();
 
     static Crypto*
-    instance()
-    {
-#ifdef NDEBUG
-      return m_crypto;
-#else
-      if (m_crypto)
-        return m_crypto;
-
-      assert(false && "Cryptomanager::instance() was undefined");
-      abort();
-#endif
-    }
+    instance();
   };
 
   /// rng type that uses llarp::randint(), which is cryptographically secure
@@ -171,10 +152,7 @@ namespace llarp
     };
 
     uint64_t
-    operator()()
-    {
-      return llarp::randint();
-    };
+    operator()();
   };
 
 }  // namespace llarp

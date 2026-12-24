@@ -28,4 +28,19 @@ namespace llarp::routing
     co_return co_await h->HandleTransferTrafficMessage(*this, r);
   }
 
+  void
+  TransferTrafficMessage::Clear()
+  {
+    X.clear();
+    _size = 0;
+    version = 0;
+    protocol = service::ProtocolType::TrafficV4;
+  }
+
+  size_t
+  TransferTrafficMessage::Size() const
+  {
+    return _size;
+  }
+
 }  // namespace llarp::routing

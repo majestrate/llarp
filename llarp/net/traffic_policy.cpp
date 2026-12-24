@@ -69,4 +69,12 @@ namespace llarp::net
     return false;
   }
 
+  bool
+  ProtocolInfo::operator<(const ProtocolInfo& other) const
+  {
+    const auto h_port = ToHost(port.value_or(port_t{}));
+    const auto h_other_port = ToHost(other.port.value_or(port_t{}));
+    return std::tie(protocol, h_port) < std::tie(other.protocol, h_other_port);
+  }
+
 }  // namespace llarp::net

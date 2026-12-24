@@ -286,4 +286,20 @@ namespace llarp
     }
   };
 
+  std::optional<std::string_view>
+  config::Env::operator()() const
+  {
+    return get_env(varname);
+  }
+
+  ConfigDefinition::ConfigDefinition(bool relay) : relay{relay}
+  {}
+
+  void
+  ConfigDefinition::process()
+  {
+    validateRequiredFields();
+    acceptAllOptions();
+  }
+
 }  // namespace llarp

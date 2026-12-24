@@ -117,4 +117,11 @@ namespace llarp::util
     return f.string();
   }
 
+  size_t
+  FileHash::operator()(const fs::path& f) const
+  {
+    std::hash<std::string> h;
+    return h(filepath(f));
+  }
+
 }  // namespace llarp::util

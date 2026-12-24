@@ -27,6 +27,7 @@ namespace llarp
   struct RouterContact;
   struct RouterProfile;
   struct RouterVersion;
+  struct SecretKey;
 }  // namespace llarp
 
 namespace llarp::dht
@@ -40,6 +41,11 @@ namespace llarp::dht
   struct IMessage;
   struct PublishIntroMessage;
 }  // namespace llarp::dht
+
+namespace llarp::dns
+{
+  struct SRVData;
+}  // namespace llarp::dns
 
 namespace llarp::exit
 {
@@ -105,25 +111,9 @@ namespace llarp::serialize
     static void
     encode_buffer(std::span<byte_t>& buf, const T& value)
     {
-      if constexpr (requires(bt_dict_producer& d, bt_list_producer& l) {
-                      encode(d, value);
-                      encode(l, value);
-                    })
+      if constexpr (requires(std::span<byte_t>& b) { encode(b, value); })
       {
-        if (value.version == 0)
-        {
-          bt_dict_producer out{reinterpret_cast<char*>(buf.data()), buf.size()};
-          encode(out, value);
-          buf = buf.subspan(out.view().size());
-        }
-        else if (value.version == 1)
-        {
-          bt_list_producer out{reinterpret_cast<char*>(buf.data()), buf.size()};
-          encode(out, value);
-          buf = buf.subspan(out.view().size());
-        }
-        else
-          throw std::invalid_argument{"unsupported version"};
+        encode(buf, value);
       }
       else if constexpr (requires(bt_list_producer& l) { encode(l, value); })
       {
@@ -143,29 +133,9 @@ namespace llarp::serialize
     static void
     decode_buffer(std::span<const byte_t>& buf, T& value)
     {
-      if constexpr (requires(bt_dict_consumer& d, bt_list_consumer& l) {
-                      decode(d, value);
-                      decode(l, value);
-                    })
+      if constexpr (requires(std::span<const byte_t>& b) { decode(b, value); })
       {
-        if (buf.empty())
-          throw bt_deserialize_invalid{"empty buffer"};
-        if (buf.front() == 'd')
-        {
-          bt_dict_consumer in{buf};
-          decode(in, value);
-          in.consume_end();
-          buf = buf.subspan(in.consumed_bytes());
-        }
-        else if (buf.front() == 'l')
-        {
-          bt_list_consumer in{buf};
-          decode(in, value);
-          in.consume_end();
-          buf = buf.subspan(in.consumed_bytes());
-        }
-        else
-          throw bt_deserialize_invalid{"expected dict or list"};
+        decode(buf, value);
       }
       else if constexpr (requires(bt_list_consumer& l) { decode(l, value); })
       {
@@ -182,6 +152,11 @@ namespace llarp::serialize
         buf = buf.subspan(in.consumed_bytes());
       }
     }
+
+    static void
+    encode(std::span<byte_t>& out, const SecretKey& key);
+    static void
+    decode(std::span<const byte_t>& in, SecretKey& key);
 
     static void
     encode(bt_dict_producer& out, const DiscardMessage& msg);
@@ -232,6 +207,11 @@ namespace llarp::serialize
     decode(bt_dict_consumer& in, LR_StatusRecord& record);
 
     static void
+    encode(bt_list_producer& out, const dns::SRVData& srv);
+    static void
+    decode(bt_list_consumer& in, dns::SRVData& srv);
+
+    static void
     encode(bt_dict_producer& out, const AddressInfo& addr);
     static void
     decode(bt_dict_consumer& in, AddressInfo& addr);
@@ -241,6 +221,10 @@ namespace llarp::serialize
     static void
     decode(bt_list_consumer& in, RouterVersion& version);
 
+    static void
+    encode(std::span<byte_t>& buf, const RouterContact& rc);
+    static void
+    decode(std::span<const byte_t>& buf, RouterContact& rc);
     static void
     encode(bt_dict_producer& out, const RouterContact& rc);
     static void

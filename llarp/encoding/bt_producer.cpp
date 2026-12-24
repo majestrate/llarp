@@ -257,4 +257,10 @@ namespace llarp
     append_impl(key);
     return bt_list_producer{this};
   }
+
+  bt_dict_producer::bt_dict_producer(bt_list_producer* parent) : bt_list_producer{parent, 'd'}
+  {}
+
+  bt_dict_producer::bt_dict_producer(bt_dict_producer* parent) : bt_list_producer{parent, 'd'}
+  {}
 }  // namespace llarp

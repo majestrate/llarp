@@ -44,7 +44,7 @@ namespace llarp
 
     /// hook for utp for when we have established a connection
     virtual void
-    OnLinkEstablished(ILinkLayer*) {};
+    OnLinkEstablished(ILinkLayer*);
 
     /// called during pumping
     virtual runtime::Task<void>
@@ -60,12 +60,7 @@ namespace llarp
       DeliveryStatus status{DeliveryStatus::eDeliveryDropped};
 
       void
-      Resolve(DeliveryStatus st)
-      {
-        status = st;
-        if (auto h = std::exchange(handle, {}))
-          h.resume();
-      }
+      Resolve(DeliveryStatus st);
     };
 
     using Packet_t = std::vector<byte_t>;
@@ -79,17 +74,11 @@ namespace llarp
     /// returns true if handled (queued or dropped internally), false if unimplemented and caller
     /// should fall back to SendMessageBuffer (leaving msg untouched).
     virtual bool
-    QueueMessageBuffer(Message_t& msg, uint16_t priority = 0)
-    {
-      (void)msg;
-      (void)priority;
-      return false;
-    }
+    QueueMessageBuffer(Message_t& msg, uint16_t priority = 0);
 
     /// flush any pending outbound hashing/work after one or more QueueMessageBuffer calls.
     virtual void
-    FlushQueuedMessages()
-    {}
+    FlushQueuedMessages();
 
     /// start the connection
     virtual runtime::Task<void>
@@ -100,11 +89,7 @@ namespace llarp
 
     /// recv packet on low layer
     /// not used by utp
-    virtual runtime::Task<bool>
-    Recv_LL(Packet_t)
-    {
-      return runtime::make_ready_task(true);
-    }
+    virtual runtime::Task<bool> Recv_LL(Packet_t);
 
     /// send a keepalive to the remote endpoint
     virtual runtime::Task<bool>
@@ -140,11 +125,7 @@ namespace llarp
 
     /// handle a valid LIM
     virtual runtime::Task<bool>
-    HandleLIM(const LinkIntroMessage& msg)
-    {
-      (void)msg;
-      return runtime::make_ready_task(false);
-    }
+    HandleLIM(const LinkIntroMessage& msg);
 
     /// send queue current blacklog
     virtual size_t

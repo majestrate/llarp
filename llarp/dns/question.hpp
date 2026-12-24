@@ -27,10 +27,7 @@ namespace llarp::dns
     ToString() const;
 
     bool
-    operator==(const Question& other) const
-    {
-      return qname == other.qname && qtype == other.qtype && qclass == other.qclass;
-    }
+    operator==(const Question& other) const;
 
     std::string qname;
     QType_t qtype;

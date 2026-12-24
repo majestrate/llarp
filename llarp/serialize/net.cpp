@@ -119,7 +119,7 @@ namespace llarp::serialize
         throw bt_deserialize_invalid{"invalid exit info netmask"};
     }
     if (in.skip_until("k"))
-      load_fixed(info.pubkey, in.consume_span());
+      load_fixed(info.pubkey, in.consume_bytespan());
     if (in.skip_until("v"))
       info.version = in.consume_integer<uint64_t>();
   }

@@ -65,4 +65,13 @@ namespace llarp::service
       return *m_CurrentValues.begin();
     return std::nullopt;
   }
+
+  LNSLookupTracker::LookupInfo::LookupInfo(std::size_t wantResults, NameLookupWaiter* waiter)
+      : m_Waiters{waiter}, m_ResultsNeeded{wantResults}
+  {}
+
+  LNSLookupTracker::~LNSLookupTracker()
+  {
+    CancelAll();
+  }
 }  // namespace llarp::service

@@ -39,4 +39,9 @@ namespace llarp::dht
     parent->DHTSendTo(whoasked.node.Router(), new GotIntroMessage({}, whoasked.txid));
     co_return;
   }
+
+  TagLookup::TagLookup(
+      const TXOwner& asker, const service::Tag& tag, AbstractContext* ctx, uint64_t recursion)
+      : TX<service::Tag, service::EncryptedIntroSet>(asker, tag, ctx), recursionDepth(recursion)
+  {}
 }  // namespace llarp::dht

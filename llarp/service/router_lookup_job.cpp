@@ -43,4 +43,12 @@ namespace llarp::service
     }
   }
 
+  bool
+  RouterLookupJob::IsExpired(llarp_time_t now) const
+  {
+    if (now < started)
+      return false;
+    return now - started > 30s;
+  }
+
 }  // namespace llarp::service

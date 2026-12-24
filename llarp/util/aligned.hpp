@@ -21,11 +21,6 @@ extern "C"
   sodium_is_zero(const unsigned char* n, const size_t nlen);
 }
 
-bool
-bencode_write_bytestring(std::span<byte_t>&, const void*, size_t);
-bool
-bencode_read_string(std::span<const byte_t>&, std::span<const byte_t>&);
-
 namespace llarp::service
 {
   struct ConvoTag;

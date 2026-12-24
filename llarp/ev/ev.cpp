@@ -138,3 +138,40 @@ namespace llarp::detail
 #endif
   }
 }  // namespace llarp::detail
+
+namespace llarp
+{
+  runtime::Task<void>
+  EventLoop::schedule()
+  {
+    if (inEventLoop())
+    {
+      wakeup();
+      co_return;
+    }
+    co_await schedule_soon();
+  }
+
+  std::shared_ptr<uvw::Loop>
+  EventLoop::MaybeGetUVWLoop()
+  {
+    return nullptr;
+  }
+
+  void
+  EventLoop::spawn(runtime::Task<void> task)
+  {
+    auto h = task.release();
+    if (not h)
+      return;
+    m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
+    h.promise().owner_active = m_ActiveTasks;
+    h.resume();
+  }
+
+  size_t
+  EventLoop::active_tasks() const noexcept
+  {
+    return m_ActiveTasks->load(std::memory_order_acquire);
+  }
+}  // namespace llarp

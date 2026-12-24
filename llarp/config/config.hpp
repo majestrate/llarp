@@ -74,11 +74,8 @@ namespace llarp
     bool m_blockBogons = false;
     bool m_isRelay = false;
 
-    inline fs::path
-    data_dir_file(const fs::path& file) const
-    {
-      return m_dataDir / file;
-    }
+    fs::path
+    data_dir_file(const fs::path& file) const;
 
     size_t
     num_worker_threads() const;

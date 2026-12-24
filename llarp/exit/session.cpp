@@ -447,4 +447,85 @@ namespace llarp::exit
     pkt.ZeroSourceAddress();
     QueueUpstreamTraffic(std::move(pkt), llarp::routing::ExitPadSize, t);
   }
+
+  std::shared_ptr<path::PathSet>
+  BaseSession::GetSelf()
+  {
+    return shared_from_this();
+  }
+
+  std::weak_ptr<path::PathSet>
+  BaseSession::GetWeak()
+  {
+    return weak_from_this();
+  }
+
+  bool
+  BaseSession::ShouldBundleRC() const
+  {
+    return m_BundleRC;
+  }
+
+  path::PathRole
+  BaseSession::GetRoles() const
+  {
+    return path::ePathRoleExit;
+  }
+
+  const llarp::RouterID
+  BaseSession::Endpoint() const
+  {
+    return m_ExitRouter;
+  }
+
+  std::optional<PathID_t>
+  BaseSession::CurrentPath() const
+  {
+    if (m_CurrentPath.IsZero())
+      return std::nullopt;
+    return m_CurrentPath;
+  }
+
+  bool
+  BaseSession::ReadyWaiter::await_ready() const noexcept
+  {
+    return owner.IsReady();
+  }
+
+  BaseSession::ReadyWaiter
+  BaseSession::WaitReady()
+  {
+    return ReadyWaiter{.owner = *this};
+  }
+
+  bool
+  BaseSession::DownstreamPktSorter::operator()(
+      const DownstreamPkt& left, const DownstreamPkt& right) const
+  {
+    return left.first > right.first;
+  }
+
+  ExitSession::ExitSession(
+      const llarp::RouterID& snodeRouter,
+      std::shared_ptr<vpn::IPacketSink> sink,
+      AbstractRouter* r,
+      size_t numpaths,
+      size_t hoplen,
+      EndpointBase* parent)
+      : BaseSession{snodeRouter, std::move(sink), r, numpaths, hoplen, parent}
+  {}
+
+  void
+  ExitSession::PopulateRequest(llarp::routing::ObtainExitMessage& msg) const
+  {
+    msg.X = 0;
+    msg.E = 1;
+  }
+
+  void
+  SNodeSession::PopulateRequest(llarp::routing::ObtainExitMessage& msg) const
+  {
+    msg.X = 0;
+    msg.E = 0;
+  }
 }  // namespace llarp::exit

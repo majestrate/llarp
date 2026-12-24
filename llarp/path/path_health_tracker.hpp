@@ -34,16 +34,10 @@ namespace llarp::path
     Decay(llarp_time_t now);
 
     runtime::Actor&
-    Actor() noexcept
-    {
-      return m_Actor;
-    }
+    Actor() noexcept;
 
     const runtime::Actor&
-    Actor() const noexcept
-    {
-      return m_Actor;
-    }
+    Actor() const noexcept;
 
    private:
     void

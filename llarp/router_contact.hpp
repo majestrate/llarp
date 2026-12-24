@@ -66,16 +66,9 @@ namespace llarp
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -102,10 +95,7 @@ namespace llarp
     operator==(const NetID& other) const;
 
     bool
-    operator!=(const NetID& other) const
-    {
-      return !(*this == other);
-    }
+    operator!=(const NetID& other) const;
 
     std::string
     ToString() const;
@@ -124,10 +114,7 @@ namespace llarp
     static llarp_time_t UpdateInterval;
     static llarp_time_t StaleInsertionAge;
 
-    RouterContact()
-    {
-      Clear();
-    }
+    RouterContact();
 
     // advertised addresses
     std::vector<AddressInfo> addrs;
@@ -159,33 +146,19 @@ namespace llarp
     ToTXTRecord() const;
 
     bool
-    operator==(const RouterContact& other) const
-    {
-      return addrs == other.addrs && enckey == other.enckey && pubkey == other.pubkey
-          && signature == other.signature && nickname == other.nickname
-          && last_updated == other.last_updated && netID == other.netID;
-    }
+    operator==(const RouterContact& other) const;
 
     bool
-    operator<(const RouterContact& other) const
-    {
-      return pubkey < other.pubkey;
-    }
+    operator<(const RouterContact& other) const;
 
     bool
-    operator!=(const RouterContact& other) const
-    {
-      return !(*this == other);
-    }
+    operator!=(const RouterContact& other) const;
 
     void
     Clear();
 
     bool
-    IsExit() const
-    {
-      return false;
-    }
+    IsExit() const;
 
     bool
     HasNick() const;
@@ -222,10 +195,7 @@ namespace llarp
     Age(llarp_time_t now) const;
 
     bool
-    OtherIsNewer(const RouterContact& other) const
-    {
-      return last_updated < other.last_updated;
-    }
+    OtherIsNewer(const RouterContact& other) const;
 
     bool
     Read(const fs::path& fname);

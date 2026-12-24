@@ -12,7 +12,6 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_rc_lookup_handler.hpp>
 #include <llarp/util/buffer.hpp>
-#include <llarp/tooling/path_event.hpp>
 #include <llarp/link/link_manager.hpp>
 
 #include <functional>
@@ -558,6 +557,18 @@ namespace llarp::path
     log::debug(log_path, "{} manual rebuild {}", Name(), num);
     while (num--)
       co_await BuildOne(roles);
+  }
+
+  PathRole
+  Builder::GetRoles() const
+  {
+    return ePathRoleAny;
+  }
+
+  BuildStats
+  Builder::CurrentBuildStats() const
+  {
+    return m_BuildStats;
   }
 
 }  // namespace llarp::path

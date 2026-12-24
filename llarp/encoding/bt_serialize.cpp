@@ -63,10 +63,17 @@ namespace llarp
   }
 
   std::span<const byte_t>
-  bt_list_consumer::consume_span()
+  bt_list_consumer::consume_bytespan()
   {
-    auto value = consume_string_view();
-    return {reinterpret_cast<const byte_t*>(value.data()), value.size()};
+    if (data.empty())
+      throw bt_deserialize_invalid{"expected a string, but reached end of data"};
+    if (!is_string())
+      throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
+    std::span<const byte_t> next{reinterpret_cast<const byte_t*>(data.data()), data.size()};
+    std::span<const byte_t> result;
+    detail::bt_deserialize<std::span<const byte_t>>{}(next, result);
+    data = {reinterpret_cast<const char*>(next.data()), next.size()};
+    return result;
   }
 
   bt_list_consumer
@@ -101,7 +108,7 @@ namespace llarp
   bt_list_consumer::skip_value()
   {
     if (is_string())
-      consume_string_view();
+      consume_bytespan();
     else if (is_integer())
       detail::bt_deserialize_integer(data);
     else if (is_list())
@@ -133,7 +140,8 @@ namespace llarp
       throw bt_deserialize_invalid_type{"expected a key or dict end, found end of string"};
     if (data[0] == 'e')
       return false;
-    key_ = bt_list_consumer::consume_string_view();
+    const auto key_bytes = bt_list_consumer::consume_bytespan();
+    key_ = {reinterpret_cast<const char*>(key_bytes.data()), key_bytes.size()};
     if (data.empty() || data[0] == 'e')
       throw bt_deserialize_invalid{"dict key isn't followed by a value"};
     return true;
@@ -218,7 +226,7 @@ namespace llarp
     if (!is_string())
       throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
     std::pair<std::string_view, std::span<const byte_t>> ret;
-    ret.second = bt_list_consumer::consume_span();
+    ret.second = bt_list_consumer::consume_bytespan();
     ret.first = flush_key();
     return ret;
   }
@@ -254,7 +262,7 @@ namespace llarp
   }
 
   std::span<const byte_t>
-  bt_dict_consumer::consume_span()
+  bt_dict_consumer::consume_bytespan()
   {
     return next_span().second;
   }
@@ -344,52 +352,61 @@ namespace llarp::detail
   }
 
   void
-  bt_serialize<std::string_view>::operator()(std::ostream& os, const std::string_view& val)
+  bt_serialize<std::span<const byte_t>>::operator()(std::ostream& os, std::span<const byte_t> val)
   {
     os << val.size();
     os.put(':');
-    os.write(val.data(), val.size());
+    os.write(reinterpret_cast<const char*>(val.data()), val.size());
   }
 
   void
-  bt_deserialize<std::string_view>::operator()(std::string_view& s, std::string_view& val)
+  bt_deserialize<std::span<const byte_t>>::operator()(
+      std::span<const byte_t>& s, std::span<const byte_t>& val)
   {
     if (s.size() < 2)
       throw bt_deserialize_invalid{"Deserialize failed: given data is not an bt-encoded string"};
     if (s[0] < '0' || s[0] > '9')
-      throw bt_deserialize_invalid_type{"Expected 0-9 but found '"s + s[0] + "'"};
-    auto len = static_cast<size_t>(extract_unsigned(s));
-    if (s.empty() || s[0] != ':')
+      throw bt_deserialize_invalid_type{
+          "Expected 0-9 but found '"s + static_cast<char>(s[0]) + "'"};
+    std::string_view sv{reinterpret_cast<const char*>(s.data()), s.size()};
+    const auto before = sv.size();
+    auto len = static_cast<size_t>(extract_unsigned(sv));
+    if (sv.empty() || sv[0] != ':')
       throw bt_deserialize_invalid{"Did not find expected ':' during string deserialization"};
-    s.remove_prefix(1);
+    sv.remove_prefix(1);
 
-    if (len > s.size())
+    if (len > sv.size())
       throw bt_deserialize_invalid{
           "String deserialization failed: encoded string length is longer than the "
           "serialized data"};
 
-    val = s.substr(0, len);
-    s.remove_prefix(len);
+    const auto offset = before - sv.size();
+    val = s.subspan(offset, len);
+    s = s.subspan(offset + len);
   }
 
   void
   bt_serialize<std::string>::operator()(std::ostream& os, const std::string& val)
   {
-    bt_serialize<std::string_view>{}(os, val);
+    bt_serialize<std::span<const byte_t>>{}(
+        os, {reinterpret_cast<const byte_t*>(val.data()), val.size()});
   }
 
   void
   bt_deserialize<std::string>::operator()(std::string_view& s, std::string& val)
   {
-    std::string_view view;
-    bt_deserialize<std::string_view>{}(s, view);
-    val = {view.data(), view.size()};
+    std::span<const byte_t> next{reinterpret_cast<const byte_t*>(s.data()), s.size()};
+    std::span<const byte_t> bytes;
+    bt_deserialize<std::span<const byte_t>>{}(next, bytes);
+    s = {reinterpret_cast<const char*>(next.data()), next.size()};
+    val = {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
   }
 
   void
   bt_serialize<char*>::operator()(std::ostream& os, const char* str)
   {
-    bt_serialize<std::string_view>{}(os, {str, std::strlen(str)});
+    bt_serialize<std::span<const byte_t>>{}(
+        os, {reinterpret_cast<const byte_t*>(str), std::strlen(str)});
   }
 
   // Check that we are on a 2's complement architecture.

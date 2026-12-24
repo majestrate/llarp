@@ -31,14 +31,8 @@ namespace llarp
   using namespace std::literals;
 
   /// Returns true if the first string is equal to the second string, compared case-insensitively.
-  inline bool
-  string_iequal(std::string_view s1, std::string_view s2)
-  {
-    return std::ranges::equal(s1, s2, [](char a, char b) {
-      return std::tolower(static_cast<unsigned char>(a))
-          == std::tolower(static_cast<unsigned char>(b));
-    });
-  }
+  bool
+  string_iequal(std::string_view s1, std::string_view s2);
 
   /// Returns true if the first string matches any of the given strings case-insensitively.
   /// Arguments must be string literals, std::string, or std::string_views

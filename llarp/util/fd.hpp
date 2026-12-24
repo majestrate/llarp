@@ -14,16 +14,10 @@ namespace llarp::util
     ~FD();
 
     explicit
-    operator int() const
-    {
-      return fd();
-    }
+    operator int() const;
 
     int
-    fd() const
-    {
-      return m_FD;
-    }
+    fd() const;
 
    private:
     int m_FD;

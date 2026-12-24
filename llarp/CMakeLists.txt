@@ -5,6 +5,7 @@ target_sources(lokinet-cryptography PRIVATE
   crypto/crypto.cpp
   crypto/encrypted_frame.cpp
   crypto/types.cpp
+  serialize/crypto.cpp
 )
 
 add_library(lokinet-util
@@ -18,7 +19,7 @@ add_library(lokinet-util
   encoding/bt_value.cpp
   encoding/bt_value_producer.cpp
   encoding/hex.cpp
-  util/bencode.cpp
+  path/path_types.cpp
   util/buffer.cpp
   util/fd.cpp
   util/file.cpp
@@ -125,6 +126,7 @@ add_library(lokinet-nodedb
   STATIC
   bootstrap.cpp
   dht/kademlia.cpp
+  dht/key.cpp
   net/address_info.cpp
   net/exit_info.cpp
   net/traffic_policy.cpp
@@ -133,6 +135,7 @@ add_library(lokinet-nodedb
   router_contact.cpp
   router_id.cpp
   router_version.cpp
+  serialize/dns.cpp
   serialize/net.cpp
   serialize/rc.cpp
 )
@@ -244,6 +247,7 @@ add_library(lokinet-layer-link
   link/session.cpp
   link/server.cpp
   messages/dht_immediate.cpp
+  messages/discard.cpp
   messages/link_intro.cpp
   messages/link_message.cpp
   messages/link_message_parser.cpp
@@ -322,10 +326,6 @@ add_library(lokinet-layer-platform
   STATIC
   layers/platform/stub.cpp # todo: remove me
 )
-
-
-# interal tooling for pybind
-add_library(lokinet-tooling INTERFACE)
 
 
 # interface library for setting commone includes, linkage and flags.

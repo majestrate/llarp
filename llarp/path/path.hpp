@@ -58,12 +58,8 @@ namespace llarp::path
     llarp_time_t lifetime = default_lifetime;
   };
 
-  inline bool
-  operator<(const PathHopConfig& lhs, const PathHopConfig& rhs)
-  {
-    return std::tie(lhs.txID, lhs.rxID, lhs.rc, lhs.upstream, lhs.lifetime)
-        < std::tie(rhs.txID, rhs.rxID, rhs.rc, rhs.upstream, rhs.lifetime);
-  }
+  bool
+  operator<(const PathHopConfig& lhs, const PathHopConfig& rhs);
 
   struct Path;
   struct PathContext;
@@ -145,61 +141,35 @@ namespace llarp::path
     struct Hash
     {
       size_t
-      operator()(const Path& p) const
-      {
-        const auto& tx = p.hops[0].txID;
-        const auto& r = p.hops[0].upstream;
-        size_t h = 0;
-        for (const auto b : r)
-          h ^= b;
-        for (const auto b : tx)
-          h ^= b;
-        return h;
-      }
+      operator()(const Path& p) const;
     };
 
     /// hash for std::shared_ptr<Path>
     struct Ptr_Hash
     {
       size_t
-      operator()(const Path_ptr& p) const
-      {
-        if (p == nullptr)
-          return 0;
-        return Hash{}(*p);
-      }
+      operator()(const Path_ptr& p) const;
     };
 
     /// hash for std::shared_ptr<Path> by path endpoint
     struct Endpoint_Hash
     {
       size_t
-      operator()(const Path_ptr& p) const
-      {
-        if (p == nullptr)
-          return 0;
-        return std::hash<RouterID>{}(p->Endpoint());
-      }
+      operator()(const Path_ptr& p) const;
     };
 
     /// comparision for equal endpoints
     struct Endpoint_Equals
     {
       bool
-      operator()(const Path_ptr& left, const Path_ptr& right) const
-      {
-        return left && right && left->Endpoint() == right->Endpoint();
-      }
+      operator()(const Path_ptr& left, const Path_ptr& right) const;
     };
 
     /// unordered set of paths with unique endpoints
     using UniqueEndpointSet_t = std::unordered_set<Path_ptr, Endpoint_Hash, Endpoint_Equals>;
 
     bool
-    operator<(const Path& other) const
-    {
-      return hops < other.hops;
-    }
+    operator<(const Path& other) const;
 
     void
     MarkActive(llarp_time_t now);

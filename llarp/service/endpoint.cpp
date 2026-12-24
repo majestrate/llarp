@@ -33,7 +33,6 @@
 #include <llarp/util/str.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/link/link_manager.hpp>
-#include <llarp/tooling/dht_event.hpp>
 #include <llarp/util/priority_queue.hpp>
 
 #include <memory>
@@ -2933,5 +2932,9 @@ namespace llarp::service
       return std::nullopt;
     return itr->second;
   }
+
+  void
+  Endpoint::Thaw()
+  {}
 
 }  // namespace llarp::service

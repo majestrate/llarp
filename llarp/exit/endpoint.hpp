@@ -72,34 +72,19 @@ namespace llarp::exit
     UpdateLocalPath(const llarp::PathID_t& nextPath);
 
     llarp::path::HopHandler_ptr
-    GetCurrentPath() const
-    {
-      return m_CurrentPath;
-    }
+    GetCurrentPath() const;
 
     const llarp::PubKey&
-    PubKey() const
-    {
-      return m_remoteSignKey;
-    }
+    PubKey() const;
 
     uint64_t
-    TxRate() const
-    {
-      return m_TxRate;
-    }
+    TxRate() const;
 
     uint64_t
-    RxRate() const
-    {
-      return m_RxRate;
-    }
+    RxRate() const;
 
     net::ipv6addr_t
-    LocalIP() const
-    {
-      return m_IP;
-    }
+    LocalIP() const;
 
     const llarp_time_t createdAt;
 
@@ -118,17 +103,13 @@ namespace llarp::exit
 
     struct UpstreamBuffer
     {
-      UpstreamBuffer(llarp::net::IPPacket p, uint64_t c) : pkt{std::move(p)}, counter(c)
-      {}
+      UpstreamBuffer(llarp::net::IPPacket p, uint64_t c);
 
       llarp::net::IPPacket pkt;
       uint64_t counter;
 
       bool
-      operator>(const UpstreamBuffer& other) const
-      {
-        return counter > other.counter;
-      }
+      operator>(const UpstreamBuffer& other) const;
     };
 
     using UpstreamQueue_t = util::descending_priority_queue<UpstreamBuffer>;

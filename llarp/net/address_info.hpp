@@ -39,14 +39,8 @@ namespace llarp
     IP() const;
 
     /// get this as an v4 or throw if it is not one
-    inline net::ipv4addr_t
-    IPv4() const
-    {
-      auto ip = IP();
-      if (auto* ptr = std::get_if<net::ipv4addr_t>(&ip))
-        return *ptr;
-      throw std::runtime_error{"no ipv4 address found in address info"};
-    }
+    net::ipv4addr_t
+    IPv4() const;
 
     std::string
     ToString() const;

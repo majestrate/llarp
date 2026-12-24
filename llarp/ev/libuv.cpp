@@ -2277,5 +2277,17 @@ namespace llarp::uv
     return *m_ConnectionPool;
   }
 
+  llarp_time_t
+  Loop::time_now() const
+  {
+    return llarp::time_now_ms();
+  }
+
+  void
+  Loop::mark_io_cycle() noexcept
+  {
+    m_IOCycleDirty = true;
+  }
+
 }  // namespace llarp::uv
 #endif

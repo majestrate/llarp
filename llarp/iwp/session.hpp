@@ -327,9 +327,6 @@ namespace llarp::iwp
     HandleCreateSessionRequest(Packet_t pkt);
 
     void
-    HandleAckSession(Packet_t pkt);
-
-    void
     HandleSessionData(Packet_t pkt);
 
     bool

@@ -13,4 +13,12 @@ namespace llarp::routing
     co_return h&& co_await h->HandlePathLatencyMessage(*this, r);
   }
 
+  void
+  PathLatencyMessage::Clear()
+  {
+    T = 0;
+    L = 0;
+    version = 0;
+  }
+
 }  // namespace llarp::routing

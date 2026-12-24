@@ -69,4 +69,14 @@ namespace llarp::service
     return msg;
   }
 
+  bool
+  HiddenServiceAddressLookup::IsFor(EndpointBase::AddressVariant_t addr) const
+  {
+    if (const auto* ptr = std::get_if<Address>(&addr))
+    {
+      return Address{rootkey} == *ptr;
+    }
+    return false;
+  }
+
 }  // namespace llarp::service

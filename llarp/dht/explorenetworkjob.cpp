@@ -7,8 +7,6 @@
 
 #include <llarp/nodedb.hpp>
 
-#include <llarp/tooling/dht_event.hpp>
-
 namespace llarp::dht
 {
   static auto logcat = log::Cat("dht");
@@ -46,5 +44,16 @@ namespace llarp::dht
           });
     }
     co_return;
+  }
+
+  ExploreNetworkJob::ExploreNetworkJob(const RouterID& peer, AbstractContext* ctx)
+      : TX<RouterID, RouterID>(TXOwner{}, peer, ctx)
+  {}
+
+  bool
+  ExploreNetworkJob::Validate(const RouterID&) const
+  {
+    // TODO: check with lokid
+    return true;
   }
 }  // namespace llarp::dht

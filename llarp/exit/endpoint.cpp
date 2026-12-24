@@ -240,4 +240,44 @@ namespace llarp::exit
       item.second.clear();
     return sent;
   }
+
+  llarp::path::HopHandler_ptr
+  Endpoint::GetCurrentPath() const
+  {
+    return m_CurrentPath;
+  }
+
+  const llarp::PubKey&
+  Endpoint::PubKey() const
+  {
+    return m_remoteSignKey;
+  }
+
+  uint64_t
+  Endpoint::TxRate() const
+  {
+    return m_TxRate;
+  }
+
+  uint64_t
+  Endpoint::RxRate() const
+  {
+    return m_RxRate;
+  }
+
+  net::ipv6addr_t
+  Endpoint::LocalIP() const
+  {
+    return m_IP;
+  }
+
+  Endpoint::UpstreamBuffer::UpstreamBuffer(llarp::net::IPPacket p, uint64_t c)
+      : pkt{std::move(p)}, counter(c)
+  {}
+
+  bool
+  Endpoint::UpstreamBuffer::operator>(const UpstreamBuffer& other) const
+  {
+    return counter > other.counter;
+  }
 }  // namespace llarp::exit

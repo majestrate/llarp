@@ -15,23 +15,14 @@ namespace llarp::routing
     TunnelNonce Y;
 
     PathTransferMessage() = default;
-    PathTransferMessage(const service::ProtocolFrame& f, const PathID_t& p) : P(p), T(f)
-    {
-      Randomize(Y);
-    }
+    PathTransferMessage(const service::ProtocolFrame& f, const PathID_t& p);
     ~PathTransferMessage() override = default;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler*, AbstractRouter* r) const override;
 
     void
-    Clear() override
-    {
-      P.Zero();
-      T.Clear();
-      Zero(Y);
-      version = 0;
-    }
+    Clear() override;
 
     size_t
     overhead() const noexcept override;

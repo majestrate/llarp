@@ -9,6 +9,48 @@ namespace llarp
 {
   constexpr std::string_view SNODE_TLD = ".snode";
 
+  RouterID::RouterID(const byte_t* buf)
+  {
+    *this = buf;
+  }
+
+  std::string_view
+  RouterID::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  RouterID::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  RouterID&
+  RouterID::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  std::string
+  RouterID::ToHex() const noexcept
+  {
+    return llarp::to_hex(begin(), end());
+  }
+
+  void
+  RouterID::Zero()
+  {
+    llarp::Zero(data(), size());
+  }
+
+  bool
+  RouterID::IsZero() const
+  {
+    return ::sodium_is_zero(data(), size());
+  }
+
   std::string
   RouterID::ToString() const
   {

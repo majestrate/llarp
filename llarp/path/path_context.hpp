@@ -30,33 +30,6 @@ namespace llarp::path
 
   using TransitHop_ptr = std::shared_ptr<TransitHop>;
 
-  struct CompareTransitHop
-  {
-    bool
-    operator()(const TransitHop_ptr& lhs, const TransitHop_ptr& rhs) const
-    {
-      return compare(lhs->info.txID, rhs->info.txID);
-    }
-    bool
-    operator()(const TransitHop_ptr& hop, const PathID_t& id) const
-    {
-      return compare(hop->info.txID, id);
-    }
-    bool
-    operator()(const PathID_t& id, const TransitHop_ptr& hop) const
-    {
-      return compare(id, hop->info.txID);
-    }
-    bool
-    operator()(const PathID_t& lhs, const PathID_t& rhs) const
-    {
-      return compare(lhs, rhs);
-    }
-
-    bool
-    compare(const PathID_t&, const PathID_t&) const;
-  };
-
   struct PathContext
   {
     explicit PathContext(AbstractRouter* router);
@@ -68,9 +41,6 @@ namespace llarp::path
     void
     AllowTransit();
 
-    void
-    RejectTransit();
-
     bool
     CheckPathLimitHitByAddr(const SockAddr& addr);
 
@@ -79,9 +49,6 @@ namespace llarp::path
 
     bool
     HasTransitHop(const TransitHopInfo& info);
-
-    bool
-    HandleRelayCommit(const LR_CommitMessage& msg);
 
     void
     PutTransitHop(std::shared_ptr<TransitHop> hop);
@@ -120,12 +87,6 @@ namespace llarp::path
 
     bool
     HopIsUs(const RouterID& k) const;
-
-    bool
-    HandleLRUM(const RelayUpstreamMessage& msg);
-
-    bool
-    HandleLRDM(const RelayDownstreamMessage& msg);
 
     void
     AddOwnPath(PathSet_ptr set, Path_ptr p);

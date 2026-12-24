@@ -39,4 +39,22 @@ namespace llarp
         + std::to_string(m_Version.at(2)) + " protocol version " + std::to_string(m_ProtoVersion);
   }
 
+  bool
+  RouterVersion::operator<(const RouterVersion& other) const
+  {
+    return std::tie(m_ProtoVersion, m_Version) < std::tie(other.m_ProtoVersion, other.m_Version);
+  }
+
+  bool
+  RouterVersion::operator!=(const RouterVersion& other) const
+  {
+    return !(*this == other);
+  }
+
+  bool
+  RouterVersion::operator==(const RouterVersion& other) const
+  {
+    return m_ProtoVersion == other.m_ProtoVersion && m_Version == other.m_Version;
+  }
+
 }  // namespace llarp

@@ -33,9 +33,7 @@ namespace llarp::service
       std::size_t m_ResultsGotten = 0;
       std::size_t m_ResultsNeeded = 0;
 
-      LookupInfo(std::size_t wantResults, NameLookupWaiter* waiter)
-          : m_Waiters{waiter}, m_ResultsNeeded{wantResults}
-      {}
+      LookupInfo(std::size_t wantResults, NameLookupWaiter* waiter);
 
       bool
       IsDone() const;
@@ -47,10 +45,7 @@ namespace llarp::service
     std::unordered_map<std::string, LookupInfo> m_PendingLookups;
 
    public:
-    ~LNSLookupTracker()
-    {
-      CancelAll();
-    }
+    ~LNSLookupTracker();
 
     /// register a waiter for an lns name lookup.
     /// returns true if this caller should dispatch per-peer requests,

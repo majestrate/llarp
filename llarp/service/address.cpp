@@ -8,6 +8,66 @@ namespace llarp::service
 {
   const std::set<std::string> Address::AllowedTLDs = {".loki", ".snode"};
 
+  Address::Address(const byte_t* buf)
+  {
+    *this = buf;
+  }
+
+  Address::Address(const std::string& str)
+  {
+    if (not FromString(str))
+      throw std::runtime_error("invalid address");
+  }
+
+  Address::Address(const Data& buf) : m_data{buf}
+  {}
+
+  Address::Address(const Address& other) : m_data{other.as_array()}, subdomain{other.subdomain}
+  {}
+
+  std::string_view
+  Address::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  Address::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  Address&
+  Address::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  std::string
+  Address::ToHex() const noexcept
+  {
+    return llarp::to_hex(begin(), end());
+  }
+
+  void
+  Address::Zero()
+  {
+    llarp::Zero(data(), size());
+  }
+
+  bool
+  Address::IsZero() const
+  {
+    return ::sodium_is_zero(data(), size());
+  }
+
+  RouterID
+  Address::ToRouter() const
+  {
+    return RouterID(data());
+  }
+
   bool
   Address::PermitTLD(const char* tld)
   {

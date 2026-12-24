@@ -21,12 +21,7 @@ namespace llarp::net
     MatchesPacket(const IPPacket& pkt) const;
 
     bool
-    operator<(const ProtocolInfo& other) const
-    {
-      const auto h_port = ToHost(port.value_or(port_t{}));
-      const auto h_other_port = ToHost(other.port.value_or(port_t{}));
-      return std::tie(protocol, h_port) < std::tie(other.protocol, h_other_port);
-    }
+    operator<(const ProtocolInfo& other) const;
 
     ProtocolInfo() = default;
 

@@ -143,4 +143,65 @@ namespace llarp::vpn
     return plat;
   }
 
+  bool
+  InterfaceAddress::operator<(const InterfaceAddress& other) const
+  {
+    return std::tie(range, fam) < std::tie(other.range, other.fam);
+  }
+
+  net::ipaddr_t
+  InterfaceInfo::operator[](size_t idx) const
+  {
+    const auto& range = addrs[idx].range;
+    if (range.IsV4())
+      return net::TruncateV6(range.addr);
+    return range.addr;
+  }
+
+  NetworkInterface::NetworkInterface(InterfaceInfo info) : m_Info{std::move(info)}
+  {}
+
+  const InterfaceInfo&
+  NetworkInterface::Info() const
+  {
+    return m_Info;
+  }
+
+  void
+  NetworkInterface::MaybeWakeUpperLayers() const
+  {}
+
+  const llarp::net::Platform&
+  IRouteManager::Net() const
+  {
+    return *Net_ptr();
+  }
+
+  void
+  IRouteManager::AddBlackhole()
+  {}
+
+  void
+  IRouteManager::DelBlackhole()
+  {}
+
+  std::shared_ptr<NetworkInterface>
+  Platform::CreateInterface(InterfaceInfo info, AbstractRouter* router)
+  {
+    if (auto netif = ObtainInterface(std::move(info), router))
+    {
+      netif->Start();
+      return netif;
+    }
+    return nullptr;
+  }
+
+  std::shared_ptr<I_Packet_IO>
+  Platform::create_packet_io(
+      [[maybe_unused]] unsigned int ifindex,
+      [[maybe_unused]] const std::optional<SockAddr>& dns_upstream_src)
+  {
+    throw std::runtime_error{"raw packet io is unimplemented"};
+  }
+
 }  // namespace llarp::vpn

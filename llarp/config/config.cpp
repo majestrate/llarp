@@ -1673,4 +1673,10 @@ namespace llarp
     return config;
   }
 
+  fs::path
+  RouterConfig::data_dir_file(const fs::path& file) const
+  {
+    return m_dataDir / file;
+  }
+
 }  // namespace llarp

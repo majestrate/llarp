@@ -44,10 +44,7 @@ namespace llarp::uv
     running() const override;
 
     llarp_time_t
-    time_now() const override
-    {
-      return llarp::time_now_ms();
-    }
+    time_now() const override;
 
     runtime::Task<void>
     sleep(llarp_time_t delay_ms, runtime::Actor& resume_on) override;
@@ -107,10 +104,7 @@ namespace llarp::uv
     connection_pool() override;
 
     void
-    mark_io_cycle() noexcept
-    {
-      m_IOCycleDirty = true;
-    }
+    mark_io_cycle() noexcept;
 
    protected:
     std::shared_ptr<uvw::Loop> m_Impl;

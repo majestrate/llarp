@@ -182,4 +182,13 @@ namespace llarp
     return buf;
   }
 
+  bool
+  string_iequal(std::string_view s1, std::string_view s2)
+  {
+    return std::ranges::equal(s1, s2, [](char a, char b) {
+      return std::tolower(static_cast<unsigned char>(a))
+          == std::tolower(static_cast<unsigned char>(b));
+    });
+  }
+
 }  // namespace llarp

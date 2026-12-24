@@ -201,4 +201,10 @@ namespace llarp
     return key.LoadFromFile(path);
   }
 
+  bool
+  KeyManager::needBackup() const
+  {
+    return m_needBackup;
+  }
+
 }  // namespace llarp

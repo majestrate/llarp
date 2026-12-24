@@ -102,9 +102,6 @@ namespace llarp::service
     virtual std::unordered_map<std::string, std::string>
     NotifyParams() const;
 
-    void
-    SetHandler(IDataHandler* h);
-
     virtual bool
     Configure(const NetworkConfig& conf, const DnsConfig& dnsConf);
 
@@ -139,7 +136,7 @@ namespace llarp::service
     GetOwnedRanges() const;
 
     virtual void
-    Thaw() {};
+    Thaw();
 
     void
     ResetInternalState() override;
@@ -212,9 +209,6 @@ namespace llarp::service
 
     bool
     TryFastHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame);
-
-    void
-    SetEndpointAuth(std::shared_ptr<IAuthPolicy> policy);
 
     /// sets how we authenticate with remote address
     void
@@ -467,12 +461,6 @@ namespace llarp::service
     void
     RegenAndPublishIntroSet();
 
-    IServiceLookup*
-    GenerateLookupByTag(const Tag& tag);
-
-    void
-    PrefetchServicesByTag(const Tag& tag);
-
    private:
     runtime::Task<void>
     VerifyGotRouterAsync(RouterContact rc, dht::GotRouterMessage_constptr msg);
@@ -497,9 +485,6 @@ namespace llarp::service
         const RouterID& endpoint,
         llarp_time_t timeLeft,
         uint64_t relayOrder);
-
-    bool
-    DoNetworkIsolation(bool failed);
 
     virtual bool
     SetupNetworking();

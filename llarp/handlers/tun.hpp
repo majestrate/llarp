@@ -26,22 +26,13 @@ namespace llarp::handlers
     ~TunEndpoint() override;
 
     vpn::NetworkInterface*
-    GetVPNInterface() override
-    {
-      return m_NetIf.get();
-    }
+    GetVPNInterface() override;
 
     int
-    Rank() const override
-    {
-      return 0;
-    }
+    Rank() const override;
 
     std::string_view
-    ResolverName() const override
-    {
-      return "lokinet";
-    }
+    ResolverName() const override;
 
     runtime::Task<bool>
     MaybeHookDNS(
@@ -51,16 +42,10 @@ namespace llarp::handlers
         const SockAddr& from) override;
 
     path::PathSet_ptr
-    GetSelf() override
-    {
-      return shared_from_this();
-    }
+    GetSelf() override;
 
     std::weak_ptr<path::PathSet>
-    GetWeak() override
-    {
-      return weak_from_this();
-    }
+    GetWeak() override;
 
     void
     Thaw() override;
@@ -72,7 +57,7 @@ namespace llarp::handlers
     bool
     Configure(const NetworkConfig& conf, const DnsConfig& dnsConf) override;
 
-    void SendPacketToRemote(std::span<const byte_t>, service::ProtocolType) override{};
+    void SendPacketToRemote(std::span<const byte_t>, service::ProtocolType) override;
 
     std::string
     GetIfName() const override;
@@ -91,9 +76,6 @@ namespace llarp::handlers
 
     runtime::Task<std::optional<dns::Message>>
     HandleHookedDNSMessage(dns::Message query);
-
-    void
-    TickTun(llarp_time_t now);
 
     bool
     MapAddress(const service::Address& remote, net::ipv6addr_t ip, bool SNode);
@@ -116,10 +98,7 @@ namespace llarp::handlers
 
     /// overrides Endpoint
     std::shared_ptr<dns::Server>
-    DNS() const override
-    {
-      return m_DNS;
-    };
+    DNS() const override;
 
     /// overrides Endpoint
     bool
@@ -152,31 +131,19 @@ namespace llarp::handlers
 
     /// we have an interface addr
     bool
-    HasIfAddr() const override
-    {
-      return true;
-    }
+    HasIfAddr() const override;
 
     bool
     HasLocalIP(const net::ipv6addr_t& ip) const;
 
     std::optional<net::TrafficPolicy>
-    GetExitPolicy() const override
-    {
-      return m_TrafficPolicy;
-    }
+    GetExitPolicy() const override;
 
     std::set<IPRange>
-    GetOwnedRanges() const override
-    {
-      return m_OwnedRanges;
-    }
+    GetOwnedRanges() const override;
 
     llarp_time_t
-    PathAlignmentTimeout() const override
-    {
-      return m_PathAlignmentTimeout;
-    }
+    PathAlignmentTimeout() const override;
 
     /// ip packet against any exit policies we have
     /// returns false if this traffic is disallowed by any of those policies
@@ -189,10 +156,7 @@ namespace llarp::handlers
     ObtainAddrForIP(net::ipv6addr_t ip) const override;
 
     bool
-    HasAddress(const AlignedBuffer<32>& addr) const
-    {
-      return m_AddrToIP.find(addr) != m_AddrToIP.end();
-    }
+    HasAddress(const AlignedBuffer<32>& addr) const;
 
     /// get ip address for key unconditionally
     net::ipv6addr_t
@@ -208,10 +172,7 @@ namespace llarp::handlers
       net::IPPacket pkt;
 
       bool
-      operator>(const WritePacket& other) const
-      {
-        return seqno > other.seqno;
-      }
+      operator>(const WritePacket& other) const;
     };
 
     /// queue for sending packets to user from network
@@ -231,10 +192,6 @@ namespace llarp::handlers
     /// mark this address as active forever
     void
     MarkIPActiveForever(net::ipv6addr_t ip);
-
-    /// flush writing ip packets to interface
-    void
-    FlushWrite();
 
     /// maps ip to key
     std::unordered_map<net::ipv6addr_t, AlignedBuffer<32>> m_IPToAddr;

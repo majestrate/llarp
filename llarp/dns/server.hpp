@@ -24,8 +24,7 @@ namespace llarp::dns
     std::atomic_flag m_Done = ATOMIC_FLAG_INIT;
 
    public:
-    explicit QueryJob_Base(Message query) : m_Query{std::move(query)}
-    {}
+    explicit QueryJob_Base(Message query);
 
     virtual ~QueryJob_Base() = default;
 
@@ -76,9 +75,7 @@ namespace llarp::dns
 
    public:
     explicit PacketSource_Wrapper(
-        std::weak_ptr<PacketSource_Base> wrapped, std::shared_ptr<vpn::IPacketSink> sink)
-        : m_Wrapped{std::move(wrapped)}, m_Sink{std::move(sink)}
-    {}
+        std::weak_ptr<PacketSource_Base> wrapped, std::shared_ptr<vpn::IPacketSink> sink);
 
     bool
     WouldLoop(const SockAddr& to, const SockAddr& from) const override;
@@ -108,9 +105,7 @@ namespace llarp::dns
         std::shared_ptr<PacketSource_Base> source,
         const Message& query,
         const SockAddr& to_,
-        const SockAddr& from_)
-        : QueryJob_Base{query}, src{source}, resolver{to_}, asker{from_}
-    {}
+        const SockAddr& from_);
 
     runtime::Task<void>
     SendReply(std::span<const byte_t> replyBuf) override;
@@ -149,13 +144,11 @@ namespace llarp::dns
     /// implementation does nothing.
     virtual void
     ResetResolver(
-        [[maybe_unused]] std::optional<std::vector<SockAddr>> replace_upstream = std::nullopt)
-    {}
+        [[maybe_unused]] std::optional<std::vector<SockAddr>> replace_upstream = std::nullopt);
 
     /// cancel all pending requests and cease further operation.  Default operation is a no-op.
     virtual void
-    Down()
-    {}
+    Down();
 
     /// attempt to handle a dns message
     /// returns true if we consumed this query and it should not be processed again

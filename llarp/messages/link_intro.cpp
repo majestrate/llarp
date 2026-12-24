@@ -83,4 +83,19 @@ namespace llarp
     co_return true;
   }
 
+  LinkIntroMessage::LinkIntroMessage() : ILinkMessage()
+  {}
+
+  const char*
+  LinkIntroMessage::Name() const
+  {
+    return "LinkIntro";
+  }
+
+  uint16_t
+  LinkIntroMessage::Priority() const
+  {
+    return std::numeric_limits<uint16_t>::max();
+  }
+
 }  // namespace llarp

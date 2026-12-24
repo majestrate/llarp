@@ -8,26 +8,16 @@ namespace llarp
 {
   struct DiscardMessage final : public ILinkMessage
   {
-    DiscardMessage() : ILinkMessage()
-    {}
+    DiscardMessage();
 
     void
-    Clear() override
-    {
-      version = 0;
-    }
+    Clear() override;
 
     const char*
-    Name() const override
-    {
-      return "Discard";
-    }
+    Name() const override;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* /*router*/) const override
-    {
-      return runtime::make_ready_task(true);
-    }
+    HandleMessage(AbstractRouter* /*router*/) const override;
   };
 }  // namespace llarp
 
@@ -39,22 +29,12 @@ namespace llarp::routing
 
     DataDiscardMessage() = default;
 
-    DataDiscardMessage(const PathID_t& dst, uint64_t s) : P(dst)
-    {
-      S = s;
-      version = llarp::constants::proto_version;
-    }
+    DataDiscardMessage(const PathID_t& dst, uint64_t s);
 
     void
-    Clear() override
-    {
-      version = 0;
-    }
+    Clear() override;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override
-    {
-      co_return co_await h->HandleDataDiscardMessage(*this, r);
-    }
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
   };
 }  // namespace llarp::routing

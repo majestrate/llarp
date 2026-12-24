@@ -82,4 +82,8 @@ namespace llarp::vpn
     m_IPProtoHandler[proto] = std::make_unique<GenericLayer4Handler>(std::move(func));
   }
 
+  void
+  Layer4Handler::AddSubHandler(nuint16_t, PacketHandlerFunc_t)
+  {}
+
 }  // namespace llarp::vpn

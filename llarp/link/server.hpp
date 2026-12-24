@@ -53,11 +53,7 @@ namespace llarp
     /// handle a batch of inbound link-layer messages from a session in a single actor hop
     virtual runtime::Task<void>
     HandleLinkMessages(
-        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs)
-    {
-      for (const auto& msg : msgs)
-        co_await HandleLinkMessage(session, msg);
-    }
+        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs);
 
     /// sign a buffer with our identity key
     virtual runtime::Task<bool>
@@ -65,11 +61,7 @@ namespace llarp
 
     /// called before attempting an outbound connection
     virtual runtime::Task<void>
-    OnBeforeConnect(RouterContact rc)
-    {
-      (void)rc;
-      return runtime::make_ready_task();
-    }
+    OnBeforeConnect(RouterContact rc);
 
     /// called when a session handshake completes
     virtual runtime::Task<void>
@@ -322,17 +314,13 @@ namespace llarp
       std::coroutine_handle<> handle{};
 
       bool
-      await_ready() const noexcept
-      {
-        return false;
-      }
+      await_ready() const noexcept;
 
       bool
       await_suspend(std::coroutine_handle<> h);
 
       void
-      await_resume() const noexcept
-      {}
+      await_resume() const noexcept;
     };
 
     void

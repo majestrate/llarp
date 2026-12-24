@@ -19,31 +19,17 @@ namespace llarp
 
   /// Bytes already consumed from `original`, which must be a prefix of the region `remaining`
   /// still points into (typically `remaining` is `original` after one or more `subspan` advances).
-  inline std::span<byte_t>
-  span_consumed(std::span<byte_t> original, std::span<byte_t> remaining)
-  {
-    assert(remaining.data() >= original.data());
-    return original.first(static_cast<size_t>(remaining.data() - original.data()));
-  }
+  std::span<byte_t>
+  span_consumed(std::span<byte_t> original, std::span<byte_t> remaining);
 
-  inline std::span<const byte_t>
-  span_consumed(std::span<const byte_t> original, std::span<const byte_t> remaining)
-  {
-    assert(remaining.data() >= original.data());
-    return original.first(static_cast<size_t>(remaining.data() - original.data()));
-  }
+  std::span<const byte_t>
+  span_consumed(std::span<const byte_t> original, std::span<const byte_t> remaining);
 
-  inline byte_view_t
-  to_byte_view(std::span<const byte_t> s)
-  {
-    return {s.data(), s.size()};
-  }
+  byte_view_t
+  to_byte_view(std::span<const byte_t> s);
 
-  inline std::vector<byte_t>
-  span_copy(std::span<const byte_t> s)
-  {
-    return {s.begin(), s.end()};
-  }
+  std::vector<byte_t>
+  span_copy(std::span<const byte_t> s);
 
   /// Bytes of a contiguous container, without copying them.
   /// Mutable elements are const_cast to const: the caller promises not to modify
@@ -64,14 +50,8 @@ namespace llarp
     }
   }
 
-  inline bool
-  span_starts_with(std::span<const byte_t> data, std::string_view prefix)
-  {
-    if (data.size() < prefix.size())
-      return false;
-    return std::ranges::equal(
-        prefix, std::string_view{reinterpret_cast<const char*>(data.data()), prefix.size()});
-  }
+  bool
+  span_starts_with(std::span<const byte_t> data, std::string_view prefix);
 
   template <typename OutputIt>
   bool
@@ -125,16 +105,11 @@ namespace llarp
     bufptr_t buf;
     size_t sz;
 
-    explicit OwnedBuffer(size_t sz) : buf{new byte_t[std::max(sz, size_t{1})]}, sz{sz}
-    {}
+    explicit OwnedBuffer(size_t sz);
 
-    explicit OwnedBuffer(const byte_t* ptr, size_t sz) : OwnedBuffer{sz}
-    {
-      std::ranges::copy(std::span{ptr, sz}, buf.get());
-    }
+    explicit OwnedBuffer(const byte_t* ptr, size_t sz);
 
-    explicit OwnedBuffer(std::span<const byte_t> s) : OwnedBuffer{s.data(), s.size()}
-    {}
+    explicit OwnedBuffer(std::span<const byte_t> s);
 
     OwnedBuffer(const OwnedBuffer&) = delete;
     OwnedBuffer&
@@ -143,15 +118,9 @@ namespace llarp
     OwnedBuffer&
     operator=(OwnedBuffer&&) = delete;
 
-    operator std::span<byte_t>()
-    {
-      return {buf.get(), sz};
-    }
+    operator std::span<byte_t>();
 
-    operator std::span<const byte_t>() const
-    {
-      return {buf.get(), sz};
-    }
+    operator std::span<const byte_t>() const;
 
     static OwnedBuffer
     copy_from(std::span<const byte_t> b);

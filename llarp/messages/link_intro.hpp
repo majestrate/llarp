@@ -23,8 +23,7 @@ namespace llarp
   {
     static constexpr size_t MaxSize = MAX_RC_SIZE + 256;
 
-    LinkIntroMessage() : ILinkMessage()
-    {}
+    LinkIntroMessage();
 
     RouterContact rc;
     KeyExchangeNonce N;
@@ -44,16 +43,10 @@ namespace llarp
     Clear() override;
 
     const char*
-    Name() const override
-    {
-      return "LinkIntro";
-    }
+    Name() const override;
 
     // always first
     uint16_t
-    Priority() const override
-    {
-      return std::numeric_limits<uint16_t>::max();
-    }
+    Priority() const override;
   };
 }  // namespace llarp

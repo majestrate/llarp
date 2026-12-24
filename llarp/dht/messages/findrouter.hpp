@@ -6,19 +6,13 @@ namespace llarp::dht
   struct FindRouterMessage : public IMessage
   {
     // inbound parsing
-    FindRouterMessage(const Key_t& from) : IMessage(from)
-    {}
+    FindRouterMessage(const Key_t& from);
 
     // find by routerid
-    FindRouterMessage(uint64_t id, const RouterID& target)
-        : IMessage({}), targetKey(target), txid(id)
-    {}
+    FindRouterMessage(uint64_t id, const RouterID& target);
 
     // exploritory
-    FindRouterMessage(uint64_t id) : IMessage({}), exploritory(true), txid(id)
-    {
-      Randomize(targetKey);
-    }
+    FindRouterMessage(uint64_t id);
 
     ~FindRouterMessage() override;
 
@@ -36,8 +30,7 @@ namespace llarp::dht
   /// variant of FindRouterMessage relayed via path
   struct RelayedFindRouterMessage final : public FindRouterMessage
   {
-    RelayedFindRouterMessage(const Key_t& from) : FindRouterMessage(from)
-    {}
+    RelayedFindRouterMessage(const Key_t& from);
 
     /// handle a relayed FindRouterMessage, do a lookup on the dht and inform
     /// the path of the result

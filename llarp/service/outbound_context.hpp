@@ -24,28 +24,19 @@ namespace llarp::service
     Tick(llarp_time_t now) override;
 
     void
-    BlacklistSNode(const RouterID) override {};
+    BlacklistSNode(const RouterID) override;
 
     bool
     ShouldBundleRC() const override;
 
     path::PathSet_ptr
-    GetSelf() override
-    {
-      return shared_from_this();
-    }
+    GetSelf() override;
 
     std::shared_ptr<void>
-    SelfRef() override
-    {
-      return shared_from_this();
-    }
+    SelfRef() override;
 
     std::weak_ptr<path::PathSet>
-    GetWeak() override
-    {
-      return weak_from_this();
-    }
+    GetWeak() override;
 
     Address
     Addr() const;
@@ -140,10 +131,7 @@ namespace llarp::service
     ShouldKeepAlive(llarp_time_t now) const;
 
     const IntroSet&
-    GetCurrentIntroSet() const
-    {
-      return currentIntroSet;
-    }
+    GetCurrentIntroSet() const;
 
     llarp_time_t
     RTT() const;

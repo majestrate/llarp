@@ -122,4 +122,62 @@ namespace llarp
     return OwnedBuffer{b};
   }
 
+  std::span<byte_t>
+  span_consumed(std::span<byte_t> original, std::span<byte_t> remaining)
+  {
+    assert(remaining.data() >= original.data());
+    return original.first(static_cast<size_t>(remaining.data() - original.data()));
+  }
+
+  std::span<const byte_t>
+  span_consumed(std::span<const byte_t> original, std::span<const byte_t> remaining)
+  {
+    assert(remaining.data() >= original.data());
+    return original.first(static_cast<size_t>(remaining.data() - original.data()));
+  }
+
+  byte_view_t
+  to_byte_view(std::span<const byte_t> s)
+  {
+    return {s.data(), s.size()};
+  }
+
+  std::vector<byte_t>
+  span_copy(std::span<const byte_t> s)
+  {
+    return {s.begin(), s.end()};
+  }
+
+  bool
+  span_starts_with(std::span<const byte_t> data, std::string_view prefix)
+  {
+    if (data.size() < prefix.size())
+      return false;
+    return std::ranges::equal(
+        prefix, std::string_view{reinterpret_cast<const char*>(data.data()), prefix.size()});
+  }
+
+  OwnedBuffer::OwnedBuffer(size_t sz) : buf{new byte_t[std::max(sz, size_t{1})]}, sz{sz}
+  {}
+
+  OwnedBuffer::OwnedBuffer(const byte_t* ptr, size_t sz) : OwnedBuffer{sz}
+  {
+    std::ranges::copy(std::span{ptr, sz}, buf.get());
+  }
+
+  OwnedBuffer::OwnedBuffer(std::span<const byte_t> s) : OwnedBuffer{s.data(), s.size()}
+  {}
+
+  OwnedBuffer::
+  operator std::span<byte_t>()
+  {
+    return {buf.get(), sz};
+  }
+
+  OwnedBuffer::
+  operator std::span<const byte_t>() const
+  {
+    return {buf.get(), sz};
+  }
+
 }  // namespace llarp

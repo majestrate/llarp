@@ -21,8 +21,6 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/util/service_manager.hpp>
-#include <llarp/tooling/peer_stats_event.hpp>
-#include <llarp/tooling/router_event.hpp>
 
 #include <cstdlib>
 #include <iterator>
@@ -57,7 +55,6 @@ namespace llarp
       , inbound_link_msg_parser{this}
       , _hiddenServiceContext{this}
       , m_RoutePoker{std::make_shared<RoutePoker>()}
-      , _randomStartDelay{platform::is_simulation ? std::chrono::milliseconds{(llarp::randint() % 1250) + 2000} : 0s}
       , _rcLookupHandler{m_LogicActor, m_WorkerActor, _linkManager}
   {
     m_keyManager = std::make_shared<KeyManager>();
@@ -332,12 +329,6 @@ namespace llarp
     TriggerPump();
   }
 
-  bool
-  Router::disableGossipingRC_TestingOnly()
-  {
-    return false;
-  }
-
   runtime::Task<void>
   Router::RunPumpLoop()
   {
@@ -445,14 +436,8 @@ namespace llarp
   void
   Router::GossipRCIfNeeded(const RouterContact rc)
   {
-    if (disableGossipingRC_TestingOnly())
-      return;
-
     /// if we are not a service node forget about gossip
     if (not IsServiceNode())
-      return;
-    /// wait for random uptime
-    if (std::chrono::milliseconds{Uptime()} < _randomStartDelay)
       return;
     m_LogicActor.dispatch([this, rc] { return _rcGossiper.GossipRC(rc); });
   }
@@ -2062,12 +2047,6 @@ namespace llarp
     {
       log::debug(logcat, "Message failed sending to {}", remote);
     }
-  }
-
-  void
-  Router::HandleRouterEvent(tooling::RouterEventPtr event) const
-  {
-    log::debug(logcat, "{}", event->ToString());
   }
 
 }  // namespace llarp

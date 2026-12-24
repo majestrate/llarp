@@ -32,4 +32,16 @@ namespace llarp
     return set;
   }
 
+  runtime::Actor*
+  EndpointBase::owningActor()
+  {
+    return nullptr;
+  }
+
+  std::shared_ptr<dns::Server>
+  EndpointBase::DNS() const
+  {
+    return nullptr;
+  }
+
 }  // namespace llarp

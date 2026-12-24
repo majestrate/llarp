@@ -18,19 +18,10 @@ namespace llarp::routing
     size_t _size = 0;
 
     void
-    Clear() override
-    {
-      X.clear();
-      _size = 0;
-      version = 0;
-      protocol = service::ProtocolType::TrafficV4;
-    }
+    Clear() override;
 
     size_t
-    Size() const
-    {
-      return _size;
-    }
+    Size() const;
 
     /// append buffer to X
     bool

@@ -47,19 +47,9 @@ namespace llarp
     bool
     initialize(const llarp::Config& config, bool genIfAbsent, bool isSNode);
 
-    /// Obtain the self-signed RouterContact
-    ///
-    /// @param rc (out) will be modified to contian the RouterContact
-    /// @return true on success, false otherwise
-    bool
-    getRouterContact(llarp::RouterContact& rc) const;
-
     /// Return whether or not we need to backup keys as we load them
     bool
-    needBackup() const
-    {
-      return m_needBackup;
-    }
+    needBackup() const;
 
     llarp::SecretKey identityKey;
     llarp::SecretKey encryptionKey;

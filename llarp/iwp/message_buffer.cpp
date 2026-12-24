@@ -217,4 +217,31 @@ namespace llarp::iwp
     CryptoManager::instance()->shorthash(gotten, buf);
     return gotten == m_Digset;
   }
+
+  size_t
+  OutboundMessage::size() const
+  {
+    return m_Data.size();
+  }
+
+  const byte_t*
+  OutboundMessage::data() const
+  {
+    return m_Data.data();
+  }
+
+  bool
+  OutboundMessage::operator>(const OutboundMessage& other) const
+  {
+    // higher m_ResendPriority first, then lower m_MsgID (oldest first)
+    if (m_ResendPriority != other.m_ResendPriority)
+      return m_ResendPriority < other.m_ResendPriority;
+    return m_MsgID > other.m_MsgID;
+  }
+
+  uint64_t
+  InboundMessage::msgid() const
+  {
+    return m_MsgID;
+  }
 }  // namespace llarp::iwp

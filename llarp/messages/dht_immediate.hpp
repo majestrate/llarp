@@ -21,9 +21,6 @@ namespace llarp
     Clear() override;
 
     const char*
-    Name() const override
-    {
-      return "DHTImmediate";
-    }
+    Name() const override;
   };
 }  // namespace llarp

@@ -17,11 +17,6 @@ namespace llarp::routing
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
 
     void
-    Clear() override
-    {
-      pathLifetime = 0s;
-      pathCreated = 0s;
-      version = 0;
-    }
+    Clear() override;
   };
 }  // namespace llarp::routing

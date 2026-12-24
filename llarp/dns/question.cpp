@@ -118,4 +118,10 @@ namespace llarp::dns
   {
     return fmt::format("[DNSQuestion qname={} qtype={:x} qclass={:x}]", qname, qtype, qclass);
   }
+
+  bool
+  Question::operator==(const Question& other) const
+  {
+    return qname == other.qname && qtype == other.qtype && qclass == other.qclass;
+  }
 }  // namespace llarp::dns

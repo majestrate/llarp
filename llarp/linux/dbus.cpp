@@ -23,5 +23,11 @@ namespace llarp::linux
       throw system_bus_exception{err};
     m_ptr.reset(bus);
   }
+
+  void
+  DBUS::sd_bus_deleter::operator()(sd_bus* ptr) const
+  {
+    sd_bus_unref(ptr);
+  }
 }  // namespace llarp::linux
 #endif

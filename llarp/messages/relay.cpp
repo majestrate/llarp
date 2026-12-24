@@ -47,4 +47,28 @@ namespace llarp
     }
     co_return true;
   }
+
+  const char*
+  RelayUpstreamMessage::Name() const
+  {
+    return "RelayUpstream";
+  }
+
+  uint16_t
+  RelayUpstreamMessage::Priority() const
+  {
+    return 0;
+  }
+
+  const char*
+  RelayDownstreamMessage::Name() const
+  {
+    return "RelayDownstream";
+  }
+
+  uint16_t
+  RelayDownstreamMessage::Priority() const
+  {
+    return 0;
+  }
 }  // namespace llarp

@@ -29,11 +29,11 @@ namespace llarp::serialize
   BEncode::decode(bt_dict_consumer& in, service::Introduction& intro)
   {
     if (in.skip_until("k"))
-      load_fixed(intro.router, in.consume_span());
+      load_fixed(intro.router, in.consume_bytespan());
     if (in.skip_until("l"))
       intro.latency = llarp_time_t{in.consume_integer<uint64_t>()};
     if (in.skip_until("p"))
-      load_fixed(intro.pathID, in.consume_span());
+      load_fixed(intro.pathID, in.consume_bytespan());
     if (in.skip_until("v"))
       intro.version = in.consume_integer<uint64_t>();
     if (in.skip_until("x"))
@@ -54,13 +54,13 @@ namespace llarp::serialize
   BEncode::decode(bt_dict_consumer& in, service::ServiceInfo& info)
   {
     if (in.skip_until("e"))
-      load_fixed(info.enckey, in.consume_span());
+      load_fixed(info.enckey, in.consume_bytespan());
     if (in.skip_until("s"))
-      load_fixed(info.signkey, in.consume_span());
+      load_fixed(info.signkey, in.consume_bytespan());
     if (in.skip_until("v"))
       info.version = in.consume_integer<uint64_t>();
     if (in.skip_until("x"))
-      load_fixed(info.vanity, in.consume_span());
+      load_fixed(info.vanity, in.consume_bytespan());
     info.UpdateAddr();
   }
 
@@ -75,7 +75,7 @@ namespace llarp::serialize
   BEncode::decode(bt_dict_consumer& in, service::Identity& ident)
   {
     if (in.skip_until("s"))
-      load_fixed(ident.signkey, in.consume_span());
+      load_fixed(ident.signkey, in.consume_bytespan());
     if (in.skip_until("v"))
       ident.version = in.consume_integer<uint64_t>();
   }
@@ -152,9 +152,9 @@ namespace llarp::serialize
       }
     }
     if (in.skip_until("k"))
-      load_fixed(intro.sntrupKey, in.consume_span());
+      load_fixed(intro.sntrupKey, in.consume_bytespan());
     if (in.skip_until("n"))
-      load_fixed(intro.topic, in.consume_span());
+      load_fixed(intro.topic, in.consume_bytespan());
     if (in.skip_until("p"))
     {
       auto list = in.consume_list_consumer();
@@ -183,7 +183,7 @@ namespace llarp::serialize
     if (in.skip_until("v"))
       intro.version = in.consume_integer<uint64_t>();
     if (in.skip_until("z"))
-      load_fixed(intro.signature, in.consume_span());
+      load_fixed(intro.signature, in.consume_bytespan());
   }
 
   void
@@ -213,7 +213,7 @@ namespace llarp::serialize
       msg.proto = static_cast<service::ProtocolType>(in.consume_integer<uint64_t>());
     if (in.skip_until("d"))
     {
-      auto bytes = in.consume_span();
+      auto bytes = in.consume_bytespan();
       msg.PutBuffer(bytes);
     }
     if (in.skip_until("i"))
@@ -229,7 +229,7 @@ namespace llarp::serialize
       decode(nested, msg.sender);
     }
     if (in.skip_until("t"))
-      load_fixed(msg.tag, in.consume_span());
+      load_fixed(msg.tag, in.consume_bytespan());
     if (in.skip_until("v"))
       msg.version = in.consume_integer<uint64_t>();
   }

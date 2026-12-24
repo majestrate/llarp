@@ -16,8 +16,7 @@ namespace llarp::dht
     virtual ~IMessage() = default;
 
     /// construct
-    IMessage(const Key_t& from) : From(from)
-    {}
+    IMessage(const Key_t& from);
 
     using Ptr_t = std::unique_ptr<IMessage>;
 

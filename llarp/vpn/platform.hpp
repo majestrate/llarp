@@ -23,10 +23,7 @@ namespace llarp::vpn
     IPRange range;
     int fam;
     bool
-    operator<(const InterfaceAddress& other) const
-    {
-      return std::tie(range, fam) < std::tie(other.range, other.fam);
-    }
+    operator<(const InterfaceAddress& other) const;
   };
 
   struct InterfaceInfo
@@ -37,14 +34,8 @@ namespace llarp::vpn
     std::vector<InterfaceAddress> addrs;
 
     /// get address number N
-    inline net::ipaddr_t
-    operator[](size_t idx) const
-    {
-      const auto& range = addrs[idx].range;
-      if (range.IsV4())
-        return net::TruncateV6(range.addr);
-      return range.addr;
-    }
+    net::ipaddr_t
+    operator[](size_t idx) const;
   };
 
   /// a vpn network interface
@@ -54,21 +45,17 @@ namespace llarp::vpn
     InterfaceInfo m_Info;
 
    public:
-    NetworkInterface(InterfaceInfo info) : m_Info{std::move(info)}
-    {}
+    NetworkInterface(InterfaceInfo info);
     NetworkInterface(const NetworkInterface&) = delete;
     NetworkInterface(NetworkInterface&&) = delete;
     ~NetworkInterface() override = default;
 
     const InterfaceInfo&
-    Info() const
-    {
-      return m_Info;
-    }
+    Info() const;
 
     /// idempotently wake up the upper layers as needed (platform dependant)
     virtual void
-    MaybeWakeUpperLayers() const {};
+    MaybeWakeUpperLayers() const;
   };
 
   class IRouteManager
@@ -82,11 +69,8 @@ namespace llarp::vpn
     virtual const llarp::net::Platform*
     Net_ptr() const;
 
-    inline const llarp::net::Platform&
-    Net() const
-    {
-      return *Net_ptr();
-    }
+    const llarp::net::Platform&
+    Net() const;
 
     virtual void
     AddRoute(net::ipaddr_t ip, net::ipaddr_t gateway) = 0;
@@ -110,10 +94,10 @@ namespace llarp::vpn
     GetGatewaysNotOnInterface(NetworkInterface& vpn) = 0;
 
     virtual void
-    AddBlackhole() {};
+    AddBlackhole();
 
     virtual void
-    DelBlackhole() {};
+    DelBlackhole();
   };
 
   /// a vpn platform
@@ -133,16 +117,8 @@ namespace llarp::vpn
     virtual ~Platform() = default;
 
     /// create and start a network interface
-    inline std::shared_ptr<NetworkInterface>
-    CreateInterface(InterfaceInfo info, AbstractRouter* router)
-    {
-      if (auto netif = ObtainInterface(std::move(info), router))
-      {
-        netif->Start();
-        return netif;
-      }
-      return nullptr;
-    }
+    std::shared_ptr<NetworkInterface>
+    CreateInterface(InterfaceInfo info, AbstractRouter* router);
 
     /// create a network interface that doesn't actually write packets to the OS but instead only
     /// replies to icmp.
@@ -159,10 +135,7 @@ namespace llarp::vpn
     virtual std::shared_ptr<I_Packet_IO>
     create_packet_io(
         [[maybe_unused]] unsigned int ifindex,
-        [[maybe_unused]] const std::optional<SockAddr>& dns_upstream_src)
-    {
-      throw std::runtime_error{"raw packet io is unimplemented"};
-    }
+        [[maybe_unused]] const std::optional<SockAddr>& dns_upstream_src);
   };
 
   /// create native vpn platform

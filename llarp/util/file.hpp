@@ -48,11 +48,7 @@ namespace llarp::util
   struct FileHash
   {
     size_t
-    operator()(const fs::path& f) const
-    {
-      std::hash<std::string> h;
-      return h(filepath(f));
-    }
+    operator()(const fs::path& f) const;
   };
 
   using error_code_t = std::error_code;

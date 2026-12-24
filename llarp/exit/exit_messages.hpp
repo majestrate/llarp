@@ -18,22 +18,12 @@ namespace llarp::routing
     uint64_t X{0};
     Signature Z;
 
-    ObtainExitMessage() : IMessage()
-    {}
+    ObtainExitMessage();
 
     ~ObtainExitMessage() override = default;
 
     void
-    Clear() override
-    {
-      B.clear();
-      E = 0;
-      I.Zero();
-      T = 0;
-      W.clear();
-      X = 0;
-      Z.Zero();
-    }
+    Clear() override;
 
     /// populates I and signs
     bool
@@ -64,12 +54,7 @@ namespace llarp::routing
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
 
     void
-    Clear() override
-    {
-      T = 0;
-      Zero(Y);
-      Z.Zero();
-    }
+    Clear() override;
   };
 
   struct RejectExitMessage final : IMessage
@@ -82,14 +67,7 @@ namespace llarp::routing
     Signature Z;
 
     void
-    Clear() override
-    {
-      B = 0;
-      R.clear();
-      T = 0;
-      Zero(Y);
-      Z.Zero();
-    }
+    Clear() override;
 
     bool
     Sign(const llarp::SecretKey& sk);
@@ -111,12 +89,7 @@ namespace llarp::routing
     ~UpdateExitVerifyMessage() override = default;
 
     void
-    Clear() override
-    {
-      T = 0;
-      Zero(Y);
-      Z.Zero();
-    }
+    Clear() override;
 
     runtime::Task<bool>
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
@@ -140,13 +113,7 @@ namespace llarp::routing
     HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
 
     void
-    Clear() override
-    {
-      P.Zero();
-      T = 0;
-      Zero(Y);
-      Z.Zero();
-    }
+    Clear() override;
   };
 
   struct CloseExitMessage final : IMessage
@@ -166,10 +133,6 @@ namespace llarp::routing
     Verify(const PubKey& pk) const;
 
     void
-    Clear() override
-    {
-      Zero(Y);
-      Z.Zero();
-    }
+    Clear() override;
   };
 }  // namespace llarp::routing

@@ -47,10 +47,7 @@ namespace llarp::service
     uint64_t version = llarp::constants::proto_version;
 
     bool
-    OtherIsNewer(const IntroSet& other) const
-    {
-      return timestampSignedAt < other.timestampSignedAt;
-    }
+    OtherIsNewer(const IntroSet& other) const;
 
     std::string
     ToString() const;
@@ -78,38 +75,14 @@ namespace llarp::service
     Verify(llarp_time_t now) const;
   };
 
-  inline bool
-  operator<(const IntroSet& lhs, const IntroSet& rhs)
-  {
-    return lhs.addressKeys < rhs.addressKeys;
-  }
+  bool
+  operator<(const IntroSet& lhs, const IntroSet& rhs);
 
-  inline bool
-  operator==(const IntroSet& lhs, const IntroSet& rhs)
-  {
-    return std::tie(
-               lhs.addressKeys,
-               lhs.intros,
-               lhs.sntrupKey,
-               lhs.timestampSignedAt,
-               lhs.version,
-               lhs.topic,
-               lhs.signature)
-        == std::tie(
-               rhs.addressKeys,
-               rhs.intros,
-               rhs.sntrupKey,
-               rhs.timestampSignedAt,
-               rhs.version,
-               rhs.topic,
-               rhs.signature);
-  }
+  bool
+  operator==(const IntroSet& lhs, const IntroSet& rhs);
 
-  inline bool
-  operator!=(const IntroSet& lhs, const IntroSet& rhs)
-  {
-    return !(lhs == rhs);
-  }
+  bool
+  operator!=(const IntroSet& lhs, const IntroSet& rhs);
 
   /// public version of the introset that is encrypted
   struct EncryptedIntroSet
@@ -143,24 +116,14 @@ namespace llarp::service
     MaybeDecrypt(const PubKey& rootKey) const;
   };
 
-  inline bool
-  operator<(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs)
-  {
-    return lhs.derivedSigningKey < rhs.derivedSigningKey;
-  }
+  bool
+  operator<(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs);
 
-  inline bool
-  operator==(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs)
-  {
-    return std::tie(lhs.signedAt, lhs.derivedSigningKey, lhs.nounce, lhs.sig)
-        == std::tie(rhs.signedAt, rhs.derivedSigningKey, rhs.nounce, rhs.sig);
-  }
+  bool
+  operator==(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs);
 
-  inline bool
-  operator!=(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs)
-  {
-    return !(lhs == rhs);
-  }
+  bool
+  operator!=(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs);
 
 }  // namespace llarp::service
 

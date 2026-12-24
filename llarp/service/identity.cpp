@@ -181,4 +181,11 @@ namespace llarp::service
       return std::nullopt;
     return encrypted;
   }
+
+  bool
+  operator==(const Identity& lhs, const Identity& rhs)
+  {
+    return std::tie(lhs.enckey, lhs.signkey, lhs.pq, lhs.version, lhs.vanity)
+        == std::tie(rhs.enckey, rhs.signkey, rhs.pq, rhs.version, rhs.vanity);
+  }
 }  // namespace llarp::service

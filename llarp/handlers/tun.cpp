@@ -1572,4 +1572,80 @@ namespace llarp::handlers
 
   TunEndpoint::~TunEndpoint() = default;
 
+  vpn::NetworkInterface*
+  TunEndpoint::GetVPNInterface()
+  {
+    return m_NetIf.get();
+  }
+
+  int
+  TunEndpoint::Rank() const
+  {
+    return 0;
+  }
+
+  std::string_view
+  TunEndpoint::ResolverName() const
+  {
+    return "lokinet";
+  }
+
+  path::PathSet_ptr
+  TunEndpoint::GetSelf()
+  {
+    return shared_from_this();
+  }
+
+  std::weak_ptr<path::PathSet>
+  TunEndpoint::GetWeak()
+  {
+    return weak_from_this();
+  }
+
+  void
+  TunEndpoint::SendPacketToRemote(std::span<const byte_t>, service::ProtocolType)
+  {}
+
+  std::shared_ptr<dns::Server>
+  TunEndpoint::DNS() const
+  {
+    return m_DNS;
+  }
+
+  bool
+  TunEndpoint::HasIfAddr() const
+  {
+    return true;
+  }
+
+  std::optional<net::TrafficPolicy>
+  TunEndpoint::GetExitPolicy() const
+  {
+    return m_TrafficPolicy;
+  }
+
+  std::set<IPRange>
+  TunEndpoint::GetOwnedRanges() const
+  {
+    return m_OwnedRanges;
+  }
+
+  llarp_time_t
+  TunEndpoint::PathAlignmentTimeout() const
+  {
+    return m_PathAlignmentTimeout;
+  }
+
+  bool
+  TunEndpoint::HasAddress(const AlignedBuffer<32>& addr) const
+  {
+    return m_AddrToIP.find(addr) != m_AddrToIP.end();
+  }
+
+  bool
+  TunEndpoint::WritePacket::operator>(const WritePacket& other) const
+  {
+    return seqno > other.seqno;
+  }
+
 }  // namespace llarp::handlers

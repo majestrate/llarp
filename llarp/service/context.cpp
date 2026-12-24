@@ -215,4 +215,10 @@ namespace llarp::service
 
     m_Endpoints.emplace(endpointName, service);
   }
+
+  Endpoint_ptr
+  Context::GetDefault() const
+  {
+    return GetEndpointByName("default");
+  }
 }  // namespace llarp::service

@@ -6,7 +6,6 @@
 #include <llarp/path/path_context.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_rc_lookup_handler.hpp>
-#include <llarp/tooling/rc_event.hpp>
 
 namespace llarp::dht
 {
@@ -64,5 +63,39 @@ namespace llarp::dht
       }
     }
     co_return true;
+  }
+
+  GotRouterMessage::GotRouterMessage(const Key_t& from, bool tunneled)
+      : IMessage(from), relayed(tunneled)
+  {}
+
+  GotRouterMessage::GotRouterMessage(
+      const Key_t& from, uint64_t id, const std::vector<RouterContact>& results, bool tunneled)
+      : IMessage(from), foundRCs(results), txid(id), relayed(tunneled)
+  {}
+
+  GotRouterMessage::GotRouterMessage(
+      const Key_t& from, const Key_t& closer, uint64_t id, bool tunneled)
+      : IMessage(from), closerTarget(new Key_t(closer)), txid(id), relayed(tunneled)
+  {}
+
+  GotRouterMessage::GotRouterMessage(uint64_t id, std::vector<RouterID> _near, bool tunneled)
+      : IMessage({}), nearKeys(std::move(_near)), txid(id), relayed(tunneled)
+  {}
+
+  GotRouterMessage::GotRouterMessage(const RouterContact rc) : IMessage({}), foundRCs({rc}), txid(0)
+  {
+    version = llarp::constants::proto_version;
+  }
+
+  GotRouterMessage::GotRouterMessage(const GotRouterMessage& other)
+      : IMessage(other.From)
+      , foundRCs(other.foundRCs)
+      , nearKeys(other.nearKeys)
+      , closerTarget(copy_or_nullptr(other.closerTarget))
+      , txid(other.txid)
+      , relayed(other.relayed)
+  {
+    version = other.version;
   }
 }  // namespace llarp::dht

@@ -73,4 +73,16 @@ namespace llarp::path
     DecayNow(now);
     co_return m_Invalid.count(relay) != 0;
   }
+
+  runtime::Actor&
+  PathBuildFailureTracker::Actor() noexcept
+  {
+    return m_Actor;
+  }
+
+  const runtime::Actor&
+  PathBuildFailureTracker::Actor() const noexcept
+  {
+    return m_Actor;
+  }
 }  // namespace llarp::path

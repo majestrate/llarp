@@ -330,4 +330,60 @@ namespace llarp
         signature.ToHex());
   }
 
+  std::string_view
+  NetID::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  NetID::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  bool
+  NetID::operator!=(const NetID& other) const
+  {
+    return !(*this == other);
+  }
+
+  RouterContact::RouterContact()
+  {
+    Clear();
+  }
+
+  bool
+  RouterContact::operator==(const RouterContact& other) const
+  {
+    return addrs == other.addrs && enckey == other.enckey && pubkey == other.pubkey
+        && signature == other.signature && nickname == other.nickname
+        && last_updated == other.last_updated && netID == other.netID;
+  }
+
+  bool
+  RouterContact::operator<(const RouterContact& other) const
+  {
+    return pubkey < other.pubkey;
+  }
+
+  bool
+  RouterContact::operator!=(const RouterContact& other) const
+  {
+    return !(*this == other);
+  }
+
+  bool
+  RouterContact::IsExit() const
+  {
+    return false;
+  }
+
+  bool
+  RouterContact::OtherIsNewer(const RouterContact& other) const
+  {
+    return last_updated < other.last_updated;
+  }
+
 }  // namespace llarp

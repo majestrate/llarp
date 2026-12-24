@@ -12,4 +12,16 @@ namespace llarp::util
     if (m_FD != -1)
       ::close(m_FD);
   }
+
+  FD::
+  operator int() const
+  {
+    return fd();
+  }
+
+  int
+  FD::fd() const
+  {
+    return m_FD;
+  }
 }  // namespace llarp::util

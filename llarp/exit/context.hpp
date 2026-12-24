@@ -16,9 +16,6 @@ namespace llarp::exit
     runtime::Task<void>
     Tick(llarp_time_t now);
 
-    void
-    ClearAllEndpoints();
-
     /// send close to all exit sessions and remove all sessions
     void
     Stop();

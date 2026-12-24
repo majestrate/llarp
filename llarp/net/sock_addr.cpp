@@ -416,4 +416,39 @@ namespace llarp
     return net::port_t{m_addr.sin6_port};
   }
 
+  bool
+  SockAddr::operator!=(const SockAddr& other) const
+  {
+    return not(*this == other);
+  }
+
+  int
+  SockAddr::Family() const
+  {
+    if (isIPv6())
+      return AF_INET6;
+    return AF_INET;
+  }
+
+  void
+  SockAddr::setIP(std::variant<nuint32_t, nuint128_t> ip)
+  {
+    if (auto* v4 = std::get_if<nuint32_t>(&ip))
+      setIPv4(*v4);
+    if (auto* v6 = std::get_if<nuint128_t>(&ip))
+      setIPv6(*v6);
+  }
+
+  void
+  SockAddr::setPort(uint16_t port)
+  {
+    setPort(huint16_t{port});
+  }
+
+  uint16_t
+  SockAddr::getPort() const
+  {
+    return net::ToHost(port()).h;
+  }
+
 }  // namespace llarp

@@ -55,9 +55,6 @@ endmacro()
 
 system_or_submodule(FMT fmt libfmt>=12.1.0 fmt)
 system_or_submodule(SPDLOG spdlog libspdlog>=1.17.0 spdlog)
-if(WITH_HIVE)
-  add_subdirectory(pybind11 EXCLUDE_FROM_ALL)
-endif()
 
 system_or_submodule(CLI11 CLI11 CLI11>=2.6.2 CLI11)
 

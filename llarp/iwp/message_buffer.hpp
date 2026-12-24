@@ -52,26 +52,14 @@ namespace llarp::iwp
     uint16_t m_ResendPriority;
     bool m_ReceivedACK = false;
 
-    inline size_t
-    size() const
-    {
-      return m_Data.size();
-    }
+    size_t
+    size() const;
 
-    inline const byte_t*
-    data() const
-    {
-      return m_Data.data();
-    }
+    const byte_t*
+    data() const;
 
     bool
-    operator>(const OutboundMessage& other) const
-    {
-      // higher m_ResendPriority first, then lower m_MsgID (oldest first)
-      if (m_ResendPriority != other.m_ResendPriority)
-        return m_ResendPriority < other.m_ResendPriority;
-      return m_MsgID > other.m_MsgID;
-    }
+    operator>(const OutboundMessage& other) const;
 
     ILinkSession::Packet_t
     XMIT() const;
@@ -116,11 +104,8 @@ namespace llarp::iwp
     llarp_time_t m_LastActiveAt = 0s;
     std::bitset<MAX_LINK_MSG_SIZE / FragmentSize> m_Acks;
 
-    inline uint64_t
-    msgid() const
-    {
-      return m_MsgID;
-    }
+    uint64_t
+    msgid() const;
 
     void
     HandleData(uint16_t idx, std::span<const byte_t> buf, llarp_time_t now);

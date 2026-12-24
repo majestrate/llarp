@@ -17,16 +17,10 @@ namespace llarp::service
     uint64_t version = llarp::constants::proto_version;
 
     bool
-    IsExpired(llarp_time_t now) const
-    {
-      return now >= expiresAt;
-    }
+    IsExpired(llarp_time_t now) const;
 
     bool
-    ExpiresSoon(llarp_time_t now, llarp_time_t dlt = 30s) const
-    {
-      return IsExpired(now + dlt);
-    }
+    ExpiresSoon(llarp_time_t now, llarp_time_t dlt = 30s) const;
 
     std::string
     ToString() const;
@@ -35,33 +29,20 @@ namespace llarp::service
     Clear();
 
     bool
-    operator<(const Introduction& other) const
-    {
-      return std::tie(expiresAt, pathID, router, version, latency)
-          < std::tie(other.expiresAt, other.pathID, other.router, other.version, other.latency);
-    }
+    operator<(const Introduction& other) const;
 
     bool
-    operator==(const Introduction& other) const
-    {
-      return pathID == other.pathID && router == other.router;
-    }
+    operator==(const Introduction& other) const;
 
     bool
-    operator!=(const Introduction& other) const
-    {
-      return pathID != other.pathID || router != other.router;
-    }
+    operator!=(const Introduction& other) const;
   };
 
   /// comparator for introset timestamp
   struct CompareIntroTimestamp
   {
     bool
-    operator()(const Introduction& left, const Introduction& right) const
-    {
-      return left.expiresAt > right.expiresAt;
-    }
+    operator()(const Introduction& left, const Introduction& right) const;
   };
 }  // namespace llarp::service
 

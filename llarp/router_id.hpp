@@ -54,16 +54,9 @@ namespace llarp
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -85,10 +78,7 @@ namespace llarp
       return as_array() < other.as_array();
     }
     RouterID&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     constexpr RouterID
@@ -103,10 +93,7 @@ namespace llarp
 
    public:
     RouterID() = default;
-    explicit RouterID(const byte_t* buf)
-    {
-      *this = buf;
-    }
+    explicit RouterID(const byte_t* buf);
     template <typename Kind_t>
       requires llarp::is_aligned_buffer<Kind_t>
     explicit RouterID(const Kind_t& data)
@@ -116,37 +103,12 @@ namespace llarp
     }
 
    public:
-    inline std::string
-    ToHex() const noexcept
-    {
-      return llarp::to_hex(begin(), end());
-    }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
-    inline void
-    Zero()
-    {
-      llarp::Zero(data(), size());
-    }
-    inline bool
-    IsZero() const
-    {
-      return ::sodium_is_zero(data(), size());
-    }
+    std::string
+    ToHex() const noexcept;
+    void
+    Zero();
+    bool
+    IsZero() const;
 
    public:
     std::string

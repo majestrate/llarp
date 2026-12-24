@@ -1029,4 +1029,20 @@ namespace llarp::handlers
       }
     }
   }
+
+  int
+  ExitEndpoint::Rank() const
+  {
+    return 0;
+  }
+
+  std::string_view
+  ExitEndpoint::ResolverName() const
+  {
+    return "snode";
+  }
+
+  void
+  ExitEndpoint::MarkAddressOutbound(AddressVariant_t)
+  {}
 }  // namespace llarp::handlers

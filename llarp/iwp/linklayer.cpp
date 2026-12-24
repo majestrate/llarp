@@ -286,4 +286,10 @@ namespace llarp::iwp
     }
   }
 
+  size_t
+  LinkLayer::SessionAddrHash::operator()(const std::shared_ptr<Session>& s) const
+  {
+    return hash(s);
+  }
+
 }  // namespace llarp::iwp

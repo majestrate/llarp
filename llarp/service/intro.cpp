@@ -26,4 +26,41 @@ namespace llarp::service
         expiresAt.count());
   }
 
+  bool
+  Introduction::IsExpired(llarp_time_t now) const
+  {
+    return now >= expiresAt;
+  }
+
+  bool
+  Introduction::ExpiresSoon(llarp_time_t now, llarp_time_t dlt) const
+  {
+    return IsExpired(now + dlt);
+  }
+
+  bool
+  Introduction::operator<(const Introduction& other) const
+  {
+    return std::tie(expiresAt, pathID, router, version, latency)
+        < std::tie(other.expiresAt, other.pathID, other.router, other.version, other.latency);
+  }
+
+  bool
+  Introduction::operator==(const Introduction& other) const
+  {
+    return pathID == other.pathID && router == other.router;
+  }
+
+  bool
+  Introduction::operator!=(const Introduction& other) const
+  {
+    return pathID != other.pathID || router != other.router;
+  }
+
+  bool
+  CompareIntroTimestamp::operator()(const Introduction& left, const Introduction& right) const
+  {
+    return left.expiresAt > right.expiresAt;
+  }
+
 }  // namespace llarp::service

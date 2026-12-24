@@ -23,10 +23,7 @@ namespace llarp::iwp
       bool result;
 
       bool
-      operator>(const VerifyResult& other) const
-      {
-        return msgid > other.msgid;
-      }
+      operator>(const VerifyResult& other) const;
     };
 
    private:

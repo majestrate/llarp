@@ -5,6 +5,47 @@
 
 namespace llarp::service
 {
+  ConvoTag::ConvoTag(const byte_t* buf)
+  {
+    *this = buf;
+  }
+
+  std::string_view
+  ConvoTag::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  ConvoTag::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  ConvoTag&
+  ConvoTag::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  std::string
+  ConvoTag::ToHex() const noexcept
+  {
+    return llarp::to_hex(begin(), end());
+  }
+
+  void
+  ConvoTag::Zero()
+  {
+    llarp::Zero(data(), size());
+  }
+
+  bool
+  ConvoTag::IsZero() const
+  {
+    return ::sodium_is_zero(data(), size());
+  }
 
   sockaddr_in6
   ConvoTag::ToV6() const

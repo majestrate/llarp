@@ -19,19 +19,12 @@ namespace llarp::dht
     /// the key of a router closer in keyspace if iterative lookup
     std::optional<Key_t> closer;
 
-    GotIntroMessage(const Key_t& from) : IMessage(from)
-    {}
+    GotIntroMessage(const Key_t& from);
 
-    GotIntroMessage(const GotIntroMessage& other)
-        : IMessage(other.From), found(other.found), txid(other.txid), closer(other.closer)
-    {
-      version = other.version;
-    }
+    GotIntroMessage(const GotIntroMessage& other);
 
     /// for iterative reply
-    GotIntroMessage(const Key_t& from, const Key_t& _closer, uint64_t _txid)
-        : IMessage(from), txid(_txid), closer(_closer)
-    {}
+    GotIntroMessage(const Key_t& from, const Key_t& _closer, uint64_t _txid);
 
     /// for recursive reply
     GotIntroMessage(std::vector<service::EncryptedIntroSet> results, uint64_t txid);
@@ -44,8 +37,7 @@ namespace llarp::dht
 
   struct RelayedGotIntroMessage final : public GotIntroMessage
   {
-    RelayedGotIntroMessage() : GotIntroMessage({})
-    {}
+    RelayedGotIntroMessage();
 
     runtime::Task<bool>
     HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;

@@ -21,7 +21,6 @@
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
-#include <llarp/tooling/path_event.hpp>
 
 #include <llarp/encoding/endian.hpp>
 
@@ -1202,6 +1201,54 @@ namespace llarp::path
       }
     }
     co_return sent;
+  }
+
+  size_t
+  Path::Hash::operator()(const Path& p) const
+  {
+    const auto& tx = p.hops[0].txID;
+    const auto& r = p.hops[0].upstream;
+    size_t h = 0;
+    for (const auto b : r)
+      h ^= b;
+    for (const auto b : tx)
+      h ^= b;
+    return h;
+  }
+
+  size_t
+  Path::Ptr_Hash::operator()(const Path_ptr& p) const
+  {
+    if (p == nullptr)
+      return 0;
+    return Hash{}(*p);
+  }
+
+  size_t
+  Path::Endpoint_Hash::operator()(const Path_ptr& p) const
+  {
+    if (p == nullptr)
+      return 0;
+    return std::hash<RouterID>{}(p->Endpoint());
+  }
+
+  bool
+  Path::Endpoint_Equals::operator()(const Path_ptr& left, const Path_ptr& right) const
+  {
+    return left && right && left->Endpoint() == right->Endpoint();
+  }
+
+  bool
+  Path::operator<(const Path& other) const
+  {
+    return hops < other.hops;
+  }
+
+  bool
+  operator<(const PathHopConfig& lhs, const PathHopConfig& rhs)
+  {
+    return std::tie(lhs.txID, lhs.rxID, lhs.rc, lhs.upstream, lhs.lifetime)
+        < std::tie(rhs.txID, rhs.rxID, rhs.rc, rhs.upstream, rhs.lifetime);
   }
 
 }  // namespace llarp::path

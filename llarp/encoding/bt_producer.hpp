@@ -487,10 +487,8 @@ namespace llarp
 
     // Subdict constructors
 
-    bt_dict_producer(bt_list_producer* parent) : bt_list_producer{parent, 'd'}
-    {}
-    bt_dict_producer(bt_dict_producer* parent) : bt_list_producer{parent, 'd'}
-    {}
+    bt_dict_producer(bt_list_producer* parent);
+    bt_dict_producer(bt_dict_producer* parent);
 
     // Checks a just-written key string to make sure it is monotonically increasing from the last
     // key.  Does nothing in a release build.  (The string is outside the defines because otherwise

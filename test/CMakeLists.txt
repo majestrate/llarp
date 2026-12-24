@@ -1,13 +1,3 @@
-if (WITH_HIVE)
-  add_custom_target(hive_build DEPENDS lokinet-amalgum pyllarp)
-  add_custom_target(hive ${CMAKE_COMMAND} -E
-      env PYTHONPATH="$ENV{PYTHONPATH}:${CMAKE_BINARY_DIR}/pybind"
-      ${PYTHON_EXECUTABLE} -m pytest
-      ${CMAKE_CURRENT_SOURCE_DIR}/hive
-      DEPENDS
-      hive_build)
-endif()
-
 add_subdirectory(Catch2)
 add_executable(testAll
   # helpers
@@ -39,7 +29,6 @@ add_executable(testAll
   service/test_llarp_service_name.cpp
   util/thread/test_llarp_util_queue_manager.cpp
   util/thread/test_llarp_util_queue.cpp
-  util/test_llarp_util_bencode.cpp
   util/test_llarp_util_bits.cpp
   util/test_llarp_util_decaying_hashset.cpp
   util/test_llarp_util_log_level.cpp

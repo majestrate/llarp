@@ -131,16 +131,10 @@ namespace llarp::net
 
     /// throws a std::range_error if memory access at offset is out of bounds.
     void
-    bounds_check(size_t start_offset, size_t access_size = 1) const
-    {
-      if (start_offset > _buf.size() || access_size > _buf.size() - start_offset)
-        throw std::range_error{fmt::format(
-            "IPacket::bounds_check(): {} + {} > {}", start_offset, access_size, _buf.size())};
-    }
+    bounds_check(size_t start_offset, size_t access_size = 1) const;
 
    public:
-    IPPacket() : IPPacket{size_t{}}
-    {}
+    IPPacket();
     /// create an ip packet buffer of all zeros of size sz
     explicit IPPacket(size_t sz);
     /// create an ip packet from a view
@@ -161,11 +155,8 @@ namespace llarp::net
         net::port_t dstport,
         std::span<const byte_t> udp_body);
 
-    static inline IPPacket
-    make_udp(SockAddr src, SockAddr dst, std::span<const byte_t> udp_body)
-    {
-      return make_udp(src.getIP(), src.port(), dst.getIP(), dst.port(), udp_body);
-    }
+    static IPPacket
+    make_udp(SockAddr src, SockAddr dst, std::span<const byte_t> udp_body);
 
     static IPPacket
     make_icmp_reply(const net::IPPacket& pkt);

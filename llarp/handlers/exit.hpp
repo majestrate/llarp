@@ -16,16 +16,10 @@ namespace llarp::handlers
   struct ExitEndpoint : public dns::Resolver_Base, public EndpointBase
   {
     int
-    Rank() const override
-    {
-      return 0;
-    };
+    Rank() const override;
 
     std::string_view
-    ResolverName() const override
-    {
-      return "snode";
-    }
+    ResolverName() const override;
 
     runtime::Task<bool>
     MaybeHookDNS(
@@ -58,7 +52,7 @@ namespace llarp::handlers
     void
     SRVRecordsChanged() override;
 
-    void MarkAddressOutbound(AddressVariant_t) override{};
+    void MarkAddressOutbound(AddressVariant_t) override;
 
     bool
     SendToOrQueue(
@@ -93,9 +87,6 @@ namespace llarp::handlers
 
     exit::Endpoint*
     FindEndpointByPath(const PathID_t& path);
-
-    exit::Endpoint*
-    FindEndpointByIP(huint32_t ip);
 
     bool
     UpdateEndpointPath(const PubKey& remote, const PathID_t& next);

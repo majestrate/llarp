@@ -42,9 +42,7 @@ namespace llarp
   {
     std::array<EncryptedFrame, 8> frames;
 
-    LR_CommitMessage(std::array<EncryptedFrame, 8> _frames)
-        : ILinkMessage(), frames(std::move(_frames))
-    {}
+    LR_CommitMessage(std::array<EncryptedFrame, 8> _frames);
 
     LR_CommitMessage() = default;
 
@@ -60,15 +58,9 @@ namespace llarp
     AsyncDecrypt(llarp::path::PathContext* context) const;
 
     const char*
-    Name() const override
-    {
-      return "RelayCommit";
-    }
+    Name() const override;
 
     uint16_t
-    Priority() const override
-    {
-      return 5;
-    }
+    Priority() const override;
   };
 }  // namespace llarp

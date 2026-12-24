@@ -32,4 +32,19 @@ namespace llarp::routing
         + (KeySize + bencode_span_size(Y.size()));
   }
 
+  PathTransferMessage::PathTransferMessage(const service::ProtocolFrame& f, const PathID_t& p)
+      : P(p), T(f)
+  {
+    Randomize(Y);
+  }
+
+  void
+  PathTransferMessage::Clear()
+  {
+    P.Zero();
+    T.Clear();
+    Zero(Y);
+    version = 0;
+  }
+
 }  // namespace llarp::routing

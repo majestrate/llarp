@@ -17,8 +17,8 @@ namespace llarp::vpn
     virtual void
     HandleIPPacketFrom(AddressVariant_t from, net::IPPacket pkt) = 0;
 
-    virtual void AddSubHandler(nuint16_t, EgresPacketHandlerFunc){};
-    virtual void RemoveSubHandler(nuint16_t){};
+    virtual void AddSubHandler(nuint16_t, EgresPacketHandlerFunc);
+    virtual void RemoveSubHandler(nuint16_t);
   };
 
   class EgresPacketRouter

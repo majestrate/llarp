@@ -9,6 +9,23 @@ namespace llarp
 {
   static auto logcat = log::Cat("crypto");
 
+  EncryptedFrame::EncryptedFrame() : EncryptedFrame(EncryptedFrameBodySize)
+  {}
+
+  EncryptedFrame::EncryptedFrame(size_t sz)
+      : Encrypted<EncryptedFrameSize>(
+            std::min(sz, EncryptedFrameBodySize) + EncryptedFrameOverheadSize)
+  {}
+
+  void
+  EncryptedFrame::Resize(size_t sz)
+  {
+    if (sz <= EncryptedFrameSize)
+    {
+      _sz = sz;
+    }
+  }
+
   bool
   EncryptedFrame::DoEncrypt(const SharedSecret& shared, bool noDH)
   {
@@ -167,5 +184,18 @@ namespace llarp
     }
 
     return DoDecrypt(shared);
+  }
+
+  AsyncFrameDecrypter::AsyncFrameDecrypter(const SecretKey& secretkey) : seckey(secretkey)
+  {}
+
+  runtime::Task<std::optional<std::span<byte_t>>>
+  AsyncFrameDecrypter::AsyncDecrypt(const EncryptedFrame& frame, runtime::Actor& worker)
+  {
+    target = frame;
+    co_await worker.schedule();
+    if (target.DecryptInPlace(seckey))
+      co_return target.Buffer().subspan(EncryptedFrameOverheadSize);
+    co_return std::nullopt;
   }
 }  // namespace llarp

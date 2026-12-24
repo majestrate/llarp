@@ -43,46 +43,20 @@ namespace llarp::util
     /// used from a single thread. the point of this is to identify locks that
     /// are actually needed by dying a painful death when used across threads
     mutable std::optional<std::thread::id> m_id;
-    void
-    lock() const
-    {
-      if (!m_id)
-      {
-        m_id = std::this_thread::get_id();
-      }
-      else if (*m_id != std::this_thread::get_id())
-      {
-        std::cerr << "NullMutex " << this << " was used across threads: locked by "
-                  << std::this_thread::get_id() << " and was previously locked by " << *m_id
-                  << "\n";
-        // if you're encountering this abort() call, you may have discovered a
-        // case where a NullMutex should be reverted to a "real mutex"
-        std::abort();
-      }
-    }
-#else
-    void
-    lock() const
-    {}
 #endif
+    void
+    lock() const;
     // Does nothing; once locked the mutex belongs to that thread forever
     void
-    unlock() const
-    {}
+    unlock() const;
   };
 
   /// a lock that does nothing
   struct SCOPED_CAPABILITY NullLock
   {
-    NullLock(NullMutex& mtx) ACQUIRE(mtx)
-    {
-      mtx.lock();
-    }
+    NullLock(NullMutex& mtx) ACQUIRE(mtx);
 
-    ~NullLock() RELEASE()
-    {
-      (void)this;  // trick clang-tidy
-    }
+    ~NullLock() RELEASE();
   };
 
   /// Default mutex type, supporting shared and exclusive locks.
@@ -109,37 +83,16 @@ namespace llarp::util
     std::condition_variable m_cv;
 
    public:
-    Semaphore(size_t count) : m_count(count)
-    {}
+    Semaphore(size_t count);
 
     void
-    notify() EXCLUDES(m_mutex)
-    {
-      {
-        std::scoped_lock<std::mutex> lock(m_mutex);
-        m_count++;
-      }
-      m_cv.notify_one();
-    }
+    notify() EXCLUDES(m_mutex);
 
     void
-    wait() EXCLUDES(m_mutex)
-    {
-      std::unique_lock lock{m_mutex};
-      m_cv.wait(lock, [this] { return m_count > 0; });
-      m_count--;
-    }
+    wait() EXCLUDES(m_mutex);
 
     bool
-    waitFor(std::chrono::microseconds timeout) EXCLUDES(m_mutex)
-    {
-      std::unique_lock lock{m_mutex};
-      if (!m_cv.wait_for(lock, timeout, [this] { return m_count > 0; }))
-        return false;
-
-      m_count--;
-      return true;
-    }
+    waitFor(std::chrono::microseconds timeout) EXCLUDES(m_mutex);
   };
 
   /// Lock-free coalescing waiter backed by Linux futex (with mutex+condvar fallback).
@@ -215,11 +168,8 @@ namespace llarp::util
   void
   SetThreadName(const std::string& name);
 
-  inline pid_t
-  GetPid()
-  {
-    return ::getpid();
-  }
+  pid_t
+  GetPid();
 
   // type for detecting contention on a resource
   struct ContentionKiller

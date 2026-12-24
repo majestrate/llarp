@@ -12,7 +12,6 @@
 #include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
-#include <llarp/tooling/path_event.hpp>
 #include <llarp/net/sock_addr.hpp>
 
 #include <functional>
@@ -143,7 +142,6 @@ namespace llarp
       if (self->fromAddr)
       {
         // only do ip limiting from non service nodes
-#ifndef LOKINET_HIVE
         if (self->context->CheckPathLimitHitByAddr(*self->fromAddr))
         {
           // we hit a limit so tell it to slow tf down
@@ -158,7 +156,6 @@ namespace llarp
           self->hop = nullptr;
           co_return;
         }
-#endif
       }
 
       if (not self->context->Router()->PathToRouterAllowed(self->hop->info.upstream))
@@ -338,5 +335,21 @@ namespace llarp
     // decrypt frames async
     co_await LRCMFrameDecrypt::RunAsync(std::move(frameDecrypt), context->Router()->logicActor());
     co_return true;
+  }
+
+  LR_CommitMessage::LR_CommitMessage(std::array<EncryptedFrame, 8> _frames)
+      : ILinkMessage(), frames(std::move(_frames))
+  {}
+
+  const char*
+  LR_CommitMessage::Name() const
+  {
+    return "RelayCommit";
+  }
+
+  uint16_t
+  LR_CommitMessage::Priority() const
+  {
+    return 5;
   }
 }  // namespace llarp

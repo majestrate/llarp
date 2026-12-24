@@ -63,16 +63,9 @@ namespace llarp::service
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -94,10 +87,7 @@ namespace llarp::service
       return as_array() < other.as_array();
     }
     Address&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     constexpr Address
@@ -112,10 +102,7 @@ namespace llarp::service
 
    public:
     Address() = default;
-    explicit Address(const byte_t* buf)
-    {
-      *this = buf;
-    }
+    explicit Address(const byte_t* buf);
     template <typename Kind_t>
       requires llarp::is_aligned_buffer<Kind_t>
     explicit Address(const Kind_t& data)
@@ -125,37 +112,12 @@ namespace llarp::service
     }
 
    public:
-    inline std::string
-    ToHex() const noexcept
-    {
-      return llarp::to_hex(begin(), end());
-    }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
-    inline void
-    Zero()
-    {
-      llarp::Zero(data(), size());
-    }
-    inline bool
-    IsZero() const
-    {
-      return ::sodium_is_zero(data(), size());
-    }
+    std::string
+    ToHex() const noexcept;
+    void
+    Zero();
+    bool
+    IsZero() const;
 
    public:
     /// if parsed using FromString this contains the subdomain
@@ -176,17 +138,11 @@ namespace llarp::service
     bool
     FromString(std::string_view str, const char* tld = ".loki");
 
-    explicit Address(const std::string& str)
-    {
-      if (not FromString(str))
-        throw std::runtime_error("invalid address");
-    }
+    explicit Address(const std::string& str);
 
-    explicit Address(const Data& buf) : m_data{buf}
-    {}
+    explicit Address(const Data& buf);
 
-    Address(const Address& other) : m_data{other.as_array()}, subdomain{other.subdomain}
-    {}
+    Address(const Address& other);
 
     auto
     operator<=>(const Address& other) const
@@ -201,10 +157,7 @@ namespace llarp::service
     ToKey() const;
 
     RouterID
-    ToRouter() const
-    {
-      return RouterID(data());
-    }
+    ToRouter() const;
   };
 
   std::optional<std::variant<Address, RouterID>>

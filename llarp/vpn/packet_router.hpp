@@ -43,7 +43,7 @@ namespace llarp::vpn
     virtual void
     HandleIPPacket(llarp::net::IPPacket pkt) = 0;
 
-    virtual void AddSubHandler(nuint16_t, PacketHandlerFunc_t){};
+    virtual void AddSubHandler(nuint16_t, PacketHandlerFunc_t);
   };
 
 }  // namespace llarp::vpn

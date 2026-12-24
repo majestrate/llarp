@@ -370,4 +370,44 @@ namespace llarp::service
     }
   }
 
+  SendContext::~SendContext()
+  {
+    ResolveAuth(AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "context destroyed"});
+  }
+
+  std::shared_ptr<void>
+  SendContext::SelfRef()
+  {
+    return {};
+  }
+
+  bool
+  SendContext::AuthWaiter::await_ready() const noexcept
+  {
+    return false;
+  }
+
+  AuthResult
+  SendContext::AuthWaiter::await_resume() noexcept
+  {
+    return std::move(result);
+  }
+
+  void
+  SendContext::ResolveAuth(AuthResult result)
+  {
+    if (auto* w = std::exchange(m_AuthWaiter, nullptr))
+    {
+      w->result = std::move(result);
+      w->handle.resume();
+    }
+  }
+
+  bool
+  SendContext::ShiftIntroduction(bool rebuild)
+  {
+    (void)rebuild;
+    return true;
+  }
+
 }  // namespace llarp::service

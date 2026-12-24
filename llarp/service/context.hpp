@@ -55,10 +55,7 @@ namespace llarp::service
     GetEndpointByName(const std::string& name) const;
 
     Endpoint_ptr
-    GetDefault() const
-    {
-      return GetEndpointByName("default");
-    }
+    GetDefault() const;
 
     bool
     StartAll();

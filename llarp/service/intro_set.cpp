@@ -201,4 +201,62 @@ namespace llarp::service
         version,
         signature);
   }
+
+  bool
+  IntroSet::OtherIsNewer(const IntroSet& other) const
+  {
+    return timestampSignedAt < other.timestampSignedAt;
+  }
+
+  bool
+  operator<(const IntroSet& lhs, const IntroSet& rhs)
+  {
+    return lhs.addressKeys < rhs.addressKeys;
+  }
+
+  bool
+  operator==(const IntroSet& lhs, const IntroSet& rhs)
+  {
+    return std::tie(
+               lhs.addressKeys,
+               lhs.intros,
+               lhs.sntrupKey,
+               lhs.timestampSignedAt,
+               lhs.version,
+               lhs.topic,
+               lhs.signature)
+        == std::tie(
+               rhs.addressKeys,
+               rhs.intros,
+               rhs.sntrupKey,
+               rhs.timestampSignedAt,
+               rhs.version,
+               rhs.topic,
+               rhs.signature);
+  }
+
+  bool
+  operator!=(const IntroSet& lhs, const IntroSet& rhs)
+  {
+    return !(lhs == rhs);
+  }
+
+  bool
+  operator<(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs)
+  {
+    return lhs.derivedSigningKey < rhs.derivedSigningKey;
+  }
+
+  bool
+  operator==(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs)
+  {
+    return std::tie(lhs.signedAt, lhs.derivedSigningKey, lhs.nounce, lhs.sig)
+        == std::tie(rhs.signedAt, rhs.derivedSigningKey, rhs.nounce, rhs.sig);
+  }
+
+  bool
+  operator!=(const EncryptedIntroSet& lhs, const EncryptedIntroSet& rhs)
+  {
+    return !(lhs == rhs);
+  }
 }  // namespace llarp::service

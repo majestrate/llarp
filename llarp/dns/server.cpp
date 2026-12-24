@@ -994,4 +994,27 @@ namespace llarp::dns
     co_return false;
   }
 
+  QueryJob_Base::QueryJob_Base(Message query) : m_Query{std::move(query)}
+  {}
+
+  PacketSource_Wrapper::PacketSource_Wrapper(
+      std::weak_ptr<PacketSource_Base> wrapped, std::shared_ptr<vpn::IPacketSink> sink)
+      : m_Wrapped{std::move(wrapped)}, m_Sink{std::move(sink)}
+  {}
+
+  QueryJob::QueryJob(
+      std::shared_ptr<PacketSource_Base> source,
+      const Message& query,
+      const SockAddr& to_,
+      const SockAddr& from_)
+      : QueryJob_Base{query}, src{source}, resolver{to_}, asker{from_}
+  {}
+
+  void Resolver_Base::ResetResolver([[maybe_unused]] std::optional<std::vector<SockAddr>>)
+  {}
+
+  void
+  Resolver_Base::Down()
+  {}
+
 }  // namespace llarp::dns

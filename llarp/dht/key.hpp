@@ -71,16 +71,9 @@ namespace llarp::dht
       return m_data.end();
     }
     std::string_view
-    ToView() const noexcept
-    {
-      return std::string_view{
-          reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
-    }
+    ToView() const noexcept;
     void
-    Fill(byte_t ch) noexcept
-    {
-      m_data.fill(ch);
-    }
+    Fill(byte_t ch) noexcept;
 
    private:
     Data m_data{};
@@ -102,10 +95,7 @@ namespace llarp::dht
       return as_array() < other.as_array();
     }
     Key_t&
-    operator=(const byte_t* ptr) noexcept
-    {
-      return AssignPtr{*this} = ptr;
-    }
+    operator=(const byte_t* ptr) noexcept;
     template <typename Other_t>
       requires llarp::is_aligned_buffer<Other_t>
     constexpr Key_t
@@ -120,10 +110,7 @@ namespace llarp::dht
 
    public:
     Key_t() = default;
-    explicit Key_t(const byte_t* buf)
-    {
-      *this = buf;
-    }
+    explicit Key_t(const byte_t* buf);
     template <typename Kind_t>
       requires llarp::is_aligned_buffer<Kind_t>
     explicit Key_t(const Kind_t& data)
@@ -133,52 +120,20 @@ namespace llarp::dht
     }
 
    public:
-    inline std::string
-    ToHex() const noexcept
-    {
-      return llarp::to_hex(begin(), end());
-    }
-    inline bool
-    BEncode(std::span<byte_t>& buf) const
-    {
-      return bencode_write_bytestring(buf, data(), size());
-    }
-    inline bool
-    BDecode(std::span<const byte_t>& buf)
-    {
-      std::span<const byte_t> str{};
-      if (not bencode_read_string(buf, str))
-        return false;
-      if (str.size() != size())
-        return false;
-      std::ranges::copy(str, begin());
-      return true;
-    }
-    inline void
-    Zero()
-    {
-      llarp::Zero(data(), size());
-    }
-    inline bool
-    IsZero() const
-    {
-      return ::sodium_is_zero(data(), size());
-    }
+    std::string
+    ToHex() const noexcept;
+    void
+    Zero();
+    bool
+    IsZero() const;
 
    public:
     /// get snode address string
     std::string
-    SNode() const
-    {
-      const RouterID rid{data()};
-      return rid.ToString();
-    }
+    SNode() const;
 
     std::string
-    ToString() const
-    {
-      return SNode();
-    }
+    ToString() const;
     /*
           template <typename Kind_t>
           requires is_aligned_buffer<Kind_t>
@@ -199,10 +154,7 @@ namespace llarp::dht
     }
 
     RouterID
-    Router() const
-    {
-      return RouterID{data()};
-    }
+    Router() const;
 
     template <typename Kind_t>
       requires is_aligned_buffer<Kind_t>

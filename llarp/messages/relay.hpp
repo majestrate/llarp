@@ -20,16 +20,9 @@ namespace llarp
     void
     Clear() override;
     const char*
-
-    Name() const override
-    {
-      return "RelayUpstream";
-    }
+    Name() const override;
     uint16_t
-    Priority() const override
-    {
-      return 0;
-    }
+    Priority() const override;
   };
 
   struct RelayDownstreamMessage : public ILinkMessage
@@ -44,15 +37,9 @@ namespace llarp
     Clear() override;
 
     const char*
-    Name() const override
-    {
-      return "RelayDownstream";
-    }
+    Name() const override;
 
     uint16_t
-    Priority() const override
-    {
-      return 0;
-    }
+    Priority() const override;
   };
 }  // namespace llarp

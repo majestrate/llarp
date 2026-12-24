@@ -42,10 +42,7 @@ namespace llarp
     virtual ~EndpointBase() = default;
 
     virtual runtime::Actor*
-    owningActor()
-    {
-      return nullptr;
-    }
+    owningActor();
 
     using AddressVariant_t = std::variant<service::Address, RouterID>;
 
@@ -71,10 +68,7 @@ namespace llarp
 
     /// get dns serverr if we have on on this endpoint
     virtual std::shared_ptr<dns::Server>
-    DNS() const
-    {
-      return nullptr;
-    };
+    DNS() const;
 
     /// called when srv data changes in some way
     virtual void

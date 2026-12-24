@@ -153,4 +153,61 @@ namespace llarp::routing
   {
     co_return co_await h->HandleCloseExitMessage(*this, r);
   }
+
+  ObtainExitMessage::ObtainExitMessage() : IMessage()
+  {}
+
+  void
+  ObtainExitMessage::Clear()
+  {
+    B.clear();
+    E = 0;
+    I.Zero();
+    T = 0;
+    W.clear();
+    X = 0;
+    Z.Zero();
+  }
+
+  void
+  GrantExitMessage::Clear()
+  {
+    T = 0;
+    Zero(Y);
+    Z.Zero();
+  }
+
+  void
+  RejectExitMessage::Clear()
+  {
+    B = 0;
+    R.clear();
+    T = 0;
+    Zero(Y);
+    Z.Zero();
+  }
+
+  void
+  UpdateExitVerifyMessage::Clear()
+  {
+    T = 0;
+    Zero(Y);
+    Z.Zero();
+  }
+
+  void
+  UpdateExitMessage::Clear()
+  {
+    P.Zero();
+    T = 0;
+    Zero(Y);
+    Z.Zero();
+  }
+
+  void
+  CloseExitMessage::Clear()
+  {
+    Zero(Y);
+    Z.Zero();
+  }
 }  // namespace llarp::routing

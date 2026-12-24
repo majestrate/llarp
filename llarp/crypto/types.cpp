@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/crypto/types.hpp>
+#include <llarp/serialize.hpp>
 #include <algorithm>
 #include <llarp/encoding/hex.hpp>
 #include <llarp/util/logging.hpp>
@@ -41,6 +42,65 @@ namespace llarp
     return llarp::to_hex(begin(), end());
   }
 
+  std::string_view
+  PubKey::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  PubKey::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  PubKey&
+  PubKey::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  PubKey::PubKey(const byte_t* buf)
+  {
+    *this = buf;
+  }
+
+  std::string
+  PubKey::ToHex() const noexcept
+  {
+    return llarp::to_hex(begin(), end());
+  }
+
+  void
+  PubKey::Zero()
+  {
+    llarp::Zero(data(), size());
+  }
+
+  bool
+  PubKey::IsZero() const
+  {
+    return ::sodium_is_zero(data(), size());
+  }
+
+  PubKey::
+  operator RouterID() const
+  {
+    return RouterID{data()};
+  }
+
+  bool
+  PubKey::operator==(const RouterID& rid) const
+  {
+    return as_array() == rid.as_array();
+  }
+
+  SecretKey::SecretKey(const byte_t* buf)
+  {
+    *this = buf;
+  }
+
   SecretKey::SecretKey(const std::array<byte_t, SECKEYSIZE>& buf) : SecretKey{}
   {
     std::ranges::copy(buf, begin());
@@ -54,6 +114,55 @@ namespace llarp
   SecretKey::~SecretKey()
   {
     ::sodium_memzero(data(), size());
+  }
+
+  std::string_view
+  SecretKey::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  SecretKey::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  SecretKey&
+  SecretKey::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  std::string
+  SecretKey::ToHex() const noexcept
+  {
+    return llarp::to_hex(begin(), end());
+  }
+
+  void
+  SecretKey::Zero()
+  {
+    llarp::Zero(data(), size());
+  }
+
+  bool
+  SecretKey::IsZero() const
+  {
+    return ::sodium_is_zero(data(), size());
+  }
+
+  std::string_view
+  SecretKey::ToString() const
+  {
+    return "[secretkey]";
+  }
+
+  PubKey
+  SecretKey::toPublic() const
+  {
+    return PubKey(data() + 32);
   }
 
   template <>
@@ -78,13 +187,15 @@ namespace llarp
       return true;
     }
 
-    auto buf = span_const_cast(tmp);
-    std::span<const byte_t> str{};
-    if (not bencode_read_string(buf, str))
+    auto buf = std::span<const byte_t>{tmp.data(), sz};
+    try
+    {
+      serialize::Decode(buf, *this);
+    }
+    catch (const std::exception&)
+    {
       return false;
-    if (str.size() != size())
-      return false;
-    std::ranges::copy(str, begin());
+    }
     return true;
   }
 
@@ -121,26 +232,71 @@ namespace llarp
     return crypto_scalarmult_ed25519_base_noclamp(pubkey.data(), data()) != -1;
   }
 
+  PrivateKey::PrivateKey(const byte_t* buf)
+  {
+    *this = buf;
+  }
+
   PrivateKey::~PrivateKey()
   {
     ::sodium_memzero(data(), size());
+  }
+
+  std::string_view
+  PrivateKey::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  PrivateKey::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  PrivateKey&
+  PrivateKey::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  std::string
+  PrivateKey::ToHex() const noexcept
+  {
+    return llarp::to_hex(begin(), end());
+  }
+
+  void
+  PrivateKey::Zero()
+  {
+    llarp::Zero(data(), size());
+  }
+
+  bool
+  PrivateKey::IsZero() const
+  {
+    return ::sodium_is_zero(data(), size());
+  }
+
+  std::string_view
+  PrivateKey::ToString() const
+  {
+    return "[privatekey]";
   }
 
   template <>
   bool
   SecretKey::SaveToFile(const fs::path& fname) const
   {
-    std::vector<byte_t> raw(128);
+    std::array<byte_t, 128> raw{};
     auto storage = std::span<byte_t>{raw};
     auto buf = storage;
-    if (!BEncode(buf))
-      return false;
-
-    auto written = llarp::span_consumed(storage, buf);
-    std::string tmp{reinterpret_cast<const char*>(written.data()), written.size()};
     try
     {
-      util::dump_file(fname, tmp);
+      serialize::Encode(buf, *this);
+      const auto written = llarp::span_consumed(storage, buf);
+      util::dump_file(fname, written.data(), written.size());
     }
     catch (const std::exception&)
     {
@@ -178,6 +334,82 @@ namespace llarp
     ::sodium_memzero(data(), size());
   }
 
+  std::string_view
+  IdentitySecret::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  IdentitySecret::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  IdentitySecret&
+  IdentitySecret::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  std::string_view
+  IdentitySecret::ToString() const
+  {
+    return "[IdentitySecret]";
+  }
+
+  Signature::Signature(const byte_t* buf)
+  {
+    *this = buf;
+  }
+
+  std::string_view
+  Signature::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  Signature::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  Signature&
+  Signature::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  std::string
+  Signature::ToHex() const noexcept
+  {
+    return llarp::to_hex(begin(), end());
+  }
+
+  void
+  Signature::Zero()
+  {
+    llarp::Zero(data(), size());
+  }
+
+  bool
+  Signature::IsZero() const
+  {
+    return ::sodium_is_zero(data(), size());
+  }
+
+  bool
+  Signature::FromBytestring(std::span<const byte_t> buf)
+  {
+    if (buf.size() != size())
+      return false;
+    std::ranges::copy(buf, data());
+    return true;
+  }
+
   byte_t*
   Signature::Lo()
   {
@@ -202,8 +434,50 @@ namespace llarp
     return data() + 32;
   }
 
+  PQKeyPair::PQKeyPair(const byte_t* buf)
+  {
+    *this = buf;
+  }
+
   PQKeyPair::~PQKeyPair()
   {
     ::sodium_memzero(data(), size());
+  }
+
+  std::string_view
+  PQKeyPair::ToView() const noexcept
+  {
+    return std::string_view{
+        reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
+  }
+
+  void
+  PQKeyPair::Fill(byte_t ch) noexcept
+  {
+    m_data.fill(ch);
+  }
+
+  PQKeyPair&
+  PQKeyPair::operator=(const byte_t* ptr) noexcept
+  {
+    return AssignPtr{*this} = ptr;
+  }
+
+  std::string
+  PQKeyPair::ToHex() const noexcept
+  {
+    return llarp::to_hex(begin(), end());
+  }
+
+  void
+  PQKeyPair::Zero()
+  {
+    llarp::Zero(data(), size());
+  }
+
+  bool
+  PQKeyPair::IsZero() const
+  {
+    return ::sodium_is_zero(data(), size());
   }
 }  // namespace llarp

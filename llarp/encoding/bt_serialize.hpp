@@ -175,16 +175,17 @@ namespace llarp::detail
   extern template struct bt_deserialize<uint64_t>;
 
   template <>
-  struct bt_serialize<std::string_view>
+  struct bt_serialize<std::span<const byte_t>>
   {
     void
-    operator()(std::ostream& os, const std::string_view& val);
+    operator()(std::ostream& os, std::span<const byte_t> val);
   };
+
   template <>
-  struct bt_deserialize<std::string_view>
+  struct bt_deserialize<std::span<const byte_t>>
   {
     void
-    operator()(std::string_view& s, std::string_view& val);
+    operator()(std::span<const byte_t>& s, std::span<const byte_t>& val);
   };
 
   /// String specialization
@@ -215,7 +216,7 @@ namespace llarp::detail
     void
     operator()(std::ostream& os, const char* str)
     {
-      bt_serialize<std::string_view>{}(os, {str, N - 1});
+      bt_serialize<std::span<const byte_t>>{}(os, {reinterpret_cast<const byte_t*>(str), N - 1});
     }
   };
 
@@ -839,7 +840,10 @@ namespace llarp::detail
     if constexpr (std::is_integral_v<T>)
       return c.template consume_integer<T>();
     else if constexpr (detail::is_string_like<T>)
-      return T{c.template consume_string_view<typename T::value_type>()};
+    {
+      const auto bytes = c.consume_bytespan();
+      return T{reinterpret_cast<const typename T::value_type*>(bytes.data()), bytes.size()};
+    }
     else if constexpr (std::is_same_v<T, bt_dict>)
       return c.consume_dict();
     else if constexpr (std::is_same_v<T, bt_list>)
@@ -925,25 +929,13 @@ namespace llarp
     std::basic_string<Char>
     consume_string()
     {
-      return std::basic_string<Char>{consume_string_view<Char>()};
-    }
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    std::basic_string_view<Char>
-    consume_string_view()
-    {
-      if (data.empty())
-        throw bt_deserialize_invalid{"expected a string, but reached end of data"};
-      else if (!is_string())
-        throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
-      std::string_view next{data}, result;
-      detail::bt_deserialize<std::string_view>{}(next, result);
-      data = next;
-      return {reinterpret_cast<const Char*>(result.data()), result.size()};
+      const auto bytes = consume_bytespan();
+      return std::basic_string<Char>{reinterpret_cast<const Char*>(bytes.data()), bytes.size()};
     }
 
     /// Attempts to parse the next value as a string and return it as a span of bytes.
     std::span<const byte_t>
-    consume_span();
+    consume_bytespan();
 
     /// Attempts to parse the next value as an integer (and advance just past it).  Throws if the
     /// next value is not an integer.
@@ -1048,7 +1040,7 @@ namespace llarp
       data.remove_prefix(1);  // Descent into the dict, consumer the "d"
       while (!is_finished())
       {
-        consume_string_view();  // Key is always a string
+        consume_bytespan();  // Key is always a string
         if (!data.empty())
           skip_value();
         if (data.empty())
@@ -1070,9 +1062,8 @@ namespace llarp
 
     /// Consumes a string as a signature value, as added via bt_list_producer::append_signature.
     /// The expected signed message (i.e. the data parsed up to the current point) and the signature
-    /// itself (the next element string value) are passed to the given VerifyFunc.  The VerifyFunc
-    /// must take two std::string_views or two std::basic_string_view<C> for C of either `unsigned
-    /// char` (aka `uint8_t`) or `std::byte`.  The first argument is the allegedly signed message
+    /// itself (the next element string value) are passed to the given VerifyFunc as two
+    /// std::span<const byte_t> arguments.  The first argument is the allegedly signed message
     /// (i.e. already-consumed list data), and the second argument is the signature.
     ///
     /// The VerifyFunc must not return a value (to prevent against accidentally passing a
@@ -1085,35 +1076,17 @@ namespace llarp
     void
     consume_signature(VerifyFunc verify)
     {
-      using Char = std::conditional_t<
-          std::is_invocable_v<VerifyFunc, std::string_view&&, std::string_view&&>,
-          char,
-          std::conditional_t<
-              std::is_invocable_v<
-                  VerifyFunc,
-                  std::span<const unsigned char>&&,
-                  std::span<const unsigned char>&&>,
-              unsigned char,
-              std::conditional_t<
-                  std::is_invocable_v<
-                      VerifyFunc,
-                      std::span<const std::byte>&&,
-                      std::span<const std::byte>&&>,
-                  std::byte,
-                  void>>>;
+      using Span = std::span<const byte_t>;
       static_assert(
-          !std::is_void_v<Char>,
-          "consume_signature verify function must take two string_views (or unsigned "
-          "char/std::byte variants)");
-      using SV = std::basic_string_view<Char>;
-
-      SV message{reinterpret_cast<const Char*>(start), static_cast<size_t>(data.data() - start)};
-
+          std::is_invocable_v<VerifyFunc, Span&&, Span&&>,
+          "consume_signature verify function must take two std::span<const byte_t> arguments");
       static_assert(
-          std::is_void_v<decltype(verify(SV{}, SV{}))>,
+          std::is_void_v<decltype(verify(Span{}, Span{}))>,
           "consume_signature verify function must not return a value");
 
-      verify(std::move(message), consume_string_view<Char>());
+      Span message{
+          reinterpret_cast<const byte_t*>(start), static_cast<size_t>(data.data() - start)};
+      verify(std::move(message), consume_bytespan());
     }
 
     /// Number of bytes consumed from the original input, not including remaining unparsed data.
@@ -1212,7 +1185,8 @@ namespace llarp
       if (!is_string())
         throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
       std::pair<std::string_view, std::basic_string_view<Char>> ret;
-      ret.second = bt_list_consumer::consume_string_view<Char>();
+      const auto bytes = bt_list_consumer::consume_bytespan();
+      ret.second = {reinterpret_cast<const Char*>(bytes.data()), bytes.size()};
       ret.first = flush_key();
       return ret;
     }
@@ -1324,18 +1298,14 @@ namespace llarp
     ///
     /// - the key (std::string_view)
     /// - the message that is allegedly signed, consisting of all (so-far) consumed data from the
-    /// dict
-    /// - the signature value
+    /// dict (std::span<const byte_t>)
+    /// - the signature value (std::span<const byte_t>)
     ///
     /// Verification of the signature is up to the caller.  See also consume_signature().
-    ///
-    /// The latter two are std::string_views by default, but a `Char` template type can be provided
-    /// to return them as some other basic_string_view<Char>.
-    template <typename Char = char>
-    std::tuple<std::string_view, std::basic_string_view<Char>, std::basic_string_view<Char>>
+    std::tuple<std::string_view, std::span<const byte_t>, std::span<const byte_t>>
     next_signature()
     {
-      std::tuple<std::string_view, std::basic_string_view<Char>, std::basic_string_view<Char>> ret;
+      std::tuple<std::string_view, std::span<const byte_t>, std::span<const byte_t>> ret;
       auto& [k, msg, sig] = ret;
       // Figuring out `msg` gets a little complicated.
       //
@@ -1358,8 +1328,8 @@ namespace llarp
       for (size_t x = k.size(); x >= 10; x /= 10)
         msgend--;
 
-      msg = {reinterpret_cast<const Char*>(start), static_cast<size_t>(msgend - start)};
-      sig = consume_string_view<Char>();
+      msg = {reinterpret_cast<const byte_t*>(start), static_cast<size_t>(msgend - start)};
+      sig = consume_bytespan();
 
       return ret;
     }
@@ -1404,19 +1374,14 @@ namespace llarp
     ///         value = d.consume_string();
     ///
 
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    auto
-    consume_string_view()
-    {
-      return next_string<Char>().second;
-    }
     std::span<const byte_t>
-    consume_span();
+    consume_bytespan();
     template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
     auto
     consume_string()
     {
-      return std::basic_string<Char>{consume_string_view<Char>()};
+      const auto bytes = consume_bytespan();
+      return std::basic_string<Char>{reinterpret_cast<const Char*>(bytes.data()), bytes.size()};
     }
 
     template <typename IntType>
@@ -1476,15 +1441,12 @@ namespace llarp
 
     /// Consumes and verifies a signature.  This method, unlike the above consume_ functions, is a
     /// little different from its `next_signature` counterpart: it returns nothing, but takes a
-    /// verification function to call with the expected message data and signature.  The VerifyFunc
-    /// should take two arguments, such as:
+    /// verification function to call with the expected message data and signature as two
+    /// std::span<const byte_t> arguments:
     ///
-    ///     void verifier(std::string_view msg, std::string_view sig);
-    ///     void verifier(std::basic_string_view<Char> msg, std::basic_string_view<Char> sig);
+    ///     void verifier(std::span<const byte_t> msg, std::span<const byte_t> sig);
     ///
-    /// with allowed `Char` types of `char`, `unsigned char` or `std::byte`.
-    ///
-    /// The first paramter is the allegedly signed message (i.e. already-consumed dict data), and
+    /// The first parameter is the allegedly signed message (i.e. already-consumed dict data), and
     /// the second argument is the signature.
     ///
     /// The VerifyFunc return value must be void; non-void returning functions are explicitly
@@ -1498,27 +1460,11 @@ namespace llarp
     void
     consume_signature(VerifyFunc verify)
     {
-      using Char = std::conditional_t<
-          std::is_invocable_v<VerifyFunc, std::string_view, std::string_view>,
-          char,
-          std::conditional_t<
-              std::is_invocable_v<
-                  VerifyFunc,
-                  std::span<const unsigned char>,
-                  std::span<const unsigned char>>,
-              unsigned char,
-              std::conditional_t<
-                  std::is_invocable_v<
-                      VerifyFunc,
-                      std::span<const std::byte>,
-                      std::span<const std::byte>>,
-                  std::byte,
-                  void>>>;
+      using Span = std::span<const byte_t>;
       static_assert(
-          !std::is_void_v<Char>,
-          "consume_signature verify function must take two string_views (or unsigned "
-          "char/std::byte variants)");
-      auto [key, msg, sig] = next_signature<Char>();
+          std::is_invocable_v<VerifyFunc, Span, Span>,
+          "consume_signature verify function must take two std::span<const byte_t> arguments");
+      auto [key, msg, sig] = next_signature();
       static_assert(
           std::is_void_v<decltype(verify(msg, sig))>,
           "consume_signature verify function must not return a value");

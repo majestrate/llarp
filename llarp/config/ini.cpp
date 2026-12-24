@@ -280,4 +280,10 @@ namespace llarp
     }
   }
 
+  void
+  ConfigParser::Filename(fs::path f)
+  {
+    m_FileName = std::move(f);
+  }
+
 }  // namespace llarp

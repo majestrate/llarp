@@ -5,7 +5,6 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/router_contact.hpp>
-#include <llarp/tooling/router_event.hpp>
 
 #include <functional>
 #include <memory>
@@ -94,10 +93,6 @@ namespace llarp
 
   struct AbstractRouter : public std::enable_shared_from_this<AbstractRouter>
   {
-#ifdef LOKINET_HIVE
-    tooling::RouterHive* hive = nullptr;
-#endif
-
     virtual ~AbstractRouter() = default;
 
     virtual runtime::Task<bool>
@@ -389,20 +384,7 @@ namespace llarp
     virtual std::string
     status_line() = 0;
 
-    /// Templated convenience function to generate a RouterHive event and
-    /// delegate to non-templated (and overridable) function for handling.
-    template <class EventType, class... Params>
-    [[deprecated]] void
-    NotifyRouterEvent([[maybe_unused]] Params&&... args) const = delete;
-
     virtual int
     OutboundUDPSocket() const;
-
-   protected:
-    /// Virtual function to handle RouterEvent. HiveRouter overrides this in
-    /// order to inject the event. The default implementation in Router simply
-    /// logs it.
-    virtual void
-    HandleRouterEvent(tooling::RouterEventPtr event) const = 0;
   };
 }  // namespace llarp

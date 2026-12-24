@@ -5,8 +5,6 @@
 
 #include <limits>
 
-#include <llarp/encoding/bt_serialize.hpp>
-#include <llarp/util/bencode.hpp>
 #include <llarp/util/types.hpp>
 
 namespace llarp::dns
@@ -104,36 +102,6 @@ namespace llarp::dns
       target = "";
 
     return IsValid();
-  }
-
-  bool
-  SRVData::BEncode(std::span<byte_t>& buf) const
-  {
-    const std::string data = llarp::bt_serialize(toTuple());
-    return llarp::span_write(buf, data.begin(), data.end());
-  }
-
-  bool
-  SRVData::BDecode(std::span<const byte_t>& buf)
-  {
-    const auto* begin = buf.data();
-    const auto before = buf.size();
-    if (not bencode_discard(buf))
-      return false;
-    const auto* end = begin + (before - buf.size());
-    std::string_view srvString{
-        reinterpret_cast<const char*>(begin), static_cast<std::size_t>(end - begin)};
-    try
-    {
-      SRVTuple tuple{};
-      llarp::bt_deserialize(srvString, tuple);
-      *this = fromTuple(std::move(tuple));
-      return IsValid();
-    }
-    catch (const llarp::bt_deserialize_invalid&)
-    {
-      return false;
-    };
   }
 
 }  // namespace llarp::dns

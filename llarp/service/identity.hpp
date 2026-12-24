@@ -52,10 +52,6 @@ namespace llarp::service
     Clear();
   };
 
-  inline bool
-  operator==(const Identity& lhs, const Identity& rhs)
-  {
-    return std::tie(lhs.enckey, lhs.signkey, lhs.pq, lhs.version, lhs.vanity)
-        == std::tie(rhs.enckey, rhs.signkey, rhs.pq, rhs.version, rhs.vanity);
-  }
+  bool
+  operator==(const Identity& lhs, const Identity& rhs);
 }  // namespace llarp::service

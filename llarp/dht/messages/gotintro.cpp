@@ -7,7 +7,6 @@
 #include <llarp/path/path_context.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/dht_message.hpp>
-#include <llarp/tooling/dht_event.hpp>
 #include <utility>
 
 namespace llarp::dht
@@ -70,5 +69,21 @@ namespace llarp::dht
     log::warning(logcat, "No path for got intro message pathid={}", pathID.ToHex());
     co_return false;
   }
+
+  GotIntroMessage::GotIntroMessage(const Key_t& from) : IMessage(from)
+  {}
+
+  GotIntroMessage::GotIntroMessage(const GotIntroMessage& other)
+      : IMessage(other.From), found(other.found), txid(other.txid), closer(other.closer)
+  {
+    version = other.version;
+  }
+
+  GotIntroMessage::GotIntroMessage(const Key_t& from, const Key_t& _closer, uint64_t _txid)
+      : IMessage(from), txid(_txid), closer(_closer)
+  {}
+
+  RelayedGotIntroMessage::RelayedGotIntroMessage() : GotIntroMessage({})
+  {}
 
 }  // namespace llarp::dht

@@ -35,8 +35,7 @@ namespace llarp::dns
    public:
     ~Null_Platform() override = default;
     void
-    set_resolver(unsigned int, llarp::SockAddr, bool) override
-    {}
+    set_resolver(unsigned int, llarp::SockAddr, bool) override;
   };
 
   /// a collection of dns platforms that are tried in order when setting dns

@@ -8,16 +8,10 @@ namespace llarp::dht
 {
   struct ExploreNetworkJob : public TX<RouterID, RouterID>
   {
-    ExploreNetworkJob(const RouterID& peer, AbstractContext* ctx)
-        : TX<RouterID, RouterID>(TXOwner{}, peer, ctx)
-    {}
+    ExploreNetworkJob(const RouterID& peer, AbstractContext* ctx);
 
     bool
-    Validate(const RouterID&) const override
-    {
-      // TODO: check with lokid
-      return true;
-    }
+    Validate(const RouterID&) const override;
 
     void
     Start(const TXOwner& peer) override;

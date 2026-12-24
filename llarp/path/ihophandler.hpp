@@ -34,9 +34,9 @@ namespace llarp::path
     virtual PathID_t
     RXID() const = 0;
 
-    virtual void DecayFilters(llarp_time_t){};
+    virtual void DecayFilters(llarp_time_t);
 
-    virtual void DecayDownstreamFilter(llarp_time_t){};
+    virtual void DecayDownstreamFilter(llarp_time_t);
 
     virtual bool
     Expired(llarp_time_t now) const = 0;
@@ -63,10 +63,7 @@ namespace llarp::path
     HandleLRSM(uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r) = 0;
 
     uint64_t
-    NextSeqNo()
-    {
-      return m_SequenceNum.fetch_add(1, std::memory_order_relaxed);
-    }
+    NextSeqNo();
 
     // return the actor which owns this hop handler
     // used for scheduling tasks on the hop handler's thread.

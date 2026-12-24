@@ -57,11 +57,8 @@ namespace llarp
     void
     SaveNew() const;
 
-    inline void
-    Filename(fs::path f)
-    {
-      m_FileName = f;
-    };
+    void
+    Filename(fs::path f);
 
    private:
     bool

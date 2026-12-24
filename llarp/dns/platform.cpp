@@ -30,4 +30,8 @@ namespace llarp::dns
     if (fails == m_Impls.size())
       throw std::runtime_error{"tried all ways to set resolver and failed"};
   }
+
+  void
+  Null_Platform::set_resolver(unsigned int, llarp::SockAddr, bool)
+  {}
 }  // namespace llarp::dns

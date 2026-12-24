@@ -925,4 +925,29 @@ namespace llarp
     return m_udp->file_descriptor();
   }
 
+  runtime::Task<void>
+  ILinkEventHandler::HandleLinkMessages(
+      std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs)
+  {
+    for (const auto& msg : msgs)
+      co_await HandleLinkMessage(session, msg);
+  }
+
+  runtime::Task<void>
+  ILinkEventHandler::OnBeforeConnect(RouterContact rc)
+  {
+    (void)rc;
+    return runtime::make_ready_task();
+  }
+
+  bool
+  ILinkLayer::RecvWaiter::await_ready() const noexcept
+  {
+    return false;
+  }
+
+  void
+  ILinkLayer::RecvWaiter::await_resume() const noexcept
+  {}
+
 }  // namespace llarp

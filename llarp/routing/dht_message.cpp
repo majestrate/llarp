@@ -25,4 +25,11 @@ namespace llarp::routing
     }
     co_return true;
   }
+
+  void
+  DHTMessage::Clear()
+  {
+    M.clear();
+    V = 0;
+  }
 }  // namespace llarp::routing

@@ -858,4 +858,32 @@ namespace llarp::service
     m_WriteQueues.clear();
   }
 
+  void
+  OutboundContext::BlacklistSNode(const RouterID)
+  {}
+
+  path::PathSet_ptr
+  OutboundContext::GetSelf()
+  {
+    return shared_from_this();
+  }
+
+  std::shared_ptr<void>
+  OutboundContext::SelfRef()
+  {
+    return shared_from_this();
+  }
+
+  std::weak_ptr<path::PathSet>
+  OutboundContext::GetWeak()
+  {
+    return weak_from_this();
+  }
+
+  const IntroSet&
+  OutboundContext::GetCurrentIntroSet() const
+  {
+    return currentIntroSet;
+  }
+
 }  // namespace llarp::service

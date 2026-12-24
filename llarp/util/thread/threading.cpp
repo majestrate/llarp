@@ -199,4 +199,75 @@ namespace llarp::util
 #endif
   }
 
+  void
+  NullMutex::lock() const
+  {
+#ifdef LOKINET_DEBUG
+    if (!m_id)
+    {
+      m_id = std::this_thread::get_id();
+    }
+    else if (*m_id != std::this_thread::get_id())
+    {
+      std::cerr << "NullMutex " << this << " was used across threads: locked by "
+                << std::this_thread::get_id() << " and was previously locked by " << *m_id << "\n";
+      // if you're encountering this abort() call, you may have discovered a
+      // case where a NullMutex should be reverted to a "real mutex"
+      std::abort();
+    }
+#endif
+  }
+
+  void
+  NullMutex::unlock() const
+  {}
+
+  NullLock::NullLock(NullMutex& mtx)
+  {
+    mtx.lock();
+  }
+
+  NullLock::~NullLock()
+  {
+    (void)this;  // trick clang-tidy
+  }
+
+  Semaphore::Semaphore(size_t count) : m_count(count)
+  {}
+
+  void
+  Semaphore::notify()
+  {
+    {
+      std::scoped_lock<std::mutex> lock(m_mutex);
+      m_count++;
+    }
+    m_cv.notify_one();
+  }
+
+  void
+  Semaphore::wait()
+  {
+    std::unique_lock lock{m_mutex};
+    m_cv.wait(lock, [this] { return m_count > 0; });
+    m_count--;
+  }
+
+  bool
+  Semaphore::waitFor(std::chrono::microseconds timeout)
+  {
+    std::unique_lock lock{m_mutex};
+    if (!m_cv.wait_for(lock, timeout, [this] { return m_count > 0; }))
+      return false;
+
+    m_count--;
+    return true;
+  }
+
+  pid_t
+  GetPid()
+  {
+    return ::getpid();
+  }
+
 }  // namespace llarp::util

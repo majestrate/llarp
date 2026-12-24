@@ -46,25 +46,16 @@ namespace llarp::exit
     ~BaseSession() override;
 
     std::shared_ptr<path::PathSet>
-    GetSelf() override
-    {
-      return shared_from_this();
-    }
+    GetSelf() override;
 
     std::weak_ptr<path::PathSet>
-    GetWeak() override
-    {
-      return weak_from_this();
-    }
+    GetWeak() override;
 
     void
     BlacklistSNode(const RouterID snode) override;
 
     bool
-    ShouldBundleRC() const override
-    {
-      return m_BundleRC;
-    }
+    ShouldBundleRC() const override;
 
     void
     ResetInternalState() override;
@@ -98,10 +89,7 @@ namespace llarp::exit
     LookupAndConnectExit();
 
     path::PathRole
-    GetRoles() const override
-    {
-      return path::ePathRoleExit;
-    }
+    GetRoles() const override;
 
     /// send close and stop session
     bool
@@ -111,18 +99,10 @@ namespace llarp::exit
     IsReady() const;
 
     const llarp::RouterID
-    Endpoint() const
-    {
-      return m_ExitRouter;
-    }
+    Endpoint() const;
 
     std::optional<PathID_t>
-    CurrentPath() const
-    {
-      if (m_CurrentPath.IsZero())
-        return std::nullopt;
-      return m_CurrentPath;
-    }
+    CurrentPath() const;
 
     bool
     IsExpired(llarp_time_t now) const;
@@ -137,10 +117,7 @@ namespace llarp::exit
       std::coroutine_handle<> handle{};
 
       bool
-      await_ready() const noexcept
-      {
-        return owner.IsReady();
-      }
+      await_ready() const noexcept;
 
       void
       await_suspend(std::coroutine_handle<> h);
@@ -150,10 +127,7 @@ namespace llarp::exit
     };
 
     ReadyWaiter
-    WaitReady()
-    {
-      return ReadyWaiter{.owner = *this};
-    }
+    WaitReady();
 
    protected:
     llarp::RouterID m_ExitRouter;
@@ -190,10 +164,7 @@ namespace llarp::exit
     struct DownstreamPktSorter
     {
       bool
-      operator()(const DownstreamPkt& left, const DownstreamPkt& right) const
-      {
-        return left.first > right.first;
-      }
+      operator()(const DownstreamPkt& left, const DownstreamPkt& right) const;
     };
 
     using DownstreamTrafficQueue_t =
@@ -218,9 +189,7 @@ namespace llarp::exit
         AbstractRouter* r,
         size_t numpaths,
         size_t hoplen,
-        EndpointBase* parent)
-        : BaseSession{snodeRouter, std::move(sink), r, numpaths, hoplen, parent}
-    {}
+        EndpointBase* parent);
 
     ~ExitSession() override = default;
 
@@ -232,12 +201,7 @@ namespace llarp::exit
 
    protected:
     void
-    PopulateRequest(llarp::routing::ObtainExitMessage& msg) const override
-    {
-      // TODO: set expiration time
-      msg.X = 0;
-      msg.E = 1;
-    }
+    PopulateRequest(llarp::routing::ObtainExitMessage& msg) const override;
   };
 
   struct SNodeSession final : public BaseSession
@@ -261,12 +225,7 @@ namespace llarp::exit
 
    protected:
     void
-    PopulateRequest(llarp::routing::ObtainExitMessage& msg) const override
-    {
-      // TODO: set expiration time
-      msg.X = 0;
-      msg.E = 0;
-    }
+    PopulateRequest(llarp::routing::ObtainExitMessage& msg) const override;
   };
 
 }  // namespace llarp::exit

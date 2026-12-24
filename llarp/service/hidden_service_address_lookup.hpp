@@ -37,14 +37,7 @@ namespace llarp::service
     ~HiddenServiceAddressLookup() override = default;
 
     bool
-    IsFor(EndpointBase::AddressVariant_t addr) const override
-    {
-      if (const auto* ptr = std::get_if<Address>(&addr))
-      {
-        return Address{rootkey} == *ptr;
-      }
-      return false;
-    }
+    IsFor(EndpointBase::AddressVariant_t addr) const override;
 
     runtime::Task<std::optional<HSLookupResult>>
     Run(path::Path_ptr path, AbstractRouter* r);

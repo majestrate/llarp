@@ -85,10 +85,7 @@ namespace llarp::config
     }
 
     std::optional<std::string_view>
-    operator()() const
-    {
-      return get_env(varname);
-    }
+    operator()() const;
   };
 
   /// A convenience function that returns an acceptor which assigns to a reference.
@@ -484,8 +481,7 @@ namespace llarp
   /// through calls to addConfigValue()).
   struct ConfigDefinition
   {
-    explicit ConfigDefinition(bool relay) : relay{relay}
-    {}
+    explicit ConfigDefinition(bool relay);
 
     /// Specify the parameters and type of a configuration option. The parameters are members of
     /// OptionDefinitionBase; the type is inferred from OptionDefinition's template parameter T.
@@ -582,12 +578,8 @@ namespace llarp
     acceptAllOptions();
 
     /// validates and accept all parsed options
-    inline void
-    process()
-    {
-      validateRequiredFields();
-      acceptAllOptions();
-    }
+    void
+    process();
 
     /// Add comments for a given section. Comments are replayed in-order during config file
     /// generation. A proper comment prefix will automatically be applied, and the entire comment

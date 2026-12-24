@@ -32,7 +32,7 @@ namespace llarp::serialize
     if (in.skip_until("A") and in.consume_string() != "D")
       throw bt_deserialize_invalid{"unexpected data discard type"};
     if (in.skip_until("P"))
-      load_fixed(msg.P, in.consume_span());
+      load_fixed(msg.P, in.consume_bytespan());
     if (in.skip_until("S"))
       msg.S = in.consume_integer<uint64_t>();
     if (in.skip_until("V"))
@@ -108,7 +108,7 @@ namespace llarp::serialize
     if (in.skip_until("A") and in.consume_string() != "T")
       throw bt_deserialize_invalid{"unexpected path transfer type"};
     if (in.skip_until("P"))
-      load_fixed(msg.P, in.consume_span());
+      load_fixed(msg.P, in.consume_bytespan());
     if (in.skip_until("S"))
       msg.S = in.consume_integer<uint64_t>();
     if (in.skip_until("T"))
@@ -119,7 +119,7 @@ namespace llarp::serialize
     if (in.skip_until("V"))
       msg.version = in.consume_integer<uint64_t>();
     if (in.skip_until("Y"))
-      load_fixed(msg.Y, in.consume_span());
+      load_fixed(msg.Y, in.consume_bytespan());
   }
 
   void
@@ -152,7 +152,7 @@ namespace llarp::serialize
       auto list = in.consume_list_consumer();
       while (not list.is_finished())
       {
-        auto bytes = list.consume_span();
+        auto bytes = list.consume_bytespan();
         auto& pkt = msg.X.emplace_back();
         pkt = bytes;
         if (pkt.size() != bytes.size())
@@ -243,7 +243,7 @@ namespace llarp::serialize
     if (in.skip_until("E"))
       msg.E = in.consume_integer<uint64_t>();
     if (in.skip_until("I"))
-      load_fixed(msg.I, in.consume_span());
+      load_fixed(msg.I, in.consume_bytespan());
     if (in.skip_until("S"))
       msg.S = in.consume_integer<uint64_t>();
     if (in.skip_until("T"))
@@ -262,7 +262,7 @@ namespace llarp::serialize
     if (in.skip_until("X"))
       msg.X = in.consume_integer<uint64_t>();
     if (in.skip_until("Z"))
-      load_fixed(msg.Z, in.consume_span());
+      load_fixed(msg.Z, in.consume_bytespan());
   }
 
   void
@@ -288,9 +288,9 @@ namespace llarp::serialize
     if (in.skip_until("V"))
       msg.version = in.consume_integer<uint64_t>();
     if (in.skip_until("Y"))
-      load_fixed(msg.Y, in.consume_span());
+      load_fixed(msg.Y, in.consume_bytespan());
     if (in.skip_until("Z"))
-      load_fixed(msg.Z, in.consume_span());
+      load_fixed(msg.Z, in.consume_bytespan());
   }
 
   void
@@ -336,9 +336,9 @@ namespace llarp::serialize
     if (in.skip_until("V"))
       msg.version = in.consume_integer<uint64_t>();
     if (in.skip_until("Y"))
-      load_fixed(msg.Y, in.consume_span());
+      load_fixed(msg.Y, in.consume_bytespan());
     if (in.skip_until("Z"))
-      load_fixed(msg.Z, in.consume_span());
+      load_fixed(msg.Z, in.consume_bytespan());
   }
 
   void
@@ -358,7 +358,7 @@ namespace llarp::serialize
     if (in.skip_until("A"))
       in.consume_string();
     if (in.skip_until("P"))
-      load_fixed(msg.P, in.consume_span());
+      load_fixed(msg.P, in.consume_bytespan());
     if (in.skip_until("S"))
       msg.S = in.consume_integer<uint64_t>();
     if (in.skip_until("T"))
@@ -366,7 +366,7 @@ namespace llarp::serialize
     if (in.skip_until("V"))
       msg.version = in.consume_integer<uint64_t>();
     if (in.skip_until("Z"))
-      load_fixed(msg.Z, in.consume_span());
+      load_fixed(msg.Z, in.consume_bytespan());
   }
 
   void
@@ -411,9 +411,9 @@ namespace llarp::serialize
     if (in.skip_until("V"))
       msg.version = in.consume_integer<uint64_t>();
     if (in.skip_until("Y"))
-      load_fixed(msg.Y, in.consume_span());
+      load_fixed(msg.Y, in.consume_bytespan());
     if (in.skip_until("Z"))
-      load_fixed(msg.Z, in.consume_span());
+      load_fixed(msg.Z, in.consume_bytespan());
   }
 
   void
@@ -441,28 +441,28 @@ namespace llarp::serialize
     if (in.skip_until("A") and in.consume_string() != "H")
       throw bt_deserialize_invalid{"unexpected protocol frame type"};
     if (in.skip_until("C"))
-      load_fixed(frame.C, in.consume_span());
+      load_fixed(frame.C, in.consume_bytespan());
     if (in.skip_until("D"))
     {
-      auto bytes = in.consume_span();
+      auto bytes = in.consume_bytespan();
       frame.D = bytes;
       if (frame.D.size() != bytes.size())
         throw bt_deserialize_invalid{"protocol frame payload too large"};
     }
     if (in.skip_until("F"))
-      load_fixed(frame.F, in.consume_span());
+      load_fixed(frame.F, in.consume_bytespan());
     if (in.skip_until("N"))
-      load_fixed(frame.N, in.consume_span());
+      load_fixed(frame.N, in.consume_bytespan());
     if (in.skip_until("R"))
       frame.R = in.consume_integer<uint64_t>();
     if (in.skip_until("S"))
       frame.S = in.consume_integer<uint64_t>();
     if (in.skip_until("T"))
-      load_fixed(frame.T, in.consume_span());
+      load_fixed(frame.T, in.consume_bytespan());
     if (in.skip_until("V"))
       frame.version = in.consume_integer<uint64_t>();
     if (in.skip_until("Z"))
-      load_fixed(frame.Z, in.consume_span());
+      load_fixed(frame.Z, in.consume_bytespan());
   }
 
   void

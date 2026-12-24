@@ -56,7 +56,7 @@ namespace llarp::serialize
       {
         if (list.is_finished())
           throw bt_deserialize_invalid{"short encrypted frame list"};
-        auto bytes = list.consume_span();
+        auto bytes = list.consume_bytespan();
         static_cast<Encrypted<EncryptedFrameSize>&>(frame) = bytes;
         if (frame.size() != bytes.size())
           throw bt_deserialize_invalid{"encrypted frame too large"};
@@ -356,17 +356,17 @@ namespace llarp::serialize
   BEncode::decode(bt_dict_consumer& in, LR_CommitRecord& record)
   {
     if (in.skip_until("c"))
-      load_fixed(record.commkey, in.consume_span());
+      load_fixed(record.commkey, in.consume_bytespan());
     if (in.skip_until("i"))
-      load_fixed(record.nextHop, in.consume_span());
+      load_fixed(record.nextHop, in.consume_bytespan());
     if (in.skip_until("l"))
       record.lifetime = llarp_time_t{in.consume_integer<uint64_t>()};
     if (in.skip_until("n"))
-      load_fixed(record.tunnelNonce, in.consume_span());
+      load_fixed(record.tunnelNonce, in.consume_bytespan());
     if (in.skip_until("r"))
-      load_fixed(record.rxid, in.consume_span());
+      load_fixed(record.rxid, in.consume_bytespan());
     if (in.skip_until("t"))
-      load_fixed(record.txid, in.consume_span());
+      load_fixed(record.txid, in.consume_bytespan());
     if (in.skip_until("u"))
     {
       record.nextRC = std::make_unique<RouterContact>();

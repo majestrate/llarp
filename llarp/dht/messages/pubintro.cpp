@@ -7,8 +7,6 @@
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/nodedb.hpp>
 
-#include <llarp/tooling/dht_event.hpp>
-
 namespace llarp::dht
 {
   static auto logcat = log::Cat("dht");
@@ -136,5 +134,17 @@ namespace llarp::dht
 
     co_return true;
   }
+
+  PublishIntroMessage::PublishIntroMessage(const Key_t& from, bool relayed_)
+      : IMessage(from), relayed(relayed_)
+  {}
+
+  PublishIntroMessage::PublishIntroMessage(
+      const llarp::service::EncryptedIntroSet& introset_,
+      uint64_t tx,
+      bool relayed_,
+      uint64_t relayOrder_)
+      : IMessage({}), introset(introset_), relayed(relayed_), relayOrder(relayOrder_), txID(tx)
+  {}
 
 }  // namespace llarp::dht

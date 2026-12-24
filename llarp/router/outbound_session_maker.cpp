@@ -3,7 +3,6 @@
 
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/util/logging.hpp>
-#include <llarp/tooling/peer_stats_event.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/nodedb.hpp>

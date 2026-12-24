@@ -50,4 +50,13 @@ namespace llarp
     inet_ntop(AF_INET6, reinterpret_cast<const uint8_t*>(&ip.n), tmp.data(), tmp.size());
     return fmt::format("[{}]:{}", std::string_view{tmp.data()}, port);
   }
+
+  net::ipv4addr_t
+  AddressInfo::IPv4() const
+  {
+    auto ip = IP();
+    if (auto* ptr = std::get_if<net::ipv4addr_t>(&ip))
+      return *ptr;
+    throw std::runtime_error{"no ipv4 address found in address info"};
+  }
 }  // namespace llarp

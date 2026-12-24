@@ -55,9 +55,7 @@ namespace llarp
 
     uint64_t status = 0;
 
-    LR_StatusMessage(std::array<EncryptedFrame, 8> _frames)
-        : ILinkMessage(), frames(std::move(_frames))
-    {}
+    LR_StatusMessage(std::array<EncryptedFrame, 8> _frames);
 
     LR_StatusMessage() = default;
 
@@ -99,14 +97,8 @@ namespace llarp
         std::shared_ptr<path::TransitHop> hop);
 
     const char*
-    Name() const override
-    {
-      return "RelayStatus";
-    }
+    Name() const override;
     uint16_t
-    Priority() const override
-    {
-      return 6;
-    }
+    Priority() const override;
   };
 }  // namespace llarp
