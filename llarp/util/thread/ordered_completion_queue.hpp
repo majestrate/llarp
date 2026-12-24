@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -29,6 +30,12 @@ namespace llarp::thread
     static_assert(QueueCapacity > 0, "QueueCapacity must be positive");
     static_assert(MaxReorderWindow > 0, "MaxReorderWindow must be positive");
 
+   public:
+    using Clock = std::chrono::steady_clock;
+    using TimePoint = Clock::time_point;
+    static constexpr auto MaxReorderDelay = std::chrono::milliseconds{250};
+
+   private:
     struct Entry
     {
       uint64_t ticket{0};
@@ -38,41 +45,74 @@ namespace llarp::thread
     uint64_t m_NextTicket{0};
     uint64_t m_NextDeliverTicket{0};
     std::map<uint64_t, T> m_Pending;
+    std::set<uint64_t> m_DroppedTickets;
+    TimePoint m_GapSince{};
     Queue<Entry> m_Completed{QueueCapacity};
+    Queue<uint64_t> m_Dropped{QueueCapacity};
     std::atomic<bool> m_FlushScheduled{false};
 
-    template <typename DeliverFn>
     void
-    DrainContiguous(DeliverFn&& deliver)
+    AdvancePastDropped()
     {
-      while (not m_Pending.empty() and m_Pending.begin()->first <= m_NextDeliverTicket)
+      while (not m_DroppedTickets.empty() and *m_DroppedTickets.begin() <= m_NextDeliverTicket)
       {
-        auto node = m_Pending.extract(m_Pending.begin());
-        deliver(std::move(node.mapped()));
-        if (node.key() == m_NextDeliverTicket)
+        if (*m_DroppedTickets.begin() == m_NextDeliverTicket)
           ++m_NextDeliverTicket;
+        m_DroppedTickets.erase(m_DroppedTickets.begin());
+      }
+    }
+
+    void
+    SkipStalledWindowIfNeeded(TimePoint now)
+    {
+      AdvancePastDropped();
+      if (m_Pending.empty() or m_Pending.begin()->first <= m_NextDeliverTicket)
+      {
+        m_GapSince = {};
+        return;
+      }
+      if (m_GapSince == TimePoint{})
+        m_GapSince = now;
+      if (m_Pending.size() >= MaxReorderWindow or (now - m_GapSince) >= MaxReorderDelay)
+      {
+        m_NextDeliverTicket = m_Pending.begin()->first;
+        m_GapSince = {};
+        AdvancePastDropped();
       }
     }
 
     template <typename DeliverFn>
     void
-    DeliverOne(uint64_t ticket, T value, DeliverFn&& deliver)
+    DrainContiguous(DeliverFn&& deliver, TimePoint now)
     {
+      while (true)
+      {
+        SkipStalledWindowIfNeeded(now);
+        if (m_Pending.empty() or m_Pending.begin()->first > m_NextDeliverTicket)
+          break;
+        auto node = m_Pending.extract(m_Pending.begin());
+        if (node.key() == m_NextDeliverTicket)
+          ++m_NextDeliverTicket;
+        deliver(std::move(node.mapped()));
+      }
+    }
+
+    template <typename DeliverFn>
+    void
+    DeliverOne(uint64_t ticket, T value, DeliverFn&& deliver, TimePoint now)
+    {
+      AdvancePastDropped();
       if (ticket <= m_NextDeliverTicket)
       {
-        deliver(std::move(value));
         if (ticket == m_NextDeliverTicket)
           ++m_NextDeliverTicket;
-        DrainContiguous(deliver);
+        deliver(std::move(value));
+        DrainContiguous(deliver, now);
         return;
       }
 
       m_Pending.emplace(ticket, std::move(value));
-      if (m_Pending.size() >= MaxReorderWindow)
-      {
-        m_NextDeliverTicket = m_Pending.begin()->first;
-        DrainContiguous(deliver);
-      }
+      DrainContiguous(deliver, now);
     }
 
    public:
@@ -96,7 +136,11 @@ namespace llarp::thread
     {
       if (m_Completed.tryPushBack(Entry{.ticket = ticket, .value = std::move(value)})
           != QueueReturn::Success)
-        return;
+      {
+        // Record the dropped ticket so Drain() can skip the missing sequence number immediately
+        // instead of stalling subsequent completions.
+        (void)m_Dropped.tryPushBack(ticket);
+      }
       if (not m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
         scheduleFlush();
     }
@@ -105,18 +149,44 @@ namespace llarp::thread
     /// Must be called on the owning actor thread from the scheduled flush callback.
     template <typename DeliverFn>
     void
-    Drain(DeliverFn&& deliver)
+    Drain(DeliverFn&& deliver, TimePoint now = Clock::now())
     {
       while (true)
       {
+        while (auto dropped = m_Dropped.tryPopFront())
+        {
+          if (*dropped >= m_NextDeliverTicket)
+            m_DroppedTickets.insert(*dropped);
+        }
+        DrainContiguous(deliver, now);
         while (auto maybe = m_Completed.tryPopFront())
-          DeliverOne(maybe->ticket, std::move(maybe->value), deliver);
+          DeliverOne(maybe->ticket, std::move(maybe->value), deliver, now);
+        DrainContiguous(deliver, now);
         m_FlushScheduled.store(false, std::memory_order_seq_cst);
-        if (m_Completed.empty())
+        if (m_Completed.empty() and m_Dropped.empty())
           return;
         if (m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
           return;
       }
+    }
+
+    /// Returns the deadline by which a currently stalled reorder gap will be skipped,
+    /// or std::nullopt if no gap is waiting (owning actor thread only).
+    std::optional<TimePoint>
+    NextGapDeadline() const
+    {
+      if (m_Pending.empty() or m_Pending.begin()->first <= m_NextDeliverTicket
+          or m_GapSince == TimePoint{})
+        return std::nullopt;
+      return m_GapSince + MaxReorderDelay;
+    }
+
+    /// Returns true if a pending reorder gap has reached MaxReorderDelay (owning actor only).
+    bool
+    HasStalledGap(TimePoint now = Clock::now()) const
+    {
+      const auto deadline = NextGapDeadline();
+      return deadline.has_value() and now >= *deadline;
     }
 
     /// Release the scheduled-flush flag if dispatching onto the owning actor was skipped
@@ -248,10 +318,9 @@ namespace llarp::thread
           != QueueReturn::Success)
       {
         // Record the dropped ticket so Drain() can skip the missing sequence number immediately
-        // instead of stalling subsequent completions for this flow.
-        if (m_Dropped.tryPushBack(DroppedEntry{.key = key, .ticket = ticket})
-            != QueueReturn::Success)
-          return;
+        // instead of stalling subsequent completions for this flow. Still trigger a flush even if
+        // m_Dropped is also full so the actor drains existing backlog and advances any stalled gap.
+        (void)m_Dropped.tryPushBack(DroppedEntry{.key = key, .ticket = ticket});
       }
       if (not m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
         scheduleFlush();
@@ -327,6 +396,33 @@ namespace llarp::thread
         if (m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
           return;
       }
+    }
+
+    /// Returns the earliest deadline by which any stalled flow reorder gap will be skipped,
+    /// or std::nullopt if no flow is waiting on a missing ticket (owning actor thread only).
+    std::optional<TimePoint>
+    NextGapDeadline() const
+    {
+      std::optional<TimePoint> earliest;
+      for (const auto& [key, flow] : m_Flows)
+      {
+        (void)key;
+        if (flow.pending.empty() or flow.pending.begin()->first <= flow.nextDeliverTicket
+            or flow.gapSince == TimePoint{})
+          continue;
+        const auto deadline = flow.gapSince + MaxReorderDelay;
+        if (not earliest or deadline < *earliest)
+          earliest = deadline;
+      }
+      return earliest;
+    }
+
+    /// Returns true if any flow has a reorder gap that has reached MaxReorderDelay.
+    bool
+    HasStalledGap(TimePoint now = Clock::now()) const
+    {
+      const auto deadline = NextGapDeadline();
+      return deadline.has_value() and now >= *deadline;
     }
 
     /// Remove per-key state for an expired or reset flow (owning actor thread only).

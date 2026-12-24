@@ -254,6 +254,32 @@ namespace llarp::service
     if (num > 0)
       estimatedRTT =
           std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
+    if (auto deadline = m_OrderedSend.NextGapDeadline();
+        deadline and not m_OrderedSendRetryArmed and m_Endpoint->actor().running())
+    {
+      if (auto loop = m_Endpoint->Loop())
+      {
+        const auto now = decltype(m_OrderedSend)::Clock::now();
+        const auto delay =
+            *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
+        m_OrderedSendRetryArmed = true;
+        loop->spawn(RetryOrderedSendAfter(SelfRef(), m_Endpoint->GetSelf(), delay));
+      }
+    }
+  }
+
+  runtime::Task<void>
+  SendContext::RetryOrderedSendAfter(
+      std::shared_ptr<void> selfRef, std::shared_ptr<path::PathSet> epRef, llarp_time_t delay)
+  {
+    (void)selfRef;
+    (void)epRef;
+    if (auto loop = m_Endpoint->Loop())
+      co_await loop->sleep(delay, m_Endpoint->actor());
+    if (not co_await m_Endpoint->actor().schedule())
+      co_return;
+    m_OrderedSendRetryArmed = false;
+    FlushOrderedSend();
   }
 
   runtime::Task<void>

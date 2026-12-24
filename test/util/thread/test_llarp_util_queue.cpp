@@ -1037,4 +1037,48 @@ TEST_CASE("KeyedOrderedCompletionQueue recovers stalled gap after MaxReorderDela
       [&](int&& v) { delivered.push_back(v); },
       start + KeyedOrderedCompletionQueue<int, int, 16, 64>::MaxReorderDelay);
   REQUIRE(delivered == std::vector<int>{42});
+  REQUIRE_FALSE(queue.NextGapDeadline().has_value());
+  REQUIRE_FALSE(queue.HasStalledGap(
+      start + KeyedOrderedCompletionQueue<int, int, 16, 64>::MaxReorderDelay));
+}
+
+TEST_CASE("OrderedCompletionQueue skips overflow-dropped tickets and exposes gap deadline")
+{
+  OrderedCompletionQueue<int, 2, 64> queue;
+  const auto t0 = queue.AllocateTicket();
+  const auto t1 = queue.AllocateTicket();
+  const auto t2 = queue.AllocateTicket();
+  const auto t3 = queue.AllocateTicket();
+
+  size_t flushes = 0;
+  auto schedule = [&]() { ++flushes; };
+
+  // Fill the 2-slot completion ring with out-of-order tickets, then overflow with t0.
+  queue.Complete(t1, 10, schedule);
+  queue.Complete(t2, 20, schedule);
+  queue.Complete(t0, 0, schedule);  // ring full -> recorded in m_Dropped
+  REQUIRE(flushes == 1);
+
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{10, 20});
+  REQUIRE_FALSE(queue.NextGapDeadline().has_value());
+
+  // Missing t3 followed by t4 exposes a bounded deadline and recovers once reached.
+  const auto t4 = queue.AllocateTicket();
+  (void)t3;
+  const auto start = OrderedCompletionQueue<int, 2, 64>::Clock::now();
+  delivered.clear();
+  queue.Complete(t4, 40, schedule);
+  queue.Drain([&](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(delivered.empty());
+  REQUIRE(queue.NextGapDeadline() == start + OrderedCompletionQueue<int, 2, 64>::MaxReorderDelay);
+  REQUIRE_FALSE(queue.HasStalledGap(start));
+  REQUIRE(queue.HasStalledGap(start + OrderedCompletionQueue<int, 2, 64>::MaxReorderDelay));
+
+  queue.Drain(
+      [&](int&& v) { delivered.push_back(v); },
+      start + OrderedCompletionQueue<int, 2, 64>::MaxReorderDelay);
+  REQUIRE(delivered == std::vector<int>{40});
+  REQUIRE_FALSE(queue.NextGapDeadline().has_value());
 }

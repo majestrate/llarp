@@ -1154,10 +1154,15 @@ namespace llarp::iwp
     if (m_PlaintextEmpty.test_and_set())
       co_return;
     static constexpr size_t MaxPlaintextBatch = 64;
-    // Drain all newly decrypted packets into the persistent sequence-ordered heap first so
+    // Drain newly decrypted packets into the persistent sequence-ordered heap first so
     // out-of-order completions from parallel decrypt workers never split an eXMIT/eDATA pair
-    // across batches and trigger spurious eNACKs.
-    m_PlaintextRecv.drainTo(m_PlaintextQueue);
+    // across batches and trigger spurious eNACKs. Cap heap growth at the receive ring's
+    // capacity so sustained overload stays bounded in m_PlaintextRecv.
+    const size_t maxQueueSize = m_PlaintextRecv.capacity();
+    if (m_PlaintextQueue.size() < maxQueueSize)
+    {
+      m_PlaintextRecv.drainTo(m_PlaintextQueue, maxQueueSize - m_PlaintextQueue.size());
+    }
     size_t processed = 0;
     while (not m_PlaintextQueue.empty() and processed < MaxPlaintextBatch)
     {

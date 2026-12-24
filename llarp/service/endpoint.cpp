@@ -512,6 +512,10 @@ namespace llarp::service
     EndpointUtil::ExpireConvoSessions(now, Sessions());
     m_OrderedRecv.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
     m_OrderedSend.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
+    if (m_OrderedRecv.HasStalledGap())
+      FlushOrderedRecv();
+    if (m_OrderedSend.HasStalledGap())
+      FlushOrderedSend();
 
     if (NumInStatus(path::ePathEstablished) > 1)
     {
@@ -1532,6 +1536,30 @@ namespace llarp::service
           log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
       }
     });
+    if (auto deadline = m_OrderedRecv.NextGapDeadline();
+        deadline and not m_OrderedRecvRetryArmed and m_Actor.running())
+    {
+      if (auto loop = Loop())
+      {
+        const auto now = decltype(m_OrderedRecv)::Clock::now();
+        const auto delay =
+            *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
+        m_OrderedRecvRetryArmed = true;
+        loop->spawn(RetryOrderedRecvAfter(delay));
+      }
+    }
+  }
+
+  runtime::Task<void>
+  Endpoint::RetryOrderedRecvAfter(llarp_time_t delay)
+  {
+    auto keepalive = GetSelf();
+    if (auto loop = Loop())
+      co_await loop->sleep(delay, m_Actor);
+    if (not co_await m_Actor.schedule())
+      co_return;
+    m_OrderedRecvRetryArmed = false;
+    FlushOrderedRecv();
   }
 
   bool
@@ -2699,6 +2727,30 @@ namespace llarp::service
         }
       }
     });
+    if (auto deadline = m_OrderedSend.NextGapDeadline();
+        deadline and not m_OrderedSendRetryArmed and m_Actor.running())
+    {
+      if (auto loop = Loop())
+      {
+        const auto now = decltype(m_OrderedSend)::Clock::now();
+        const auto delay =
+            *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
+        m_OrderedSendRetryArmed = true;
+        loop->spawn(RetryOrderedSendAfter(delay));
+      }
+    }
+  }
+
+  runtime::Task<void>
+  Endpoint::RetryOrderedSendAfter(llarp_time_t delay)
+  {
+    auto keepalive = GetSelf();
+    if (auto loop = Loop())
+      co_await loop->sleep(delay, m_Actor);
+    if (not co_await m_Actor.schedule())
+      co_return;
+    m_OrderedSendRetryArmed = false;
+    FlushOrderedSend();
   }
 
   runtime::Task<void>

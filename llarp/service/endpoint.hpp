@@ -543,6 +543,8 @@ namespace llarp::service
 
     thread::KeyedOrderedCompletionQueue<ConvoTag, OrderedRecvBatch> m_OrderedRecv;
     thread::KeyedOrderedCompletionQueue<ConvoTag, std::vector<EncodedSendEvent>> m_OrderedSend;
+    bool m_OrderedRecvRetryArmed{false};
+    bool m_OrderedSendRetryArmed{false};
     size_t m_InboundDrainCursor{0};
     size_t m_SendDrainCursor{0};
     size_t m_PendingFlushCursor{0};
@@ -605,11 +607,17 @@ namespace llarp::service
     void
     FlushOrderedRecv();
 
+    runtime::Task<void>
+    RetryOrderedRecvAfter(llarp_time_t delay);
+
     void
     TriggerOrderedSendFlush();
 
     void
     FlushOrderedSend();
+
+    runtime::Task<void>
+    RetryOrderedSendAfter(llarp_time_t delay);
 
    protected:
     void
