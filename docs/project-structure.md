@@ -38,7 +38,7 @@ This is a high level map of the current code structure.
 * `/llarp/ev`: event loop interfaces and implementations
 * `/llarp/exit`: exit-node session backend used when a client sets `[network] exit=true`
 * `/llarp/handlers`: packet endpoint frontends (`tun`, `exit` for `.snode`, and `null`)
-* `/llarp/iwp`: UDP wire protocol used between LLARP nodes
+* `/llarp/iwp`: [UDP wire protocol](wire-protocol.md) used between LLARP nodes; proposed successor dialect [sdtls](sdtls-wire-protocol.md)
 * `/llarp/layers`: layer stubs used by the current refactor
 * `/llarp/link`: link-layer node-to-node communication
 * `/llarp/linux`: Linux-specific helpers, including sd-bus DNS integration
@@ -75,7 +75,7 @@ These contain most of the OS and platform-specific bits. `MakeNativePlatform` cu
 
 ### `/llarp/link` / `/llarp/iwp`
 
-Node-to-node traffic logic and the UDP wire protocol.
+Node-to-node traffic logic and the [UDP wire protocol](wire-protocol.md). See also the proposed [sdtls](sdtls-wire-protocol.md) dialect.
 
 ## Vendored libraries `(/external)`
 

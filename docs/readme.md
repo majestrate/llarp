@@ -22,4 +22,8 @@ This is where LLARP user documentation lives.
 
 [High level layout of the git repo](project-structure.md)
 
+[IWP wire protocol](wire-protocol.md)
+
+[sdtls wire protocol](sdtls-wire-protocol.md)
+
 [Build Doxygen Docs for internals](doxygen.md)

@@ -1,6 +1,6 @@
 # How LLARP works
 
-LLARP is a layer 3 onion routing network. Clients and relays speak a UDP wire protocol, build multi-hop paths, and carry IP packets inside those paths.
+LLARP is a layer 3 onion routing network. Clients and relays speak a [UDP wire protocol](wire-protocol.md), build multi-hop paths, and carry IP packets inside those paths. A proposed replacement hop-to-hop dialect is specified in [sdtls](sdtls-wire-protocol.md).
 
 ## Roles
 
