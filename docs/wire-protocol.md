@@ -1,6 +1,6 @@
 # IWP wire protocol
 
-This document specifies Internet Wire Protocol (IWP) as implemented by current LLARP nodes. A compatible IWP link peer can be implemented from this page: UDP transport, packet crypto, handshake, Link Introduction Message (LIM), Router Contact (RC), AddressInfo, fragmentation, and acknowledgements.
+This document specifies Invisible Wire Protocol (IWP) as implemented by current LLARP nodes. A compatible IWP link peer can be implemented from this page: UDP transport, packet crypto, handshake, Link Introduction Message (LIM), Router Contact (RC), AddressInfo, fragmentation, and acknowledgements.
 
 IWP is the hop-to-hop UDP link protocol between LLARP nodes. After a session is Ready, application payloads are bencoded link messages. Obtaining a remote RC, and the bodies of DHT, path, and service messages, are outside this page. A full LLARP node needs those later pieces as well.
 
@@ -257,7 +257,7 @@ Decode requires keys in this order:
 | `a` | string `"i"` | message type |
 | `n` | 32-byte string | nonce |
 | `p` | integer | pivot; current nodes send `60000` |
-| `r` | dict or list | Router Contact (dict for RC version 0, list for version 1) |
+| `r` | list | Router Contact (list for RC version 1; dict for legacy version 0) |
 | `v` | integer `0` | protocol version |
 | `z` | 64-byte string | Ed25519 signature |
 
@@ -280,9 +280,11 @@ After Ready, a later LIM is a renegotiation. The peer keeps the session if the i
 
 ## Router Contact (RC)
 
-### Version 0 (current)
+### Version 1 (current)
 
-A bencoded dict. Compatible encoders emit these fields in sorted order:
+Outer list: `[1, signature(64), signed_dict_bytes]`. The signature covers the inner signed dict bytes. Current nodes publish version `1`.
+
+The signed dict uses the same field names as version 0, except `z` is absent and `s` may be present:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
@@ -292,27 +294,16 @@ A bencoded dict. Compatible encoders emit these fields in sorted order:
 | `n` | no | nickname, at most 32 bytes; omit when empty |
 | `p` | yes | 32-byte encryption public key |
 | `r` | relays | router version list `[proto, major, minor, patch]` (exactly four integers) |
-| `s` | RC version > 0 only | SRV records |
+| `s` | optional | SRV records |
 | `u` | yes | last updated, milliseconds since Unix epoch |
-| `v` | yes | RC version; current nodes use `0` |
-| `x` | yes in current nodes | empty list |
-| `z` | version 0 | 64-byte Ed25519 signature |
+| `v` | yes | RC version; current nodes use `1` |
+| `x` | yes | exit list |
 
 Maximum encoded RC size is 1024 bytes.
 
-Current RC decode skips to each known key, so a missing field does not fail decode by itself. Version 0 verification re-encodes the RC with `z` zeroed. Current encoders always emit `x` as an empty list, so a version 0 RC that omitted `x` fails signature verification against current nodes.
+Current RC decode skips to each known key, so a missing field does not fail decode by itself.
 
 If `u` is in the future, age is treated as 0, so the RC is not expired.
-
-### Version 0 signature
-
-1. Set `z` to 64 zero bytes.
-2. Bencode the RC.
-3. Sign or verify with the identity key / identity public key.
-
-### Version 1
-
-Outer list: `[1, signature(64), signed_dict_bytes]`. The signature covers the inner signed dict bytes. Current nodes publish version `0`.
 
 Field `s`, when present, is a list of SRV records. Each record is a bencoded list:
 
@@ -321,6 +312,18 @@ Field `s`, when present, is a list of SRV records. Each record is a bencoded lis
 ```
 
 `service_proto` and `target` are strings. `priority`, `weight`, and `port` are integers.
+
+### Version 0 (legacy)
+
+Version 0 is a legacy bencoded dict. It is not published by current nodes. Compatible version 0 encoders emit the version 1 fields plus `z`, a 64-byte Ed25519 signature, and omit `s`.
+
+Version 0 verification re-encodes the RC with `z` zeroed:
+
+1. Set `z` to 64 zero bytes.
+2. Bencode the RC.
+3. Sign or verify with the identity key / identity public key.
+
+A version 0 encoder that omitted `x` fails signature verification against nodes that always emit `x` as an empty list.
 
 ### Verification
 
@@ -554,7 +557,7 @@ d
   1:a 1:i
   1:n 32:<nonce>
   1:p i60000e
-  1:r d ... RC version 0 dict ... e
+  1:r l ... RC version 1 list ... e
   1:v i0e
   1:z 64:<signature>
 e

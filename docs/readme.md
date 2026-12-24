@@ -22,7 +22,7 @@ This is where LLARP user documentation lives.
 
 [High level layout of the git repo](project-structure.md)
 
-[IWP wire protocol](wire-protocol.md)
+[IWP (Invisible Wire Protocol)](wire-protocol.md)
 
 [sdtls wire protocol](sdtls-wire-protocol.md)
 
