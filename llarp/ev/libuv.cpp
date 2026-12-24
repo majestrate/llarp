@@ -26,6 +26,9 @@
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
+#ifndef MSG_WAITFORONE
+#define MSG_WAITFORONE 0
+#endif
 struct mmsghdr
 {
   struct msghdr msg_hdr;
@@ -43,6 +46,23 @@ sendmmsg(int fd, struct mmsghdr* msgvec, unsigned int vlen, int flags)
     msgvec[sent].msg_len = static_cast<unsigned int>(ret);
   }
   return static_cast<int>(sent);
+}
+static int
+recvmmsg(int fd, struct mmsghdr* msgvec, unsigned int vlen, int flags, timespec*)
+{
+  unsigned int recvd = 0;
+  for (; recvd < vlen; recvd++)
+  {
+    int recv_flags = flags;
+    if (recvd > 0)
+      recv_flags = static_cast<int>(
+          static_cast<unsigned int>(recv_flags) | static_cast<unsigned int>(MSG_DONTWAIT));
+    const ssize_t ret = ::recvmsg(fd, &msgvec[recvd].msg_hdr, recv_flags);
+    if (ret < 0)
+      return recvd ? static_cast<int>(recvd) : -1;
+    msgvec[recvd].msg_len = static_cast<unsigned int>(ret);
+  }
+  return static_cast<int>(recvd);
 }
 #endif  // __APPLE__
 

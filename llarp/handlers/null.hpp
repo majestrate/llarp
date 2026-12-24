@@ -14,7 +14,7 @@
 namespace llarp
 {
   struct AbstractRouter;
-  struct EventLoopTicker;
+  class EventLoopTicker;
 }  // namespace llarp
 
 namespace llarp::vpn
