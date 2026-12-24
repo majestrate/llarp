@@ -9,11 +9,15 @@ namespace llarp
 {
   struct ILinkEventHandler;
   struct ILinkSession;
+}  // namespace llarp
 
-  namespace runtime
-  {
-    class Actor;
-  }
+namespace llarp::runtime
+{
+  class Actor;
+}  // namespace llarp::runtime
+
+namespace llarp
+{
 
   struct LinkIntroMessage : public ILinkMessage
   {

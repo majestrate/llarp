@@ -1,12 +1,9 @@
 #pragma once
 #include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/ev/ev.hpp>
-#include <llarp/exit/session.hpp>
 #include <llarp/net/ip_range_map.hpp>
-#include <llarp/net/net.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/path/pathbuilder.hpp>
-#include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/thread/ordered_completion_queue.hpp>
 
 // --- begin kitchen sink headers ----
@@ -28,11 +25,21 @@
 #include <unordered_map>
 #include <variant>
 #include <vector>
-#include <llarp/encoding/variant.hpp>
 
 #include <llarp/vpn/egres_packet_router.hpp>
-#include <llarp/dns/server.hpp>
+#include <llarp/dns/srv_data.hpp>
 #include <llarp/runtime/actor.hpp>
+
+namespace llarp
+{
+  struct NetworkConfig;
+  struct DnsConfig;
+}  // namespace llarp
+
+namespace llarp::exit
+{
+  struct BaseSession;
+}  // namespace llarp::exit
 
 // minimum time between introset shifts
 #ifndef MIN_SHIFT_INTERVAL
@@ -362,7 +369,7 @@ namespace llarp::service
     InformPathToService(const Address remote, OutboundContext* ctx);
 
     /// ensure a path to a service node by public key
-    runtime::Task<std::pair<exit::BaseSession_ptr, ConvoTag>>
+    runtime::Task<std::pair<std::shared_ptr<exit::BaseSession>, ConvoTag>>
     EnsurePathToSNode(RouterID remote);
 
     /// return true if this endpoint is trying to lookup this router right now

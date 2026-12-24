@@ -16,19 +16,21 @@ namespace llarp
 {
   class NodeDB;
   class EventLoop;
-
-  namespace service
-  {
-    struct Context;
-
-  }  // namespace service
-
-  namespace runtime
-  {
-    class Actor;
-  }
-
   struct ILinkManager;
+}  // namespace llarp
+
+namespace llarp::service
+{
+  struct Context;
+}  // namespace llarp::service
+
+namespace llarp::runtime
+{
+  class Actor;
+}  // namespace llarp::runtime
+
+namespace llarp
+{
 
   struct RCLookupHandler final : public I_RCLookupHandler
   {

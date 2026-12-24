@@ -2,6 +2,7 @@
 #include <llarp/path/pathbuilder.hpp>
 #include <llarp/path/path_context.hpp>
 
+#include <llarp/config/config.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/messages/relay_commit.hpp>
 #include <llarp/serialize.hpp>

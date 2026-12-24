@@ -1,4 +1,6 @@
 #include <llarp/util/alloc.h>
+#include <llarp/config/config.hpp>
+#include <llarp/exit/session.hpp>
 #include <llarp/service/endpoint.hpp>
 #include <llarp/service/endpoint_state.hpp>
 #include <llarp/service/endpoint_util.hpp>
@@ -1988,7 +1990,7 @@ namespace llarp::service
     RegenAndPublishIntroSet();
   }
 
-  runtime::Task<std::pair<exit::BaseSession_ptr, ConvoTag>>
+  runtime::Task<std::pair<std::shared_ptr<exit::BaseSession>, ConvoTag>>
   Endpoint::EnsurePathToSNode(RouterID snode)
   {
     auto self = GetSelf();

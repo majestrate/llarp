@@ -1,24 +1,17 @@
 #pragma once
 
-#include <llarp/config/config.hpp>
-#include <llarp/config/key_manager.hpp>
-#include <memory>
 #include <llarp/util/types.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
-#include <vector>
 #include <llarp/ev/ev.hpp>
-#include <llarp/link/session.hpp>
 #include <llarp/runtime/actor.hpp>
-#include <functional>
 #include <llarp/router_contact.hpp>
 #include <llarp/tooling/router_event.hpp>
-#include <llarp/consensus/reachability_testing.hpp>
 
+#include <functional>
+#include <memory>
 #include <optional>
-
-#ifdef LOKINET_HIVE
-#include <llarp/tooling/router_event.hpp>
-#endif
+#include <unordered_set>
+#include <vector>
 
 struct llarp_dht_context;
 
@@ -45,55 +38,59 @@ namespace llarp
   struct PeerInfo;
   struct RoutePoker;
   struct KeyManager;
+}  // namespace llarp
 
-  namespace dns
-  {
-    class I_SystemSettings;
-  }
+namespace llarp::dns
+{
+  class I_SystemSettings;
+}  // namespace llarp::dns
 
-  namespace net
-  {
-    class Platform;
-  }
+namespace llarp::net
+{
+  class Platform;
+}  // namespace llarp::net
 
-  namespace exit
-  {
-    struct Context;
-  }
+namespace llarp::exit
+{
+  struct Context;
+}  // namespace llarp::exit
 
-  namespace iwp
-  {
-    class Worker;
-    struct Hasher;
-  }  // namespace iwp
+namespace llarp::iwp
+{
+  class Worker;
+  struct Hasher;
+}  // namespace llarp::iwp
 
-  namespace path
-  {
-    struct PathContext;
-    class TransitWorker;
-    class PathWorker;
-    class BuildLimiter;
-  }  // namespace path
+namespace llarp::path
+{
+  struct PathContext;
+  class TransitWorker;
+  class PathWorker;
+  class BuildLimiter;
+}  // namespace llarp::path
 
-  namespace routing
-  {
-    struct IMessageHandler;
-  }
+namespace llarp::routing
+{
+  struct IMessageHandler;
+}  // namespace llarp::routing
 
-  namespace service
-  {
-    struct Context;
-  }
+namespace llarp::service
+{
+  struct Context;
+}  // namespace llarp::service
 
-  namespace thread
-  {
-    class ThreadPool;
-  }
+namespace llarp::thread
+{
+  class ThreadPool;
+}  // namespace llarp::thread
 
-  namespace vpn
-  {
-    class Platform;
-  }
+namespace llarp::vpn
+{
+  class Platform;
+}  // namespace llarp::vpn
+
+namespace llarp
+{
 
   struct AbstractRouter : public std::enable_shared_from_this<AbstractRouter>
   {

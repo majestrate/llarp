@@ -6,8 +6,6 @@
 #include <new>
 #include <optional>
 #include <array>
-#include <atomic>
-#include <tuple>
 
 namespace llarp::thread
 {

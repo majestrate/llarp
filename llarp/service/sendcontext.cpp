@@ -2,6 +2,7 @@
 #include <llarp/service/sendcontext.hpp>
 
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/service/endpoint.hpp>
 #include <utility>

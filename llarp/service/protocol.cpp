@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/protocol.hpp>
+#include <llarp/util/logging.hpp>
 #include <algorithm>
 #include <llarp/path/path.hpp>
 #include <llarp/routing/handler.hpp>

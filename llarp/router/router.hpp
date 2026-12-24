@@ -3,12 +3,10 @@
 #include <llarp/router/abstractrouter.hpp>
 
 #include <llarp/bootstrap.hpp>
-#include <llarp/config/config.hpp>
-#include <llarp/config/key_manager.hpp>
+#include <llarp/consensus/reachability_testing.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/exit/context.hpp>
-#include <llarp/handlers/tun.hpp>
 #include <llarp/link/link_manager.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/messages/link_message_parser.hpp>
@@ -21,13 +19,10 @@
 #include <llarp/router/outbound_session_maker.hpp>
 #include <llarp/router/rc_gossiper.hpp>
 #include <llarp/router/rc_lookup_handler.hpp>
-#include <llarp/router/route_poker.hpp>
 #include <llarp/routing/message_parser.hpp>
 #include <llarp/service/context.hpp>
-#include <llarp/util/buffer.hpp>
 #include <llarp/util/fs.hpp>
 #include <llarp/util/time.hpp>
-#include <llarp/iwp/worker.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <functional>
 #include <memory>

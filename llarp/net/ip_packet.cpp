@@ -20,6 +20,55 @@ namespace llarp::net
 
   constexpr uint32_t ipv6_flowlabel_mask = 0b0000'0000'0000'1111'1111'1111'1111'1111;
 
+  bool
+  IPPacket::Load(std::span<const byte_t> buf)
+  {
+    _buf.assign(buf.begin(), buf.end());
+    if (size() < MinSize)
+    {
+      _buf.resize(0);
+      return false;
+    }
+    if (Version() == 4)
+    {
+      const size_t ihl = size_t{Header()->ihl} * 4;
+      if (ihl < sizeof(ip_header) || ihl > size())
+      {
+        _buf.resize(0);
+        return false;
+      }
+    }
+    else if (Version() == 6 && size() < sizeof(ipv6_header))
+    {
+      _buf.resize(0);
+      return false;
+    }
+    return true;
+  }
+
+  size_t
+  IPPacket::payload_offset() const
+  {
+    size_t offset{};
+    if (IsV4())
+    {
+      const size_t ihl = size_t{Header()->ihl} * 4;
+      if (ihl < sizeof(ip_header))
+        throw std::range_error{"IPPacket::payload_offset(): invalid IPv4 ihl"};
+      offset = ihl;
+    }
+    else if (IsV6())
+    {
+      offset = sizeof(ipv6_header);
+    }
+    else
+    {
+      throw std::range_error{"IPPacket::payload_offset(): invalid IP version"};
+    }
+    bounds_check(offset);
+    return offset;
+  }
+
   /// get 20 bit truncated flow label in network order
   llarp::nuint32_t
   ipv6_header::FlowLabel() const

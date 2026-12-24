@@ -1,13 +1,9 @@
 #pragma once
-#include <cstdint>
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
-#include <iostream>
-#include <limits>
-#include <string>
-#include <type_traits>
+#include <cstdint>
+#include <string_view>
 
 namespace llarp::thread
 {

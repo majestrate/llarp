@@ -2,7 +2,10 @@
 #include <llarp/util/thread/queue_manager.hpp>
 #include <llarp/util/thread/threading.hpp>
 
+#include <algorithm>
+#include <limits>
 #include <thread>
+#include <type_traits>
 
 namespace llarp::thread
 {

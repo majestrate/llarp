@@ -13,10 +13,15 @@ namespace llarp
 {
   // forward declare
   struct AbstractRouter;
-  namespace path
-  {
-    struct PathContext;
-  }
+}  // namespace llarp
+
+namespace llarp::path
+{
+  struct PathContext;
+}  // namespace llarp::path
+
+namespace llarp
+{
 
   struct LR_CommitRecord
   {

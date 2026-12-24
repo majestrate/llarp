@@ -1,18 +1,16 @@
 #pragma once
 
-#include <llarp/util/buffer.hpp>
-#include <llarp/util/time.hpp>
-#include <llarp/util/thread/threading.hpp>
 #include <llarp/constants/evloop.hpp>
-#include <llarp/net/interface_info.hpp>
-#include <llarp/net/ip_packet.hpp>
+#include <llarp/util/time.hpp>
 #include <llarp/runtime/task.hpp>
-#include <algorithm>
+
 #include <coroutine>
-#include <deque>
-#include <list>
-#include <future>
-#include <utility>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace uvw
 {
@@ -25,23 +23,27 @@ namespace llarp
   struct UDPHandle;
 
   class TCPConnectionPool;
+}  // namespace llarp
 
-  namespace runtime
-  {
-    class Actor;
-  }
+namespace llarp::runtime
+{
+  class Actor;
+}  // namespace llarp::runtime
 
-  namespace vpn
-  {
-    class NetworkInterface;
-  }
+namespace llarp::vpn
+{
+  class NetworkInterface;
+}  // namespace llarp::vpn
 
-  namespace net
-  {
-    class Platform;
+namespace llarp::net
+{
+  class Platform;
 
-    struct IPPacket;
-  }  // namespace net
+  struct IPPacket;
+}  // namespace llarp::net
+
+namespace llarp
+{
 
   /// distinct event loop waker upper; used to idempotently schedule work on the next event loop
   ///

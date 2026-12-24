@@ -4,6 +4,7 @@
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/util/logging.hpp>
 #include <utility>
 #include <algorithm>
 

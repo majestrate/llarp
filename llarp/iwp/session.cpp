@@ -7,6 +7,7 @@
 #include <llarp/serialize.hpp>
 
 #include <llarp/util/compare_ptr.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <queue>

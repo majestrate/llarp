@@ -9,23 +9,23 @@ namespace llarp
 {
   struct AbstractRouter;
   struct PathID_t;
-
-  namespace routing
-  {
-    struct IMessage;
-    struct IMessageHandler;
-
-    struct InboundMessageParser
-    {
-      InboundMessageParser();
-      ~InboundMessageParser();
-
-      runtime::Task<bool>
-      ParseMessageBuffer(
-          std::span<const byte_t> buf,
-          IMessageHandler* handler,
-          const PathID_t& from,
-          AbstractRouter* r);
-    };
-  }  // namespace routing
 }  // namespace llarp
+
+namespace llarp::routing
+{
+  struct IMessage;
+  struct IMessageHandler;
+
+  struct InboundMessageParser
+  {
+    InboundMessageParser();
+    ~InboundMessageParser();
+
+    runtime::Task<bool>
+    ParseMessageBuffer(
+        std::span<const byte_t> buf,
+        IMessageHandler* handler,
+        const PathID_t& from,
+        AbstractRouter* r);
+  };
+}  // namespace llarp::routing

@@ -13,12 +13,17 @@ namespace llarp
 {
   // forward declare
   struct AbstractRouter;
-  namespace path
-  {
-    struct PathContext;
-    struct IHopHandler;
-    struct TransitHop;
-  }  // namespace path
+}  // namespace llarp
+
+namespace llarp::path
+{
+  struct PathContext;
+  struct IHopHandler;
+  struct TransitHop;
+}  // namespace llarp::path
+
+namespace llarp
+{
 
   struct LR_StatusRecord
   {

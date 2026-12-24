@@ -8,6 +8,7 @@
 #include <memory>
 #include <unordered_set>
 
+#include <llarp/util/logging.hpp>
 #include <llarp/router/abstractrouter.hpp>
 
 namespace llarp::iwp

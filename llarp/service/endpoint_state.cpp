@@ -1,4 +1,5 @@
 #include <llarp/util/alloc.h>
+#include <llarp/config/config.hpp>
 #include <llarp/service/endpoint_state.hpp>
 
 #include <llarp/exit/session.hpp>

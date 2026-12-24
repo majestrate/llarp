@@ -8,12 +8,13 @@
 
 #include <map>
 
+namespace llarp::serialize
+{
+  class BEncode;
+}  // namespace llarp::serialize
+
 namespace llarp
 {
-  namespace serialize
-  {
-    class BEncode;
-  }
 
   struct RouterProfile
   {

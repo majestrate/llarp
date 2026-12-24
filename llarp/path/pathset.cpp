@@ -5,6 +5,7 @@
 #include <llarp/path/path.hpp>
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/util/logging.hpp>
 
 #include <random>
 #include <algorithm>

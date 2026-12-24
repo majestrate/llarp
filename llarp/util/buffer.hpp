@@ -1,24 +1,15 @@
 #pragma once
-#ifndef ANDROID
-#include <memory_resource>
-#endif
-#include <type_traits>
 #include <llarp/util/common.hpp>
-#include <llarp/util/mem.h>
 #include <llarp/util/types.hpp>
 
+#include <algorithm>
 #include <cassert>
 #include <iterator>
-
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <utility>
-#include <algorithm>
-#include <ranges>
-#include <string_view>
 #include <memory>
+#include <ranges>
 #include <span>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace llarp

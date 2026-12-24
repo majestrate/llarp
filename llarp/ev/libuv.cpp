@@ -1,6 +1,7 @@
 #ifdef WITH_LIBUV
 #include <llarp/util/alloc.h>
 #include <llarp/ev/libuv.hpp>
+#include <deque>
 #include <llarp/ev/tcp_handle.hpp>
 
 #include <system_error>

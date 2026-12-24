@@ -6,14 +6,11 @@
 
 #include <llarp/encoding/hex.hpp>
 
-#include <algorithm>
 #include <array>
+#include <compare>
 #include <cstddef>
-#include <memory>
-#include <numeric>
 #include <tuple>
 #include <type_traits>
-#include <compare>
 
 extern "C"
 {

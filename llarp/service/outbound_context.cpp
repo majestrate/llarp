@@ -3,6 +3,7 @@
 #include <llarp/service/async_key_exchange.hpp>
 #include <llarp/service/hidden_service_address_lookup.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/service/endpoint_util.hpp>
 #include <llarp/service/protocol_type.hpp>
 

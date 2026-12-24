@@ -22,8 +22,6 @@
 
 #include <arpa/inet.h>
 
-#include <llarp/net/bogon_ranges.hpp>
-
 namespace llarp
 {
   inline int
@@ -38,177 +36,85 @@ namespace llarp
     return memcmp(&a, &b, sizeof(in6_addr));
   }
 
-  namespace net
-  {
-    /// network platform (all methods virtual so it can be mocked by unit tests)
-    class Platform
-    {
-     public:
-      Platform() = default;
-      virtual ~Platform() = default;
-      Platform(const Platform&) = delete;
-      Platform(Platform&&) = delete;
-
-      /// get a pointer to our signleton instance used by main lokinet
-      /// unit test mocks will not call this
-      static const Platform*
-      Default_ptr();
-
-      virtual std::optional<SockAddr>
-      AllInterfaces(SockAddr pubaddr) const = 0;
-
-      inline SockAddr
-      Wildcard(int af = AF_INET) const
-      {
-        if (af == AF_INET)
-        {
-          sockaddr_in addr{};
-          addr.sin_family = AF_INET;
-          addr.sin_addr.s_addr = htonl(INADDR_ANY);
-          addr.sin_port = htons(0);
-          return SockAddr{addr};
-        }
-        if (af == AF_INET6)
-        {
-          sockaddr_in6 addr6{};
-          addr6.sin6_family = AF_INET6;
-          addr6.sin6_port = htons(0);
-          addr6.sin6_addr = IN6ADDR_ANY_INIT;
-          return SockAddr{addr6};
-        }
-        throw std::invalid_argument{fmt::format("{} is not a valid address family", af)};
-      }
-
-      inline SockAddr
-      WildcardWithPort(port_t port, int af = AF_INET) const
-      {
-        auto addr = Wildcard(af);
-        addr.setPort(port);
-        return addr;
-      }
-
-      virtual std::string
-      LoopbackInterfaceName() const = 0;
-
-      virtual bool
-      HasInterfaceAddress(ipaddr_t ip) const = 0;
-
-      /// return true if ip is considered a loopback address
-      inline bool
-      IsLoopbackAddress(ipaddr_t ip) const
-      {
-        const IPRange loopback4 = IPRange::FromIPv4(127, 0, 0, 0, 8);
-        const IPRange loopback6{
-            net::ipv6addr_t::from_host(uint128_t{0UL, 1UL}), netmask_ipv6_bits(128)};
-        return var::visit(
-            [&loopback4, &loopback6](auto&& ip) {
-              return loopback4.Contains(ip) or loopback6.Contains(ip);
-            },
-            ip);
-      }
-
-      /// return true if ip is considered a wildcard address
-      inline bool
-      IsWildcardAddress(ipaddr_t ip) const
-      {
-        return var::visit([](auto&& ip) { return not ip.n; }, ip);
-      }
-
-      virtual std::optional<std::string>
-      GetBestNetIF(int af = AF_INET) const = 0;
-
-      inline std::optional<SockAddr>
-      MaybeInferPublicAddr(port_t default_port, int af = AF_INET) const
-      {
-        std::optional<SockAddr> maybe_addr;
-        if (auto maybe_ifname = GetBestNetIF(af))
-          maybe_addr = GetInterfaceAddr(*maybe_ifname, af);
-
-        if (maybe_addr)
-          maybe_addr->setPort(default_port);
-        return maybe_addr;
-      }
-
-      virtual std::optional<IPRange>
-      FindFreeRange() const = 0;
-
-      virtual std::optional<std::string>
-      FindFreeTun() const = 0;
-
-      virtual std::optional<SockAddr>
-      GetInterfaceAddr(std::string_view ifname, int af = AF_INET) const = 0;
-
-      inline std::optional<net::ipv6addr_t>
-      GetInterfaceIPv6Address(std::string_view ifname) const
-      {
-        if (auto maybe_addr = GetInterfaceAddr(ifname, AF_INET6))
-          return maybe_addr->getIPv6();
-        return std::nullopt;
-      }
-
-      inline bool
-      IsBogon(const SockAddr& addr) const
-      {
-        return IsBogonIP(addr.getIPv6());
-      }
-
-      inline bool
-      IsBogonRange(const IPRange& range) const
-      {
-        // special case for 0.0.0.0/0
-        if (range.IsV4() and range.netmask_bits == netmask_ipv6_bits(96))
-          return false;
-        // special case for ::/0
-        if (IsWildcardAddress(range.netmask_bits))
-          return false;
-        return IsBogonIP(range.addr) or IsBogonIP(range.HighestAddr());
-      }
-
-      inline bool
-      IsBogonIP(const net::ipaddr_t& addr) const
-      {
-        return IsBogonIP(
-            var::visit(
-                [](auto&& ip) {
-                  if constexpr (std::is_same_v<net::ipv4addr_t, std::decay_t<decltype(ip)>>)
-                    return ExpandV4(ip);
-                  else
-                    return ip;
-                },
-                addr));
-      }
-      inline bool
-      IsBogonIP(const net::ipv6addr_t& addr) const
-      {
-        if (not IPRange::V4MappedRange().Contains(addr))
-        {
-          for (const auto& v6_range : bogonRanges_v6)
-          {
-            if (v6_range.Contains(addr))
-              return true;
-          }
-          return false;
-        }
-        const auto v4_addr = net::TruncateV6(addr);
-        for (const auto& v4_range : bogonRanges_v4)
-        {
-          if (v4_range.Contains(v4_addr))
-            return true;
-        }
-        return false;
-      }
-
-      virtual std::optional<int>
-      GetInterfaceIndex(ipaddr_t ip) const = 0;
-
-      /// returns a vector holding all of our network interfaces
-      virtual std::vector<InterfaceInfo>
-      AllNetworkInterfaces() const = 0;
-    };
-
-  }  // namespace net
-
 }  // namespace llarp
+
+namespace llarp::net
+{
+  /// network platform (all methods virtual so it can be mocked by unit tests)
+  class Platform
+  {
+   public:
+    Platform() = default;
+    virtual ~Platform() = default;
+    Platform(const Platform&) = delete;
+    Platform(Platform&&) = delete;
+
+    /// get a pointer to our signleton instance used by main lokinet
+    /// unit test mocks will not call this
+    static const Platform*
+    Default_ptr();
+
+    virtual std::optional<SockAddr>
+    AllInterfaces(SockAddr pubaddr) const = 0;
+
+    SockAddr
+    Wildcard(int af = AF_INET) const;
+
+    SockAddr
+    WildcardWithPort(port_t port, int af = AF_INET) const;
+
+    virtual std::string
+    LoopbackInterfaceName() const = 0;
+
+    virtual bool
+    HasInterfaceAddress(ipaddr_t ip) const = 0;
+
+    /// return true if ip is considered a loopback address
+    bool
+    IsLoopbackAddress(ipaddr_t ip) const;
+
+    /// return true if ip is considered a wildcard address
+    bool
+    IsWildcardAddress(ipaddr_t ip) const;
+
+    virtual std::optional<std::string>
+    GetBestNetIF(int af = AF_INET) const = 0;
+
+    std::optional<SockAddr>
+    MaybeInferPublicAddr(port_t default_port, int af = AF_INET) const;
+
+    virtual std::optional<IPRange>
+    FindFreeRange() const = 0;
+
+    virtual std::optional<std::string>
+    FindFreeTun() const = 0;
+
+    virtual std::optional<SockAddr>
+    GetInterfaceAddr(std::string_view ifname, int af = AF_INET) const = 0;
+
+    std::optional<net::ipv6addr_t>
+    GetInterfaceIPv6Address(std::string_view ifname) const;
+
+    bool
+    IsBogon(const SockAddr& addr) const;
+
+    bool
+    IsBogonRange(const IPRange& range) const;
+
+    bool
+    IsBogonIP(const net::ipaddr_t& addr) const;
+
+    bool
+    IsBogonIP(const net::ipv6addr_t& addr) const;
+
+    virtual std::optional<int>
+    GetInterfaceIndex(ipaddr_t ip) const = 0;
+
+    /// returns a vector holding all of our network interfaces
+    virtual std::vector<InterfaceInfo>
+    AllNetworkInterfaces() const = 0;
+  };
+}  // namespace llarp::net
 
 inline bool
 operator==(const in_addr& a, const in_addr& b)

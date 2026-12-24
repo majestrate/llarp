@@ -9,17 +9,14 @@
 namespace llarp
 {
   struct PathID_t;
-
-  namespace path
-  {
-    struct Path;
-    struct PathHopConfig;
-
-    struct TransitHop;
-
-  }  // namespace path
-
 }  // namespace llarp
+
+namespace llarp::path
+{
+  struct Path;
+  struct PathHopConfig;
+  struct TransitHop;
+}  // namespace llarp::path
 
 namespace tooling
 {

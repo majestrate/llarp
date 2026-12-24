@@ -170,31 +170,8 @@ namespace llarp::net
     static IPPacket
     make_icmp_reply(const net::IPPacket& pkt);
 
-    inline bool
-    Load(std::span<const byte_t> buf)
-    {
-      _buf.assign(buf.begin(), buf.end());
-      if (size() < MinSize)
-      {
-        _buf.resize(0);
-        return false;
-      }
-      if (Version() == 4)
-      {
-        const size_t ihl = size_t{Header()->ihl} * 4;
-        if (ihl < sizeof(ip_header) || ihl > size())
-        {
-          _buf.resize(0);
-          return false;
-        }
-      }
-      else if (Version() == 6 && size() < sizeof(ipv6_header))
-      {
-        _buf.resize(0);
-        return false;
-      }
-      return true;
-    }
+    bool
+    Load(std::span<const byte_t> buf);
 
     inline std::span<const byte_t>
     ConstBuffer() const
@@ -252,28 +229,8 @@ namespace llarp::net
     byte_view_t
     view() const;
 
-    inline size_t
-    payload_offset() const
-    {
-      size_t offset{};
-      if (IsV4())
-      {
-        const size_t ihl = size_t{Header()->ihl} * 4;
-        if (ihl < sizeof(ip_header))
-          throw std::range_error{"IPPacket::payload_offset(): invalid IPv4 ihl"};
-        offset = ihl;
-      }
-      else if (IsV6())
-      {
-        offset = sizeof(ipv6_header);
-      }
-      else
-      {
-        throw std::range_error{"IPPacket::payload_offset(): invalid IP version"};
-      }
-      bounds_check(offset);
-      return offset;
-    }
+    size_t
+    payload_offset() const;
 
     inline const byte_t&
     icmp_type() const

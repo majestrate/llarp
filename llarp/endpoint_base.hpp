@@ -16,22 +16,23 @@
 #include <unordered_set>
 #include <set>
 
+namespace llarp::quic
+{
+  class TunnelManager;
+}  // namespace llarp::quic
+
+namespace llarp::dns
+{
+  class Server;
+}  // namespace llarp::dns
+
+namespace llarp::runtime
+{
+  class Actor;
+}  // namespace llarp::runtime
+
 namespace llarp
 {
-  namespace quic
-  {
-    class TunnelManager;
-  }
-
-  namespace dns
-  {
-    class Server;
-  }
-
-  namespace runtime
-  {
-    class Actor;
-  }
 
   class EndpointBase
   {

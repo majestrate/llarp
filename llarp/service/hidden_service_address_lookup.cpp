@@ -1,4 +1,5 @@
 #include <llarp/util/alloc.h>
+#include <llarp/util/logging.hpp>
 #include <llarp/service/hidden_service_address_lookup.hpp>
 
 #include <llarp/dht/messages/findintro.hpp>

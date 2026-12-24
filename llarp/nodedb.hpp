@@ -6,18 +6,15 @@
 #include <llarp/util/fs.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/util/thread/annotations.hpp>
-#include <llarp/dht/key.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/dht/key.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
 
-#include <set>
-#include <optional>
-#include <unordered_set>
-#include <unordered_map>
-#include <utility>
 #include <atomic>
-#include <algorithm>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace llarp

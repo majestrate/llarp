@@ -7,12 +7,10 @@
 #include <llarp/router_contact.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/util/thread/threading.hpp>
-#include <llarp/config/key_manager.hpp>
 #include <llarp/runtime/actor.hpp>
 
 #include <atomic>
 #include <concepts>
-#include <list>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -26,6 +24,7 @@ namespace llarp
 {
 
   struct AbstractRouter;
+  struct KeyManager;
 
   /// Snapshot of an established/pending session safe to pass across actor threads.
   struct PeerInfo

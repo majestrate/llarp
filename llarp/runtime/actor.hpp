@@ -294,38 +294,7 @@ namespace llarp::runtime
     /// When `throw_on_failure` is false, silently destroys the task if the actor
     /// stops or its queue rejects the post concurrently.
     void
-    spawn(Task<void> task, bool throw_on_failure = false)
-    {
-      auto h = task.release();
-      if (not h)
-        return;
-      if (on_actor())
-      {
-        m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
-        h.promise().owner_active = m_ActiveTasks;
-        h.resume();
-        return;
-      }
-      if (not running())
-      {
-        h.destroy();
-        return;
-      }
-      m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
-      h.promise().owner_active = m_ActiveTasks;
-      try
-      {
-        try_post(h);
-      }
-      catch (...)
-      {
-        m_ActiveTasks->fetch_sub(1, std::memory_order_release);
-        h.promise().owner_active.reset();
-        h.destroy();
-        if (throw_on_failure)
-          throw;
-      }
-    }
+    spawn(Task<void> task, bool throw_on_failure = false);
 
     void
     run();

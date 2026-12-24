@@ -2,6 +2,7 @@
 #include <llarp/router/outbound_session_maker.hpp>
 
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/tooling/peer_stats_event.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/router_contact.hpp>

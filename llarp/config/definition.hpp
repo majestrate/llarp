@@ -17,119 +17,119 @@
 #include <optional>
 #include <cassert>
 
-namespace llarp
+namespace llarp::config
 {
-  namespace config
+  // Base class for the following option flag types
+  struct option_flag
+  {};
+
+  struct Required_t : option_flag
+  {};
+  struct Hidden_t : option_flag
+  {};
+  struct MultiValue_t : option_flag
+  {};
+  struct RelayOnly_t : option_flag
+  {};
+  struct ClientOnly_t : option_flag
+  {};
+  struct Deprecated_t : option_flag
+  {};
+
+  /// Value to pass for an OptionDefinition to indicate that the option is required
+  inline constexpr Required_t Required{};
+  /// Value to pass for an OptionDefinition to indicate that the option should be hidden from the
+  /// generate config file if it is unset (and has no comment).  Typically for deprecated, renamed
+  /// options that still do something, and for internal dev options that aren't usefully exposed.
+  /// (For do-nothing deprecated options use Deprecated instead).
+  inline constexpr Hidden_t Hidden{};
+  /// Value to pass for an OptionDefinition to indicate that the option takes multiple values
+  inline constexpr MultiValue_t MultiValue{};
+  /// Value to pass for an option that should only be set for relay configs. If found in a client
+  /// config it be ignored (but will produce a warning).
+  inline constexpr RelayOnly_t RelayOnly{};
+  /// Value to pass for an option that should only be set for client configs. If found in a relay
+  /// config it will be ignored (but will produce a warning).
+  inline constexpr ClientOnly_t ClientOnly{};
+  /// Value to pass for an option that is deprecated and does nothing and should be ignored (with
+  /// a deprecation warning) if specified.  Note that Deprecated implies Hidden, and that
+  /// {client,relay}-only options in a {relay,client} config are also considered Deprecated.
+  inline constexpr Deprecated_t Deprecated{};
+
+  /// Wrapper to specify a default value to an OptionDefinition
+  template <typename T>
+  struct Default
   {
-    // Base class for the following option flag types
-    struct option_flag
-    {};
+    T val;
+    constexpr explicit Default(T val) : val{std::move(val)}
+    {}
+  };
 
-    struct Required_t : option_flag
-    {};
-    struct Hidden_t : option_flag
-    {};
-    struct MultiValue_t : option_flag
-    {};
-    struct RelayOnly_t : option_flag
-    {};
-    struct ClientOnly_t : option_flag
-    {};
-    struct Deprecated_t : option_flag
-    {};
+  /// Adds one or more comment lines to the option definition.
+  struct Comment
+  {
+    std::vector<std::string> comments;
+    explicit Comment(std::initializer_list<std::string> comments) : comments{std::move(comments)}
+    {}
+  };
 
-    /// Value to pass for an OptionDefinition to indicate that the option is required
-    inline constexpr Required_t Required{};
-    /// Value to pass for an OptionDefinition to indicate that the option should be hidden from the
-    /// generate config file if it is unset (and has no comment).  Typically for deprecated, renamed
-    /// options that still do something, and for internal dev options that aren't usefully exposed.
-    /// (For do-nothing deprecated options use Deprecated instead).
-    inline constexpr Hidden_t Hidden{};
-    /// Value to pass for an OptionDefinition to indicate that the option takes multiple values
-    inline constexpr MultiValue_t MultiValue{};
-    /// Value to pass for an option that should only be set for relay configs. If found in a client
-    /// config it be ignored (but will produce a warning).
-    inline constexpr RelayOnly_t RelayOnly{};
-    /// Value to pass for an option that should only be set for client configs. If found in a relay
-    /// config it will be ignored (but will produce a warning).
-    inline constexpr ClientOnly_t ClientOnly{};
-    /// Value to pass for an option that is deprecated and does nothing and should be ignored (with
-    /// a deprecation warning) if specified.  Note that Deprecated implies Hidden, and that
-    /// {client,relay}-only options in a {relay,client} config are also considered Deprecated.
-    inline constexpr Deprecated_t Deprecated{};
-
-    /// Wrapper to specify a default value to an OptionDefinition
-    template <typename T>
-    struct Default
+  /// Fetches config from environmental variable
+  struct Env
+  {
+    std::function<std::optional<std::string_view>(std::string_view)> get_env;
+    std::string varname;
+    template <typename GetEnv>
+    constexpr Env(std::string_view _varname, const GetEnv& _get_env) : varname{_varname}
     {
-      T val;
-      constexpr explicit Default(T val) : val{std::move(val)}
-      {}
-    };
-
-    /// Adds one or more comment lines to the option definition.
-    struct Comment
-    {
-      std::vector<std::string> comments;
-      explicit Comment(std::initializer_list<std::string> comments) : comments{std::move(comments)}
-      {}
-    };
-
-    /// Fetches config from environmental variable
-    struct Env
-    {
-      std::function<std::optional<std::string_view>(std::string_view)> get_env;
-      std::string varname;
-      template <typename GetEnv>
-      constexpr Env(std::string_view _varname, const GetEnv& _get_env) : varname{_varname}
-      {
-        get_env = [&_get_env](auto val) -> auto { return _get_env(val); };
-      }
-
-      std::optional<std::string_view>
-      operator()() const
-      {
-        return get_env(varname);
-      }
-    };
-
-    /// A convenience function that returns an acceptor which assigns to a reference.
-    ///
-    /// Note that this holds on to the reference; it must only be used when this is safe to do. In
-    /// particular, a reference to a local variable may be problematic.
-    template <typename T>
-    auto
-    AssignmentAcceptor(T& ref)
-    {
-      return [&ref](T arg) { ref = std::move(arg); };
+      get_env = [&_get_env](auto val) -> auto { return _get_env(val); };
     }
 
-    // C++20 backport:
-    template <typename T>
-    using remove_cvref_t = std::remove_cv_t<std::remove_reference_t<T>>;
+    std::optional<std::string_view>
+    operator()() const
+    {
+      return get_env(varname);
+    }
+  };
 
-    template <typename T>
-    constexpr bool is_default = false;
-    template <typename T>
-    constexpr bool is_default<Default<T>> = true;
-    template <typename U>
-    constexpr bool is_default<U&> = is_default<remove_cvref_t<U>>;
+  /// A convenience function that returns an acceptor which assigns to a reference.
+  ///
+  /// Note that this holds on to the reference; it must only be used when this is safe to do. In
+  /// particular, a reference to a local variable may be problematic.
+  template <typename T>
+  auto
+  AssignmentAcceptor(T& ref)
+  {
+    return [&ref](T arg) { ref = std::move(arg); };
+  }
 
-    template <typename T>
-    constexpr bool is_default_array = false;
-    template <typename T, size_t N>
-    constexpr bool is_default_array<std::array<Default<T>, N>> = true;
-    template <typename U>
-    constexpr bool is_default_array<U&> = is_default_array<remove_cvref_t<U>>;
-    template <typename T>
-    constexpr bool is_env_v = std::is_same_v<Env, remove_cvref_t<T>>;
+  // C++20 backport:
+  template <typename T>
+  using remove_cvref_t = std::remove_cv_t<std::remove_reference_t<T>>;
 
-    template <typename T, typename Option>
-    constexpr bool is_option = std::is_base_of_v<option_flag, remove_cvref_t<Option>>
-        or std::is_same_v<Comment, Option> or is_default<Option> or is_default_array<Option>
-        or std::is_invocable_v<remove_cvref_t<Option>, T> or is_env_v<Option>;
+  template <typename T>
+  constexpr bool is_default = false;
+  template <typename T>
+  constexpr bool is_default<Default<T>> = true;
+  template <typename U>
+  constexpr bool is_default<U&> = is_default<remove_cvref_t<U>>;
 
-  }  // namespace config
+  template <typename T>
+  constexpr bool is_default_array = false;
+  template <typename T, size_t N>
+  constexpr bool is_default_array<std::array<Default<T>, N>> = true;
+  template <typename U>
+  constexpr bool is_default_array<U&> = is_default_array<remove_cvref_t<U>>;
+  template <typename T>
+  constexpr bool is_env_v = std::is_same_v<Env, remove_cvref_t<T>>;
+
+  template <typename T, typename Option>
+  constexpr bool is_option = std::is_base_of_v<option_flag, remove_cvref_t<Option>>
+      or std::is_same_v<Comment, Option> or is_default<Option> or is_default_array<Option>
+      or std::is_invocable_v<remove_cvref_t<Option>, T> or is_env_v<Option>;
+}  // namespace llarp::config
+
+namespace llarp
+{
 
   /// A base class for specifying config options and their constraints. The basic to/from string
   /// type functions are provided pure-virtual. The type-aware implementations which implement these

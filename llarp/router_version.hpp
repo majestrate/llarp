@@ -5,12 +5,13 @@
 #include <llarp/constants/version.hpp>
 #include <llarp/util/formattable.hpp>
 
+namespace llarp::serialize
+{
+  class BEncode;
+}  // namespace llarp::serialize
+
 namespace llarp
 {
-  namespace serialize
-  {
-    class BEncode;
-  }
 
   struct RouterVersion
   {

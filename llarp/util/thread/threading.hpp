@@ -11,7 +11,9 @@
 
 #include <llarp/util/thread/annotations.hpp>
 
+#ifdef LOKINET_DEBUG
 #include <iostream>
+#endif
 
 #include <sys/types.h>
 #include <unistd.h>

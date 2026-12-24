@@ -92,6 +92,40 @@ namespace llarp::runtime
   }
 
   void
+  Actor::spawn(Task<void> task, bool throw_on_failure)
+  {
+    auto h = task.release();
+    if (not h)
+      return;
+    if (on_actor())
+    {
+      m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
+      h.promise().owner_active = m_ActiveTasks;
+      h.resume();
+      return;
+    }
+    if (not running())
+    {
+      h.destroy();
+      return;
+    }
+    m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
+    h.promise().owner_active = m_ActiveTasks;
+    try
+    {
+      try_post(h);
+    }
+    catch (...)
+    {
+      m_ActiveTasks->fetch_sub(1, std::memory_order_release);
+      h.promise().owner_active.reset();
+      h.destroy();
+      if (throw_on_failure)
+        throw;
+    }
+  }
+
+  void
   Actor::run()
   {
     const auto name = name_copy();

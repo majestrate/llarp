@@ -1,4 +1,5 @@
 #include <llarp/util/alloc.h>
+#include <llarp/dht/messages/findintro.hpp>
 #include <llarp/dht/taglookup.hpp>
 
 #include <llarp/dht/context.hpp>

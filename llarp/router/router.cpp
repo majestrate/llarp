@@ -3,6 +3,9 @@
 #include <llarp/router/router.hpp>
 
 #include <llarp/config/config.hpp>
+#include <llarp/config/key_manager.hpp>
+#include <llarp/iwp/worker.hpp>
+#include <llarp/router/route_poker.hpp>
 #include <llarp/constants/proto.hpp>
 #include <llarp/constants/files.hpp>
 #include <llarp/constants/time.hpp>

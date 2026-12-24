@@ -1,4 +1,5 @@
 #pragma once
+#include <llarp/util/logging.hpp>
 #include <llarp/vpn/platform.hpp>
 #include <unistd.h>
 #include <sys/socket.h>
