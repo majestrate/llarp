@@ -16,7 +16,9 @@
 #include <atomic>
 #include <list>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace llarp
 {
@@ -169,6 +171,9 @@ namespace llarp
     runtime::Task<void>
     RunScheduledPump();
 
+    runtime::Task<void>
+    RefreshSessionCache(RouterID remote);
+
     bool
     EnqueueIntoPathQueue(MessageQueueEntry entry);
 
@@ -243,9 +248,10 @@ namespace llarp
     {
       LinkLayer_ptr link;
       std::optional<bool> is_client;
-      std::weak_ptr<ILinkSession> session;
+      std::vector<std::weak_ptr<ILinkSession>> sessions;
     };
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
+    std::unordered_set<RouterID> m_RefreshingSessions;
 
     MessageQueueStats m_queueStats;
     util::ContentionKiller m_Killer;

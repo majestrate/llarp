@@ -157,7 +157,7 @@ namespace llarp
       is_client = lookup.is_client;
       if (link)
         m_SessionCache[remote] =
-            CachedSession{.link = link, .is_client = is_client, .session = lookup.session};
+            CachedSession{.link = link, .is_client = is_client, .sessions = lookup.sessions};
     }
 
     if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
@@ -223,7 +223,7 @@ namespace llarp
       is_client = lookup.is_client;
       if (link)
         m_SessionCache[remote] =
-            CachedSession{.link = link, .is_client = is_client, .session = lookup.session};
+            CachedSession{.link = link, .is_client = is_client, .sessions = lookup.sessions};
     }
     // if the destination is invalid, return failure on the router event loop
     if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
@@ -329,6 +329,25 @@ namespace llarp
   }
 
   runtime::Task<void>
+  OutboundMessageHandler::RefreshSessionCache(RouterID remote)
+  {
+    const auto lookup = co_await _router->linkManager().LookupSession(remote);
+    if (not co_await actor().schedule())
+      co_return;
+    m_RefreshingSessions.erase(remote);
+    if (lookup.link)
+    {
+      m_SessionCache[remote] = CachedSession{
+          .link = lookup.link, .is_client = lookup.is_client, .sessions = lookup.sessions};
+    }
+    else
+    {
+      m_SessionCache.erase(remote);
+    }
+    TriggerPump();
+  }
+
+  runtime::Task<void>
   OutboundMessageHandler::Pump()
   {
     if (not co_await actor().schedule())
@@ -401,6 +420,7 @@ namespace llarp
     if (m_ActorPtr == &m_Actor)
       m_Actor.stop();
     m_SessionCache.clear();
+    m_RefreshingSessions.clear();
     while (auto maybe = outboundQueue.tryPopFront())
     {
       if (maybe->waiter)
@@ -655,39 +675,69 @@ namespace llarp
       std::unordered_map<RouterID, size_t> peerInflight;
       std::unordered_set<RouterID> backpressuredPeers;
 
+      auto batchedForPeer = [&](const RouterID& remote) -> size_t {
+        if (auto batch_itr = noWaitBatches.find(remote); batch_itr != noWaitBatches.end())
+          return batch_itr->second.items.size();
+        return 0;
+      };
+
+      auto collectLiveSessions = [&](const RouterID& remote) {
+        std::vector<std::shared_ptr<ILinkSession>> live;
+        if (auto cache_itr = m_SessionCache.find(remote); cache_itr != m_SessionCache.end())
+        {
+          live.reserve(cache_itr->second.sessions.size());
+          for (const auto& weak : cache_itr->second.sessions)
+          {
+            if (auto sess = weak.lock())
+              live.emplace_back(std::move(sess));
+          }
+        }
+        return live;
+      };
+
       auto peerHasCapacity = [&](const RouterID& remote) -> bool {
         if (backpressuredPeers.contains(remote))
           return false;
         auto [itr, inserted] = peerInflight.try_emplace(remote, 0);
         if (inserted)
         {
-          if (auto cache_itr = m_SessionCache.find(remote); cache_itr != m_SessionCache.end())
-          {
-            if (auto sess = cache_itr->second.session.lock())
-              itr->second = sess->SendQueueBacklog();
-          }
+          size_t initial = batchedForPeer(remote);
+          for (const auto& sess : collectLiveSessions(remote))
+            initial += sess->SendQueueBacklog();
+          itr->second = initial;
         }
         if (itr->second < MAX_LINK_INFLIGHT_MESSAGES)
           return true;
 
-        // Dekker handshake: mark backpressured then re-check atomic backlog so a drain
-        // wakeup cannot be lost between our check and returning from SendRoundRobin().
-        if (auto cache_itr = m_SessionCache.find(remote); cache_itr != m_SessionCache.end())
+        // Dekker handshake across all live sessions for this peer: mark backpressured then
+        // re-check aggregate atomic backlog so a drain wakeup cannot be lost between our check
+        // and returning from SendRoundRobin().
+        auto liveSessions = collectLiveSessions(remote);
+        if (not liveSessions.empty())
         {
-          if (auto sess = cache_itr->second.session.lock())
-          {
+          for (const auto& sess : liveSessions)
             sess->MarkBackpressured();
-            const size_t current = sess->SendQueueBacklog();
-            size_t batched = 0;
-            if (auto batch_itr = noWaitBatches.find(remote); batch_itr != noWaitBatches.end())
-              batched = batch_itr->second.items.size();
-            itr->second = current + batched;
-            if (itr->second < MAX_LINK_INFLIGHT_MESSAGES)
-            {
+          size_t current = 0;
+          for (const auto& sess : liveSessions)
+            current += sess->SendQueueBacklog();
+          itr->second = current + batchedForPeer(remote);
+          if (itr->second < MAX_LINK_INFLIGHT_MESSAGES)
+          {
+            for (const auto& sess : liveSessions)
               sess->ClearBackpressured();
-              return true;
-            }
+            return true;
           }
+          backpressuredPeers.insert(remote);
+          return false;
+        }
+
+        // Session cache entry is missing or all cached weak_ptrs expired, so we cannot arm a
+        // drain notification on any session. Refresh the cache asynchronously and trigger a
+        // follow-up pump when the lookup completes so queued packets can never stall.
+        m_SessionCache.erase(remote);
+        if (m_RefreshingSessions.insert(remote).second)
+        {
+          actor().dispatch([this, remote] { return RefreshSessionCache(remote); });
         }
         backpressuredPeers.insert(remote);
         return false;

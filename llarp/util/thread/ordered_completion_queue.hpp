@@ -4,10 +4,12 @@
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -155,6 +157,9 @@ namespace llarp::thread
 
    public:
     using Ticket = KeyedTicket;
+    using Clock = std::chrono::steady_clock;
+    using TimePoint = Clock::time_point;
+    static constexpr auto MaxReorderDelay = std::chrono::milliseconds{250};
 
    private:
     struct Entry
@@ -164,21 +169,49 @@ namespace llarp::thread
       T value;
     };
 
+    struct DroppedEntry
+    {
+      Key key{};
+      Ticket ticket{};
+    };
+
     struct FlowState
     {
       uint64_t generation{0};
       uint64_t nextTicket{0};
       uint64_t nextDeliverTicket{0};
       std::map<uint64_t, T> pending;
+      std::set<uint64_t> dropped;
+      TimePoint gapSince{};
     };
 
     static void
-    SkipStalledWindowIfNeeded(FlowState& flow)
+    AdvancePastDropped(FlowState& flow)
     {
-      if (flow.pending.size() >= MaxReorderWindow
-          and flow.pending.begin()->first > flow.nextDeliverTicket)
+      while (not flow.dropped.empty() and *flow.dropped.begin() <= flow.nextDeliverTicket)
+      {
+        if (*flow.dropped.begin() == flow.nextDeliverTicket)
+          ++flow.nextDeliverTicket;
+        flow.dropped.erase(flow.dropped.begin());
+      }
+    }
+
+    static void
+    SkipStalledWindowIfNeeded(FlowState& flow, TimePoint now)
+    {
+      AdvancePastDropped(flow);
+      if (flow.pending.empty() or flow.pending.begin()->first <= flow.nextDeliverTicket)
+      {
+        flow.gapSince = {};
+        return;
+      }
+      if (flow.gapSince == TimePoint{})
+        flow.gapSince = now;
+      if (flow.pending.size() >= MaxReorderWindow or (now - flow.gapSince) >= MaxReorderDelay)
       {
         flow.nextDeliverTicket = flow.pending.begin()->first;
+        flow.gapSince = {};
+        AdvancePastDropped(flow);
       }
     }
 
@@ -186,6 +219,7 @@ namespace llarp::thread
     uint64_t m_NextGeneration{1};
     size_t m_DrainCursor{0};
     Queue<Entry> m_Completed{QueueCapacity};
+    Queue<DroppedEntry> m_Dropped{QueueCapacity};
     std::atomic<bool> m_FlushScheduled{false};
 
    public:
@@ -212,7 +246,13 @@ namespace llarp::thread
     {
       if (m_Completed.tryPushBack(Entry{.key = key, .ticket = ticket, .value = std::move(value)})
           != QueueReturn::Success)
-        return;
+      {
+        // Record the dropped ticket so Drain() can skip the missing sequence number immediately
+        // instead of stalling subsequent completions for this flow.
+        if (m_Dropped.tryPushBack(DroppedEntry{.key = key, .ticket = ticket})
+            != QueueReturn::Success)
+          return;
+      }
       if (not m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
         scheduleFlush();
     }
@@ -222,11 +262,22 @@ namespace llarp::thread
     /// thread from the scheduled flush callback.
     template <typename DeliverFn>
     void
-    Drain(DeliverFn&& deliver)
+    Drain(DeliverFn&& deliver, TimePoint now = Clock::now())
     {
       std::vector<Key> readyKeys;
       while (true)
       {
+        while (auto maybe = m_Dropped.tryPopFront())
+        {
+          auto it = m_Flows.find(maybe->key);
+          if (it == m_Flows.end() or it->second.generation != maybe->ticket.generation)
+            continue;
+          auto& flow = it->second;
+          if (maybe->ticket.seq >= flow.nextDeliverTicket)
+            flow.dropped.insert(maybe->ticket.seq);
+          SkipStalledWindowIfNeeded(flow, now);
+        }
+
         while (auto maybe = m_Completed.tryPopFront())
         {
           auto it = m_Flows.find(maybe->key);
@@ -234,12 +285,13 @@ namespace llarp::thread
             continue;
           auto& flow = it->second;
           flow.pending.emplace(maybe->ticket.seq, std::move(maybe->value));
-          SkipStalledWindowIfNeeded(flow);
+          SkipStalledWindowIfNeeded(flow, now);
         }
 
         readyKeys.clear();
-        for (const auto& [key, flow] : m_Flows)
+        for (auto& [key, flow] : m_Flows)
         {
+          SkipStalledWindowIfNeeded(flow, now);
           if (not flow.pending.empty() and flow.pending.begin()->first <= flow.nextDeliverTicket)
           {
             readyKeys.push_back(key);
@@ -263,14 +315,14 @@ namespace llarp::thread
                 it = m_Flows.find(key);
                 if (it == m_Flows.end())
                   return false;
-                SkipStalledWindowIfNeeded(it->second);
+                SkipStalledWindowIfNeeded(it->second, now);
                 return not it->second.pending.empty()
                     and it->second.pending.begin()->first <= it->second.nextDeliverTicket;
               });
         }
 
         m_FlushScheduled.store(false, std::memory_order_seq_cst);
-        if (m_Completed.empty())
+        if (m_Completed.empty() and m_Dropped.empty())
           return;
         if (m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
           return;

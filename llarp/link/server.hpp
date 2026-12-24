@@ -101,7 +101,7 @@ namespace llarp
     {
       bool has_session = false;
       std::optional<bool> is_client = std::nullopt;
-      std::weak_ptr<ILinkSession> session;
+      std::vector<std::weak_ptr<ILinkSession>> sessions;
     };
 
     struct OutboundMessageItem

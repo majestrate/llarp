@@ -983,3 +983,58 @@ TEST_CASE("Queue::drainTo drains into queue adaptors")
   }
   REQUIRE(ordered == std::vector<int>{10, 20, 30, 40});
 }
+
+TEST_CASE("KeyedOrderedCompletionQueue skips tickets dropped when completion ring is full")
+{
+  // Small ring (capacity 2) with large reorder window (64): a low-volume flow with only 1
+  // subsequent completion must still recover immediately when an earlier ticket overflows.
+  KeyedOrderedCompletionQueue<int, int, 2, 64> queue;
+  const auto a0 = queue.AllocateTicket(1);
+  const auto a1 = queue.AllocateTicket(1);
+  const auto b0 = queue.AllocateTicket(2);
+  const auto b1 = queue.AllocateTicket(2);
+
+  size_t flushes = 0;
+  auto schedule = [&]() { ++flushes; };
+
+  // Fill the 2-slot completion ring with flow 2's entries, then overflow with flow 1's a0.
+  queue.Complete(2, b0, 200, schedule);
+  queue.Complete(2, b1, 201, schedule);
+  queue.Complete(1, a0, 100, schedule);  // ring full -> recorded in m_Dropped
+  REQUIRE(flushes == 1);
+
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{200, 201});
+
+  // Flow 1's next completion a1 must deliver immediately without waiting for 64 buffered items.
+  delivered.clear();
+  queue.Complete(1, a1, 101, schedule);
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{101});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue recovers stalled gap after MaxReorderDelay")
+{
+  KeyedOrderedCompletionQueue<int, int, 16, 64> queue;
+  const auto t0 = queue.AllocateTicket(1);
+  (void)t0;  // never completed
+  const auto t1 = queue.AllocateTicket(1);
+
+  const auto start = KeyedOrderedCompletionQueue<int, int, 16, 64>::Clock::now();
+  queue.Complete(1, t1, 42, [] {});
+
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(delivered.empty());
+
+  queue.Drain(
+      [&](int&& v) { delivered.push_back(v); },
+      start + KeyedOrderedCompletionQueue<int, int, 16, 64>::MaxReorderDelay - 1ms);
+  REQUIRE(delivered.empty());
+
+  queue.Drain(
+      [&](int&& v) { delivered.push_back(v); },
+      start + KeyedOrderedCompletionQueue<int, int, 16, 64>::MaxReorderDelay);
+  REQUIRE(delivered == std::vector<int>{42});
+}
