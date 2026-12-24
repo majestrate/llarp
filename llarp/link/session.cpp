@@ -33,6 +33,14 @@ namespace llarp
   ILinkSession::FlushQueuedMessages()
   {}
 
+  void
+  ILinkSession::MarkBackpressured() noexcept
+  {}
+
+  void
+  ILinkSession::ClearBackpressured() noexcept
+  {}
+
   runtime::Task<bool>
   ILinkSession::Recv_LL(Packet_t)
   {

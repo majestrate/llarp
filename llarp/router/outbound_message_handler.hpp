@@ -6,6 +6,7 @@
 #include <llarp/link/server.hpp>
 #include <llarp/link/session.hpp>
 #include <llarp/runtime/actor.hpp>
+#include <llarp/util/codel.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/util/decaying_hashset.hpp>
 #include <llarp/path/path_types.hpp>
@@ -118,6 +119,7 @@ namespace llarp
       PathID_t pathid;
       RouterID router;
       LinkLayer_ptr link;
+      util::CoDelState::TimePoint enqueuedAt{};
 
       bool
       operator>(const MessageQueueEntry& other) const;
@@ -233,12 +235,15 @@ namespace llarp
 
     std::unordered_map<PathID_t, MessageQueue> outboundMessageQueues;
 
+    std::unordered_map<PathID_t, util::CoDelState> m_PathCoDel;
+
     std::queue<PathID_t> roundRobinOrder;
 
     struct CachedSession
     {
       LinkLayer_ptr link;
       std::optional<bool> is_client;
+      std::weak_ptr<ILinkSession> session;
     };
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
 

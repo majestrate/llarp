@@ -113,6 +113,7 @@ namespace llarp
       if (itr->second->IsEstablished())
       {
         res.has_session = true;
+        res.session = itr->second;
         break;
       }
     }

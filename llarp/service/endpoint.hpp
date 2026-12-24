@@ -468,7 +468,7 @@ namespace llarp::service
     runtime::Task<void>
     FlushPendingTrafficBatchAsync(
         std::shared_ptr<path::PathSet> epRef,
-        uint64_t ticket,
+        thread::KeyedTicket ticket,
         std::deque<ProtocolMessage> msgs,
         path::Path_ptr p,
         SharedSecret K,
@@ -630,13 +630,13 @@ namespace llarp::service
     mutable runtime::Actor m_Actor;
 
    public:
-    uint64_t
+    thread::KeyedTicket
     AllocateRecvTicket(const ConvoTag& tag);
 
     void
     EnqueueOrderedRecv(
         const ConvoTag& tag,
-        uint64_t ticket,
+        thread::KeyedTicket ticket,
         path::Path_ptr fromPath,
         PathID_t pathid,
         std::vector<std::shared_ptr<ProtocolMessage>> msgs);

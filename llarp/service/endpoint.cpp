@@ -1461,9 +1461,9 @@ namespace llarp::service
       return true;
     }
 
-    const uint64_t ticket = AllocateRecvTicket(frame.T);
+    auto ticket = AllocateRecvTicket(frame.T);
     ProtocolFrame::SpawnFastDecrypt(
-        Loop(), std::move(p), frame, std::move(shared), std::move(si), this, ticket);
+        Loop(), std::move(p), frame, std::move(shared), std::move(si), this, std::move(ticket));
     return true;
   }
 
@@ -1480,7 +1480,7 @@ namespace llarp::service
     return true;
   }
 
-  uint64_t
+  thread::KeyedTicket
   Endpoint::AllocateRecvTicket(const ConvoTag& tag)
   {
     return m_OrderedRecv.AllocateTicket(tag);
@@ -1489,14 +1489,14 @@ namespace llarp::service
   void
   Endpoint::EnqueueOrderedRecv(
       const ConvoTag& tag,
-      uint64_t ticket,
+      thread::KeyedTicket ticket,
       path::Path_ptr fromPath,
       PathID_t pathid,
       std::vector<std::shared_ptr<ProtocolMessage>> msgs)
   {
     m_OrderedRecv.Complete(
         tag,
-        ticket,
+        std::move(ticket),
         OrderedRecvBatch{
             .fromPath = std::move(fromPath), .pathid = pathid, .msgs = std::move(msgs)},
         [this]() { TriggerOrderedRecvFlush(); });
@@ -2638,9 +2638,15 @@ namespace llarp::service
             chunk.emplace_back(std::move(item.pending.front()));
             item.pending.pop_front();
           }
-          const uint64_t ticket = m_OrderedSend.AllocateTicket(item.tag);
+          auto ticket = m_OrderedSend.AllocateTicket(item.tag);
           Loop()->spawn(FlushPendingTrafficBatchAsync(
-              GetSelf(), ticket, std::move(chunk), item.path, item.key, item.replyIntro, item.tag));
+              GetSelf(),
+              std::move(ticket),
+              std::move(chunk),
+              item.path,
+              item.key,
+              item.replyIntro,
+              item.tag));
           return not item.pending.empty();
         });
   }
@@ -2698,7 +2704,7 @@ namespace llarp::service
   runtime::Task<void>
   Endpoint::FlushPendingTrafficBatchAsync(
       std::shared_ptr<path::PathSet> epRef,
-      uint64_t ticket,
+      thread::KeyedTicket ticket,
       std::deque<ProtocolMessage> msgs,
       path::Path_ptr p,
       SharedSecret K,
@@ -2743,7 +2749,8 @@ namespace llarp::service
       ev.tag = tag;
       events.emplace_back(std::move(ev));
     }
-    m_OrderedSend.Complete(tag, ticket, std::move(events), [this]() { TriggerOrderedSendFlush(); });
+    m_OrderedSend.Complete(
+        tag, std::move(ticket), std::move(events), [this]() { TriggerOrderedSendFlush(); });
     (void)epRef;
   }
 

@@ -156,6 +156,12 @@ namespace llarp::iwp
     size_t
     SendQueueBacklog() const override;
 
+    void
+    MarkBackpressured() noexcept override;
+
+    void
+    ClearBackpressured() noexcept override;
+
     ILinkLayer*
     GetLinkLayer() const override;
 
@@ -276,6 +282,11 @@ namespace llarp::iwp
 
     std::unordered_map<uint64_t, InboundMessage> m_RXMsgs;
     std::unordered_map<uint64_t, OutboundMessage> m_TXMsgs;
+    std::atomic<size_t> m_TXBacklog{0};
+    std::atomic<bool> m_Backpressured{false};
+
+    void
+    UpdateTXBacklog(bool notifyOnDrain) noexcept;
 
     /// sliding-window replay filter for completed/timed-out rxids
     util::ReplayFilter m_ReplayFilter;
@@ -307,6 +318,7 @@ namespace llarp::iwp
     const bool m_Inbound;
     std::atomic_flag m_PlaintextEmpty;
     std::atomic<bool> m_PlaintextQueued{false};
+    util::descending_priority_queue<PlaintextEvent_t> m_PlaintextQueue{};
     bool m_HasQueuedTX{false};
     std::atomic_flag m_SentClosed;
 

@@ -7,6 +7,7 @@
 #include <llarp/serialize.hpp>
 #include <algorithm>
 #include <cstdlib>
+#include <unordered_set>
 
 namespace llarp
 {
@@ -63,6 +64,7 @@ namespace llarp
     ent.pathid = msg.pathid;
     ent.priority = msg.Priority();
     ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
+    ent.enqueuedAt = util::CoDelState::Clock::now();
 
     std::array<byte_t, MAX_LINK_MSG_SIZE> linkmsg_buffer;
     auto buf_storage = std::span<byte_t>{linkmsg_buffer};
@@ -111,6 +113,7 @@ namespace llarp
       ent.pathid = msg->pathid;
       ent.priority = msg->Priority();
       ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
+      ent.enqueuedAt = util::CoDelState::Clock::now();
       auto written = llarp::span_consumed(buf_storage, buf);
       ent.message.assign(written.begin(), written.end());
       entries.emplace_back(std::move(ent));
@@ -153,7 +156,8 @@ namespace llarp
       link = lookup.link;
       is_client = lookup.is_client;
       if (link)
-        m_SessionCache[remote] = CachedSession{.link = link, .is_client = is_client};
+        m_SessionCache[remote] =
+            CachedSession{.link = link, .is_client = is_client, .session = lookup.session};
     }
 
     if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
@@ -218,7 +222,8 @@ namespace llarp
       link = lookup.link;
       is_client = lookup.is_client;
       if (link)
-        m_SessionCache[remote] = CachedSession{.link = link, .is_client = is_client};
+        m_SessionCache[remote] =
+            CachedSession{.link = link, .is_client = is_client, .session = lookup.session};
     }
     // if the destination is invalid, return failure on the router event loop
     if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
@@ -364,6 +369,7 @@ namespace llarp
         }
         outboundMessageQueues.erase(itr);
       }
+      m_PathCoDel.erase(pathid);
       removedSomePaths = true;
     });
   }
@@ -411,6 +417,7 @@ namespace llarp
       }
     }
     outboundMessageQueues.clear();
+    m_PathCoDel.clear();
     {
       util::Lock l{_mutex};
       for (auto& [remote, mq] : pendingSessionMessageQueues)
@@ -564,6 +571,8 @@ namespace llarp
 
     if (path_queue.size() < MAX_PATH_QUEUE_SIZE || entry.pathid.IsZero())
     {
+      if (entry.enqueuedAt == util::CoDelState::TimePoint{})
+        entry.enqueuedAt = util::CoDelState::Clock::now();
       path_queue.push(std::move(entry));
       return true;
     }
@@ -642,43 +651,116 @@ namespace llarp
     bool has_more = false;
     if (num_queues > 0)
     {
-      // send messages for each pathid in roundRobinOrder, stopping when
-      // either every path's queue is empty or a set maximum amount of
-      // messages have been sent.
-      size_t consecutive_empty = 0;
+      const auto now = util::CoDelState::Clock::now();
+      std::unordered_map<RouterID, size_t> peerInflight;
+      std::unordered_set<RouterID> backpressuredPeers;
+
+      auto peerHasCapacity = [&](const RouterID& remote) -> bool {
+        if (backpressuredPeers.contains(remote))
+          return false;
+        auto [itr, inserted] = peerInflight.try_emplace(remote, 0);
+        if (inserted)
+        {
+          if (auto cache_itr = m_SessionCache.find(remote); cache_itr != m_SessionCache.end())
+          {
+            if (auto sess = cache_itr->second.session.lock())
+              itr->second = sess->SendQueueBacklog();
+          }
+        }
+        if (itr->second < MAX_LINK_INFLIGHT_MESSAGES)
+          return true;
+
+        // Dekker handshake: mark backpressured then re-check atomic backlog so a drain
+        // wakeup cannot be lost between our check and returning from SendRoundRobin().
+        if (auto cache_itr = m_SessionCache.find(remote); cache_itr != m_SessionCache.end())
+        {
+          if (auto sess = cache_itr->second.session.lock())
+          {
+            sess->MarkBackpressured();
+            const size_t current = sess->SendQueueBacklog();
+            size_t batched = 0;
+            if (auto batch_itr = noWaitBatches.find(remote); batch_itr != noWaitBatches.end())
+              batched = batch_itr->second.items.size();
+            itr->second = current + batched;
+            if (itr->second < MAX_LINK_INFLIGHT_MESSAGES)
+            {
+              sess->ClearBackpressured();
+              return true;
+            }
+          }
+        }
+        backpressuredPeers.insert(remote);
+        return false;
+      };
+
+      // send messages for each pathid in roundRobinOrder, stopping when every path's queue is
+      // empty or backpressured, or a set maximum amount of messages have been sent.
+      size_t consecutive_unserviced = 0;
+      static constexpr size_t MaxCoDelDropsPerTurn = 8;
       for (size_t sent_count = 0; sent_count < MAX_OUTBOUND_MESSAGES_PER_TICK;)
       {
         PathID_t pathid = std::move(roundRobinOrder.front());
         roundRobinOrder.pop();
 
         auto& message_queue = outboundMessageQueues[pathid];
-        if (message_queue.size() > 0)
+        bool made_progress = false;
+        if (not message_queue.empty())
         {
-          auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
-          message_queue.pop();
+          const auto& front = message_queue.top();
+          const bool is_data = (front.priority == 0 and front.waiter == nullptr);
+          if (not is_data or peerHasCapacity(front.router))
+          {
+            auto& codel = m_PathCoDel[pathid];
+            size_t drops = 0;
+            while (not message_queue.empty())
+            {
+              auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
+              message_queue.pop();
+              const bool droppable = (entry.priority == 0 and entry.waiter == nullptr);
+              if (droppable and entry.enqueuedAt != util::CoDelState::TimePoint{})
+              {
+                const auto sojourn =
+                    std::chrono::duration_cast<util::CoDelState::Duration>(now - entry.enqueuedAt);
+                if (codel.ShouldDrop(now, sojourn, message_queue.empty()))
+                {
+                  m_queueStats.dropped++;
+                  made_progress = true;
+                  if (++drops < MaxCoDelDropsPerTurn and not message_queue.empty())
+                    continue;
+                  break;
+                }
+              }
 
-          dispatchEntry(std::move(entry));
-
-          consecutive_empty = 0;
-          sent_count++;
+              const auto dst = entry.router;
+              const bool count_inflight = (entry.waiter == nullptr);
+              dispatchEntry(std::move(entry));
+              if (count_inflight)
+                ++peerInflight[dst];
+              made_progress = true;
+              sent_count++;
+              break;
+            }
+          }
         }
+
+        if (made_progress)
+          consecutive_unserviced = 0;
         else
-        {
-          consecutive_empty++;
-        }
+          consecutive_unserviced++;
 
         roundRobinOrder.push(std::move(pathid));
 
-        // if num_queues empty queues in a row, all queues empty.
-        if (consecutive_empty == num_queues)
+        // if num_queues unserviced queues in a row, all remaining queues are empty or
+        // backpressured.
+        if (consecutive_unserviced == num_queues)
         {
           break;
         }
       }
 
       m_queueStats.perTickMax =
-          std::max(static_cast<uint32_t>(consecutive_empty), m_queueStats.perTickMax);
-      has_more = consecutive_empty != num_queues;
+          std::max(static_cast<uint32_t>(consecutive_unserviced), m_queueStats.perTickMax);
+      has_more = consecutive_unserviced != num_queues;
     }
 
     for (auto& [remote, batch] : noWaitBatches)

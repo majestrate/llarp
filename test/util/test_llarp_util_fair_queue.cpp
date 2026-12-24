@@ -122,3 +122,60 @@ TEST_CASE("DrainRoundRobinBuckets rotates starting bucket and drains uneven buck
   REQUIRE(out == std::vector<int>{20, 30, 10, 21, 11, 12});
   REQUIRE(cursor == 2);
 }
+
+TEST_CASE("DrainRoundRobinBuckets skips exhausted buckets instead of revisiting them")
+{
+  struct Bucket
+  {
+    int key{};
+    size_t remaining{};
+  };
+
+  constexpr size_t NumSingletons = 1000;
+  constexpr size_t DeepCount = 1000;
+  std::vector<Bucket> buckets;
+  buckets.reserve(NumSingletons + 1);
+  for (size_t i = 0; i < NumSingletons; ++i)
+    buckets.push_back(Bucket{.key = static_cast<int>(i), .remaining = 1});
+  buckets.push_back(Bucket{.key = static_cast<int>(NumSingletons), .remaining = DeepCount});
+
+  size_t cursor = 0;
+  size_t callbacks = 0;
+  size_t drained = 0;
+  DrainRoundRobinBuckets(
+      buckets,
+      cursor,
+      [](const Bucket& a, const Bucket& b) { return a.key < b.key; },
+      [&](Bucket& b) {
+        ++callbacks;
+        if (b.remaining == 0)
+          return false;
+        --b.remaining;
+        ++drained;
+        return b.remaining > 0;
+      });
+
+  REQUIRE(drained == NumSingletons + DeepCount);
+  REQUIRE(callbacks == NumSingletons + DeepCount);
+  REQUIRE(cursor == 1);
+
+  // Single-bucket fast path also advances cursor and drains linearly.
+  std::vector<Bucket> single{Bucket{.key = 42, .remaining = 3}};
+  callbacks = 0;
+  drained = 0;
+  DrainRoundRobinBuckets(
+      single,
+      cursor,
+      [](const Bucket& a, const Bucket& b) { return a.key < b.key; },
+      [&](Bucket& b) {
+        ++callbacks;
+        if (b.remaining == 0)
+          return false;
+        --b.remaining;
+        ++drained;
+        return b.remaining > 0;
+      });
+  REQUIRE(drained == 3);
+  REQUIRE(callbacks == 3);
+  REQUIRE(cursor == 2);
+}

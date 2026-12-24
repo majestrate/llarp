@@ -78,7 +78,8 @@ namespace llarp::thread
     std::optional<Type>
     tryPopFront();
 
-    // Drain up to `maxItems` elements currently in the queue into `out` via emplace_back().
+    // Drain up to `maxItems` elements currently in the queue into `out` via emplace_back()
+    // (for sequence containers) or emplace() (for queue adaptors).
     // Note this is not atomic: if other threads push during this call, the queue is not
     // guaranteed to be empty afterwards.
     template <typename Container>
@@ -305,7 +306,10 @@ namespace llarp::thread
       auto maybe = tryPopFront();
       if (not maybe)
         break;
-      out.emplace_back(std::move(*maybe));
+      if constexpr (requires { out.emplace_back(std::move(*maybe)); })
+        out.emplace_back(std::move(*maybe));
+      else
+        out.emplace(std::move(*maybe));
       ++count;
     }
     return count;

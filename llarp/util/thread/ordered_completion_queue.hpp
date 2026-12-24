@@ -126,6 +126,19 @@ namespace llarp::thread
     }
   };
 
+  /// Per-incarnation ticket issued by KeyedOrderedCompletionQueue.
+  /// Pairing a monotonically increasing flow generation with a per-flow sequence number
+  /// guarantees that completions from an erased or pruned flow can never collide with a
+  /// later incarnation that reuses the same key.
+  struct KeyedTicket
+  {
+    uint64_t generation{0};
+    uint64_t seq{0};
+
+    constexpr bool
+    operator==(const KeyedTicket&) const = default;
+  };
+
   /// Lock-free producer -> actor-thread keyed ordered completion queue.
   ///
   /// Each key maintains its own independent monotonic ticket sequence and reorder window,
@@ -140,21 +153,37 @@ namespace llarp::thread
     static_assert(QueueCapacity > 0, "QueueCapacity must be positive");
     static_assert(MaxReorderWindow > 0, "MaxReorderWindow must be positive");
 
+   public:
+    using Ticket = KeyedTicket;
+
+   private:
     struct Entry
     {
       Key key{};
-      uint64_t ticket{0};
+      Ticket ticket{};
       T value;
     };
 
     struct FlowState
     {
+      uint64_t generation{0};
       uint64_t nextTicket{0};
       uint64_t nextDeliverTicket{0};
       std::map<uint64_t, T> pending;
     };
 
+    static void
+    SkipStalledWindowIfNeeded(FlowState& flow)
+    {
+      if (flow.pending.size() >= MaxReorderWindow
+          and flow.pending.begin()->first > flow.nextDeliverTicket)
+      {
+        flow.nextDeliverTicket = flow.pending.begin()->first;
+      }
+    }
+
     std::unordered_map<Key, FlowState> m_Flows;
+    uint64_t m_NextGeneration{1};
     size_t m_DrainCursor{0};
     Queue<Entry> m_Completed{QueueCapacity};
     std::atomic<bool> m_FlushScheduled{false};
@@ -166,18 +195,20 @@ namespace llarp::thread
     operator=(const KeyedOrderedCompletionQueue&) = delete;
 
     /// Allocate the next monotonic ticket for `key` (must be called on the owning actor thread).
-    uint64_t
+    Ticket
     AllocateTicket(const Key& key)
     {
-      auto& flow = m_Flows[key];
-      return flow.nextTicket++;
+      auto [it, inserted] = m_Flows.try_emplace(key);
+      if (inserted)
+        it->second.generation = m_NextGeneration++;
+      return Ticket{.generation = it->second.generation, .seq = it->second.nextTicket++};
     }
 
     /// Submit a completed value for `key` from any worker thread and invoke scheduleFlush()
     /// at most once while a flush is already scheduled or running.
     template <typename ScheduleFn>
     void
-    Complete(const Key& key, uint64_t ticket, T value, ScheduleFn&& scheduleFlush)
+    Complete(const Key& key, Ticket ticket, T value, ScheduleFn&& scheduleFlush)
     {
       if (m_Completed.tryPushBack(Entry{.key = key, .ticket = ticket, .value = std::move(value)})
           != QueueReturn::Success)
@@ -199,15 +230,11 @@ namespace llarp::thread
         while (auto maybe = m_Completed.tryPopFront())
         {
           auto it = m_Flows.find(maybe->key);
-          if (it == m_Flows.end())
+          if (it == m_Flows.end() or it->second.generation != maybe->ticket.generation)
             continue;
           auto& flow = it->second;
-          flow.pending.emplace(maybe->ticket, std::move(maybe->value));
-          if (flow.pending.size() >= MaxReorderWindow
-              and flow.pending.begin()->first > flow.nextDeliverTicket)
-          {
-            flow.nextDeliverTicket = flow.pending.begin()->first;
-          }
+          flow.pending.emplace(maybe->ticket.seq, std::move(maybe->value));
+          SkipStalledWindowIfNeeded(flow);
         }
 
         readyKeys.clear();
@@ -234,7 +261,10 @@ namespace llarp::thread
                   ++flow.nextDeliverTicket;
                 deliver(std::move(node.mapped()));
                 it = m_Flows.find(key);
-                return it != m_Flows.end() and not it->second.pending.empty()
+                if (it == m_Flows.end())
+                  return false;
+                SkipStalledWindowIfNeeded(it->second);
+                return not it->second.pending.empty()
                     and it->second.pending.begin()->first <= it->second.nextDeliverTicket;
               });
         }
@@ -254,14 +284,12 @@ namespace llarp::thread
       m_Flows.erase(key);
     }
 
-    /// Remove idle flow entries for which keepKey(key) returns false (owning actor thread only).
+    /// Remove flow entries for which keepKey(key) returns false (owning actor thread only).
     template <typename KeepPred>
     void
     PruneKeys(KeepPred&& keepKey)
     {
-      std::erase_if(m_Flows, [&](const auto& kv) {
-        return kv.second.pending.empty() and not keepKey(kv.first);
-      });
+      std::erase_if(m_Flows, [&](const auto& kv) { return not keepKey(kv.first); });
     }
 
     /// Release the scheduled-flush flag if dispatching onto the owning actor was skipped

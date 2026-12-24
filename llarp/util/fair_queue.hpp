@@ -11,8 +11,9 @@
 namespace llarp::util
 {
   /// Sort flow buckets deterministically by `keyLess`, rotate the starting offset using `cursor`
-  /// (advancing `cursor` for the next drain), and invoke `stepFn(bucket)` once per bucket per
-  /// round-robin pass until every bucket returns false.
+  /// (advancing `cursor` for the next drain), and invoke `stepFn(bucket)` once per active bucket
+  /// per round-robin pass until every bucket returns false. Buckets that return false are removed
+  /// from subsequent passes so uneven bucket depths drain in linear time.
   template <typename Bucket, typename KeyLess, typename StepFn>
   void
   DrainRoundRobinBuckets(
@@ -20,21 +21,35 @@ namespace llarp::util
   {
     if (buckets.empty())
       return;
-    if (buckets.size() > 1)
-      std::ranges::sort(buckets, keyLess);
+    if (buckets.size() == 1)
+    {
+      ++cursor;
+      while (stepFn(buckets[0]))
+      {
+      }
+      return;
+    }
 
-    const size_t start = cursor % buckets.size();
+    std::ranges::sort(buckets, keyLess);
+
+    const size_t n = buckets.size();
+    const size_t start = cursor % n;
     ++cursor;
 
-    bool remaining = true;
-    while (remaining)
+    std::vector<size_t> active;
+    active.reserve(n);
+    for (size_t i = 0; i < n; ++i)
+      active.push_back((start + i) % n);
+
+    while (not active.empty())
     {
-      remaining = false;
-      for (size_t i = 0; i < buckets.size(); ++i)
+      size_t writeIdx = 0;
+      for (const size_t idx : active)
       {
-        if (stepFn(buckets[(start + i) % buckets.size()]))
-          remaining = true;
+        if (stepFn(buckets[idx]))
+          active[writeIdx++] = idx;
       }
+      active.resize(writeIdx);
     }
   }
 

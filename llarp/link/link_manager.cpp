@@ -78,6 +78,7 @@ namespace llarp
       {
         res.link = link;
         res.is_client = false;
+        res.session = std::move(lookup.session);
         co_return res;
       }
     }
@@ -89,6 +90,7 @@ namespace llarp
       if (lookup.has_session)
       {
         res.link = link;
+        res.session = std::move(lookup.session);
         if (not res.is_client.has_value())
           res.is_client = false;
         co_return res;

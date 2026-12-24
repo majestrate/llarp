@@ -28,6 +28,7 @@ namespace llarp
     {
       LinkLayer_ptr link;
       std::optional<bool> is_client = std::nullopt;
+      std::weak_ptr<ILinkSession> session;
     };
 
     virtual runtime::Task<ILinkSession::DeliveryStatus>

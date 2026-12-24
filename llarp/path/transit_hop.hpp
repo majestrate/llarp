@@ -81,6 +81,8 @@ namespace llarp::path
     PathContext& m_PathContext;
     runtime::Actor& m_Actor;
     std::atomic<bool> m_GatherScheduled{false};
+    size_t m_UpstreamCursor{0};
+    size_t m_DownstreamCursor{0};
 
     void
     RunUpstream(size_t shard_idx);
