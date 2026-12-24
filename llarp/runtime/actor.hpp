@@ -2,6 +2,7 @@
 
 #include <llarp/runtime/task.hpp>
 
+#include <llarp/util/atomic_shared_ptr.hpp>
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>
@@ -226,7 +227,7 @@ namespace llarp::runtime
     run();
 
     thread::Queue<std::coroutine_handle<>> m_Queue;
-    std::atomic<std::shared_ptr<const std::string>> m_Name;
+    util::AtomicSharedPtr<const std::string> m_Name;
     std::shared_ptr<std::atomic<size_t>> m_ActiveTasks = std::make_shared<std::atomic<size_t>>(0);
     std::atomic<std::thread::id> m_ThreadId{};
     std::atomic<std::chrono::microseconds::rep> m_WaitIntervalUs{DefaultWaitInterval.count()};

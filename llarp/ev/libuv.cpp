@@ -15,6 +15,7 @@
 #include <netinet/udp.h>
 
 #include <llarp/runtime/actor.hpp>
+#include <llarp/util/atomic_shared_ptr.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/vpn/platform.hpp>
 #include <llarp/util/fd.hpp>
@@ -680,7 +681,7 @@ namespace llarp::uv
     };
 
     Loop& m_Loop;
-    std::atomic<std::shared_ptr<uvw::AsyncHandle>> async;
+    util::AtomicSharedPtr<uvw::AsyncHandle> async;
     std::atomic<bool> m_Stopped{false};
     std::atomic<bool> m_Pending{false};
     std::atomic<Waiter*> m_Waiter{nullptr};
