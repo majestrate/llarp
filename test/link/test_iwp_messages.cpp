@@ -545,7 +545,31 @@ namespace llarp::iwp
     {
       s.m_TXMsgs.at(txid).m_StartedAt = started;
     }
+
+    static bool
+    Decrypt(Session& s, ILinkSession::Packet_t& pkt)
+    {
+      return s.DecryptMessageInPlace(pkt) and s.AcceptPacketNonce(pkt);
+    }
+
+    static SharedSecret
+    SessionKey(const Session& s)
+    {
+      return s.m_SessionKey;
+    }
   };
+
+  ILinkSession::Packet_t
+  EncryptForSession(const SharedSecret& key, ILinkSession::Packet_t pkt)
+  {
+    TunnelNonce nonce{};
+    std::ranges::copy(std::span{pkt.data() + HMACSIZE, nonce.size()}, nonce.begin());
+    auto plain = std::span<byte_t>{pkt}.subspan(PacketOverhead);
+    CryptoManager::instance()->xchacha20(plain, key, nonce);
+    auto macbuf = std::span<byte_t>{pkt.data() + HMACSIZE, pkt.size() - HMACSIZE};
+    CryptoManager::instance()->hmac(pkt.data(), macbuf, key);
+    return pkt;
+  }
 }  // namespace llarp::iwp
 
 TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantly", "[iwp]")
@@ -861,5 +885,25 @@ TEST_CASE("IWP ReplayFilter sliding window tracks monotonic and out-of-order IDs
     REQUIRE_FALSE(rf.Contains(0));
     REQUIRE_FALSE(rf.Contains(max_id));
     REQUIRE(rf.Insert(0));
+  }
+}
+
+TEST_CASE("IWP decrypt rejects short packets and replayed nonces", "[iwp]")
+{
+  IWPSessionTestFixture f;
+  const auto key = SessionTestPeer::SessionKey(*f.session);
+
+  SECTION("packet shorter than envelope plus command header is rejected")
+  {
+    ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead - 1, byte_t{0});
+    REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, pkt));
+  }
+
+  SECTION("replayed nonce is rejected after a successful decrypt")
+  {
+    auto pkt = EncryptForSession(key, CreatePacket(Command::ePING, 0, 0, 0));
+    auto replay = pkt;
+    REQUIRE(SessionTestPeer::Decrypt(*f.session, pkt));
+    REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, replay));
   }
 }

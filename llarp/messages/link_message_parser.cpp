@@ -1,6 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/messages/link_message_parser.hpp>
 
+#include <llarp/link/session.hpp>
 #include <llarp/messages/dht_immediate.hpp>
 #include <llarp/messages/discard.hpp>
 #include <llarp/messages/link_intro.hpp>
@@ -70,6 +71,11 @@ namespace llarp
       if (key != "a" or type.size() != 1)
       {
         log::warning(logcat, "message has no message type");
+        co_return false;
+      }
+      if (type.front() != 'i' and not src->IsReady())
+      {
+        log::warning(logcat, "dropping {} before session ready", type);
         co_return false;
       }
       switch (type.front())

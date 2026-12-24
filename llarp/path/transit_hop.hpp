@@ -153,6 +153,12 @@ namespace llarp::path
     bool
     ExpiresSoon(llarp_time_t now, llarp_time_t dlt) const override;
 
+    void
+    DecayFilters(llarp_time_t now) override;
+
+    void
+    DecayDownstreamFilter(llarp_time_t now) override;
+
     // send routing message when end of path
     runtime::Task<bool>
     SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
@@ -225,6 +231,8 @@ namespace llarp::path
     SetSelfDestruct();
 
     runtime::Actor& m_Actor;
+    util::DecayingHashSet<TunnelNonce> m_UpstreamReplayFilter;
+    util::DecayingHashSet<TunnelNonce> m_DownstreamReplayFilter;
   };
 }  // namespace llarp::path
 

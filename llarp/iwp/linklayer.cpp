@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <llarp/config/key_manager.hpp>
+#include <llarp/constants/link_layer.hpp>
 #include <memory>
 #include <unordered_set>
 
@@ -107,6 +108,12 @@ namespace llarp::iwp
             {
               if (not m_Inbound)
                 continue;
+              if (m_Pending.size() >= MaxPendingSessions)
+              {
+                log::warning(
+                    logcat, "dropping inbound session from {}: pending session limit", from);
+                continue;
+              }
               isNewSession = true;
               it = m_Pending.emplace(from, std::make_shared<Session>(this, from)).first;
             }
@@ -136,11 +143,13 @@ namespace llarp::iwp
           else
           {
             bool success = co_await session->Recv_LL(std::move(pkt));
-            if (not success and isNewSession)
+            if (not success)
             {
-              log::debug(logcat, "Brand new session failed; removing from pending sessions list");
+              log::debug(logcat, "handshake failed; removing from pending sessions list");
               Lock_t lock{m_PendingMutex};
-              m_Pending.erase(from);
+              if (auto pending = m_Pending.find(from);
+                  pending != m_Pending.end() and pending->second == session)
+                m_Pending.erase(pending);
             }
             else if (std::ranges::find(touched, iwp_session) == touched.end())
               touched.push_back(iwp_session);

@@ -86,7 +86,11 @@ namespace llarp::service
       // write
       try
       {
+        if (util::EnsurePrivateFile(fname))
+          throw std::runtime_error{fmt::format("failed to create private file {}", fname)};
         util::dump_file(fname, tmp.data(), sz);
+        if (util::EnsurePrivateFile(fname))
+          throw std::runtime_error{fmt::format("failed to set private permissions on {}", fname)};
       }
       catch (const std::exception& e)
       {
@@ -141,6 +145,8 @@ namespace llarp::service
     {
       throw std::runtime_error("failed to derive subkey");
     }
+    if (util::EnsurePrivateFile(fname))
+      throw std::runtime_error{fmt::format("failed to set private permissions on {}", fname)};
   }
 
   std::optional<EncryptedIntroSet>

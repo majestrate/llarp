@@ -280,6 +280,12 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_to_file")
   // Verify we created the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
 
+  const auto perms = fs::status(p).permissions();
+  REQUIRE((perms & fs::perms::group_all) == fs::perms::none);
+  REQUIRE((perms & fs::perms::others_all) == fs::perms::none);
+  REQUIRE((perms & fs::perms::owner_read) != fs::perms::none);
+  REQUIRE((perms & fs::perms::owner_write) != fs::perms::none);
+
   llarp::SecretKey other;
   other.LoadFromFile(p);
 

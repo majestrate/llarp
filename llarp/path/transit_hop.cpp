@@ -143,6 +143,8 @@ namespace llarp::path
     if (dlt)
     {
       dlt = pad_size - dlt;
+      if (buf.size() + dlt > buf_storage.size())
+        return runtime::make_ready_task(false);
       CryptoManager::instance()->randbytes(buf_storage.data() + buf.size(), dlt);
       buf = buf_storage.first(buf.size() + dlt);
     }
@@ -253,10 +255,26 @@ namespace llarp::path
       co_await ptr->HandleAllDownstream(std::move(msgs), r);
   }
 
+  void
+  TransitHop::DecayFilters(llarp_time_t now)
+  {
+    m_UpstreamReplayFilter.Decay(now);
+  }
+
+  void
+  TransitHop::DecayDownstreamFilter(llarp_time_t now)
+  {
+    m_DownstreamReplayFilter.Decay(now);
+  }
+
   // handle data in upstream direction
   runtime::Task<bool>
   TransitHop::HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
+    auto self = shared_from_this();
+    co_await owningActor().schedule();
+    if (not m_UpstreamReplayFilter.Insert(Y))
+      co_return false;
     TrafficEvent_t pkt{std::move(X), Y};
     r->transitWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
     co_return true;
@@ -266,6 +284,10 @@ namespace llarp::path
   runtime::Task<bool>
   TransitHop::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
+    auto self = shared_from_this();
+    co_await owningActor().schedule();
+    if (not m_DownstreamReplayFilter.Insert(Y))
+      co_return false;
     TrafficEvent_t pkt{std::move(X), Y};
     r->transitWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
     co_return true;
