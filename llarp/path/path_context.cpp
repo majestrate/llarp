@@ -6,6 +6,7 @@
 #include <llarp/path/path.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
+#include <llarp/util/logging.hpp>
 #include <algorithm>
 
 namespace llarp::path

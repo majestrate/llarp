@@ -8,13 +8,18 @@
 #include <string>
 #include <vector>
 
+namespace llarp::vpn
+{
+  class Platform;
+}
+
+namespace llarp::thread
+{
+  class ThreadPool;
+}
+
 namespace llarp
 {
-  namespace vpn
-  {
-    class Platform;
-  }
-
   class EventLoop;
   struct Config;
   struct RouterContact;
@@ -23,11 +28,6 @@ namespace llarp
   struct CryptoManager;
   struct AbstractRouter;
   class NodeDB;
-
-  namespace thread
-  {
-    class ThreadPool;
-  }
 
   struct RuntimeOptions
   {

@@ -9,61 +9,60 @@
 
 #include <llarp/encoding/byte_type.hpp>
 
-namespace llarp
+namespace llarp::detail
 {
 
-  namespace detail
+  /// Compile-time generated lookup tables for base32z conversion.  This is case insensitive
+  /// (though for byte -> b32z conversion we always produce lower case).
+  struct b32z_table
   {
+    // Store the 0-31 decoded value of every possible char; all the chars that aren't valid are
+    // set to 0.  (If you don't trust your data, check it with is_base32z first, which uses
+    // these 0's to detect invalid characters -- which is why we want a full 256 element array).
+    char from_b32z_lut[256];
+    // Store the encoded character of every 0-31 (5 bit) value.
+    char to_b32z_lut[32];
 
-    /// Compile-time generated lookup tables for base32z conversion.  This is case insensitive
-    /// (though for byte -> b32z conversion we always produce lower case).
-    struct b32z_table
+    // constexpr constructor that fills out the above (and should do it at compile time for any
+    // half decent compiler).
+    constexpr b32z_table() noexcept
+        : from_b32z_lut{}, to_b32z_lut{'y', 'b', 'n', 'd', 'r', 'f', 'g', '8', 'e', 'j', 'k',
+                                       'm', 'c', 'p', 'q', 'x', 'o', 't', '1', 'u', 'w', 'i',
+                                       's', 'z', 'a', '3', '4', '5', 'h', '7', '6', '9'}
     {
-      // Store the 0-31 decoded value of every possible char; all the chars that aren't valid are
-      // set to 0.  (If you don't trust your data, check it with is_base32z first, which uses
-      // these 0's to detect invalid characters -- which is why we want a full 256 element array).
-      char from_b32z_lut[256];
-      // Store the encoded character of every 0-31 (5 bit) value.
-      char to_b32z_lut[32];
-
-      // constexpr constructor that fills out the above (and should do it at compile time for any
-      // half decent compiler).
-      constexpr b32z_table() noexcept
-          : from_b32z_lut{}, to_b32z_lut{'y', 'b', 'n', 'd', 'r', 'f', 'g', '8', 'e', 'j', 'k',
-                                         'm', 'c', 'p', 'q', 'x', 'o', 't', '1', 'u', 'w', 'i',
-                                         's', 'z', 'a', '3', '4', '5', 'h', '7', '6', '9'}
+      for (unsigned char c = 0; c < 32; c++)
       {
-        for (unsigned char c = 0; c < 32; c++)
-        {
-          unsigned char x = to_b32z_lut[c];
-          from_b32z_lut[x] = c;
-          if (x >= 'a' && x <= 'z')
-            from_b32z_lut[x - 'a' + 'A'] = c;
-        }
+        unsigned char x = to_b32z_lut[c];
+        from_b32z_lut[x] = c;
+        if (x >= 'a' && x <= 'z')
+          from_b32z_lut[x - 'a' + 'A'] = c;
       }
-      // Convert a b32z encoded character into a 0-31 value
-      constexpr char
-      from_b32z(unsigned char c) const noexcept
-      {
-        return from_b32z_lut[c];
-      }
-      // Convert a 0-31 value into a b32z encoded character
-      constexpr char
-      to_b32z(unsigned char b) const noexcept
-      {
-        return to_b32z_lut[b];
-      }
-    };
-    inline constexpr b32z_table b32z_lut{};
+    }
+    // Convert a b32z encoded character into a 0-31 value
+    constexpr char
+    from_b32z(unsigned char c) const noexcept
+    {
+      return from_b32z_lut[c];
+    }
+    // Convert a 0-31 value into a b32z encoded character
+    constexpr char
+    to_b32z(unsigned char b) const noexcept
+    {
+      return to_b32z_lut[b];
+    }
+  };
+  inline constexpr b32z_table b32z_lut{};
 
-    // This main point of this static assert is to force the compiler to compile-time build the
-    // constexpr tables.
-    static_assert(
-        b32z_lut.from_b32z('w') == 20 && b32z_lut.from_b32z('T') == 17
-            && b32z_lut.to_b32z(5) == 'f',
-        "");
+  // This main point of this static assert is to force the compiler to compile-time build the
+  // constexpr tables.
+  static_assert(
+      b32z_lut.from_b32z('w') == 20 && b32z_lut.from_b32z('T') == 17 && b32z_lut.to_b32z(5) == 'f',
+      "");
 
-  }  // namespace detail
+}  // namespace llarp::detail
+
+namespace llarp
+{
 
   /// Returns the number of characters required to encode a base32z string from the given number of
   /// bytes.
@@ -198,11 +197,8 @@ namespace llarp
   {
     return to_base32z(s.begin(), s.end());
   }
-  inline std::string
-  to_base32z(std::string_view s)
-  {
-    return to_base32z<>(s);
-  }
+  std::string
+  to_base32z(std::string_view s);
   template <typename CharT>
   std::string
   to_base32z(const std::basic_string<CharT>& s)
@@ -405,11 +401,8 @@ namespace llarp
   {
     return from_base32z(s.begin(), s.end());
   }
-  inline std::string
-  from_base32z(std::string_view s)
-  {
-    return from_base32z<>(s);
-  }
+  std::string
+  from_base32z(std::string_view s);
   template <typename CharT>
   std::string
   from_base32z(const std::basic_string<CharT>& s)

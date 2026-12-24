@@ -9,21 +9,21 @@
 #include <type_traits>
 #include <vector>
 
+namespace llarp::detail
+{
+  struct SendMMsgResult
+  {
+    size_t sent{0};
+    bool would_block{false};
+    bool error{false};
+  };
+
+  SendMMsgResult
+  udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
+}  // namespace llarp::detail
+
 namespace llarp
 {
-  namespace detail
-  {
-    struct SendMMsgResult
-    {
-      size_t sent{0};
-      bool would_block{false};
-      bool error{false};
-    };
-
-    SendMMsgResult
-    udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
-  }  // namespace detail
-
   struct UDPPacket
   {
     SockAddr from;
@@ -47,38 +47,7 @@ namespace llarp
     // Sends a batch of packets to the given recipient asynchronously.
     // On Linux, uses sendmmsg directly when an fd is available; otherwise loops over send().
     virtual runtime::Task<bool>
-    SendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
-    {
-      if (bufs.empty())
-        co_return true;
-
-      bool ok = true;
-      if constexpr (llarp::platform::is_linux)
-      {
-        if (auto maybe_fd = file_descriptor())
-        {
-          const auto res = detail::udp_sendmmsg(*maybe_fd, dest, bufs);
-          if (res.error)
-            co_return false;
-          if (res.would_block)
-          {
-            for (size_t i = res.sent; i < bufs.size(); ++i)
-            {
-              if (not co_await send(dest, bufs[i]))
-                ok = false;
-            }
-            co_return ok;
-          }
-          co_return true;
-        }
-      }
-      for (const auto& buf : bufs)
-      {
-        if (not co_await send(dest, buf))
-          ok = false;
-      }
-      co_return ok;
-    }
+    SendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
 
     // Convenience range overload forwarding any range of packet buffers to SendMMsg.
     template <std::ranges::input_range Range>
@@ -117,11 +86,7 @@ namespace llarp
     // Optional fast path: delivers received batches directly from the UDP reader thread to the
     // caller (e.g., ILinkLayer::EnqueueRecv), bypassing the event loop wakeup and intermediate
     // queue copy. Must be called before listen(). Returns true if supported.
-    virtual bool
-    set_direct_recv_callback(DirectRecvCallback_t)
-    {
-      return false;
-    }
+    virtual bool set_direct_recv_callback(DirectRecvCallback_t);
 
     // Closes the listening UDP socket (if opened); this is typically called (automatically) during
     // destruction.  Does nothing if the UDP socket is already closed.
@@ -131,10 +96,7 @@ namespace llarp
     // Returns the file descriptor of the socket, if available.  This generally exists only after
     // listen() has been called, and never exists on Windows.
     virtual std::optional<int>
-    file_descriptor() const
-    {
-      return std::nullopt;
-    }
+    file_descriptor() const;
 
     /// returns the local address we are bound on
     virtual std::optional<SockAddr>
@@ -143,16 +105,10 @@ namespace llarp
     // Sets the desired SO_RCVBUF size in bytes for the UDP socket (0 = OS default).
     // Must be called before listen().
     void
-    set_recv_buffer_size(int bytes)
-    {
-      m_RecvBufferSize = bytes;
-    }
+    set_recv_buffer_size(int bytes);
 
     int
-    recv_buffer_size() const
-    {
-      return m_RecvBufferSize;
-    }
+    recv_buffer_size() const;
 
     // Base class destructor
     virtual ~UDPHandle() = default;

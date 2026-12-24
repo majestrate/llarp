@@ -69,6 +69,30 @@ namespace llarp
     _loop->spawn(RunPumpLoop());
   }
 
+  std::shared_ptr<Config>
+  AbstractRouter::GetConfig() const
+  {
+    return nullptr;
+  }
+
+  bool
+  AbstractRouter::HasClientExit() const
+  {
+    return false;
+  }
+
+  RouterID
+  AbstractRouter::PublicKey() const
+  {
+    return RouterID{pubkey()};
+  }
+
+  int
+  AbstractRouter::OutboundUDPSocket() const
+  {
+    return -1;
+  }
+
   Router::~Router()
   {
     if (m_Pump)
@@ -76,6 +100,242 @@ namespace llarp
     if (m_Ticker)
       m_Ticker->stop();
     llarp_dht_context_free(_dht);
+  }
+
+  const std::unique_ptr<iwp::Worker>&
+  Router::linkWorker() const
+  {
+    return m_LinkWorker;
+  }
+
+  const std::unique_ptr<iwp::Hasher>&
+  Router::linkHasher()
+  {
+    return m_LinkHasher;
+  }
+
+  path::BuildLimiter&
+  Router::pathBuildLimiter()
+  {
+    return m_PathBuildLimiter;
+  }
+
+  path::TransitWorker&
+  Router::transitWorker()
+  {
+    return m_TransitWorker;
+  }
+
+  path::PathWorker&
+  Router::pathWorker()
+  {
+    return m_PathWorker;
+  }
+
+  llarp_dht_context*
+  Router::dht() const
+  {
+    return _dht;
+  }
+
+  const std::shared_ptr<NodeDB>&
+  Router::nodedb() const
+  {
+    return _nodedb;
+  }
+
+  const path::PathContext&
+  Router::pathContext() const
+  {
+    return paths;
+  }
+
+  path::PathContext&
+  Router::pathContext()
+  {
+    return paths;
+  }
+
+  const RouterContact&
+  Router::rc() const
+  {
+    return _rc;
+  }
+
+  std::unordered_set<RouterID>
+  Router::GetRouterWhitelist() const
+  {
+    return _rcLookupHandler.Whitelist();
+  }
+
+  exit::Context&
+  Router::exitContext()
+  {
+    return _exitContext;
+  }
+
+  const std::shared_ptr<KeyManager>&
+  Router::keyManager() const
+  {
+    return m_keyManager;
+  }
+
+  const SecretKey&
+  Router::identity() const
+  {
+    return _identity;
+  }
+
+  const SecretKey&
+  Router::encryption() const
+  {
+    return _encryption;
+  }
+
+  Profiling&
+  Router::routerProfiling()
+  {
+    return _routerProfiling;
+  }
+
+  const EventLoop_ptr&
+  Router::loop() const
+  {
+    return _loop;
+  }
+
+  runtime::Actor&
+  Router::logicActor()
+  {
+    return m_LogicActor;
+  }
+
+  runtime::Actor&
+  Router::outboundActor()
+  {
+    return _outboundMessageHandler.actor();
+  }
+
+  runtime::Actor&
+  Router::workerActor()
+  {
+    return m_WorkerActor;
+  }
+
+  runtime::Actor&
+  Router::diskActor()
+  {
+    return m_DiskActor;
+  }
+
+  vpn::Platform*
+  Router::GetVPNPlatform() const
+  {
+    return _vpnPlatform.get();
+  }
+
+  service::Context&
+  Router::hiddenServiceContext()
+  {
+    return _hiddenServiceContext;
+  }
+
+  const service::Context&
+  Router::hiddenServiceContext() const
+  {
+    return _hiddenServiceContext;
+  }
+
+  bool
+  Router::LooksAlive() const
+  {
+    const llarp_time_t now = Now();
+    return now <= _lastTick || (now - _lastTick) <= llarp_time_t{30000};
+  }
+
+  const std::shared_ptr<RoutePoker>&
+  Router::routePoker() const
+  {
+    return m_RoutePoker;
+  }
+
+  IOutboundMessageHandler&
+  Router::outboundMessageHandler()
+  {
+    return _outboundMessageHandler;
+  }
+
+  IOutboundSessionMaker&
+  Router::outboundSessionMaker()
+  {
+    return _outboundSessionMaker;
+  }
+
+  ILinkManager&
+  Router::linkManager()
+  {
+    return _linkManager;
+  }
+
+  I_RCLookupHandler&
+  Router::rcLookupHandler()
+  {
+    return _rcLookupHandler;
+  }
+
+  int
+  Router::OutboundUDPSocket() const
+  {
+    return m_OutboundUDPSocket;
+  }
+
+  const byte_t*
+  Router::pubkey() const
+  {
+    return seckey_topublic(_identity);
+  }
+
+  llarp_time_t
+  Router::Now() const
+  {
+    return llarp::time_now_ms();
+  }
+
+  std::shared_ptr<Config>
+  Router::GetConfig() const
+  {
+    return m_Config;
+  }
+
+  const RouterContact&
+  Router::GetOurRC() const
+  {
+    return rc();
+  }
+
+  runtime::Task<bool>
+  Router::HandleLinkMessage(std::shared_ptr<ILinkSession> session, std::span<const byte_t> data)
+  {
+    return HandleRecvLinkMessageBuffer(std::move(session), data);
+  }
+
+  runtime::Task<bool>
+  Router::SignLinkBuffer(Signature& sig, std::span<const byte_t> buf)
+  {
+    co_await workerActor().schedule();
+    co_return Sign(sig, buf);
+  }
+
+  void
+  Router::OnPumpDone()
+  {
+    TriggerPump();
+  }
+
+  bool
+  Router::disableGossipingRC_TestingOnly()
+  {
+    return false;
   }
 
   runtime::Task<void>
@@ -546,8 +806,7 @@ namespace llarp
   {
     // Set netid before anything else
     log::debug(logcat, "Network ID set to {}", conf.router.m_netId);
-    if (!conf.router.m_netId.empty()
-        && strcmp(conf.router.m_netId.c_str(), llarp::DEFAULT_NETID) != 0)
+    if (!conf.router.m_netId.empty() && conf.router.m_netId != llarp::DEFAULT_NETID)
     {
       const auto& netid = conf.router.m_netId;
       log::warning(

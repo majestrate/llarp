@@ -20,6 +20,222 @@ namespace llarp::net
 
   constexpr uint32_t ipv6_flowlabel_mask = 0b0000'0000'0000'1111'1111'1111'1111'1111;
 
+  std::span<const byte_t>
+  IPPacket::ConstBuffer() const
+  {
+    return {_buf.data(), _buf.size()};
+  }
+
+  std::vector<byte_t>
+  IPPacket::steal()
+  {
+    std::vector<byte_t> buf;
+    buf.resize(0);
+    std::swap(_buf, buf);
+    return buf;
+  }
+
+  void
+  IPPacket::truncate(size_t sz)
+  {
+    _buf.resize(sz);
+  }
+
+  byte_t*
+  IPPacket::data()
+  {
+    return _buf.data();
+  }
+
+  const byte_t*
+  IPPacket::data() const
+  {
+    return _buf.data();
+  }
+
+  size_t
+  IPPacket::size() const
+  {
+    return _buf.size();
+  }
+
+  bool
+  IPPacket::empty() const
+  {
+    return _buf.empty();
+  }
+
+  const byte_t&
+  IPPacket::icmp_type() const
+  {
+    return view()[payload_offset()];
+  }
+
+  const byte_t&
+  IPPacket::icmp_code() const
+  {
+    const auto off = payload_offset();
+    bounds_check(off + 1);
+    return view()[off + 1];
+  }
+
+  byte_t&
+  IPPacket::icmp_type()
+  {
+    return _buf[payload_offset()];
+  }
+
+  byte_t&
+  IPPacket::icmp_code()
+  {
+    const auto off = payload_offset();
+    bounds_check(off + 1);
+    return _buf[off + 1];
+  }
+
+  const uint16_t&
+  IPPacket::icmp_checksum() const
+  {
+    const auto off = payload_offset();
+    bounds_check(off + 2, sizeof(uint16_t));
+    const byte_t* ptr = view().data() + off + 2;
+    return *reinterpret_cast<const uint16_t*>(ptr);
+  }
+
+  uint16_t*
+  IPPacket::icmp_checksum()
+  {
+    const auto off = payload_offset();
+    bounds_check(off + 2, sizeof(uint16_t));
+    byte_t* ptr = data() + off + 2;
+    return reinterpret_cast<uint16_t*>(ptr);
+  }
+
+  bool
+  IPPacket::CompareSize::operator()(const IPPacket& left, const IPPacket& right)
+  {
+    return left.size() < right.size();
+  }
+
+  bool
+  IPPacket::CompareOrder::operator()(const IPPacket& left, const IPPacket& right) const
+  {
+    return left.timestamp > right.timestamp;
+  }
+
+  ip_header*
+  IPPacket::Header()
+  {
+    return reinterpret_cast<ip_header*>(data());
+  }
+
+  const ip_header*
+  IPPacket::Header() const
+  {
+    return reinterpret_cast<const ip_header*>(data());
+  }
+
+  ipv6_header*
+  IPPacket::HeaderV6()
+  {
+    return reinterpret_cast<ipv6_header*>(data());
+  }
+
+  const ipv6_header*
+  IPPacket::HeaderV6() const
+  {
+    return reinterpret_cast<const ipv6_header*>(data());
+  }
+
+  int
+  IPPacket::Version() const
+  {
+    if (_buf.empty())
+      return 0;
+    return Header()->version;
+  }
+
+  byte_t
+  IPPacket::protocol() const
+  {
+    if (IsV4())
+      return Header()->protocol;
+    if (IsV6())
+      return HeaderV6()->protocol;
+    return 0;
+  }
+
+  bool
+  IPPacket::IsV4() const
+  {
+    return _buf.size() >= sizeof(ip_header) && Version() == 4;
+  }
+
+  bool
+  IPPacket::IsV6() const
+  {
+    return _buf.size() >= sizeof(ipv6_header) && Version() == 6;
+  }
+
+  service::ProtocolType
+  IPPacket::ServiceProtocol() const
+  {
+    if (IsV4())
+      return service::ProtocolType::TrafficV4;
+    if (IsV6())
+      return service::ProtocolType::TrafficV6;
+
+    return service::ProtocolType::Control;
+  }
+
+  int
+  IPPacket::AF() const
+  {
+    if (IsV4())
+      return AF_INET;
+    if (IsV6())
+      return AF_INET6;
+    return AF_UNSPEC;
+  }
+
+  net::ipaddr_t
+  IPPacket::srcaddr() const
+  {
+    if (IsV4())
+      return srcv4();
+    else if (IsV6())
+      return srcv6();
+    else
+      throw std::runtime_error{"invalid ip packet"};
+  }
+
+  net::ipaddr_t
+  IPPacket::dstaddr() const
+  {
+    if (IsV4())
+      return dstv4();
+    else if (IsV6())
+      return dstv6();
+    else
+      throw std::runtime_error{"invalid ip packet"};
+  }
+
+  std::optional<std::span<const byte_t>>
+  IPPacket::L4Buffer() const
+  {
+    if (auto data = L4Data())
+      return std::span<const byte_t>{reinterpret_cast<const byte_t*>(data->first), data->second};
+    return std::nullopt;
+  }
+
+  std::optional<OwnedBuffer>
+  IPPacket::L4OwnedBuffer() const
+  {
+    if (auto data = L4Data())
+      return OwnedBuffer{reinterpret_cast<const byte_t*>(data->first), data->second};
+    return std::nullopt;
+  }
+
   bool
   IPPacket::Load(std::span<const byte_t> buf)
   {

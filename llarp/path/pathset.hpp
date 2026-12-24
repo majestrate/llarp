@@ -152,46 +152,26 @@ namespace llarp::path
 
     /// called when a path receives a DataDiscardMessage
     virtual bool
-    HandlePathDataDrop(Path_ptr, const PathID_t&, uint64_t)
-    {
-      return true;
-    }
+    HandlePathDataDrop(Path_ptr, const PathID_t&, uint64_t);
 
     /// called when a path receives an inbound hidden service ProtocolFrame
     virtual runtime::Task<bool>
-    HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&)
-    {
-      return runtime::make_ready_task(false);
-    }
+    HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&);
 
     /// Synchronous fast path for inbound hidden service ProtocolFrames when already on
     /// the path's owning actor. Returns true if handled.
     virtual bool
-    HandlePathHiddenServiceFrameFast(Path_ptr, const service::ProtocolFrame&)
-    {
-      return false;
-    }
+    HandlePathHiddenServiceFrameFast(Path_ptr, const service::ProtocolFrame&);
 
     /// called when a path receives exit traffic
     virtual bool
-    HandlePathExitTraffic(Path_ptr, std::span<const byte_t>, uint64_t, service::ProtocolType)
-    {
-      return false;
-    }
+    HandlePathExitTraffic(Path_ptr, std::span<const byte_t>, uint64_t, service::ProtocolType);
 
     /// called when a path exit update is verified
-    virtual bool
-    HandlePathExitUpdated(Path_ptr)
-    {
-      return false;
-    }
+    virtual bool HandlePathExitUpdated(Path_ptr);
 
     /// called when a path exit close is verified
-    virtual bool
-    HandlePathExitClosed(Path_ptr)
-    {
-      return false;
-    }
+    virtual bool HandlePathExitClosed(Path_ptr);
 
     bool
     GetNewestIntro(service::Introduction& intro) const;
@@ -248,40 +228,22 @@ namespace llarp::path
 
     /// return true if we should publish a new hidden service descriptor
     virtual bool
-    ShouldPublishDescriptors([[maybe_unused]] llarp_time_t now) const
-    {
-      return false;
-    }
+    ShouldPublishDescriptors(llarp_time_t now) const;
 
     virtual void
     BlacklistSNode(const RouterID) = 0;
 
     /// override me in subtype
-    virtual bool
-    HandleGotIntroMessage(std::shared_ptr<const dht::GotIntroMessage>)
-    {
-      return false;
-    }
+    virtual bool HandleGotIntroMessage(std::shared_ptr<const dht::GotIntroMessage>);
 
     /// override me in subtype
-    virtual bool
-    HandleGotRouterMessage(std::shared_ptr<const dht::GotRouterMessage>)
-    {
-      return false;
-    }
+    virtual bool HandleGotRouterMessage(std::shared_ptr<const dht::GotRouterMessage>);
 
     /// override me in subtype
-    virtual bool
-    HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage>)
-    {
-      return false;
-    }
+    virtual bool HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage>);
 
     virtual routing::IMessageHandler*
-    GetDHTHandler()
-    {
-      return nullptr;
-    }
+    GetDHTHandler();
 
     Path_ptr
     GetEstablishedPathClosestTo(
@@ -315,10 +277,7 @@ namespace llarp::path
         std::function<bool(const service::Introduction&)> filter) const;
 
     virtual bool
-    PublishIntroSet(const service::EncryptedIntroSet&, AbstractRouter*)
-    {
-      return false;
-    }
+    PublishIntroSet(const service::EncryptedIntroSet&, AbstractRouter*);
 
     /// reset all cooldown timers
     virtual void
@@ -334,16 +293,7 @@ namespace llarp::path
     GetHopsForBuild() = 0;
 
     void
-    ForEachPath(std::function<void(const Path_ptr&)> visit) const
-    {
-      Lock_t lock(m_PathsMutex);
-      auto itr = m_Paths.begin();
-      while (itr != m_Paths.end())
-      {
-        visit(itr->second);
-        ++itr;
-      }
-    }
+    ForEachPath(std::function<void(const Path_ptr&)> visit) const;
 
     size_t numDesiredPaths;
 

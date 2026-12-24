@@ -16,11 +16,16 @@
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/util/buffer.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/encoding/endian.hpp>
 #include <algorithm>
 
 namespace llarp::path
 {
+  namespace
+  {
+    auto logcat = log::Cat("path");
+  }  // namespace
   std::string
   TransitHopInfo::ToString() const
   {
@@ -30,6 +35,50 @@ namespace llarp::path
         PathID_t{rxID},
         RouterID{upstream},
         RouterID{downstream});
+  }
+
+  runtime::Task<bool>
+  TransitHop::HandleHiddenServiceFrame(const service::ProtocolFrame& /*frame*/)
+  {
+    /// TODO: implement me
+    log::warning(logcat, "Got hidden service data on transit hop");
+    return runtime::make_ready_task(false);
+  }
+
+  runtime::Actor&
+  TransitHop::owningActor() const noexcept
+  {
+    return m_Actor;
+  }
+
+  PathID_t
+  TransitHop::RXID() const
+  {
+    return info.rxID;
+  }
+
+  bool
+  TransitHop::operator<(const TransitHop& other) const
+  {
+    return info < other.info;
+  }
+
+  bool
+  TransitHop::IsEndpoint(const RouterID& us) const
+  {
+    return info.upstream == us;
+  }
+
+  llarp_time_t
+  TransitHop::LastRemoteActivityAt() const
+  {
+    return m_LastActivity;
+  }
+
+  bool
+  TransitHop::ExpiresSoon(llarp_time_t now, llarp_time_t dlt) const
+  {
+    return now >= ExpireTime() - dlt;
   }
 
   TransitHop::TransitHop(runtime::Actor& actor) : IHopHandler{}, m_Actor{actor}

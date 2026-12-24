@@ -20,6 +20,7 @@
 #include <llarp/routing/transfer_traffic_message.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/buffer.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/tooling/path_event.hpp>
 
 #include <llarp/encoding/endian.hpp>
@@ -69,6 +70,66 @@ namespace llarp::path
     intro.pathID = hops[hsz - 1].txID;
     if (auto parent = m_PathSet.lock())
       EnterState(ePathBuilding, parent->Now());
+  }
+
+  runtime::Actor&
+  Path::owningActor() const noexcept
+  {
+    return m_Actor;
+  }
+
+  PathRole
+  Path::Role() const
+  {
+    return _role;
+  }
+
+  void
+  Path::MarkActive(llarp_time_t now)
+  {
+    m_LastRecvMessage = std::max(now, m_LastRecvMessage);
+  }
+
+  bool
+  Path::SupportsAllRoles(PathRole roles) const
+  {
+    return (_role & roles) == roles;
+  }
+
+  bool
+  Path::SupportsAnyRoles(PathRole roles) const
+  {
+    return roles == ePathRoleAny || (_role | roles) != 0;
+  }
+
+  void
+  Path::ClearRoles(PathRole roles)
+  {
+    _role &= ~roles;
+  }
+
+  PathStatus
+  Path::Status() const
+  {
+    return _status;
+  }
+
+  llarp_time_t
+  Path::LastRemoteActivityAt() const
+  {
+    return m_LastRecvMessage;
+  }
+
+  llarp_time_t
+  Path::ExpireTime() const
+  {
+    return buildStarted + hops[0].lifetime;
+  }
+
+  bool
+  Path::ExpiresSoon(llarp_time_t now, llarp_time_t dlt) const
+  {
+    return now >= (ExpireTime() - dlt);
   }
 
   Path::~Path()

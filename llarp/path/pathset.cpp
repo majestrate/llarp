@@ -18,6 +18,90 @@ namespace llarp::path
   {}
 
   bool
+  PathSet::HandlePathDataDrop(Path_ptr, const PathID_t&, uint64_t)
+  {
+    return true;
+  }
+
+  runtime::Task<bool>
+  PathSet::HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&)
+  {
+    return runtime::make_ready_task(false);
+  }
+
+  bool
+  PathSet::HandlePathHiddenServiceFrameFast(Path_ptr, const service::ProtocolFrame&)
+  {
+    return false;
+  }
+
+  bool
+  PathSet::HandlePathExitTraffic(Path_ptr, std::span<const byte_t>, uint64_t, service::ProtocolType)
+  {
+    return false;
+  }
+
+  bool
+  PathSet::HandlePathExitUpdated(Path_ptr)
+  {
+    return false;
+  }
+
+  bool
+  PathSet::HandlePathExitClosed(Path_ptr)
+  {
+    return false;
+  }
+
+  bool
+  PathSet::ShouldPublishDescriptors([[maybe_unused]] llarp_time_t now) const
+  {
+    return false;
+  }
+
+  bool
+  PathSet::HandleGotIntroMessage(std::shared_ptr<const dht::GotIntroMessage>)
+  {
+    return false;
+  }
+
+  bool
+  PathSet::HandleGotRouterMessage(std::shared_ptr<const dht::GotRouterMessage>)
+  {
+    return false;
+  }
+
+  bool
+  PathSet::HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage>)
+  {
+    return false;
+  }
+
+  routing::IMessageHandler*
+  PathSet::GetDHTHandler()
+  {
+    return nullptr;
+  }
+
+  bool
+  PathSet::PublishIntroSet(const service::EncryptedIntroSet&, AbstractRouter*)
+  {
+    return false;
+  }
+
+  void
+  PathSet::ForEachPath(std::function<void(const Path_ptr&)> visit) const
+  {
+    Lock_t lock(m_PathsMutex);
+    auto itr = m_Paths.begin();
+    while (itr != m_Paths.end())
+    {
+      visit(itr->second);
+      ++itr;
+    }
+  }
+
+  bool
   PathSet::ShouldBuildMore(llarp_time_t now) const
   {
     (void)now;

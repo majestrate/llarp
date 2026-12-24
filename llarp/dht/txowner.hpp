@@ -17,20 +17,13 @@ namespace llarp::dht
     TXOwner&
     operator=(const TXOwner&) = default;
 
-    TXOwner(const Key_t& k, uint64_t id) : node(k), txid(id)
-    {}
+    TXOwner(const Key_t& k, uint64_t id);
 
     bool
-    operator==(const TXOwner& other) const
-    {
-      return std::tie(txid, node) == std::tie(other.txid, other.node);
-    }
+    operator==(const TXOwner& other) const;
 
     bool
-    operator<(const TXOwner& other) const
-    {
-      return std::tie(txid, node) < std::tie(other.txid, other.node);
-    }
+    operator<(const TXOwner& other) const;
   };
 }  // namespace llarp::dht
 
@@ -40,11 +33,6 @@ namespace std
   struct hash<llarp::dht::TXOwner>
   {
     std::size_t
-    operator()(const llarp::dht::TXOwner& o) const noexcept
-    {
-      std::size_t sz2;
-      memcpy(&sz2, o.node.data(), sizeof(std::size_t));
-      return o.txid ^ (sz2 << 1);
-    }
+    operator()(const llarp::dht::TXOwner& o) const noexcept;
   };
 }  // namespace std

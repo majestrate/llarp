@@ -9,8 +9,15 @@ target_sources(lokinet-cryptography PRIVATE
 
 add_library(lokinet-util
   STATIC
+  constants/files.cpp
   util/alloc.cpp
   ${CMAKE_CURRENT_BINARY_DIR}/constants/version.cpp
+  encoding/base32z.cpp
+  encoding/bt_producer.cpp
+  encoding/bt_serialize.cpp
+  encoding/bt_value.cpp
+  encoding/bt_value_producer.cpp
+  encoding/hex.cpp
   util/bencode.cpp
   util/buffer.cpp
   util/fd.cpp
@@ -21,7 +28,10 @@ add_library(lokinet-util
   util/ioctl.cpp
   util/mem.cpp
   util/non_blocking.cpp
+  util/service_manager.cpp
   util/str.cpp
+  util/thread/barrier.cpp
+  util/thread/queue.cpp
   util/thread/queue_manager.cpp
   util/thread/threading.cpp
   util/time.cpp
@@ -42,10 +52,13 @@ add_library(lokinet-platform
   STATIC
   # for networking
   ev/ev.cpp
+  ev/udp_handle.cpp
+  net/bogon_ranges.cpp
   net/interface_info.cpp
   net/ip.cpp
   net/ip_packet.cpp
   net/ip_range.cpp
+  net/net_bits.cpp
   net/net_int.cpp
   net/sock_addr.cpp
   vpn/packet_router.cpp
@@ -68,7 +81,7 @@ else()
 endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")
-  target_sources(lokinet-platform PRIVATE linux/dbus.cpp)
+  target_sources(lokinet-platform PRIVATE linux/dbus.cpp vpn/linux.cpp)
   if(WITH_SYSTEMD AND (NOT STATIC_LINK))
     target_sources(lokinet-platform PRIVATE linux/sd_service_manager.cpp)
   else()
@@ -111,6 +124,7 @@ endif()
 add_library(lokinet-nodedb
   STATIC
   bootstrap.cpp
+  dht/kademlia.cpp
   net/address_info.cpp
   net/exit_info.cpp
   net/traffic_policy.cpp
@@ -160,6 +174,7 @@ add_library(lokinet-consensus
 # lokinet-dht holds all logic related to interacting with and participating in the DHT hashring
 add_library(lokinet-dht
   STATIC
+  dht/bucket.cpp
   dht/context.cpp
   dht/dht.cpp
   dht/explorenetworkjob.cpp
@@ -174,6 +189,8 @@ add_library(lokinet-dht
   dht/messages/pubintro.cpp
   dht/messages/findname.cpp
   dht/messages/gotname.cpp
+  dht/node.cpp
+  dht/txowner.cpp
   serialize/dht.cpp
   dht/publishservicejob.cpp
   dht/recursiverouterlookup.cpp
@@ -222,11 +239,13 @@ add_library(lokinet-layer-wire
 add_library(lokinet-layer-link
   STATIC
   link/factory.cpp
+  link/i_link_manager.cpp
   link/link_manager.cpp
   link/session.cpp
   link/server.cpp
   messages/dht_immediate.cpp
   messages/link_intro.cpp
+  messages/link_message.cpp
   messages/link_message_parser.cpp
   serialize/link.cpp
 )
@@ -269,6 +288,7 @@ add_library(lokinet-service-deprecated-kitchensink
   exit/policy.cpp
   exit/session.cpp
   handlers/exit.cpp
+  handlers/null.cpp
   handlers/tun.cpp
   service/name.cpp
   service/address.cpp
@@ -277,6 +297,7 @@ add_library(lokinet-service-deprecated-kitchensink
   service/convotag.cpp
   service/context.cpp
   service/endpoint_state.cpp
+  service/endpoint_types.cpp
   service/endpoint_util.cpp
   service/endpoint.cpp
   service/hidden_service_address_lookup.cpp
@@ -288,6 +309,7 @@ add_library(lokinet-service-deprecated-kitchensink
   service/lookup.cpp
   service/name.cpp
   service/outbound_context.cpp
+  service/pendingbuffer.cpp
   service/protocol.cpp
   service/router_lookup_job.cpp
   service/sendcontext.cpp

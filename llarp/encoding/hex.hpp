@@ -9,51 +9,50 @@
 
 #include <llarp/encoding/byte_type.hpp>
 
-namespace llarp
+namespace llarp::detail
 {
 
-  namespace detail
+  /// Compile-time generated lookup tables hex conversion
+  struct hex_table
   {
-
-    /// Compile-time generated lookup tables hex conversion
-    struct hex_table
+    char from_hex_lut[256];
+    char to_hex_lut[16];
+    constexpr hex_table() noexcept : from_hex_lut{}, to_hex_lut{}
     {
-      char from_hex_lut[256];
-      char to_hex_lut[16];
-      constexpr hex_table() noexcept : from_hex_lut{}, to_hex_lut{}
+      for (unsigned char c = 0; c < 10; c++)
       {
-        for (unsigned char c = 0; c < 10; c++)
-        {
-          from_hex_lut[(unsigned char)('0' + c)] = static_cast<char>(0 + c);
-          to_hex_lut[(unsigned char)(0 + c)] = static_cast<char>('0' + c);
-        }
-        for (unsigned char c = 0; c < 6; c++)
-        {
-          from_hex_lut[(unsigned char)('a' + c)] = static_cast<char>(10 + c);
-          from_hex_lut[(unsigned char)('A' + c)] = static_cast<char>(10 + c);
-          to_hex_lut[(unsigned char)(10 + c)] = static_cast<char>('a' + c);
-        }
+        from_hex_lut[(unsigned char)('0' + c)] = static_cast<char>(0 + c);
+        to_hex_lut[(unsigned char)(0 + c)] = static_cast<char>('0' + c);
       }
-      constexpr char
-      from_hex(unsigned char c) const noexcept
+      for (unsigned char c = 0; c < 6; c++)
       {
-        return from_hex_lut[c];
+        from_hex_lut[(unsigned char)('a' + c)] = static_cast<char>(10 + c);
+        from_hex_lut[(unsigned char)('A' + c)] = static_cast<char>(10 + c);
+        to_hex_lut[(unsigned char)(10 + c)] = static_cast<char>('a' + c);
       }
-      constexpr char
-      to_hex(unsigned char b) const noexcept
-      {
-        return to_hex_lut[b];
-      }
-    };
-    inline constexpr hex_table hex_lut{};
+    }
+    constexpr char
+    from_hex(unsigned char c) const noexcept
+    {
+      return from_hex_lut[c];
+    }
+    constexpr char
+    to_hex(unsigned char b) const noexcept
+    {
+      return to_hex_lut[b];
+    }
+  };
+  inline constexpr hex_table hex_lut{};
 
-    // This main point of this static assert is to force the compiler to compile-time build the
-    // constexpr tables.
-    static_assert(
-        hex_lut.from_hex('a') == 10 && hex_lut.from_hex('F') == 15 && hex_lut.to_hex(13) == 'd',
-        "");
+  // This main point of this static assert is to force the compiler to compile-time build the
+  // constexpr tables.
+  static_assert(
+      hex_lut.from_hex('a') == 10 && hex_lut.from_hex('F') == 15 && hex_lut.to_hex(13) == 'd', "");
 
-  }  // namespace detail
+}  // namespace llarp::detail
+
+namespace llarp
+{
 
   /// Returns the number of characters required to encode a hex string from the given number of
   /// bytes.
@@ -165,11 +164,8 @@ namespace llarp
   {
     return to_hex(s.begin(), s.end());
   }
-  inline std::string
-  to_hex(std::string_view s)
-  {
-    return to_hex<>(s);
-  }
+  std::string
+  to_hex(std::string_view s);
   template <typename CharT>
   std::string
   to_hex(const std::basic_string<CharT>& s)
@@ -359,11 +355,8 @@ namespace llarp
   {
     return from_hex(s.begin(), s.end());
   }
-  inline std::string
-  from_hex(std::string_view s)
-  {
-    return from_hex<>(s);
-  }
+  std::string
+  from_hex(std::string_view s);
   template <typename CharT>
   std::string
   from_hex(const std::basic_string<CharT>& s)

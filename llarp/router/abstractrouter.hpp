@@ -185,10 +185,7 @@ namespace llarp
     ScheduleDiskIO() = 0;
 
     virtual std::shared_ptr<Config>
-    GetConfig() const
-    {
-      return nullptr;
-    }
+    GetConfig() const;
 
     virtual service::Context&
     hiddenServiceContext() = 0;
@@ -357,16 +354,10 @@ namespace llarp
 
     /// return true if we have an exit as a client
     virtual bool
-    HasClientExit() const
-    {
-      return false;
-    };
+    HasClientExit() const;
 
     RouterID
-    PublicKey() const
-    {
-      return RouterID{pubkey()};
-    }
+    PublicKey() const;
 
     virtual path::BuildLimiter&
     pathBuildLimiter() = 0;
@@ -405,10 +396,7 @@ namespace llarp
     NotifyRouterEvent([[maybe_unused]] Params&&... args) const = delete;
 
     virtual int
-    OutboundUDPSocket() const
-    {
-      return -1;
-    }
+    OutboundUDPSocket() const;
 
    protected:
     /// Virtual function to handle RouterEvent. HiveRouter overrides this in

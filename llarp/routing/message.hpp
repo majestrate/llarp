@@ -8,69 +8,73 @@
 namespace llarp
 {
   struct AbstractRouter;
-  namespace routing
+}  // namespace llarp
+
+namespace llarp::routing::detail
+{
+  constexpr size_t
+  bencode_uint_digits(uint64_t v) noexcept
   {
-    namespace detail
+    size_t digits = 1;
+    while (v >= 10)
     {
-      constexpr size_t
-      bencode_uint_digits(uint64_t v) noexcept
-      {
-        size_t digits = 1;
-        while (v >= 10)
-        {
-          v /= 10;
-          ++digits;
-        }
-        return digits;
-      }
+      v /= 10;
+      ++digits;
+    }
+    return digits;
+  }
 
-      constexpr size_t
-      bencode_int_size(uint64_t v) noexcept
-      {
-        // "i<digits>e"
-        return 2 + bencode_uint_digits(v);
-      }
+  constexpr size_t
+  bencode_int_size(uint64_t v) noexcept
+  {
+    // "i<digits>e"
+    return 2 + bencode_uint_digits(v);
+  }
 
-      constexpr size_t
-      bencode_span_size(size_t len) noexcept
-      {
-        // "<digits>:<len bytes>"
-        return bencode_uint_digits(len) + 1 + len;
-      }
-    }  // namespace detail
+  constexpr size_t
+  bencode_span_size(size_t len) noexcept
+  {
+    // "<digits>:<len bytes>"
+    return bencode_uint_digits(len) + 1 + len;
+  }
+}  // namespace llarp::routing::detail
 
-    struct IMessageHandler;
+namespace llarp::routing
+{
+  struct IMessageHandler;
 
-    struct IMessage
+  struct IMessage
+  {
+    PathID_t from;
+    uint64_t S{0};
+    uint64_t version = llarp::constants::proto_version;
+
+    IMessage() = default;
+
+    virtual ~IMessage() = default;
+
+    virtual runtime::Task<bool>
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) const = 0;
+
+    virtual void
+    Clear() = 0;
+
+    bool
+    operator<(const IMessage& other) const
     {
-      PathID_t from;
-      uint64_t S{0};
-      uint64_t version = llarp::constants::proto_version;
+      return S < other.S;
+    }
 
-      IMessage() = default;
+    virtual size_t
+    overhead() const noexcept;
 
-      virtual ~IMessage() = default;
+    virtual size_t
+    total_size() const noexcept;
+  };
+}  // namespace llarp::routing
 
-      virtual runtime::Task<bool>
-      HandleMessage(IMessageHandler* h, AbstractRouter* r) const = 0;
-
-      virtual void
-      Clear() = 0;
-
-      bool
-      operator<(const IMessage& other) const
-      {
-        return S < other.S;
-      }
-
-      virtual size_t
-      overhead() const noexcept;
-
-      virtual size_t
-      total_size() const noexcept;
-    };
-  }  // namespace routing
-
+namespace llarp
+{
   template <typename T>
     requires std::is_base_of_v<routing::IMessage, T>
   size_t

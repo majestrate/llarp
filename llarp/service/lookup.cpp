@@ -9,98 +9,98 @@
 namespace llarp
 {
   struct AbstractRouter;
-
-  namespace service
-  {
-    IServiceLookup::IServiceLookup(
-        ILookupHolder* p, runtime::Actor& actor, uint64_t tx, std::string n, llarp_time_t timeout)
-        : m_parent(p)
-        , txid(tx)
-        , name(std::move(n))
-        , m_Actor{actor}
-        , m_created{time_now_ms()}
-        , m_timeout{timeout}
-        , m_State{std::make_shared<ResponseState>(&actor)}
-    {
-      p->PutLookup(this, tx);
-    }
-
-    IServiceLookup::~IServiceLookup()
-    {
-      if (m_State)
-      {
-        m_State->actor = nullptr;
-        m_State->Resolve(TimeoutResponse());
-      }
-    }
-
-    void
-    IServiceLookup::HandleIntrosetResponse(std::set<EncryptedIntroSet> results)
-    {
-      if (m_State)
-        m_State->Resolve(std::move(results));
-    }
-
-    void
-    IServiceLookup::HandleNameResponse(std::optional<Address> addr)
-    {
-      if (m_State)
-        m_State->Resolve(std::move(addr));
-    }
-
-    void
-    IServiceLookup::HandleTimeout()
-    {
-      if (m_State)
-        m_State->Resolve(TimeoutResponse());
-    }
-
-    runtime::Task<LookupResponse_t>
-    IServiceLookup::WaitForResponse()
-    {
-      auto state = m_State;
-      if (not state->resolved)
-      {
-        struct Awaiter
-        {
-          std::shared_ptr<ResponseState> state;
-
-          bool
-          await_ready() const noexcept
-          {
-            return state->resolved;
-          }
-
-          void
-          await_suspend(std::coroutine_handle<> h) noexcept
-          {
-            state->handle = h;
-          }
-
-          void
-          await_resume() const noexcept
-          {}
-        };
-
-        co_await Awaiter{state};
-      }
-      if (auto* actor = state->actor)
-        co_await actor->schedule();
-      co_return std::move(*state->response);
-    }
-
-    runtime::Task<bool>
-    IServiceLookup::SendRequestViaPath(path::Path_ptr path, AbstractRouter* r)
-    {
-      auto state = m_State;
-      auto msg = BuildRequestMessage();
-      if (!msg)
-        co_return false;
-      co_await path->owningActor().schedule();
-      const bool sent = co_await path->SendRoutingMessage(*msg, r);
-      if (not sent and state->actor)
-        co_await state->actor->schedule();
-      co_return sent;
-    }
-  }  // namespace service
 }  // namespace llarp
+
+namespace llarp::service
+{
+  IServiceLookup::IServiceLookup(
+      ILookupHolder* p, runtime::Actor& actor, uint64_t tx, std::string n, llarp_time_t timeout)
+      : m_parent(p)
+      , txid(tx)
+      , name(std::move(n))
+      , m_Actor{actor}
+      , m_created{time_now_ms()}
+      , m_timeout{timeout}
+      , m_State{std::make_shared<ResponseState>(&actor)}
+  {
+    p->PutLookup(this, tx);
+  }
+
+  IServiceLookup::~IServiceLookup()
+  {
+    if (m_State)
+    {
+      m_State->actor = nullptr;
+      m_State->Resolve(TimeoutResponse());
+    }
+  }
+
+  void
+  IServiceLookup::HandleIntrosetResponse(std::set<EncryptedIntroSet> results)
+  {
+    if (m_State)
+      m_State->Resolve(std::move(results));
+  }
+
+  void
+  IServiceLookup::HandleNameResponse(std::optional<Address> addr)
+  {
+    if (m_State)
+      m_State->Resolve(std::move(addr));
+  }
+
+  void
+  IServiceLookup::HandleTimeout()
+  {
+    if (m_State)
+      m_State->Resolve(TimeoutResponse());
+  }
+
+  runtime::Task<LookupResponse_t>
+  IServiceLookup::WaitForResponse()
+  {
+    auto state = m_State;
+    if (not state->resolved)
+    {
+      struct Awaiter
+      {
+        std::shared_ptr<ResponseState> state;
+
+        bool
+        await_ready() const noexcept
+        {
+          return state->resolved;
+        }
+
+        void
+        await_suspend(std::coroutine_handle<> h) noexcept
+        {
+          state->handle = h;
+        }
+
+        void
+        await_resume() const noexcept
+        {}
+      };
+
+      co_await Awaiter{state};
+    }
+    if (auto* actor = state->actor)
+      co_await actor->schedule();
+    co_return std::move(*state->response);
+  }
+
+  runtime::Task<bool>
+  IServiceLookup::SendRequestViaPath(path::Path_ptr path, AbstractRouter* r)
+  {
+    auto state = m_State;
+    auto msg = BuildRequestMessage();
+    if (!msg)
+      co_return false;
+    co_await path->owningActor().schedule();
+    const bool sent = co_await path->SendRoutingMessage(*msg, r);
+    if (not sent and state->actor)
+      co_await state->actor->schedule();
+    co_return sent;
+  }
+}  // namespace llarp::service

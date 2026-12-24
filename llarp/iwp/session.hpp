@@ -130,16 +130,10 @@ namespace llarp::iwp
     FlushCryptoQueues();
 
     bool
-    TryMarkPlaintextQueued()
-    {
-      return not m_PlaintextQueued.exchange(true, std::memory_order_acq_rel);
-    }
+    TryMarkPlaintextQueued();
 
     void
-    ClearPlaintextQueued()
-    {
-      m_PlaintextQueued.store(false, std::memory_order_release);
-    }
+    ClearPlaintextQueued();
 
     runtime::Task<bool>
     SendKeepAlive() override;
@@ -151,28 +145,16 @@ namespace llarp::iwp
     TimedOut(llarp_time_t now) const override;
 
     PubKey
-    GetPubKey() const override
-    {
-      return m_RemoteRC.pubkey;
-    }
+    GetPubKey() const override;
 
     const SockAddr&
-    GetRemoteEndpoint() const override
-    {
-      return m_RemoteAddr;
-    }
+    GetRemoteEndpoint() const override;
 
     RouterContact
-    GetRemoteRC() const override
-    {
-      return m_RemoteRC;
-    }
+    GetRemoteRC() const override;
 
     size_t
-    SendQueueBacklog() const override
-    {
-      return m_TXMsgs.size();
-    }
+    SendQueueBacklog() const override;
 
     ILinkLayer*
     GetLinkLayer() const override;
@@ -187,10 +169,7 @@ namespace llarp::iwp
     GetSessionStats() const override;
 
     bool
-    IsInbound() const override
-    {
-      return m_Inbound;
-    }
+    IsInbound() const override;
     runtime::Task<void>
     HandlePlaintext() override;
 

@@ -116,14 +116,17 @@ namespace llarp
 
   template <typename UInt_t>
   struct nuint_t;
+}  // namespace llarp
 
-  namespace net
-  {
-    nuint_t<uint16_t> ToNet(huint16_t);
-    nuint_t<uint32_t> ToNet(huint32_t);
-    nuint_t<uint128_t> ToNet(huint128_t);
-  }  // namespace net
+namespace llarp::net
+{
+  nuint_t<uint16_t> ToNet(huint16_t);
+  nuint_t<uint32_t> ToNet(huint32_t);
+  nuint_t<uint128_t> ToNet(huint128_t);
+}  // namespace llarp::net
 
+namespace llarp
+{
   template <typename UInt_t>
   struct nuint_t
   {
@@ -198,34 +201,37 @@ namespace llarp
       return net::ToNet(huint_t<UInt_t>{args...});
     }
   };
+}  // namespace llarp
 
-  namespace net
+namespace llarp::net
+{
+  /// hides the nuint types used with net_port_t / net_ipv4addr_t / net_ipv6addr_t
+  namespace
   {
-    /// hides the nuint types used with net_port_t / net_ipv4addr_t / net_ipv6addr_t
-    namespace
-    {
-      using n_uint16_t = llarp::nuint_t<uint16_t>;
-      using n_uint32_t = llarp::nuint_t<uint32_t>;
-      using n_uint128_t = llarp::nuint_t<llarp::uint128_t>;
-    }  // namespace
+    using n_uint16_t = llarp::nuint_t<uint16_t>;
+    using n_uint32_t = llarp::nuint_t<uint32_t>;
+    using n_uint128_t = llarp::nuint_t<llarp::uint128_t>;
+  }  // namespace
 
-    using port_t = n_uint16_t;
-    using ipv4addr_t = n_uint32_t;
-    using flowlabel_t = n_uint32_t;
-    using ipv6addr_t = n_uint128_t;
-    using ipaddr_t = std::variant<ipv4addr_t, ipv6addr_t>;
+  using port_t = n_uint16_t;
+  using ipv4addr_t = n_uint32_t;
+  using flowlabel_t = n_uint32_t;
+  using ipv6addr_t = n_uint128_t;
+  using ipaddr_t = std::variant<ipv4addr_t, ipv6addr_t>;
 
-    std::string
-    ToString(const ipaddr_t& ip);
+  std::string
+  ToString(const ipaddr_t& ip);
 
-    huint16_t ToHost(port_t);
-    huint32_t ToHost(ipv4addr_t);
-    huint128_t ToHost(ipv6addr_t);
+  huint16_t ToHost(port_t);
+  huint32_t ToHost(ipv4addr_t);
+  huint128_t ToHost(ipv6addr_t);
 
-    ipv6addr_t ExpandV4(ipv4addr_t);
+  ipv6addr_t ExpandV4(ipv4addr_t);
 
-  }  // namespace net
+}  // namespace llarp::net
 
+namespace llarp
+{
   template <>
   inline constexpr bool IsToStringFormattable<huint128_t> = true;
   template <>

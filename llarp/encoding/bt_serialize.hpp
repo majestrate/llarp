@@ -62,597 +62,575 @@ namespace llarp
   {
     using bt_deserialize_invalid::bt_deserialize_invalid;
   };
+}  // namespace llarp
 
-  namespace detail
+namespace llarp::detail
+{
+
+  /// Reads digits into an unsigned 64-bit int.
+  uint64_t
+  extract_unsigned(std::string_view& s);
+  // (Provide non-constant lvalue and rvalue ref functions so that we only accept explicit
+  // string_views but not implicitly converted ones)
+  uint64_t
+  extract_unsigned(std::string_view&& s);
+
+  // Fallback base case; we only get here if none of the partial specializations below work
+  template <typename T, typename SFINAE = void>
+  struct bt_serialize
   {
+    static_assert(
+        !std::is_same_v<T, T>, "Cannot serialize T: unsupported type for bt serialization");
+  };
 
-    /// Reads digits into an unsigned 64-bit int.
-    uint64_t
-    extract_unsigned(std::string_view& s);
-    // (Provide non-constant lvalue and rvalue ref functions so that we only accept explicit
-    // string_views but not implicitly converted ones)
-    inline uint64_t
-    extract_unsigned(std::string_view&& s)
+  template <typename T, typename SFINAE = void>
+  struct bt_deserialize
+  {
+    static_assert(
+        !std::is_same_v<T, T>, "Cannot deserialize T: unsupported type for bt deserialization");
+  };
+
+  /// Checks that we aren't at the end of a string view and throws if we are.
+  void
+  bt_need_more(const std::string_view& s);
+
+  union some64
+  {
+    int64_t i64;
+    uint64_t u64;
+  };
+
+  /// Deserializes a signed or unsigned 64-bit integer from a string.  Sets the second bool to
+  /// true iff the value read was negative, false if positive; in either case the unsigned value
+  /// is return in .first.  Throws an exception if the read value doesn't fit in a int64_t (if
+  /// negative) or a uint64_t (if positive).  Removes consumed characters from the string_view.
+  std::pair<some64, bool>
+  bt_deserialize_integer(std::string_view& s);
+
+  /// Integer specializations
+  template <typename T>
+  struct bt_serialize<T, std::enable_if_t<std::is_integral_v<T>>>
+  {
+    static_assert(
+        sizeof(T) <= sizeof(uint64_t),
+        "Serialization of integers larger than uint64_t is not supported");
+    void
+    operator()(std::ostream& os, const T& val)
     {
-      return extract_unsigned(s);
+      // Cast 1-byte types to a larger type to avoid iostream interpreting them as single
+      // characters
+      using output_type = std::
+          conditional_t<(sizeof(T) > 1), T, std::conditional_t<std::is_signed_v<T>, int, unsigned>>;
+      os << 'i' << static_cast<output_type>(val) << 'e';
     }
+  };
 
-    // Fallback base case; we only get here if none of the partial specializations below work
-    template <typename T, typename SFINAE = void>
-    struct bt_serialize
+  template <typename T>
+  struct bt_deserialize<T, std::enable_if_t<std::is_integral_v<T>>>
+  {
+    void
+    operator()(std::string_view& s, T& val)
     {
-      static_assert(
-          !std::is_same_v<T, T>, "Cannot serialize T: unsupported type for bt serialization");
-    };
+      constexpr uint64_t umax = static_cast<uint64_t>(std::numeric_limits<T>::max());
+      constexpr int64_t smin = static_cast<int64_t>(std::numeric_limits<T>::min());
 
-    template <typename T, typename SFINAE = void>
-    struct bt_deserialize
-    {
-      static_assert(
-          !std::is_same_v<T, T>, "Cannot deserialize T: unsupported type for bt deserialization");
-    };
+      auto [v, neg] = bt_deserialize_integer(s);
 
-    /// Checks that we aren't at the end of a string view and throws if we are.
-    inline void
-    bt_need_more(const std::string_view& s)
-    {
-      if (s.empty())
-        throw bt_deserialize_invalid{"Unexpected end of string while deserializing"};
-    }
-
-    using some64 = union
-    {
-      int64_t i64;
-      uint64_t u64;
-    };
-
-    /// Deserializes a signed or unsigned 64-bit integer from a string.  Sets the second bool to
-    /// true iff the value read was negative, false if positive; in either case the unsigned value
-    /// is return in .first.  Throws an exception if the read value doesn't fit in a int64_t (if
-    /// negative) or a uint64_t (if positive).  Removes consumed characters from the string_view.
-    std::pair<some64, bool>
-    bt_deserialize_integer(std::string_view& s);
-
-    /// Integer specializations
-    template <typename T>
-    struct bt_serialize<T, std::enable_if_t<std::is_integral_v<T>>>
-    {
-      static_assert(
-          sizeof(T) <= sizeof(uint64_t),
-          "Serialization of integers larger than uint64_t is not supported");
-      void
-      operator()(std::ostream& os, const T& val)
+      if (std::is_signed_v<T>)
       {
-        // Cast 1-byte types to a larger type to avoid iostream interpreting them as single
-        // characters
-        using output_type = std::conditional_t<
-            (sizeof(T) > 1),
-            T,
-            std::conditional_t<std::is_signed_v<T>, int, unsigned>>;
-        os << 'i' << static_cast<output_type>(val) << 'e';
-      }
-    };
-
-    template <typename T>
-    struct bt_deserialize<T, std::enable_if_t<std::is_integral_v<T>>>
-    {
-      void
-      operator()(std::string_view& s, T& val)
-      {
-        constexpr uint64_t umax = static_cast<uint64_t>(std::numeric_limits<T>::max());
-        constexpr int64_t smin = static_cast<int64_t>(std::numeric_limits<T>::min());
-
-        auto [v, neg] = bt_deserialize_integer(s);
-
-        if (std::is_signed_v<T>)
+        if (!neg)
         {
-          if (!neg)
-          {
-            if (v.u64 > umax)
-              throw bt_deserialize_invalid(
-                  "Integer deserialization failed: found too-large value " + std::to_string(v.u64)
-                  + " > " + std::to_string(umax));
-            val = static_cast<T>(v.u64);
-          }
-          else
-          {
-            auto& sval = v.i64;
-            if (!std::is_same_v<T, int64_t> && sval < smin)
-              throw bt_deserialize_invalid(
-                  "Integer deserialization failed: found too-low value " + std::to_string(sval)
-                  + " < " + std::to_string(smin));
-            val = static_cast<T>(sval);
-          }
-        }
-        else
-        {
-          if (neg)
-            throw bt_deserialize_invalid(
-                "Integer deserialization failed: found negative value -" + std::to_string(v.i64)
-                + " but type is unsigned");
-          if (!std::is_same_v<T, uint64_t> && v.u64 > umax)
+          if (v.u64 > umax)
             throw bt_deserialize_invalid(
                 "Integer deserialization failed: found too-large value " + std::to_string(v.u64)
                 + " > " + std::to_string(umax));
           val = static_cast<T>(v.u64);
         }
-      }
-    };
-
-    extern template struct bt_deserialize<int64_t>;
-    extern template struct bt_deserialize<uint64_t>;
-
-    template <>
-    struct bt_serialize<std::string_view>
-    {
-      void
-      operator()(std::ostream& os, const std::string_view& val)
-      {
-        os << val.size();
-        os.put(':');
-        os.write(val.data(), val.size());
-      }
-    };
-    template <>
-    struct bt_deserialize<std::string_view>
-    {
-      void
-      operator()(std::string_view& s, std::string_view& val);
-    };
-
-    /// String specialization
-    template <>
-    struct bt_serialize<std::string>
-    {
-      void
-      operator()(std::ostream& os, const std::string& val)
-      {
-        bt_serialize<std::string_view>{}(os, val);
-      }
-    };
-    template <>
-    struct bt_deserialize<std::string>
-    {
-      void
-      operator()(std::string_view& s, std::string& val)
-      {
-        std::string_view view;
-        bt_deserialize<std::string_view>{}(s, view);
-        val = {view.data(), view.size()};
-      }
-    };
-
-    /// char * and string literals -- we allow serialization for convenience, but not
-    /// deserialization
-    template <>
-    struct bt_serialize<char*>
-    {
-      void
-      operator()(std::ostream& os, const char* str)
-      {
-        bt_serialize<std::string_view>{}(os, {str, std::strlen(str)});
-      }
-    };
-    template <size_t N>
-    struct bt_serialize<char[N]>
-    {
-      void
-      operator()(std::ostream& os, const char* str)
-      {
-        bt_serialize<std::string_view>{}(os, {str, N - 1});
-      }
-    };
-
-    /// Partial dict validity; we don't check the second type for serializability, that will be
-    /// handled via the base case static_assert if invalid.
-    template <typename T, typename = void>
-    struct is_bt_input_dict_container_impl : std::false_type
-    {};
-    template <typename T>
-    struct is_bt_input_dict_container_impl<
-        T,
-        std::enable_if_t<
-            std::is_same_v<std::string, std::remove_cv_t<typename T::value_type::first_type>>
-                || std::is_same_v<
-                    std::string_view,
-                    std::remove_cv_t<typename T::value_type::first_type>>,
-            std::void_t<
-                typename T::const_iterator /* is const iterable */,
-                typename T::value_type::second_type /* has a second type */>>> : std::true_type
-    {};
-
-    /// Determines whether the type looks like something we can insert into (using
-    /// `v.insert(v.end(), x)`)
-    template <typename T, typename = void>
-    struct is_bt_insertable_impl : std::false_type
-    {};
-    template <typename T>
-    struct is_bt_insertable_impl<
-        T,
-        std::void_t<decltype(std::declval<T>().insert(
-            std::declval<T>().end(), std::declval<typename T::value_type>()))>> : std::true_type
-    {};
-    template <typename T>
-    constexpr bool is_bt_insertable = is_bt_insertable_impl<T>::value;
-
-    /// Determines whether the given type looks like a compatible map (i.e. has std::string keys)
-    /// that we can insert into.
-    template <typename T, typename = void>
-    struct is_bt_output_dict_container_impl : std::false_type
-    {};
-    template <typename T>
-    struct is_bt_output_dict_container_impl<
-        T,
-        std::enable_if_t<
-            std::is_same_v<std::string, std::remove_cv_t<typename T::value_type::first_type>>
-                && is_bt_insertable<T>,
-            std::void_t<typename T::value_type::second_type /* has a second type */>>>
-        : std::true_type
-    {};
-
-    template <typename T>
-    constexpr bool is_bt_output_dict_container = is_bt_output_dict_container_impl<T>::value;
-    template <typename T>
-    constexpr bool is_bt_input_dict_container = is_bt_output_dict_container_impl<T>::value;
-
-    // Sanity checks:
-    static_assert(is_bt_input_dict_container<bt_dict>);
-    static_assert(is_bt_output_dict_container<bt_dict>);
-
-    /// Specialization for a dict-like container (such as an unordered_map).  We accept anything for
-    /// a dict that is const iterable over something that looks like a pair with std::string for
-    /// first value type.  The value (i.e. second element of the pair) also must be serializable.
-    template <typename T>
-    struct bt_serialize<T, std::enable_if_t<is_bt_input_dict_container<T>>>
-    {
-      using second_type = typename T::value_type::second_type;
-      using ref_pair = std::reference_wrapper<const typename T::value_type>;
-      void
-      operator()(std::ostream& os, const T& dict)
-      {
-        os << 'd';
-        std::vector<ref_pair> pairs;
-        pairs.reserve(dict.size());
-        for (const auto& pair : dict)
-          pairs.emplace(pairs.end(), pair);
-        std::sort(pairs.begin(), pairs.end(), [](ref_pair a, ref_pair b) {
-          return a.get().first < b.get().first;
-        });
-        for (auto& ref : pairs)
-        {
-          bt_serialize<std::string>{}(os, ref.get().first);
-          bt_serialize<second_type>{}(os, ref.get().second);
-        }
-        os << 'e';
-      }
-    };
-
-    template <typename T>
-    struct bt_deserialize<T, std::enable_if_t<is_bt_output_dict_container<T>>>
-    {
-      using second_type = typename T::value_type::second_type;
-      void
-      operator()(std::string_view& s, T& dict)
-      {
-        // Smallest dict is 2 bytes "de", for an empty dict.
-        if (s.size() < 2)
-          throw bt_deserialize_invalid(
-              "Deserialization failed: end of string found where dict expected");
-        if (s[0] != 'd')
-          throw bt_deserialize_invalid_type(
-              "Deserialization failed: expected 'd', found '"s + s[0] + "'"s);
-        s.remove_prefix(1);
-        dict.clear();
-        bt_deserialize<std::string> key_deserializer;
-        bt_deserialize<second_type> val_deserializer;
-
-        while (!s.empty() && s[0] != 'e')
-        {
-          std::string key;
-          second_type val;
-          key_deserializer(s, key);
-          val_deserializer(s, val);
-          dict.insert(dict.end(), typename T::value_type{std::move(key), std::move(val)});
-        }
-        if (s.empty())
-          throw bt_deserialize_invalid(
-              "Deserialization failed: encountered end of string before dict was "
-              "finished");
-        s.remove_prefix(1);  // Consume the 'e'
-      }
-    };
-
-    /// Accept anything that looks iterable; value serialization validity isn't checked here (it
-    /// fails via the base case static assert).
-    template <typename T, typename = void>
-    struct is_bt_input_list_container_impl : std::false_type
-    {};
-    template <typename T>
-    struct is_bt_input_list_container_impl<
-        T,
-        std::enable_if_t<
-            !std::is_same_v<T, std::string> && !std::is_same_v<T, std::string_view>
-                && !is_bt_input_dict_container<T>,
-            std::void_t<typename T::const_iterator, typename T::value_type>>> : std::true_type
-    {};
-
-    template <typename T, typename = void>
-    struct is_bt_output_list_container_impl : std::false_type
-    {};
-    template <typename T>
-    struct is_bt_output_list_container_impl<
-        T,
-        std::enable_if_t<
-            !std::is_same_v<T, std::string> && !is_bt_output_dict_container<T>
-            && is_bt_insertable<T>>> : std::true_type
-    {};
-
-    template <typename T>
-    constexpr bool is_bt_output_list_container = is_bt_output_list_container_impl<T>::value;
-    template <typename T>
-    constexpr bool is_bt_input_list_container = is_bt_input_list_container_impl<T>::value;
-
-    // Sanity checks:
-    static_assert(is_bt_input_list_container<bt_list>);
-    static_assert(is_bt_output_list_container<bt_list>);
-
-    /// List specialization
-    template <typename T>
-    struct bt_serialize<T, std::enable_if_t<is_bt_input_list_container<T>>>
-    {
-      void
-      operator()(std::ostream& os, const T& list)
-      {
-        os << 'l';
-        for (const auto& v : list)
-          bt_serialize<std::remove_cv_t<typename T::value_type>>{}(os, v);
-        os << 'e';
-      }
-    };
-    template <typename T>
-    struct bt_deserialize<T, std::enable_if_t<is_bt_output_list_container<T>>>
-    {
-      using value_type = typename T::value_type;
-      void
-      operator()(std::string_view& s, T& list)
-      {
-        // Smallest list is 2 bytes "le", for an empty list.
-        if (s.size() < 2)
-          throw bt_deserialize_invalid(
-              "Deserialization failed: end of string found where list expected");
-        if (s[0] != 'l')
-          throw bt_deserialize_invalid_type(
-              "Deserialization failed: expected 'l', found '"s + s[0] + "'"s);
-        s.remove_prefix(1);
-        list.clear();
-        bt_deserialize<value_type> deserializer;
-        while (!s.empty() && s[0] != 'e')
-        {
-          value_type v;
-          deserializer(s, v);
-          list.insert(list.end(), std::move(v));
-        }
-        if (s.empty())
-          throw bt_deserialize_invalid(
-              "Deserialization failed: encountered end of string before list was "
-              "finished");
-        s.remove_prefix(1);  // Consume the 'e'
-      }
-    };
-
-    /// Serializes a tuple or pair of serializable values (as a list on the wire)
-
-    /// Common implementation for both tuple and pair:
-    template <template <typename...> typename Tuple, typename... T>
-    struct bt_serialize_tuple
-    {
-     private:
-      template <size_t... Is>
-      void
-      operator()(std::ostream& os, const Tuple<T...>& elems, std::index_sequence<Is...>)
-      {
-        os << 'l';
-        (bt_serialize<T>{}(os, std::get<Is>(elems)), ...);
-        os << 'e';
-      }
-
-     public:
-      void
-      operator()(std::ostream& os, const Tuple<T...>& elems)
-      {
-        operator()(os, elems, std::index_sequence_for<T...>{});
-      }
-    };
-    template <template <typename...> typename Tuple, typename... T>
-    struct bt_deserialize_tuple
-    {
-     private:
-      template <size_t... Is>
-      void
-      operator()(std::string_view& s, Tuple<T...>& elems, std::index_sequence<Is...>)
-      {
-        // Smallest list is 2 bytes "le", for an empty list.
-        if (s.size() < 2)
-          throw bt_deserialize_invalid(
-              "Deserialization failed: end of string found where tuple expected");
-        if (s[0] != 'l')
-          throw bt_deserialize_invalid_type(
-              "Deserialization of tuple failed: expected 'l', found '"s + s[0] + "'"s);
-        s.remove_prefix(1);
-        (bt_deserialize<T>{}(s, std::get<Is>(elems)), ...);
-        if (s.empty())
-          throw bt_deserialize_invalid(
-              "Deserialization failed: encountered end of string before tuple was "
-              "finished");
-        if (s[0] != 'e')
-          throw bt_deserialize_invalid(
-              "Deserialization failed: expected end of tuple but found something else");
-        s.remove_prefix(1);  // Consume the 'e'
-      }
-
-     public:
-      void
-      operator()(std::string_view& s, Tuple<T...>& elems)
-      {
-        operator()(s, elems, std::index_sequence_for<T...>{});
-      }
-    };
-    template <typename... T>
-    struct bt_serialize<std::tuple<T...>> : bt_serialize_tuple<std::tuple, T...>
-    {};
-    template <typename... T>
-    struct bt_deserialize<std::tuple<T...>> : bt_deserialize_tuple<std::tuple, T...>
-    {};
-    template <typename S, typename T>
-    struct bt_serialize<std::pair<S, T>> : bt_serialize_tuple<std::pair, S, T>
-    {};
-    template <typename S, typename T>
-    struct bt_deserialize<std::pair<S, T>> : bt_deserialize_tuple<std::pair, S, T>
-    {};
-
-    template <typename T>
-    inline constexpr bool is_bt_tuple = false;
-    template <typename... T>
-    inline constexpr bool is_bt_tuple<std::tuple<T...>> = true;
-    template <typename S, typename T>
-    inline constexpr bool is_bt_tuple<std::pair<S, T>> = true;
-
-    template <typename T>
-    constexpr bool is_bt_deserializable = std::is_same_v<T, std::string> || std::is_integral_v<T>
-        || is_bt_output_dict_container<T> || is_bt_output_list_container<T> || is_bt_tuple<T>;
-
-    // General template and base case; this base will only actually be invoked when Ts... is empty,
-    // which means we reached the end without finding any variant type capable of holding the value.
-    template <typename SFINAE, typename Variant, typename... Ts>
-    struct bt_deserialize_try_variant_impl
-    {
-      void
-      operator()(std::string_view&, Variant&)
-      {
-        throw bt_deserialize_invalid(
-            "Deserialization failed: could not deserialize value into any variant type");
-      }
-    };
-
-    template <typename... Ts, typename Variant>
-    void
-    bt_deserialize_try_variant(std::string_view& s, Variant& variant)
-    {
-      bt_deserialize_try_variant_impl<void, Variant, Ts...>{}(s, variant);
-    }
-
-    template <typename Variant, typename T, typename... Ts>
-    struct bt_deserialize_try_variant_impl<
-        std::enable_if_t<is_bt_deserializable<T>>,
-        Variant,
-        T,
-        Ts...>
-    {
-      void
-      operator()(std::string_view& s, Variant& variant)
-      {
-        if (is_bt_output_list_container<T>       ? s[0] == 'l'
-                : is_bt_tuple<T>                 ? s[0] == 'l'
-                : is_bt_output_dict_container<T> ? s[0] == 'd'
-                : std::is_integral_v<T>          ? s[0] == 'i'
-                : std::is_same_v<T, std::string> ? s[0] >= '0' && s[0] <= '9'
-                                                 : false)
-        {
-          T val;
-          bt_deserialize<T>{}(s, val);
-          variant = std::move(val);
-        }
         else
         {
-          bt_deserialize_try_variant<Ts...>(s, variant);
+          auto& sval = v.i64;
+          if (!std::is_same_v<T, int64_t> && sval < smin)
+            throw bt_deserialize_invalid(
+                "Integer deserialization failed: found too-low value " + std::to_string(sval)
+                + " < " + std::to_string(smin));
+          val = static_cast<T>(sval);
         }
       }
-    };
-
-    template <typename Variant, typename T, typename... Ts>
-    struct bt_deserialize_try_variant_impl<
-        std::enable_if_t<!is_bt_deserializable<T>>,
-        Variant,
-        T,
-        Ts...>
-    {
-      void
-      operator()(std::string_view& s, Variant& variant)
+      else
       {
-        // Unsupported deserialization type, skip it
-        bt_deserialize_try_variant<Ts...>(s, variant);
+        if (neg)
+          throw bt_deserialize_invalid(
+              "Integer deserialization failed: found negative value -" + std::to_string(v.i64)
+              + " but type is unsigned");
+        if (!std::is_same_v<T, uint64_t> && v.u64 > umax)
+          throw bt_deserialize_invalid(
+              "Integer deserialization failed: found too-large value " + std::to_string(v.u64)
+              + " > " + std::to_string(umax));
+        val = static_cast<T>(v.u64);
       }
-    };
+    }
+  };
 
-    // Serialization of a variant; all variant types must be bt-serializable.
-    template <typename... Ts>
-    struct bt_serialize<std::variant<Ts...>, std::void_t<bt_serialize<Ts>...>>
+  extern template struct bt_deserialize<int64_t>;
+  extern template struct bt_deserialize<uint64_t>;
+
+  template <>
+  struct bt_serialize<std::string_view>
+  {
+    void
+    operator()(std::ostream& os, const std::string_view& val);
+  };
+  template <>
+  struct bt_deserialize<std::string_view>
+  {
+    void
+    operator()(std::string_view& s, std::string_view& val);
+  };
+
+  /// String specialization
+  template <>
+  struct bt_serialize<std::string>
+  {
+    void
+    operator()(std::ostream& os, const std::string& val);
+  };
+  template <>
+  struct bt_deserialize<std::string>
+  {
+    void
+    operator()(std::string_view& s, std::string& val);
+  };
+
+  /// char * and string literals -- we allow serialization for convenience, but not
+  /// deserialization
+  template <>
+  struct bt_serialize<char*>
+  {
+    void
+    operator()(std::ostream& os, const char* str);
+  };
+  template <size_t N>
+  struct bt_serialize<char[N]>
+  {
+    void
+    operator()(std::ostream& os, const char* str)
     {
-      void
-      operator()(std::ostream& os, const std::variant<Ts...>& val)
+      bt_serialize<std::string_view>{}(os, {str, N - 1});
+    }
+  };
+
+  /// Partial dict validity; we don't check the second type for serializability, that will be
+  /// handled via the base case static_assert if invalid.
+  template <typename T, typename = void>
+  struct is_bt_input_dict_container_impl : std::false_type
+  {};
+  template <typename T>
+  struct is_bt_input_dict_container_impl<
+      T,
+      std::enable_if_t<
+          std::is_same_v<std::string, std::remove_cv_t<typename T::value_type::first_type>>
+              || std::
+                  is_same_v<std::string_view, std::remove_cv_t<typename T::value_type::first_type>>,
+          std::void_t<
+              typename T::const_iterator /* is const iterable */,
+              typename T::value_type::second_type /* has a second type */>>> : std::true_type
+  {};
+
+  /// Determines whether the type looks like something we can insert into (using
+  /// `v.insert(v.end(), x)`)
+  template <typename T, typename = void>
+  struct is_bt_insertable_impl : std::false_type
+  {};
+  template <typename T>
+  struct is_bt_insertable_impl<
+      T,
+      std::void_t<decltype(std::declval<T>().insert(
+          std::declval<T>().end(), std::declval<typename T::value_type>()))>> : std::true_type
+  {};
+  template <typename T>
+  constexpr bool is_bt_insertable = is_bt_insertable_impl<T>::value;
+
+  /// Determines whether the given type looks like a compatible map (i.e. has std::string keys)
+  /// that we can insert into.
+  template <typename T, typename = void>
+  struct is_bt_output_dict_container_impl : std::false_type
+  {};
+  template <typename T>
+  struct is_bt_output_dict_container_impl<
+      T,
+      std::enable_if_t<
+          std::is_same_v<std::string, std::remove_cv_t<typename T::value_type::first_type>>
+              && is_bt_insertable<T>,
+          std::void_t<typename T::value_type::second_type /* has a second type */>>>
+      : std::true_type
+  {};
+
+  template <typename T>
+  constexpr bool is_bt_output_dict_container = is_bt_output_dict_container_impl<T>::value;
+  template <typename T>
+  constexpr bool is_bt_input_dict_container = is_bt_output_dict_container_impl<T>::value;
+
+  // Sanity checks:
+  static_assert(is_bt_input_dict_container<bt_dict>);
+  static_assert(is_bt_output_dict_container<bt_dict>);
+
+  /// Specialization for a dict-like container (such as an unordered_map).  We accept anything for
+  /// a dict that is const iterable over something that looks like a pair with std::string for
+  /// first value type.  The value (i.e. second element of the pair) also must be serializable.
+  template <typename T>
+  struct bt_serialize<T, std::enable_if_t<is_bt_input_dict_container<T>>>
+  {
+    using second_type = typename T::value_type::second_type;
+    using ref_pair = std::reference_wrapper<const typename T::value_type>;
+    void
+    operator()(std::ostream& os, const T& dict)
+    {
+      os << 'd';
+      std::vector<ref_pair> pairs;
+      pairs.reserve(dict.size());
+      for (const auto& pair : dict)
+        pairs.emplace(pairs.end(), pair);
+      std::sort(pairs.begin(), pairs.end(), [](ref_pair a, ref_pair b) {
+        return a.get().first < b.get().first;
+      });
+      for (auto& ref : pairs)
       {
-        var::visit(
-            [&os](const auto& val) {
-              using T = std::remove_cv_t<std::remove_reference_t<decltype(val)>>;
-              bt_serialize<T>{}(os, val);
-            },
-            val);
+        bt_serialize<std::string>{}(os, ref.get().first);
+        bt_serialize<second_type>{}(os, ref.get().second);
       }
-    };
+      os << 'e';
+    }
+  };
 
-    // Deserialization to a variant; at least one variant type must be bt-deserializble.
-    template <typename... Ts>
-    struct bt_deserialize<std::variant<Ts...>, std::enable_if_t<(is_bt_deserializable<Ts> || ...)>>
+  template <typename T>
+  struct bt_deserialize<T, std::enable_if_t<is_bt_output_dict_container<T>>>
+  {
+    using second_type = typename T::value_type::second_type;
+    void
+    operator()(std::string_view& s, T& dict)
     {
-      void
-      operator()(std::string_view& s, std::variant<Ts...>& val)
+      // Smallest dict is 2 bytes "de", for an empty dict.
+      if (s.size() < 2)
+        throw bt_deserialize_invalid(
+            "Deserialization failed: end of string found where dict expected");
+      if (s[0] != 'd')
+        throw bt_deserialize_invalid_type(
+            "Deserialization failed: expected 'd', found '"s + s[0] + "'"s);
+      s.remove_prefix(1);
+      dict.clear();
+      bt_deserialize<std::string> key_deserializer;
+      bt_deserialize<second_type> val_deserializer;
+
+      while (!s.empty() && s[0] != 'e')
       {
-        bt_deserialize_try_variant<Ts...>(s, val);
+        std::string key;
+        second_type val;
+        key_deserializer(s, key);
+        val_deserializer(s, val);
+        dict.insert(dict.end(), typename T::value_type{std::move(key), std::move(val)});
       }
-    };
+      if (s.empty())
+        throw bt_deserialize_invalid(
+            "Deserialization failed: encountered end of string before dict was "
+            "finished");
+      s.remove_prefix(1);  // Consume the 'e'
+    }
+  };
 
-    template <>
-    struct bt_serialize<bt_value> : bt_serialize<bt_variant>
-    {};
+  /// Accept anything that looks iterable; value serialization validity isn't checked here (it
+  /// fails via the base case static assert).
+  template <typename T, typename = void>
+  struct is_bt_input_list_container_impl : std::false_type
+  {};
+  template <typename T>
+  struct is_bt_input_list_container_impl<
+      T,
+      std::enable_if_t<
+          !std::is_same_v<T, std::string> && !std::is_same_v<T, std::string_view>
+              && !is_bt_input_dict_container<T>,
+          std::void_t<typename T::const_iterator, typename T::value_type>>> : std::true_type
+  {};
 
-    template <>
-    struct bt_deserialize<bt_value>
+  template <typename T, typename = void>
+  struct is_bt_output_list_container_impl : std::false_type
+  {};
+  template <typename T>
+  struct is_bt_output_list_container_impl<
+      T,
+      std::enable_if_t<
+          !std::is_same_v<T, std::string> && !is_bt_output_dict_container<T>
+          && is_bt_insertable<T>>> : std::true_type
+  {};
+
+  template <typename T>
+  constexpr bool is_bt_output_list_container = is_bt_output_list_container_impl<T>::value;
+  template <typename T>
+  constexpr bool is_bt_input_list_container = is_bt_input_list_container_impl<T>::value;
+
+  // Sanity checks:
+  static_assert(is_bt_input_list_container<bt_list>);
+  static_assert(is_bt_output_list_container<bt_list>);
+
+  /// List specialization
+  template <typename T>
+  struct bt_serialize<T, std::enable_if_t<is_bt_input_list_container<T>>>
+  {
+    void
+    operator()(std::ostream& os, const T& list)
     {
-      void
-      operator()(std::string_view& s, bt_value& val);
-    };
-
-    template <typename T>
-    struct bt_stream_serializer
+      os << 'l';
+      for (const auto& v : list)
+        bt_serialize<std::remove_cv_t<typename T::value_type>>{}(os, v);
+      os << 'e';
+    }
+  };
+  template <typename T>
+  struct bt_deserialize<T, std::enable_if_t<is_bt_output_list_container<T>>>
+  {
+    using value_type = typename T::value_type;
+    void
+    operator()(std::string_view& s, T& list)
     {
-      const T& val;
-      explicit bt_stream_serializer(const T& val) : val{val}
-      {}
-      operator std::string() const
+      // Smallest list is 2 bytes "le", for an empty list.
+      if (s.size() < 2)
+        throw bt_deserialize_invalid(
+            "Deserialization failed: end of string found where list expected");
+      if (s[0] != 'l')
+        throw bt_deserialize_invalid_type(
+            "Deserialization failed: expected 'l', found '"s + s[0] + "'"s);
+      s.remove_prefix(1);
+      list.clear();
+      bt_deserialize<value_type> deserializer;
+      while (!s.empty() && s[0] != 'e')
       {
-        std::ostringstream oss;
-        oss << *this;
-        return oss.str();
+        value_type v;
+        deserializer(s, v);
+        list.insert(list.end(), std::move(v));
       }
-    };
-    template <typename T>
-    std::ostream&
-    operator<<(std::ostream& os, const bt_stream_serializer<T>& s)
+      if (s.empty())
+        throw bt_deserialize_invalid(
+            "Deserialization failed: encountered end of string before list was "
+            "finished");
+      s.remove_prefix(1);  // Consume the 'e'
+    }
+  };
+
+  /// Serializes a tuple or pair of serializable values (as a list on the wire)
+
+  /// Common implementation for both tuple and pair:
+  template <template <typename...> typename Tuple, typename... T>
+  struct bt_serialize_tuple
+  {
+   private:
+    template <size_t... Is>
+    void
+    operator()(std::ostream& os, const Tuple<T...>& elems, std::index_sequence<Is...>)
     {
-      bt_serialize<T>{}(os, s.val);
-      return os;
+      os << 'l';
+      (bt_serialize<T>{}(os, std::get<Is>(elems)), ...);
+      os << 'e';
     }
 
-    // True if the type is a std::string, std::string_view, or some a basic_string<Char> for some
-    // single-byte type Char.
-    template <typename T>
-    constexpr bool is_string_like = false;
-    template <typename Char>
-    inline constexpr bool is_string_like<std::basic_string<Char>> = sizeof(Char) == 1;
-    template <typename Char>
-    inline constexpr bool is_string_like<std::basic_string_view<Char>> = sizeof(Char) == 1;
+   public:
+    void
+    operator()(std::ostream& os, const Tuple<T...>& elems)
+    {
+      operator()(os, elems, std::index_sequence_for<T...>{});
+    }
+  };
+  template <template <typename...> typename Tuple, typename... T>
+  struct bt_deserialize_tuple
+  {
+   private:
+    template <size_t... Is>
+    void
+    operator()(std::string_view& s, Tuple<T...>& elems, std::index_sequence<Is...>)
+    {
+      // Smallest list is 2 bytes "le", for an empty list.
+      if (s.size() < 2)
+        throw bt_deserialize_invalid(
+            "Deserialization failed: end of string found where tuple expected");
+      if (s[0] != 'l')
+        throw bt_deserialize_invalid_type(
+            "Deserialization of tuple failed: expected 'l', found '"s + s[0] + "'"s);
+      s.remove_prefix(1);
+      (bt_deserialize<T>{}(s, std::get<Is>(elems)), ...);
+      if (s.empty())
+        throw bt_deserialize_invalid(
+            "Deserialization failed: encountered end of string before tuple was "
+            "finished");
+      if (s[0] != 'e')
+        throw bt_deserialize_invalid(
+            "Deserialization failed: expected end of tuple but found something else");
+      s.remove_prefix(1);  // Consume the 'e'
+    }
 
-  }  // namespace detail
+   public:
+    void
+    operator()(std::string_view& s, Tuple<T...>& elems)
+    {
+      operator()(s, elems, std::index_sequence_for<T...>{});
+    }
+  };
+  template <typename... T>
+  struct bt_serialize<std::tuple<T...>> : bt_serialize_tuple<std::tuple, T...>
+  {};
+  template <typename... T>
+  struct bt_deserialize<std::tuple<T...>> : bt_deserialize_tuple<std::tuple, T...>
+  {};
+  template <typename S, typename T>
+  struct bt_serialize<std::pair<S, T>> : bt_serialize_tuple<std::pair, S, T>
+  {};
+  template <typename S, typename T>
+  struct bt_deserialize<std::pair<S, T>> : bt_deserialize_tuple<std::pair, S, T>
+  {};
+
+  template <typename T>
+  inline constexpr bool is_bt_tuple = false;
+  template <typename... T>
+  inline constexpr bool is_bt_tuple<std::tuple<T...>> = true;
+  template <typename S, typename T>
+  inline constexpr bool is_bt_tuple<std::pair<S, T>> = true;
+
+  template <typename T>
+  constexpr bool is_bt_deserializable = std::is_same_v<T, std::string> || std::is_integral_v<T>
+      || is_bt_output_dict_container<T> || is_bt_output_list_container<T> || is_bt_tuple<T>;
+
+  // General template and base case; this base will only actually be invoked when Ts... is empty,
+  // which means we reached the end without finding any variant type capable of holding the value.
+  template <typename SFINAE, typename Variant, typename... Ts>
+  struct bt_deserialize_try_variant_impl
+  {
+    void
+    operator()(std::string_view&, Variant&)
+    {
+      throw bt_deserialize_invalid(
+          "Deserialization failed: could not deserialize value into any variant type");
+    }
+  };
+
+  template <typename... Ts, typename Variant>
+  void
+  bt_deserialize_try_variant(std::string_view& s, Variant& variant)
+  {
+    bt_deserialize_try_variant_impl<void, Variant, Ts...>{}(s, variant);
+  }
+
+  template <typename Variant, typename T, typename... Ts>
+  struct bt_deserialize_try_variant_impl<
+      std::enable_if_t<is_bt_deserializable<T>>,
+      Variant,
+      T,
+      Ts...>
+  {
+    void
+    operator()(std::string_view& s, Variant& variant)
+    {
+      if (is_bt_output_list_container<T>       ? s[0] == 'l'
+              : is_bt_tuple<T>                 ? s[0] == 'l'
+              : is_bt_output_dict_container<T> ? s[0] == 'd'
+              : std::is_integral_v<T>          ? s[0] == 'i'
+              : std::is_same_v<T, std::string> ? s[0] >= '0' && s[0] <= '9'
+                                               : false)
+      {
+        T val;
+        bt_deserialize<T>{}(s, val);
+        variant = std::move(val);
+      }
+      else
+      {
+        bt_deserialize_try_variant<Ts...>(s, variant);
+      }
+    }
+  };
+
+  template <typename Variant, typename T, typename... Ts>
+  struct bt_deserialize_try_variant_impl<
+      std::enable_if_t<!is_bt_deserializable<T>>,
+      Variant,
+      T,
+      Ts...>
+  {
+    void
+    operator()(std::string_view& s, Variant& variant)
+    {
+      // Unsupported deserialization type, skip it
+      bt_deserialize_try_variant<Ts...>(s, variant);
+    }
+  };
+
+  // Serialization of a variant; all variant types must be bt-serializable.
+  template <typename... Ts>
+  struct bt_serialize<std::variant<Ts...>, std::void_t<bt_serialize<Ts>...>>
+  {
+    void
+    operator()(std::ostream& os, const std::variant<Ts...>& val)
+    {
+      var::visit(
+          [&os](const auto& val) {
+            using T = std::remove_cv_t<std::remove_reference_t<decltype(val)>>;
+            bt_serialize<T>{}(os, val);
+          },
+          val);
+    }
+  };
+
+  // Deserialization to a variant; at least one variant type must be bt-deserializble.
+  template <typename... Ts>
+  struct bt_deserialize<std::variant<Ts...>, std::enable_if_t<(is_bt_deserializable<Ts> || ...)>>
+  {
+    void
+    operator()(std::string_view& s, std::variant<Ts...>& val)
+    {
+      bt_deserialize_try_variant<Ts...>(s, val);
+    }
+  };
+
+  template <>
+  struct bt_serialize<bt_value> : bt_serialize<bt_variant>
+  {};
+
+  template <>
+  struct bt_deserialize<bt_value>
+  {
+    void
+    operator()(std::string_view& s, bt_value& val);
+  };
+
+  template <typename T>
+  struct bt_stream_serializer
+  {
+    const T& val;
+    explicit bt_stream_serializer(const T& val) : val{val}
+    {}
+    operator std::string() const
+    {
+      std::ostringstream oss;
+      oss << *this;
+      return oss.str();
+    }
+  };
+  template <typename T>
+  std::ostream&
+  operator<<(std::ostream& os, const bt_stream_serializer<T>& s)
+  {
+    bt_serialize<T>{}(os, s.val);
+    return os;
+  }
+
+  // True if the type is a std::string, std::string_view, or some a basic_string<Char> for some
+  // single-byte type Char.
+  template <typename T>
+  constexpr bool is_string_like = false;
+  template <typename Char>
+  inline constexpr bool is_string_like<std::basic_string<Char>> = sizeof(Char) == 1;
+  template <typename Char>
+  inline constexpr bool is_string_like<std::basic_string_view<Char>> = sizeof(Char) == 1;
+
+}  // namespace llarp::detail
+
+namespace llarp
+{
 
   /// Returns a wrapper around a value reference that can serialize the value directly to an output
   /// stream.  This class is intended to be used inline (i.e. without being stored) as in:
@@ -740,11 +718,8 @@ namespace llarp
   ///     int v = get_int<int>(val); // fails unless the encoded value was actually an integer that
   ///                                // fits into an `int`
   ///
-  inline bt_value
-  bt_get(std::string_view s)
-  {
-    return bt_deserialize<bt_value>(s);
-  }
+  bt_value
+  bt_get(std::string_view s);
 
   /// Helper functions to extract a value of some integral type from a bt_value which contains
   /// either a int64_t or uint64_t.  Does range checking, throwing std::overflow_error if the stored
@@ -779,12 +754,17 @@ namespace llarp
     return static_cast<IntType>(value);
   }
 
-  namespace detail
-  {
-    template <typename Tuple, size_t... Is>
-    void
-    get_tuple_impl(Tuple& t, const bt_list& l, std::index_sequence<Is...>);
-  }
+}  // namespace llarp
+
+namespace llarp::detail
+{
+  template <typename Tuple, size_t... Is>
+  void
+  get_tuple_impl(Tuple& t, const bt_list& l, std::index_sequence<Is...>);
+}  // namespace llarp::detail
+
+namespace llarp
+{
 
   /// Converts a bt_list into the given template std::tuple or std::pair.  Throws a
   /// std::invalid_argument if the list has the wrong size or wrong element types.  Supports
@@ -808,71 +788,75 @@ namespace llarp
 
   class bt_dict_consumer;
   class bt_list_consumer;
+}  // namespace llarp
 
-  namespace detail
+namespace llarp::detail
+{
+  template <typename T, typename It>
+  void
+  get_tuple_impl_one(T& t, It& it)
   {
-    template <typename T, typename It>
-    void
-    get_tuple_impl_one(T& t, It& it)
+    const bt_variant& v = *it++;
+    if constexpr (std::is_integral_v<T>)
     {
-      const bt_variant& v = *it++;
-      if constexpr (std::is_integral_v<T>)
-      {
-        t = llarp::get_int<T>(v);
-      }
-      else if constexpr (is_bt_tuple<T>)
-      {
-        if (std::holds_alternative<bt_list>(v))
-          throw std::invalid_argument{
-              "Unable to convert tuple: cannot create sub-tuple from non-bt_list"};
-        t = get_tuple<T>(var::get<bt_list>(v));
-      }
-      else if constexpr (std::is_same_v<std::string, T> || std::is_same_v<std::string_view, T>)
-      {
-        // If we request a string/string_view, we might have the other one and need to copy/view
-        // it.
-        if (std::holds_alternative<std::string_view>(v))
-          t = var::get<std::string_view>(v);
-        else
-          t = var::get<std::string>(v);
-      }
+      t = llarp::get_int<T>(v);
+    }
+    else if constexpr (is_bt_tuple<T>)
+    {
+      if (std::holds_alternative<bt_list>(v))
+        throw std::invalid_argument{
+            "Unable to convert tuple: cannot create sub-tuple from non-bt_list"};
+      t = get_tuple<T>(var::get<bt_list>(v));
+    }
+    else if constexpr (std::is_same_v<std::string, T> || std::is_same_v<std::string_view, T>)
+    {
+      // If we request a string/string_view, we might have the other one and need to copy/view
+      // it.
+      if (std::holds_alternative<std::string_view>(v))
+        t = var::get<std::string_view>(v);
       else
-      {
-        t = var::get<T>(v);
-      }
+        t = var::get<std::string>(v);
     }
-    template <typename Tuple, size_t... Is>
-    void
-    get_tuple_impl(Tuple& t, const bt_list& l, std::index_sequence<Is...>)
+    else
     {
-      if (l.size() != sizeof...(Is))
-        throw std::invalid_argument{"Unable to convert tuple: bt_list has wrong size"};
-      auto it = l.begin();
-      (get_tuple_impl_one(std::get<Is>(t), it), ...);
+      t = var::get<T>(v);
     }
+  }
+  template <typename Tuple, size_t... Is>
+  void
+  get_tuple_impl(Tuple& t, const bt_list& l, std::index_sequence<Is...>)
+  {
+    if (l.size() != sizeof...(Is))
+      throw std::invalid_argument{"Unable to convert tuple: bt_list has wrong size"};
+    auto it = l.begin();
+    (get_tuple_impl_one(std::get<Is>(t), it), ...);
+  }
 
-    template <typename T, typename Consumer>
-    T
-    consume_impl(Consumer& c)
+  template <typename T, typename Consumer>
+  T
+  consume_impl(Consumer& c)
+  {
+    if constexpr (std::is_integral_v<T>)
+      return c.template consume_integer<T>();
+    else if constexpr (detail::is_string_like<T>)
+      return T{c.template consume_string_view<typename T::value_type>()};
+    else if constexpr (std::is_same_v<T, bt_dict>)
+      return c.consume_dict();
+    else if constexpr (std::is_same_v<T, bt_list>)
+      return c.consume_list();
+    else if constexpr (std::is_same_v<T, bt_dict_consumer>)
+      return c.consume_dict_consumer();
+    else
     {
-      if constexpr (std::is_integral_v<T>)
-        return c.template consume_integer<T>();
-      else if constexpr (detail::is_string_like<T>)
-        return T{c.template consume_string_view<typename T::value_type>()};
-      else if constexpr (std::is_same_v<T, bt_dict>)
-        return c.consume_dict();
-      else if constexpr (std::is_same_v<T, bt_list>)
-        return c.consume_list();
-      else if constexpr (std::is_same_v<T, bt_dict_consumer>)
-        return c.consume_dict_consumer();
-      else
-      {
-        static_assert(std::is_same_v<T, bt_list_consumer>, "Unsupported consume type");
-        return c.consume_list_consumer();
-      }
+      static_assert(std::is_same_v<T, bt_list_consumer>, "Unsupported consume type");
+      return c.consume_list_consumer();
     }
+  }
 
-  }  // namespace detail
+}  // namespace llarp::detail
+
+namespace llarp
+{
 
   /// Class that allows you to walk through a bt-encoded list in memory without copying or
   /// allocating memory.  It accesses existing memory directly and so the caller must ensure that
@@ -887,18 +871,10 @@ namespace llarp
 
     struct load_tag
     {};
-    bt_list_consumer(std::string_view data, load_tag) : data{data}
-    {}
+    bt_list_consumer(std::string_view data, load_tag);
 
    public:
-    bt_list_consumer(std::string_view data_) : bt_list_consumer{data_, load_tag{}}
-    {
-      if (data.empty())
-        throw std::runtime_error{"Cannot create a bt_list_consumer with an empty string_view"};
-      if (data[0] != 'l')
-        throw std::runtime_error{"Cannot create a bt_list_consumer with non-list data"};
-      data.remove_prefix(1);
-    }
+    bt_list_consumer(std::string_view data_);
     template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
     bt_list_consumer(std::span<Char> data)
         : bt_list_consumer{
@@ -913,46 +889,25 @@ namespace llarp
 
     /// Returns true if the next value indicates the end of the list
     bool
-    is_finished() const
-    {
-      return data.front() == 'e';
-    }
+    is_finished() const;
     /// Returns true if the next element looks like an encoded string
     bool
-    is_string() const
-    {
-      return data.front() >= '0' && data.front() <= '9';
-    }
+    is_string() const;
     /// Returns true if the next element looks like an encoded integer
     bool
-    is_integer() const
-    {
-      return data.front() == 'i';
-    }
+    is_integer() const;
     /// Returns true if the next element looks like an encoded negative integer
     bool
-    is_negative_integer() const
-    {
-      return is_integer() && data.size() >= 2 && data[1] == '-';
-    }
+    is_negative_integer() const;
     /// Returns true if the next element looks like an encoded non-negative integer
     bool
-    is_unsigned_integer() const
-    {
-      return is_integer() && data.size() >= 2 && data[1] >= '0' && data[1] <= '9';
-    }
+    is_unsigned_integer() const;
     /// Returns true if the next element looks like an encoded list
     bool
-    is_list() const
-    {
-      return data.front() == 'l';
-    }
+    is_list() const;
     /// Returns true if the next element looks like an encoded dict
     bool
-    is_dict() const
-    {
-      return data.front() == 'd';
-    }
+    is_dict() const;
 
     /// Consumes a value into the given type (string_view, string, integer, bt_dict_consumer, etc.).
     /// This is a shortcut for calling consume_string, consume_integer, etc. based on the templated
@@ -988,11 +943,7 @@ namespace llarp
 
     /// Attempts to parse the next value as a string and return it as a span of bytes.
     std::span<const byte_t>
-    consume_span()
-    {
-      auto value = consume_string_view();
-      return {reinterpret_cast<const byte_t*>(value.data()), value.size()};
-    }
+    consume_span();
 
     /// Attempts to parse the next value as an integer (and advance just past it).  Throws if the
     /// next value is not an integer.
@@ -1112,12 +1063,9 @@ namespace llarp
 
     /// Shortcut for wrapping `consume_list_data()` in a new list consumer
     bt_list_consumer
-    consume_list_consumer()
-    {
-      return consume_list_data();
-    }
+    consume_list_consumer();
     /// Shortcut for wrapping `consume_dict_data()` in a new dict consumer
-    inline bt_dict_consumer
+    bt_dict_consumer
     consume_dict_consumer();
 
     /// Consumes a string as a signature value, as added via bt_list_producer::append_signature.
@@ -1170,38 +1118,16 @@ namespace llarp
 
     /// Number of bytes consumed from the original input, not including remaining unparsed data.
     size_t
-    consumed_bytes() const
-    {
-      return static_cast<size_t>(data.data() - start);
-    }
+    consumed_bytes() const;
 
     /// Skips remaining values and consumes the terminating `e`. Extra data after the list is left
     /// unconsumed.
     void
-    consume_end()
-    {
-      while (not is_finished())
-        skip_value();
-      if (data.empty() or data.front() != 'e')
-        throw bt_deserialize_invalid{"missing list terminator"};
-      data.remove_prefix(1);
-    }
+    consume_end();
 
     /// Consumes a value without returning it.
     void
-    skip_value()
-    {
-      if (is_string())
-        consume_string_view();
-      else if (is_integer())
-        detail::bt_deserialize_integer(data);
-      else if (is_list())
-        consume_list_data();
-      else if (is_dict())
-        consume_dict_data();
-      else
-        throw bt_deserialize_invalid_type{"next bt value has unknown type"};
-    }
+    skip_value();
 
     /// Finishes reading the list by reading through (and ignoring) any remaining values until it
     /// reaches the end of the list, and confirms that the end of the list is in fact the end of the
@@ -1211,16 +1137,7 @@ namespace llarp
     /// It is not required to call this, but not calling it will not notice if there is invalid data
     /// later in the list or after the end of the list.
     void
-    finish()
-    {
-      while (!is_finished())
-        skip_value();
-
-      // If we consumed the entire buffer we should have only the terminating 'e' left (and
-      // `is_finished()` already checked that it is in fact an `e`).
-      if (data.size() != 1)
-        throw bt_deserialize_invalid{"Dict finished without consuming the entire buffer"};
-    }
+    finish();
   };
 
   /// Class that allows you to walk through key-value pairs of a bt-encoded dict in memory without
@@ -1235,39 +1152,15 @@ namespace llarp
     /// data (i.e. requires that it be followed by something).  Returns true if the key was consumed
     /// (either now or previously and cached).
     bool
-    consume_key()
-    {
-      if (key_.data())
-        return true;
-      if (data.empty())
-        throw bt_deserialize_invalid_type{"expected a key or dict end, found end of string"};
-      if (data[0] == 'e')
-        return false;
-      key_ = bt_list_consumer::consume_string_view();
-      if (data.empty() || data[0] == 'e')
-        throw bt_deserialize_invalid{"dict key isn't followed by a value"};
-      return true;
-    }
+    consume_key();
 
     /// Clears the cached key and returns it.  Must have already called consume_key directly or
     /// indirectly via one of the `is_{...}` methods.
     std::string_view
-    flush_key()
-    {
-      std::string_view k;
-      k.swap(key_);
-      return k;
-    }
+    flush_key();
 
    public:
-    bt_dict_consumer(std::string_view data_) : bt_list_consumer{data_, load_tag{}}
-    {
-      if (data.empty())
-        throw std::runtime_error{"Cannot create a bt_dict_consumer with an empty string_view"};
-      if (data.size() < 2 || data[0] != 'd')
-        throw std::runtime_error{"Cannot create a bt_dict_consumer with non-dict data"};
-      data.remove_prefix(1);
-    }
+    bt_dict_consumer(std::string_view data_);
     template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
     bt_dict_consumer(std::span<Char> data)
         : bt_dict_consumer{
@@ -1282,62 +1175,33 @@ namespace llarp
 
     /// Returns true if the next value indicates the end of the dict
     bool
-    is_finished()
-    {
-      return !consume_key() && data.front() == 'e';
-    }
+    is_finished();
     /// Operator bool is an alias for `!is_finished()`
-    operator bool()
-    {
-      return !is_finished();
-    }
+    operator bool();
     /// Returns true if the next value looks like an encoded string
     bool
-    is_string()
-    {
-      return consume_key() && data.front() >= '0' && data.front() <= '9';
-    }
+    is_string();
     /// Returns true if the next element looks like an encoded integer
     bool
-    is_integer()
-    {
-      return consume_key() && data.front() == 'i';
-    }
+    is_integer();
     /// Returns true if the next element looks like an encoded negative integer
     bool
-    is_negative_integer()
-    {
-      return is_integer() && data.size() >= 2 && data[1] == '-';
-    }
+    is_negative_integer();
     /// Returns true if the next element looks like an encoded non-negative integer
     bool
-    is_unsigned_integer()
-    {
-      return is_integer() && data.size() >= 2 && data[1] >= '0' && data[1] <= '9';
-    }
+    is_unsigned_integer();
     /// Returns true if the next element looks like an encoded list
     bool
-    is_list()
-    {
-      return consume_key() && data.front() == 'l';
-    }
+    is_list();
     /// Returns true if the next element looks like an encoded dict
     bool
-    is_dict()
-    {
-      return consume_key() && data.front() == 'd';
-    }
+    is_dict();
     /// Returns the key of the next pair.  This does not have to be called; it is also returned by
     /// all of the other consume_* methods.  The value is cached whether called here or by some
     /// other method; accessing it multiple times simple accesses the cache until the next value is
     /// consumed.
     std::string_view
-    key()
-    {
-      if (!consume_key())
-        throw bt_deserialize_invalid{"Cannot access next key: at the end of the dict"};
-      return key_;
-    }
+    key();
 
     /// Attempt to parse the next value as a string->string pair (and advance just past it).  Throws
     /// if the next value is not a string.
@@ -1356,15 +1220,7 @@ namespace llarp
     /// Attempt to parse the next value as a string->byte span pair (and advance just past it).
     /// Throws if the next value is not a string.
     std::pair<std::string_view, std::span<const byte_t>>
-    next_span()
-    {
-      if (!is_string())
-        throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
-      std::pair<std::string_view, std::span<const byte_t>> ret;
-      ret.second = bt_list_consumer::consume_span();
-      ret.first = flush_key();
-      return ret;
-    }
+    next_span();
 
     /// Attempts to parse the next value as an string->integer pair (and advance just past it).
     /// Throws if the next value is not an integer.
@@ -1443,10 +1299,7 @@ namespace llarp
 
     /// Same as next_list_data(), but wraps the value in a bt_list_consumer for convenience
     std::pair<std::string_view, bt_list_consumer>
-    next_list_consumer()
-    {
-      return next_list_data();
-    }
+    next_list_consumer();
 
     /// Attempts to parse the next value as a string->dict pair and returns the string_view that
     /// contains the entire thing.  This is recursive into both lists and dicts and likely to be
@@ -1463,10 +1316,7 @@ namespace llarp
 
     /// Same as next_dict_data(), but wraps the value in a bt_dict_consumer for convenience
     std::pair<std::string_view, bt_dict_consumer>
-    next_dict_consumer()
-    {
-      return next_dict_data();
-    }
+    next_dict_consumer();
 
     /// Parses the next value as a string->string pair that has been constructed to contain a
     /// signature produced via bt_dict_producer::append_signature.  Returns a tuple of three
@@ -1528,15 +1378,7 @@ namespace llarp
     ///   however, make a copy of the bt_dict_consumer before calling and use the copy to return to
     ///   the pre-skipped position).
     bool
-    skip_until(std::string_view find)
-    {
-      while (consume_key() && key_ < find)
-      {
-        flush_key();
-        skip_value();
-      }
-      return key_ == find;
-    }
+    skip_until(std::string_view find);
 
     /// This functions nearly identically to skip_until; it will return if we found an exact match
     /// but will throw if the key is not found. If we didn't throw, the next `consumer_*()` call
@@ -1551,11 +1393,7 @@ namespace llarp
     ///   however, make a copy of the bt_dict_consumer before calling and use the copy to return to
     ///   the pre-skipped position).
     void
-    required(std::string_view find)
-    {
-      if (!skip_until(find))
-        throw std::out_of_range{"Key " + std::string{find} + " not found!"};
-    }
+    required(std::string_view find);
 
     /// The `consume_*` functions are wrappers around next_whatever that discard the returned key.
     ///
@@ -1572,11 +1410,8 @@ namespace llarp
     {
       return next_string<Char>().second;
     }
-    auto
-    consume_span()
-    {
-      return next_span().second;
-    }
+    std::span<const byte_t>
+    consume_span();
     template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
     auto
     consume_string()
@@ -1634,16 +1469,10 @@ namespace llarp
 
     /// Shortcut for wrapping `consume_list_data()` in a new list consumer
     bt_list_consumer
-    consume_list_consumer()
-    {
-      return consume_list_data();
-    }
+    consume_list_consumer();
     /// Shortcut for wrapping `consume_dict_data()` in a new dict consumer
     bt_dict_consumer
-    consume_dict_consumer()
-    {
-      return consume_dict_data();
-    }
+    consume_dict_consumer();
 
     /// Consumes and verifies a signature.  This method, unlike the above consume_ functions, is a
     /// little different from its `next_signature` counterpart: it returns nothing, but takes a
@@ -1742,25 +1571,12 @@ namespace llarp
 
     /// Number of bytes consumed from the original input, not including remaining unparsed data.
     size_t
-    consumed_bytes() const
-    {
-      return static_cast<size_t>(data.data() - start);
-    }
+    consumed_bytes() const;
 
     /// Skips remaining keys and consumes the terminating `e`. Extra data after the dict is left
     /// unconsumed.
     void
-    consume_end()
-    {
-      while (not is_finished())
-      {
-        flush_key();
-        skip_value();
-      }
-      if (data.empty() or data.front() != 'e')
-        throw bt_deserialize_invalid{"missing dict terminator"};
-      data.remove_prefix(1);
-    }
+    consume_end();
 
     /// Finishes reading the dict by reading through (and ignoring) any remaining keys until it
     /// reaches the end of the dict, and confirms that the end of the dict is in fact the end of the
@@ -1770,180 +1586,15 @@ namespace llarp
     /// It is not required to call this, but not calling it will not notice if there is invalid data
     /// later in the dict or after the end of the dict.
     void
-    finish()
-    {
-      while (!is_finished())
-      {
-        flush_key();
-        skip_value();
-      }
-      // If we consumed the entire buffer we should have only the terminating 'e' left (and
-      // `is_finished()` already checked that it is in fact an `e`).
-      if (data.size() != 1)
-        throw bt_deserialize_invalid{"Dict finished without consuming the entire buffer"};
-    }
+    finish();
   };
-
-  inline bt_dict_consumer
-  bt_list_consumer::consume_dict_consumer()
-  {
-    return consume_dict_data();
-  }
-
-  namespace detail
-  {
-
-    /// Reads digits into an unsigned 64-bit int.
-    inline uint64_t
-    extract_unsigned(std::string_view& s)
-    {
-      uint64_t uval = 0;
-      bool once = false;
-      while (!s.empty() && (s[0] >= '0' && s[0] <= '9'))
-      {
-        once = true;
-        uint64_t bigger = uval * 10 + (s[0] - '0');
-        s.remove_prefix(1);
-        if (bigger < uval)  // overflow
-          throw bt_deserialize_invalid(
-              "Integer deserialization failed: value is too large for a 64-bit int");
-        uval = bigger;
-      }
-      if (!once)
-        throw bt_deserialize_invalid{"Expected 0-9 was not found"};
-      return uval;
-    }
-
-    inline void
-    bt_deserialize<std::string_view>::operator()(std::string_view& s, std::string_view& val)
-    {
-      if (s.size() < 2)
-        throw bt_deserialize_invalid{"Deserialize failed: given data is not an bt-encoded string"};
-      if (s[0] < '0' || s[0] > '9')
-        throw bt_deserialize_invalid_type{"Expected 0-9 but found '"s + s[0] + "'"};
-      auto len = static_cast<size_t>(extract_unsigned(s));
-      if (s.empty() || s[0] != ':')
-        throw bt_deserialize_invalid{"Did not find expected ':' during string deserialization"};
-      s.remove_prefix(1);
-
-      if (len > s.size())
-        throw bt_deserialize_invalid{
-            "String deserialization failed: encoded string length is longer than the "
-            "serialized data"};
-
-      val = s.substr(0, len);
-      s.remove_prefix(len);
-    }
-
-    // Check that we are on a 2's complement architecture.  It's highly unlikely that this code ever
-    // runs on a non-2s-complement architecture (especially since C++20 requires a two's complement
-    // signed value behaviour), but check at compile time anyway because we rely on these relations
-    // below.
-    static_assert(
-        std::numeric_limits<int64_t>::min() + std::numeric_limits<int64_t>::max() == -1
-            && static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + uint64_t{1}
-                == (uint64_t{1} << 63),
-        "Non 2s-complement architecture not supported!");
-
-    inline std::pair<some64, bool>
-    bt_deserialize_integer(std::string_view& s)
-    {
-      // Smallest possible encoded integer is 3 chars: "i0e"
-      if (s.size() < 3)
-        throw bt_deserialize_invalid(
-            "Deserialization failed: end of string found where integer expected");
-      if (s[0] != 'i')
-        throw bt_deserialize_invalid_type(
-            "Deserialization failed: expected 'i', found '"s + s[0] + '\'');
-      s.remove_prefix(1);
-      std::pair<some64, bool> result;
-      auto& [val, negative] = result;
-      if (s[0] == '-')
-      {
-        negative = true;
-        s.remove_prefix(1);
-        val.u64 = extract_unsigned(s);
-        if (val.u64 > (uint64_t{1} << 63))
-          throw bt_deserialize_invalid(
-              "Deserialization of integer failed: negative integer value is too large "
-              "for a 64-bit signed int");
-        val.i64 = -static_cast<int64_t>(val.u64);
-      }
-      else
-      {
-        val.u64 = extract_unsigned(s);
-      }
-
-      if (s.empty())
-        throw bt_deserialize_invalid(
-            "Integer deserialization failed: encountered end of string before integer was "
-            "finished");
-      if (s[0] != 'e')
-        throw bt_deserialize_invalid(
-            "Integer deserialization failed: expected digit or 'e', found '"s + s[0] + '\'');
-      s.remove_prefix(1);
-
-      return result;
-    }
-
-    template struct bt_deserialize<int64_t>;
-    template struct bt_deserialize<uint64_t>;
-
-    inline void
-    bt_deserialize<bt_value, void>::operator()(std::string_view& s, bt_value& val)
-    {
-      if (s.size() < 2)
-        throw bt_deserialize_invalid(
-            "Deserialization failed: end of string found where bt-encoded value expected");
-
-      switch (s[0])
-      {
-        case 'd':
-        {
-          bt_dict dict;
-          bt_deserialize<bt_dict>{}(s, dict);
-          val = std::move(dict);
-          break;
-        }
-        case 'l':
-        {
-          bt_list list;
-          bt_deserialize<bt_list>{}(s, list);
-          val = std::move(list);
-          break;
-        }
-        case 'i':
-        {
-          auto [v, negative] = bt_deserialize_integer(s);
-          if (negative)
-            val = v.i64;
-          else
-            val = v.u64;
-          break;
-        }
-        case '0':
-        case '1':
-        case '2':
-        case '3':
-        case '4':
-        case '5':
-        case '6':
-        case '7':
-        case '8':
-        case '9':
-        {
-          std::string str;
-          bt_deserialize<std::string>{}(s, str);
-          val = std::move(str);
-          break;
-        }
-        default:
-          throw bt_deserialize_invalid(
-              "Deserialize failed: encountered invalid value '"s + s[0]
-              + "'; expected one of [0-9idl]");
-      }
-    }
-
-  }  // namespace detail
-
 }  // namespace llarp
+
+namespace llarp::detail
+{
+  std::pair<some64, bool>
+  bt_deserialize_integer(std::string_view& s);
+
+  template struct bt_deserialize<int64_t>;
+  template struct bt_deserialize<uint64_t>;
+}  // namespace llarp::detail

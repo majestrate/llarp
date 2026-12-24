@@ -857,6 +857,66 @@ namespace llarp
     return true;
   }
 
+  const SecretKey&
+  ILinkLayer::RouterEncryptionSecret() const
+  {
+    return m_RouterEncSecret;
+  }
+
+  bool
+  ILinkLayer::IsCompatable(const llarp::RouterContact& other) const
+  {
+    const auto us = Name();
+    for (const auto& ai : other.addrs)
+      if (ai.dialect == us)
+        return true;
+    return false;
+  }
+
+  ILinkEventHandler&
+  ILinkLayer::Events() const
+  {
+    return m_Events;
+  }
+
+  runtime::Actor&
+  ILinkLayer::Worker() const
+  {
+    return m_Worker;
+  }
+
+  bool
+  ILinkLayer::operator<(const ILinkLayer& other) const
+  {
+    auto rankA = Rank(), rankB = other.Rank();
+    auto nameA = Name(), nameB = other.Name();
+    return std::tie(rankA, nameA, m_ourAddr) < std::tie(rankB, nameB, other.m_ourAddr);
+  }
+
+  AbstractRouter*
+  ILinkLayer::Router() const
+  {
+    return m_Router;
+  }
+
+  const SockAddr&
+  ILinkLayer::LocalSocketAddr() const
+  {
+    return m_ourAddr;
+  }
+
+  runtime::Actor&
+  ILinkLayer::actor() const
+  {
+    return m_Actor;
+  }
+
+  const EventLoop_ptr&
+  ILinkLayer::Loop() const
+  {
+    return m_Loop;
+  }
+
   std::optional<int>
   ILinkLayer::GetUDPFD() const
   {

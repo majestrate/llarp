@@ -238,23 +238,13 @@ namespace llarp
     TransportPubKey() const;
 
     const SecretKey&
-    RouterEncryptionSecret() const
-    {
-      return m_RouterEncSecret;
-    }
+    RouterEncryptionSecret() const;
 
     const SecretKey&
     TransportSecretKey() const;
 
     bool
-    IsCompatable(const llarp::RouterContact& other) const
-    {
-      const auto us = Name();
-      for (const auto& ai : other.addrs)
-        if (ai.dialect == us)
-          return true;
-      return false;
-    }
+    IsCompatable(const llarp::RouterContact& other) const;
 
     runtime::Task<bool>
     MapAddr(RouterID pk, ILinkSession* s);
@@ -263,26 +253,15 @@ namespace llarp
     Tick(llarp_time_t now);
 
     ILinkEventHandler&
-    Events() const
-    {
-      return m_Events;
-    }
+    Events() const;
 
     runtime::Actor&
-    Worker() const
-    {
-      return m_Worker;
-    }
+    Worker() const;
 
     std::shared_ptr<KeyManager> keyManager;
 
     bool
-    operator<(const ILinkLayer& other) const
-    {
-      auto rankA = Rank(), rankB = other.Rank();
-      auto nameA = Name(), nameB = other.Name();
-      return std::tie(rankA, nameA, m_ourAddr) < std::tie(rankB, nameB, other.m_ourAddr);
-    }
+    operator<(const ILinkLayer& other) const;
 
     /// count the number of sessions that are yet to be fully connected
     runtime::Task<size_t>
@@ -294,32 +273,20 @@ namespace llarp
 
     // Gets a pointer to the router owning us.
     AbstractRouter*
-    Router() const
-    {
-      return m_Router;
-    }
+    Router() const;
 
     /// Get the local sock addr we are bound on
     const SockAddr&
-    LocalSocketAddr() const
-    {
-      return m_ourAddr;
-    }
+    LocalSocketAddr() const;
 
     void
     TriggerPump();
 
     runtime::Actor&
-    actor() const
-    {
-      return m_Actor;
-    }
+    actor() const;
 
     const EventLoop_ptr&
-    Loop() const
-    {
-      return m_Loop;
-    }
+    Loop() const;
 
    private:
     EventLoop_ptr m_Loop;

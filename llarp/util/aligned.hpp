@@ -114,12 +114,15 @@ namespace llarp
       return 1 + 2;
     return std::floor(std::log10(i)) + 1 + 2;
   }
+}  // namespace llarp
 
-  namespace routing
-  {
-    struct IMessage;
-  }
+namespace llarp::routing
+{
+  struct IMessage;
+}
 
+namespace llarp
+{
   template <typename Msg_t>
     requires std::is_base_of_v<routing::IMessage, Msg_t>
   size_t

@@ -35,10 +35,7 @@ namespace llarp
 
     /// get message prority, higher value means more important
     virtual uint16_t
-    Priority() const
-    {
-      return 1;
-    }
+    Priority() const;
   };
 
 }  // namespace llarp

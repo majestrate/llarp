@@ -4,6 +4,11 @@
 #include <cinttypes>
 #include <cstdio>
 
+namespace llarp::bencode_detail
+{
+  const log::CategoryLogger_ptr logcat = log::Cat("bencode");
+}  // namespace llarp::bencode_detail
+
 bool
 bencode_read_integer(std::span<const byte_t>& buffer, uint64_t* result)
 {

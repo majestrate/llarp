@@ -14,124 +14,127 @@ namespace llarp::runtime
 {
   template <typename T = void>
   class Task;
+}  // namespace llarp::runtime
 
-  namespace detail
+namespace llarp::runtime::detail
+{
+  template <typename T>
+  struct TaskPromiseBase
   {
-    template <typename T>
-    struct TaskPromiseBase
+    std::coroutine_handle<> continuation{};
+    std::exception_ptr exception{};
+
+    std::suspend_always
+    initial_suspend() noexcept
     {
-      std::coroutine_handle<> continuation{};
-      std::exception_ptr exception{};
+      return {};
+    }
 
-      std::suspend_always
-      initial_suspend() noexcept
+    struct FinalAwaiter
+    {
+      bool
+      await_ready() noexcept
       {
-        return {};
+        return false;
       }
 
-      struct FinalAwaiter
+      template <typename Promise>
+      std::coroutine_handle<>
+      await_suspend(std::coroutine_handle<Promise> h) noexcept
       {
-        bool
-        await_ready() noexcept
-        {
-          return false;
-        }
-
-        template <typename Promise>
-        std::coroutine_handle<>
-        await_suspend(std::coroutine_handle<Promise> h) noexcept
-        {
-          if (auto cont = h.promise().continuation)
-            return cont;
-          return std::noop_coroutine();
-        }
-
-        void
-        await_resume() noexcept
-        {}
-      };
-
-      FinalAwaiter
-      final_suspend() noexcept
-      {
-        return {};
+        if (auto cont = h.promise().continuation)
+          return cont;
+        return std::noop_coroutine();
       }
 
       void
-      unhandled_exception()
-      {
-        exception = std::current_exception();
-      }
-
-      void
-      rethrow_if_needed()
-      {
-        if (exception)
-          std::rethrow_exception(exception);
-      }
+      await_resume() noexcept
+      {}
     };
 
-    template <>
-    struct TaskPromiseBase<void>
+    FinalAwaiter
+    final_suspend() noexcept
     {
-      std::coroutine_handle<> continuation{};
-      std::exception_ptr exception{};
-      std::shared_ptr<std::atomic<size_t>> owner_active{};
+      return {};
+    }
 
-      std::suspend_always
-      initial_suspend() noexcept
+    void
+    unhandled_exception()
+    {
+      exception = std::current_exception();
+    }
+
+    void
+    rethrow_if_needed()
+    {
+      if (exception)
+        std::rethrow_exception(exception);
+    }
+  };
+
+  template <>
+  struct TaskPromiseBase<void>
+  {
+    std::coroutine_handle<> continuation{};
+    std::exception_ptr exception{};
+    std::shared_ptr<std::atomic<size_t>> owner_active{};
+
+    std::suspend_always
+    initial_suspend() noexcept
+    {
+      return {};
+    }
+
+    struct FinalAwaiter
+    {
+      bool
+      await_ready() noexcept
       {
-        return {};
+        return false;
       }
 
-      struct FinalAwaiter
+      template <typename Promise>
+      std::coroutine_handle<>
+      await_suspend(std::coroutine_handle<Promise> h) noexcept
       {
-        bool
-        await_ready() noexcept
+        if (auto cont = h.promise().continuation)
+          return cont;
+        if (auto active = std::move(h.promise().owner_active))
         {
-          return false;
+          h.destroy();
+          active->fetch_sub(1, std::memory_order_release);
         }
-
-        template <typename Promise>
-        std::coroutine_handle<>
-        await_suspend(std::coroutine_handle<Promise> h) noexcept
-        {
-          if (auto cont = h.promise().continuation)
-            return cont;
-          if (auto active = std::move(h.promise().owner_active))
-          {
-            h.destroy();
-            active->fetch_sub(1, std::memory_order_release);
-          }
-          return std::noop_coroutine();
-        }
-
-        void
-        await_resume() noexcept
-        {}
-      };
-
-      FinalAwaiter
-      final_suspend() noexcept
-      {
-        return {};
+        return std::noop_coroutine();
       }
 
       void
-      unhandled_exception()
-      {
-        exception = std::current_exception();
-      }
-
-      void
-      rethrow_if_needed()
-      {
-        if (exception)
-          std::rethrow_exception(exception);
-      }
+      await_resume() noexcept
+      {}
     };
-  }  // namespace detail
 
+    FinalAwaiter
+    final_suspend() noexcept
+    {
+      return {};
+    }
+
+    void
+    unhandled_exception()
+    {
+      exception = std::current_exception();
+    }
+
+    void
+    rethrow_if_needed()
+    {
+      if (exception)
+        std::rethrow_exception(exception);
+    }
+  };
+}  // namespace llarp::runtime::detail
+
+namespace llarp::runtime
+{
   template <typename T>
   class [[nodiscard]] Task
   {

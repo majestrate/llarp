@@ -16,32 +16,33 @@ namespace llarp
   struct AbstractRouter;
 }
 
+namespace llarp::consensus::detail
+{
+  using clock_t = std::chrono::steady_clock;
+  using time_point_t = std::chrono::time_point<clock_t>;
+
+  // Returns std::greater on the std::get<N>(v)th element value.
+  template <typename T, size_t N>
+  struct nth_greater
+  {
+    constexpr bool
+    operator()(const T& lhs, const T& rhs) const
+    {
+      return std::greater<std::tuple_element_t<N, T>>{}(std::get<N>(lhs), std::get<N>(rhs));
+    }
+  };
+
+  struct incoming_test_state
+  {
+    time_point_t last_test{};
+    time_point_t last_whine{};
+    bool was_failing = false;
+  };
+
+}  // namespace llarp::consensus::detail
+
 namespace llarp::consensus
 {
-  namespace detail
-  {
-    using clock_t = std::chrono::steady_clock;
-    using time_point_t = std::chrono::time_point<clock_t>;
-
-    // Returns std::greater on the std::get<N>(v)th element value.
-    template <typename T, size_t N>
-    struct nth_greater
-    {
-      constexpr bool
-      operator()(const T& lhs, const T& rhs) const
-      {
-        return std::greater<std::tuple_element_t<N, T>>{}(std::get<N>(lhs), std::get<N>(rhs));
-      }
-    };
-
-    struct incoming_test_state
-    {
-      time_point_t last_test{};
-      time_point_t last_whine{};
-      bool was_failing = false;
-    };
-
-  }  // namespace detail
   using time_point_t = detail::time_point_t;
   using clock_t = detail::clock_t;
 

@@ -7,6 +7,7 @@
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/util/logging.hpp>
 #include <utility>
 
 namespace llarp::exit

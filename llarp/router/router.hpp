@@ -69,21 +69,12 @@ namespace llarp
     path::BuildLimiter m_PathBuildLimiter;
 
     const std::unique_ptr<iwp::Worker>&
-    linkWorker() const override
-    {
-      return m_LinkWorker;
-    }
+    linkWorker() const override;
     const std::unique_ptr<iwp::Hasher>&
-    linkHasher() override
-    {
-      return m_LinkHasher;
-    }
+    linkHasher() override;
 
     path::BuildLimiter&
-    pathBuildLimiter() override
-    {
-      return m_PathBuildLimiter;
-    }
+    pathBuildLimiter() override;
 
     runtime::Task<void>
     RecordPathBuildFailure(RouterID relay) override;
@@ -92,52 +83,31 @@ namespace llarp
     IsInvalidRelay(RouterID relay) const override;
 
     path::TransitWorker&
-    transitWorker() override
-    {
-      return m_TransitWorker;
-    }
+    transitWorker() override;
 
     path::PathWorker&
-    pathWorker() override
-    {
-      return m_PathWorker;
-    }
+    pathWorker() override;
 
     const llarp::net::Platform&
     Net() const override;
 
     llarp_dht_context*
-    dht() const override
-    {
-      return _dht;
-    }
+    dht() const override;
 
     std::optional<std::variant<nuint32_t, nuint128_t>>
     OurPublicIP() const override;
 
     const std::shared_ptr<NodeDB>&
-    nodedb() const override
-    {
-      return _nodedb;
-    }
+    nodedb() const override;
 
     const path::PathContext&
-    pathContext() const override
-    {
-      return paths;
-    }
+    pathContext() const override;
 
     path::PathContext&
-    pathContext() override
-    {
-      return paths;
-    }
+    pathContext() override;
 
     const RouterContact&
-    rc() const override
-    {
-      return _rc;
-    }
+    rc() const override;
 
     void
     TearDown() override;
@@ -152,76 +122,40 @@ namespace llarp
         const std::vector<RouterID>& unfunded) override;
 
     std::unordered_set<RouterID>
-    GetRouterWhitelist() const override
-    {
-      return _rcLookupHandler.Whitelist();
-    }
+    GetRouterWhitelist() const override;
 
     exit::Context&
-    exitContext() override
-    {
-      return _exitContext;
-    }
+    exitContext() override;
 
     const std::shared_ptr<KeyManager>&
-    keyManager() const override
-    {
-      return m_keyManager;
-    }
+    keyManager() const override;
 
     const SecretKey&
-    identity() const override
-    {
-      return _identity;
-    }
+    identity() const override;
 
     const SecretKey&
-    encryption() const override
-    {
-      return _encryption;
-    }
+    encryption() const override;
 
     Profiling&
-    routerProfiling() override
-    {
-      return _routerProfiling;
-    }
+    routerProfiling() override;
 
     const EventLoop_ptr&
-    loop() const override
-    {
-      return _loop;
-    }
+    loop() const override;
 
     runtime::Actor&
-    logicActor() override
-    {
-      return m_LogicActor;
-    }
+    logicActor() override;
 
     runtime::Actor&
-    outboundActor() override
-    {
-      return _outboundMessageHandler.actor();
-    }
+    outboundActor() override;
 
     runtime::Actor&
-    workerActor() override
-    {
-      return m_WorkerActor;
-    }
+    workerActor() override;
 
     runtime::Actor&
-    diskActor() override
-    {
-      return m_DiskActor;
-    }
+    diskActor() override;
 
     vpn::Platform*
-    GetVPNPlatform() const override
-    {
-      return _vpnPlatform.get();
-    }
+    GetVPNPlatform() const override;
 
     runtime::Task<void>
     ScheduleWork() override;
@@ -271,34 +205,21 @@ namespace llarp
     service::Context _hiddenServiceContext;
 
     service::Context&
-    hiddenServiceContext() override
-    {
-      return _hiddenServiceContext;
-    }
+    hiddenServiceContext() override;
 
     const service::Context&
-    hiddenServiceContext() const override
-    {
-      return _hiddenServiceContext;
-    }
+    hiddenServiceContext() const override;
 
     llarp_time_t _lastTick = 0s;
 
     bool
-    LooksAlive() const override
-    {
-      const llarp_time_t now = Now();
-      return now <= _lastTick || (now - _lastTick) <= llarp_time_t{30000};
-    }
+    LooksAlive() const override;
 
     /// bootstrap RCs
     BootstrapList bootstrapRCList;
 
     const std::shared_ptr<RoutePoker>&
-    routePoker() const override
-    {
-      return m_RoutePoker;
-    }
+    routePoker() const override;
 
     std::shared_ptr<RoutePoker> m_RoutePoker;
 
@@ -326,34 +247,19 @@ namespace llarp
     TimePoint_t m_NextExploreAt;
 
     IOutboundMessageHandler&
-    outboundMessageHandler() override
-    {
-      return _outboundMessageHandler;
-    }
+    outboundMessageHandler() override;
 
     IOutboundSessionMaker&
-    outboundSessionMaker() override
-    {
-      return _outboundSessionMaker;
-    }
+    outboundSessionMaker() override;
 
     ILinkManager&
-    linkManager() override
-    {
-      return _linkManager;
-    }
+    linkManager() override;
 
     I_RCLookupHandler&
-    rcLookupHandler() override
-    {
-      return _rcLookupHandler;
-    }
+    rcLookupHandler() override;
 
-    inline int
-    OutboundUDPSocket() const override
-    {
-      return m_OutboundUDPSocket;
-    }
+    int
+    OutboundUDPSocket() const override;
 
     void
     GossipRCIfNeeded(const RouterContact rc) override;
@@ -466,10 +372,7 @@ namespace llarp
     HasClientExit() const override;
 
     const byte_t*
-    pubkey() const override
-    {
-      return seckey_topublic(_identity);
-    }
+    pubkey() const override;
 
     void
     try_connect(fs::path rcfile);
@@ -518,10 +421,7 @@ namespace llarp
     Tick();
 
     llarp_time_t
-    Now() const override
-    {
-      return llarp::time_now_ms();
-    }
+    Now() const override;
 
     /// parse a routing message in a buffer and handle it with a handler if
     /// successful parsing return true on parse and handle success otherwise
@@ -568,10 +468,7 @@ namespace llarp
     std::shared_ptr<Config> m_Config;
 
     std::shared_ptr<Config>
-    GetConfig() const override
-    {
-      return m_Config;
-    }
+    GetConfig() const override;
 
    private:
     llarp_time_t m_LastStatsReport = 0s;
@@ -593,33 +490,20 @@ namespace llarp
     ReportStats();
 
     const RouterContact&
-    GetOurRC() const override
-    {
-      return rc();
-    }
+    GetOurRC() const override;
 
     runtime::Task<bool>
-    HandleLinkMessage(std::shared_ptr<ILinkSession> session, std::span<const byte_t> data) override
-    {
-      return HandleRecvLinkMessageBuffer(std::move(session), data);
-    }
+    HandleLinkMessage(std::shared_ptr<ILinkSession> session, std::span<const byte_t> data) override;
 
     runtime::Task<void>
     HandleLinkMessages(
         std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs) override;
 
     runtime::Task<bool>
-    SignLinkBuffer(Signature& sig, std::span<const byte_t> buf) override
-    {
-      co_await workerActor().schedule();
-      co_return Sign(sig, buf);
-    }
+    SignLinkBuffer(Signature& sig, std::span<const byte_t> buf) override;
 
     void
-    OnPumpDone() override
-    {
-      TriggerPump();
-    }
+    OnPumpDone() override;
 
     runtime::Task<void>
     OnBeforeConnect(RouterContact rc) override;
@@ -671,10 +555,7 @@ namespace llarp
     HandleRouterEvent(tooling::RouterEventPtr event) const override;
 
     virtual bool
-    disableGossipingRC_TestingOnly()
-    {
-      return false;
-    };
+    disableGossipingRC_TestingOnly();
   };
 
 }  // namespace llarp

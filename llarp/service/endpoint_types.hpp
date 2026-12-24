@@ -77,11 +77,7 @@ namespace llarp::service
     mutable llarp_time_t last_report{};
 
     void
-    Clear()
-    {
-      overhead = 0;
-      total = 0;
-    }
+    Clear();
 
     constexpr double
     percent() const
@@ -100,11 +96,7 @@ namespace llarp::service
     }
 
     void
-    RecordOverhead(size_t oh, size_t tot)
-    {
-      overhead += oh;
-      total += tot;
-    }
+    RecordOverhead(size_t oh, size_t tot);
 
     bool
     ShouldReport() const;

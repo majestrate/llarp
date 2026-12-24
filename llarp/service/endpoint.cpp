@@ -61,6 +61,93 @@ namespace llarp::service
     m_RecvQueue.enable();
   }
 
+  std::weak_ptr<bool>
+  Endpoint::AliveToken() const
+  {
+    return m_Alive;
+  }
+
+  bool
+  Endpoint::HasIfAddr() const
+  {
+    return false;
+  }
+
+  net::ipv6addr_t
+  Endpoint::GetIfAddr() const
+  {
+    return {0};
+  }
+
+  std::optional<net::TrafficPolicy>
+  Endpoint::GetExitPolicy() const
+  {
+    return std::nullopt;
+  }
+
+  std::set<IPRange>
+  Endpoint::GetOwnedRanges() const
+  {
+    return {};
+  }
+
+  vpn::EgresPacketRouter*
+  Endpoint::EgresPacketRouter()
+  {
+    return nullptr;
+  }
+
+  vpn::NetworkInterface*
+  Endpoint::GetVPNInterface()
+  {
+    return nullptr;
+  }
+
+  const Identity&
+  Endpoint::GetIdentity() const
+  {
+    return m_Identity;
+  }
+
+  bool
+  Endpoint::ShouldBundleRC() const
+  {
+    return false;
+  }
+
+  llarp_time_t
+  Endpoint::PathAlignmentTimeout() const
+  {
+    constexpr auto DefaultPathAlignmentTimeout = 30s;
+    return DefaultPathAlignmentTimeout;
+  }
+
+  bool
+  Endpoint::SetupNetworking()
+  {
+    // XXX: override me
+    return true;
+  }
+
+  bool
+  Endpoint::IsolationFailed()
+  {
+    // XXX: override me
+    return false;
+  }
+
+  runtime::Actor&
+  Endpoint::actor()
+  {
+    return m_Actor;
+  }
+
+  runtime::Actor*
+  Endpoint::owningActor()
+  {
+    return &m_Actor;
+  }
+
   void
   Endpoint::TriggerRecvFlush()
   {

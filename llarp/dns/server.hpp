@@ -30,16 +30,10 @@ namespace llarp::dns
     virtual ~QueryJob_Base() = default;
 
     Message&
-    Underlying()
-    {
-      return m_Query;
-    }
+    Underlying();
 
     const Message&
-    Underlying() const
-    {
-      return m_Query;
-    }
+    Underlying() const;
 
     /// cancel this operation and inform anyone who cares
     runtime::Task<void>
@@ -87,41 +81,18 @@ namespace llarp::dns
     {}
 
     bool
-    WouldLoop(const SockAddr& to, const SockAddr& from) const override
-    {
-      if (auto ptr = m_Wrapped.lock())
-        return ptr->WouldLoop(to, from);
-      return true;
-    }
+    WouldLoop(const SockAddr& to, const SockAddr& from) const override;
 
     runtime::Task<void>
-    SendTo(const SockAddr& to, const SockAddr& from, std::span<const byte_t> buf) const override
-    {
-      if (not m_Sink)
-        co_return;
-      auto pkt = net::IPPacket::make_udp(from, to, buf);
-      if (pkt.empty())
-        co_return;
-      const std::array<std::span<const byte_t>, 1> batch{pkt.ConstBuffer()};
-      co_await m_Sink->WritePackets(batch);
-    }
+    SendTo(const SockAddr& to, const SockAddr& from, std::span<const byte_t> buf) const override;
 
     /// stop reading packets and end operation
     void
-    Stop() override
-    {
-      if (auto ptr = m_Wrapped.lock())
-        ptr->Stop();
-    }
+    Stop() override;
 
     /// returns the sockaddr we are bound on if applicable
     std::optional<SockAddr>
-    BoundOn() const override
-    {
-      if (auto ptr = m_Wrapped.lock())
-        return ptr->BoundOn();
-      return std::nullopt;
-    }
+    BoundOn() const override;
   };
 
   /// non complex implementation of QueryJob_Base for use in things that
@@ -142,10 +113,7 @@ namespace llarp::dns
     {}
 
     runtime::Task<void>
-    SendReply(std::span<const byte_t> replyBuf) override
-    {
-      co_await src->SendTo(asker, resolver, replyBuf);
-    }
+    SendReply(std::span<const byte_t> replyBuf) override;
   };
 
   /// handler of dns query hooking
@@ -163,24 +131,15 @@ namespace llarp::dns
 
     /// less than via rank
     bool
-    operator<(const Resolver_Base& other) const
-    {
-      return Rank() < other.Rank();
-    }
+    operator<(const Resolver_Base& other) const;
 
     /// greater than via rank
     bool
-    operator>(const Resolver_Base& other) const
-    {
-      return Rank() > other.Rank();
-    }
+    operator>(const Resolver_Base& other) const;
 
     /// get local socket address that queries are sent from
     virtual std::optional<SockAddr>
-    GetLocalAddr() const
-    {
-      return std::nullopt;
-    }
+    GetLocalAddr() const;
 
     /// get printable name
     virtual std::string_view

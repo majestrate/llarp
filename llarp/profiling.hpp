@@ -54,7 +54,7 @@ namespace llarp
   {
     Profiling();
 
-    inline static const int profiling_chances = 4;
+    static constexpr int profiling_chances = 4;
 
     /// generic variant
     bool

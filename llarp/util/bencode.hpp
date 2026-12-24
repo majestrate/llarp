@@ -74,11 +74,15 @@ namespace llarp
     return true;
   }
 
-  namespace bencode_detail
-  {
-    inline static auto logcat = log::Cat("bencode");
-  }
+}  // namespace llarp
 
+namespace llarp::bencode_detail
+{
+  extern const log::CategoryLogger_ptr logcat;
+}
+
+namespace llarp
+{
   template <typename Item_t>
   bool
   BEncodeMaybeReadDictEntry(

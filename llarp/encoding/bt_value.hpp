@@ -40,21 +40,26 @@ namespace llarp
   template <typename T, typename Variant>
   constexpr bool has_alternative_v = has_alternative<T, Variant>::value;
 
-  namespace detail
+}  // namespace llarp
+
+namespace llarp::detail
+{
+  template <typename Tuple, size_t... Is>
+  bt_list
+  tuple_to_list(const Tuple& tuple, std::index_sequence<Is...>)
   {
-    template <typename Tuple, size_t... Is>
-    bt_list
-    tuple_to_list(const Tuple& tuple, std::index_sequence<Is...>)
-    {
-      return {{bt_value{std::get<Is>(tuple)}...}};
-    }
-    template <typename T>
-    constexpr bool is_tuple = false;
-    template <typename... T>
-    constexpr bool is_tuple<std::tuple<T...>> = true;
-    template <typename S, typename T>
-    constexpr bool is_tuple<std::pair<S, T>> = true;
-  }  // namespace detail
+    return {{bt_value{std::get<Is>(tuple)}...}};
+  }
+  template <typename T>
+  constexpr bool is_tuple = false;
+  template <typename... T>
+  constexpr bool is_tuple<std::tuple<T...>> = true;
+  template <typename S, typename T>
+  constexpr bool is_tuple<std::pair<S, T>> = true;
+}  // namespace llarp::detail
+
+namespace llarp
+{
 
   /// Recursive generic type that can fully represent everything valid for a BT serialization.
   /// This is basically just an empty wrapper around the std::variant, except we add some extra
@@ -99,8 +104,7 @@ namespace llarp
     bt_value(T&& v) : bt_variant{std::forward<T>(v)}
     {}
 
-    bt_value(const char* s) : bt_value{std::string_view{s}}
-    {}
+    bt_value(const char* s);
   };
 
 }  // namespace llarp

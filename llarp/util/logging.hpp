@@ -48,18 +48,21 @@ namespace llarp::log
   };
 
   using CategoryLogger_ptr = std::shared_ptr<CategoryLogger>;
+}  // namespace llarp::log
 
-  namespace detail
+namespace llarp::log::detail
+{
+  template <typename... TArgs>
+  std::string
+  make_message(fmt::format_string<TArgs...> format, TArgs&&... args)
   {
-    template <typename... TArgs>
-    std::string
-    make_message(fmt::format_string<TArgs...> format, TArgs&&... args)
-    {
-      return fmt::format(format, std::forward<TArgs>(args)...);
-    }
+    return fmt::format(format, std::forward<TArgs>(args)...);
+  }
 
-  }  // namespace detail
+}  // namespace llarp::log::detail
 
+namespace llarp::log
+{
   template <typename... T>
   struct trace
   {

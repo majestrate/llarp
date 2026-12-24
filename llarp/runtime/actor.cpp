@@ -11,6 +11,136 @@ namespace llarp::runtime
 {
   static auto logcat = log::Cat("actor");
 
+  Actor::Actor(std::chrono::microseconds wait_interval, size_t queue_size) : m_Queue{queue_size}
+  {
+    set_wait_interval(wait_interval);
+  }
+
+  Actor::~Actor()
+  {
+    stop();
+  }
+
+  void
+  Actor::set_wait_interval(std::chrono::microseconds wait_interval) noexcept
+  {
+    const auto clamped =
+        wait_interval > std::chrono::microseconds::zero() ? wait_interval : DefaultWaitInterval;
+    m_WaitIntervalUs.store(clamped.count(), std::memory_order_release);
+  }
+
+  std::chrono::microseconds
+  Actor::wait_interval() const noexcept
+  {
+    return std::chrono::microseconds{m_WaitIntervalUs.load(std::memory_order_acquire)};
+  }
+
+  bool
+  Actor::running() const noexcept
+  {
+    return m_Running.load(std::memory_order_acquire);
+  }
+
+  bool
+  Actor::started() const noexcept
+  {
+    return m_Started.load(std::memory_order_acquire);
+  }
+
+  bool
+  Actor::on_actor() const noexcept
+  {
+    return m_ThreadId.load(std::memory_order_acquire) == std::this_thread::get_id();
+  }
+
+  bool
+  Actor::ScheduleAwaiter::await_ready() const
+  {
+    actor.throw_if_not_running();
+    return actor.on_actor();
+  }
+
+  void
+  Actor::ScheduleAwaiter::await_suspend(std::coroutine_handle<> handle) const
+  {
+    actor.try_post(std::move(handle));
+  }
+
+  bool
+  Actor::ScheduleAwaiter::await_resume() const noexcept
+  {
+    return actor.on_actor();
+  }
+
+  Actor::ScheduleAwaiter
+  Actor::schedule() noexcept
+  {
+    return ScheduleAwaiter{*this};
+  }
+
+  bool
+  Actor::DeferAwaiter::await_ready() const
+  {
+    actor.throw_if_not_running();
+    return false;
+  }
+
+  void
+  Actor::DeferAwaiter::await_suspend(std::coroutine_handle<> handle) const
+  {
+    actor.try_post(std::move(handle));
+  }
+
+  bool
+  Actor::DeferAwaiter::await_resume() const noexcept
+  {
+    return actor.on_actor();
+  }
+
+  Actor::DeferAwaiter
+  Actor::defer() noexcept
+  {
+    return DeferAwaiter{*this};
+  }
+
+  size_t
+  Actor::active_tasks() const noexcept
+  {
+    return m_ActiveTasks->load(std::memory_order_acquire);
+  }
+
+  Actor::ActorScopeGuard::ActorScopeGuard(Actor& prev, Actor& curr)
+      : m_PreviousActor(prev), m_CurrentActor(curr)
+  {
+    m_CurrentActor.dispatch(
+        [actor = &m_CurrentActor]() noexcept -> Task<void> { co_await actor->schedule(); });
+  }
+
+  Actor::ActorScopeGuard::~ActorScopeGuard() noexcept
+  {
+    try
+    {
+      m_PreviousActor.dispatch(
+          [actor = &m_PreviousActor]() noexcept -> Task<void> { co_await actor->schedule(); });
+    }
+    catch (...)
+    {
+      // destructor must not propagate exceptions during shutdown
+    }
+  }
+
+  Actor::ActorScopeGuard::
+  operator bool() const noexcept
+  {
+    return m_CurrentActor.running();
+  }
+
+  Actor::ActorScopeGuard
+  Actor::EnterScope(Actor& actor)
+  {
+    return ActorScopeGuard{*this, actor};
+  }
+
   std::string
   Actor::name_copy() const
   {

@@ -1,0 +1,497 @@
+#include <llarp/encoding/bt_serialize.hpp>
+
+namespace llarp
+{
+  bt_value
+  bt_get(std::string_view s)
+  {
+    return bt_deserialize<bt_value>(s);
+  }
+
+  bt_list_consumer::bt_list_consumer(std::string_view data, load_tag) : data{data}
+  {}
+
+  bt_list_consumer::bt_list_consumer(std::string_view data_) : bt_list_consumer{data_, load_tag{}}
+  {
+    if (data.empty())
+      throw std::runtime_error{"Cannot create a bt_list_consumer with an empty string_view"};
+    if (data[0] != 'l')
+      throw std::runtime_error{"Cannot create a bt_list_consumer with non-list data"};
+    data.remove_prefix(1);
+  }
+
+  bool
+  bt_list_consumer::is_finished() const
+  {
+    return data.front() == 'e';
+  }
+
+  bool
+  bt_list_consumer::is_string() const
+  {
+    return data.front() >= '0' && data.front() <= '9';
+  }
+
+  bool
+  bt_list_consumer::is_integer() const
+  {
+    return data.front() == 'i';
+  }
+
+  bool
+  bt_list_consumer::is_negative_integer() const
+  {
+    return is_integer() && data.size() >= 2 && data[1] == '-';
+  }
+
+  bool
+  bt_list_consumer::is_unsigned_integer() const
+  {
+    return is_integer() && data.size() >= 2 && data[1] >= '0' && data[1] <= '9';
+  }
+
+  bool
+  bt_list_consumer::is_list() const
+  {
+    return data.front() == 'l';
+  }
+
+  bool
+  bt_list_consumer::is_dict() const
+  {
+    return data.front() == 'd';
+  }
+
+  std::span<const byte_t>
+  bt_list_consumer::consume_span()
+  {
+    auto value = consume_string_view();
+    return {reinterpret_cast<const byte_t*>(value.data()), value.size()};
+  }
+
+  bt_list_consumer
+  bt_list_consumer::consume_list_consumer()
+  {
+    return consume_list_data();
+  }
+
+  bt_dict_consumer
+  bt_list_consumer::consume_dict_consumer()
+  {
+    return consume_dict_data();
+  }
+
+  size_t
+  bt_list_consumer::consumed_bytes() const
+  {
+    return static_cast<size_t>(data.data() - start);
+  }
+
+  void
+  bt_list_consumer::consume_end()
+  {
+    while (not is_finished())
+      skip_value();
+    if (data.empty() or data.front() != 'e')
+      throw bt_deserialize_invalid{"missing list terminator"};
+    data.remove_prefix(1);
+  }
+
+  void
+  bt_list_consumer::skip_value()
+  {
+    if (is_string())
+      consume_string_view();
+    else if (is_integer())
+      detail::bt_deserialize_integer(data);
+    else if (is_list())
+      consume_list_data();
+    else if (is_dict())
+      consume_dict_data();
+    else
+      throw bt_deserialize_invalid_type{"next bt value has unknown type"};
+  }
+
+  void
+  bt_list_consumer::finish()
+  {
+    while (!is_finished())
+      skip_value();
+
+    // If we consumed the entire buffer we should have only the terminating 'e' left (and
+    // `is_finished()` already checked that it is in fact an `e`).
+    if (data.size() != 1)
+      throw bt_deserialize_invalid{"Dict finished without consuming the entire buffer"};
+  }
+
+  bool
+  bt_dict_consumer::consume_key()
+  {
+    if (key_.data())
+      return true;
+    if (data.empty())
+      throw bt_deserialize_invalid_type{"expected a key or dict end, found end of string"};
+    if (data[0] == 'e')
+      return false;
+    key_ = bt_list_consumer::consume_string_view();
+    if (data.empty() || data[0] == 'e')
+      throw bt_deserialize_invalid{"dict key isn't followed by a value"};
+    return true;
+  }
+
+  std::string_view
+  bt_dict_consumer::flush_key()
+  {
+    std::string_view k;
+    k.swap(key_);
+    return k;
+  }
+
+  bt_dict_consumer::bt_dict_consumer(std::string_view data_) : bt_list_consumer{data_, load_tag{}}
+  {
+    if (data.empty())
+      throw std::runtime_error{"Cannot create a bt_dict_consumer with an empty string_view"};
+    if (data.size() < 2 || data[0] != 'd')
+      throw std::runtime_error{"Cannot create a bt_dict_consumer with non-dict data"};
+    data.remove_prefix(1);
+  }
+
+  bool
+  bt_dict_consumer::is_finished()
+  {
+    return !consume_key() && data.front() == 'e';
+  }
+
+  bt_dict_consumer::
+  operator bool()
+  {
+    return !is_finished();
+  }
+
+  bool
+  bt_dict_consumer::is_string()
+  {
+    return consume_key() && data.front() >= '0' && data.front() <= '9';
+  }
+
+  bool
+  bt_dict_consumer::is_integer()
+  {
+    return consume_key() && data.front() == 'i';
+  }
+
+  bool
+  bt_dict_consumer::is_negative_integer()
+  {
+    return is_integer() && data.size() >= 2 && data[1] == '-';
+  }
+
+  bool
+  bt_dict_consumer::is_unsigned_integer()
+  {
+    return is_integer() && data.size() >= 2 && data[1] >= '0' && data[1] <= '9';
+  }
+
+  bool
+  bt_dict_consumer::is_list()
+  {
+    return consume_key() && data.front() == 'l';
+  }
+
+  bool
+  bt_dict_consumer::is_dict()
+  {
+    return consume_key() && data.front() == 'd';
+  }
+
+  std::string_view
+  bt_dict_consumer::key()
+  {
+    if (!consume_key())
+      throw bt_deserialize_invalid{"Cannot access next key: at the end of the dict"};
+    return key_;
+  }
+
+  std::pair<std::string_view, std::span<const byte_t>>
+  bt_dict_consumer::next_span()
+  {
+    if (!is_string())
+      throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
+    std::pair<std::string_view, std::span<const byte_t>> ret;
+    ret.second = bt_list_consumer::consume_span();
+    ret.first = flush_key();
+    return ret;
+  }
+
+  std::pair<std::string_view, bt_list_consumer>
+  bt_dict_consumer::next_list_consumer()
+  {
+    return next_list_data();
+  }
+
+  std::pair<std::string_view, bt_dict_consumer>
+  bt_dict_consumer::next_dict_consumer()
+  {
+    return next_dict_data();
+  }
+
+  bool
+  bt_dict_consumer::skip_until(std::string_view find)
+  {
+    while (consume_key() && key_ < find)
+    {
+      flush_key();
+      skip_value();
+    }
+    return key_ == find;
+  }
+
+  void
+  bt_dict_consumer::required(std::string_view find)
+  {
+    if (!skip_until(find))
+      throw std::out_of_range{"Key " + std::string{find} + " not found!"};
+  }
+
+  std::span<const byte_t>
+  bt_dict_consumer::consume_span()
+  {
+    return next_span().second;
+  }
+
+  bt_list_consumer
+  bt_dict_consumer::consume_list_consumer()
+  {
+    return consume_list_data();
+  }
+
+  bt_dict_consumer
+  bt_dict_consumer::consume_dict_consumer()
+  {
+    return consume_dict_data();
+  }
+
+  size_t
+  bt_dict_consumer::consumed_bytes() const
+  {
+    return static_cast<size_t>(data.data() - start);
+  }
+
+  void
+  bt_dict_consumer::consume_end()
+  {
+    while (not is_finished())
+    {
+      flush_key();
+      skip_value();
+    }
+    if (data.empty() or data.front() != 'e')
+      throw bt_deserialize_invalid{"missing dict terminator"};
+    data.remove_prefix(1);
+  }
+
+  void
+  bt_dict_consumer::finish()
+  {
+    while (!is_finished())
+    {
+      flush_key();
+      skip_value();
+    }
+    // If we consumed the entire buffer we should have only the terminating 'e' left (and
+    // `is_finished()` already checked that it is in fact an `e`).
+    if (data.size() != 1)
+      throw bt_deserialize_invalid{"Dict finished without consuming the entire buffer"};
+  }
+}  // namespace llarp
+
+namespace llarp::detail
+{
+  using namespace std::literals;
+
+  uint64_t
+  extract_unsigned(std::string_view&& s)
+  {
+    return extract_unsigned(s);
+  }
+
+  void
+  bt_need_more(const std::string_view& s)
+  {
+    if (s.empty())
+      throw bt_deserialize_invalid{"Unexpected end of string while deserializing"};
+  }
+
+  /// Reads digits into an unsigned 64-bit int.
+  uint64_t
+  extract_unsigned(std::string_view& s)
+  {
+    uint64_t uval = 0;
+    bool once = false;
+    while (!s.empty() && (s[0] >= '0' && s[0] <= '9'))
+    {
+      once = true;
+      uint64_t bigger = uval * 10 + (s[0] - '0');
+      s.remove_prefix(1);
+      if (bigger < uval)  // overflow
+        throw bt_deserialize_invalid(
+            "Integer deserialization failed: value is too large for a 64-bit int");
+      uval = bigger;
+    }
+    if (!once)
+      throw bt_deserialize_invalid{"Expected 0-9 was not found"};
+    return uval;
+  }
+
+  void
+  bt_serialize<std::string_view>::operator()(std::ostream& os, const std::string_view& val)
+  {
+    os << val.size();
+    os.put(':');
+    os.write(val.data(), val.size());
+  }
+
+  void
+  bt_deserialize<std::string_view>::operator()(std::string_view& s, std::string_view& val)
+  {
+    if (s.size() < 2)
+      throw bt_deserialize_invalid{"Deserialize failed: given data is not an bt-encoded string"};
+    if (s[0] < '0' || s[0] > '9')
+      throw bt_deserialize_invalid_type{"Expected 0-9 but found '"s + s[0] + "'"};
+    auto len = static_cast<size_t>(extract_unsigned(s));
+    if (s.empty() || s[0] != ':')
+      throw bt_deserialize_invalid{"Did not find expected ':' during string deserialization"};
+    s.remove_prefix(1);
+
+    if (len > s.size())
+      throw bt_deserialize_invalid{
+          "String deserialization failed: encoded string length is longer than the "
+          "serialized data"};
+
+    val = s.substr(0, len);
+    s.remove_prefix(len);
+  }
+
+  void
+  bt_serialize<std::string>::operator()(std::ostream& os, const std::string& val)
+  {
+    bt_serialize<std::string_view>{}(os, val);
+  }
+
+  void
+  bt_deserialize<std::string>::operator()(std::string_view& s, std::string& val)
+  {
+    std::string_view view;
+    bt_deserialize<std::string_view>{}(s, view);
+    val = {view.data(), view.size()};
+  }
+
+  void
+  bt_serialize<char*>::operator()(std::ostream& os, const char* str)
+  {
+    bt_serialize<std::string_view>{}(os, {str, std::strlen(str)});
+  }
+
+  // Check that we are on a 2's complement architecture.
+  static_assert(
+      std::numeric_limits<int64_t>::min() + std::numeric_limits<int64_t>::max() == -1
+          && static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + uint64_t{1}
+              == (uint64_t{1} << 63),
+      "Non 2s-complement architecture not supported!");
+
+  std::pair<some64, bool>
+  bt_deserialize_integer(std::string_view& s)
+  {
+    // Smallest possible encoded integer is 3 chars: "i0e"
+    if (s.size() < 3)
+      throw bt_deserialize_invalid(
+          "Deserialization failed: end of string found where integer expected");
+    if (s[0] != 'i')
+      throw bt_deserialize_invalid_type(
+          "Deserialization failed: expected 'i', found '"s + s[0] + '\'');
+    s.remove_prefix(1);
+    std::pair<some64, bool> result;
+    auto& [val, negative] = result;
+    if (s[0] == '-')
+    {
+      negative = true;
+      s.remove_prefix(1);
+      val.u64 = extract_unsigned(s);
+      if (val.u64 > (uint64_t{1} << 63))
+        throw bt_deserialize_invalid(
+            "Deserialization of integer failed: negative integer value is too large "
+            "for a 64-bit signed int");
+      val.i64 = -static_cast<int64_t>(val.u64);
+    }
+    else
+    {
+      val.u64 = extract_unsigned(s);
+    }
+
+    if (s.empty())
+      throw bt_deserialize_invalid(
+          "Integer deserialization failed: encountered end of string before integer was "
+          "finished");
+    if (s[0] != 'e')
+      throw bt_deserialize_invalid(
+          "Integer deserialization failed: expected digit or 'e', found '"s + s[0] + '\'');
+    s.remove_prefix(1);
+
+    return result;
+  }
+
+  void
+  bt_deserialize<bt_value, void>::operator()(std::string_view& s, bt_value& val)
+  {
+    if (s.size() < 2)
+      throw bt_deserialize_invalid(
+          "Deserialization failed: end of string found where bt-encoded value expected");
+
+    switch (s[0])
+    {
+      case 'd':
+      {
+        bt_dict dict;
+        bt_deserialize<bt_dict>{}(s, dict);
+        val = std::move(dict);
+        break;
+      }
+      case 'l':
+      {
+        bt_list list;
+        bt_deserialize<bt_list>{}(s, list);
+        val = std::move(list);
+        break;
+      }
+      case 'i':
+      {
+        auto [v, negative] = bt_deserialize_integer(s);
+        if (negative)
+          val = v.i64;
+        else
+          val = v.u64;
+        break;
+      }
+      case '0':
+      case '1':
+      case '2':
+      case '3':
+      case '4':
+      case '5':
+      case '6':
+      case '7':
+      case '8':
+      case '9':
+      {
+        std::string str;
+        bt_deserialize<std::string>{}(s, str);
+        val = std::move(str);
+        break;
+      }
+      default:
+        throw bt_deserialize_invalid(
+            "Deserialize failed: encountered invalid value '"s + s[0]
+            + "'; expected one of [0-9idl]");
+    }
+  }
+}  // namespace llarp::detail

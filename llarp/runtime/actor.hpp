@@ -32,19 +32,12 @@ namespace llarp::runtime
 
     explicit Actor(
         std::chrono::microseconds wait_interval = DefaultWaitInterval,
-        size_t queue_size = DefaultQueueSize)
-        : m_Queue{queue_size}
-    {
-      set_wait_interval(wait_interval);
-    }
+        size_t queue_size = DefaultQueueSize);
     Actor(const Actor&) = delete;
     Actor&
     operator=(const Actor&) = delete;
 
-    ~Actor()
-    {
-      stop();
-    }
+    ~Actor();
 
     void
     start(std::string name);
@@ -56,36 +49,19 @@ namespace llarp::runtime
     stop();
 
     void
-    set_wait_interval(std::chrono::microseconds wait_interval) noexcept
-    {
-      const auto clamped =
-          wait_interval > std::chrono::microseconds::zero() ? wait_interval : DefaultWaitInterval;
-      m_WaitIntervalUs.store(clamped.count(), std::memory_order_release);
-    }
+    set_wait_interval(std::chrono::microseconds wait_interval) noexcept;
 
     std::chrono::microseconds
-    wait_interval() const noexcept
-    {
-      return std::chrono::microseconds{m_WaitIntervalUs.load(std::memory_order_acquire)};
-    }
+    wait_interval() const noexcept;
 
     bool
-    running() const noexcept
-    {
-      return m_Running.load(std::memory_order_acquire);
-    }
+    running() const noexcept;
 
     bool
-    started() const noexcept
-    {
-      return m_Started.load(std::memory_order_acquire);
-    }
+    started() const noexcept;
 
     bool
-    on_actor() const noexcept
-    {
-      return m_ThreadId.load(std::memory_order_acquire) == std::this_thread::get_id();
-    }
+    on_actor() const noexcept;
 
     /// Queue a suspended coroutine onto this actor. Throws if the actor is not
     /// running or the mailbox rejects the handle.
@@ -97,65 +73,39 @@ namespace llarp::runtime
       Actor& actor;
 
       bool
-      await_ready() const
-      {
-        actor.throw_if_not_running();
-        return actor.on_actor();
-      }
+      await_ready() const;
 
       void
-      await_suspend(std::coroutine_handle<> handle) const
-      {
-        actor.try_post(std::move(handle));
-      }
+      await_suspend(std::coroutine_handle<> handle) const;
 
       bool
-      await_resume() const noexcept
-      {
-        return actor.on_actor();
-      }
+      await_resume() const noexcept;
     };
 
     /// Hop onto this actor if not already running on it.
     /// Throws if the actor is not running. After an in-flight hop, evaluates
     /// to false if the actor stopped before resume.
     ScheduleAwaiter
-    schedule() noexcept
-    {
-      return ScheduleAwaiter{*this};
-    }
+    schedule() noexcept;
 
     struct DeferAwaiter
     {
       Actor& actor;
 
       bool
-      await_ready() const
-      {
-        actor.throw_if_not_running();
-        return false;
-      }
+      await_ready() const;
 
       void
-      await_suspend(std::coroutine_handle<> handle) const
-      {
-        actor.try_post(std::move(handle));
-      }
+      await_suspend(std::coroutine_handle<> handle) const;
 
       bool
-      await_resume() const noexcept
-      {
-        return actor.on_actor();
-      }
+      await_resume() const noexcept;
     };
 
     /// Always queue onto the back of this actor's mailbox when running,
     /// avoiding re-entrancy when triggered from the actor itself.
     DeferAwaiter
-    defer() noexcept
-    {
-      return DeferAwaiter{*this};
-    }
+    defer() noexcept;
 
    public:
     /// Hop onto this actor, run `fn`, and return its result.
@@ -242,46 +192,22 @@ namespace llarp::runtime
     }
 
     size_t
-    active_tasks() const noexcept
-    {
-      return m_ActiveTasks->load(std::memory_order_acquire);
-    }
+    active_tasks() const noexcept;
 
     /// RAII scope wrapper for entering and exiting an actor's scope.
     struct ActorScopeGuard
     {
       Actor& m_PreviousActor;
       Actor& m_CurrentActor;
-      ActorScopeGuard(Actor& prev, Actor& curr) : m_PreviousActor(prev), m_CurrentActor(curr)
-      {
-        m_CurrentActor.dispatch(
-            [actor = &m_CurrentActor]() noexcept -> Task<void> { co_await actor->schedule(); });
-      }
+      ActorScopeGuard(Actor& prev, Actor& curr);
 
-      ~ActorScopeGuard() noexcept
-      {
-        try
-        {
-          m_PreviousActor.dispatch(
-              [actor = &m_PreviousActor]() noexcept -> Task<void> { co_await actor->schedule(); });
-        }
-        catch (...)
-        {
-          // destructor must not propagate exceptions during shutdown
-        }
-      }
+      ~ActorScopeGuard() noexcept;
 
-      operator bool() const noexcept
-      {
-        return m_CurrentActor.running();
-      }
+      operator bool() const noexcept;
     };
 
     ActorScopeGuard
-    EnterScope(Actor& actor)
-    {
-      return ActorScopeGuard{*this, actor};
-    }
+    EnterScope(Actor& actor);
 
    private:
     void

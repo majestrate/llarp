@@ -137,16 +137,10 @@ namespace llarp::path
     ~Path() override;
 
     runtime::Actor&
-    owningActor() const noexcept override
-    {
-      return m_Actor;
-    }
+    owningActor() const noexcept override;
 
     PathRole
-    Role() const
-    {
-      return _role;
-    }
+    Role() const;
 
     struct Hash
     {
@@ -208,37 +202,22 @@ namespace llarp::path
     }
 
     void
-    MarkActive(llarp_time_t now)
-    {
-      m_LastRecvMessage = std::max(now, m_LastRecvMessage);
-    }
+    MarkActive(llarp_time_t now);
 
     /// return true if ALL of the specified roles are supported
     bool
-    SupportsAllRoles(PathRole roles) const
-    {
-      return (_role & roles) == roles;
-    }
+    SupportsAllRoles(PathRole roles) const;
 
     /// return true if ANY of the specified roles are supported
     bool
-    SupportsAnyRoles(PathRole roles) const
-    {
-      return roles == ePathRoleAny || (_role | roles) != 0;
-    }
+    SupportsAnyRoles(PathRole roles) const;
 
     /// clear role bits
     void
-    ClearRoles(PathRole roles)
-    {
-      _role &= ~roles;
-    }
+    ClearRoles(PathRole roles);
 
     PathStatus
-    Status() const
-    {
-      return _status;
-    }
+    Status() const;
 
     // handle data in upstream direction
     runtime::Task<bool>
@@ -255,10 +234,7 @@ namespace llarp::path
     HopsString() const;
 
     llarp_time_t
-    LastRemoteActivityAt() const override
-    {
-      return m_LastRecvMessage;
-    }
+    LastRemoteActivityAt() const override;
 
     runtime::Task<bool>
     HandleLRSM(uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r) override;
@@ -267,16 +243,10 @@ namespace llarp::path
     EnterState(PathStatus st, llarp_time_t now);
 
     llarp_time_t
-    ExpireTime() const
-    {
-      return buildStarted + hops[0].lifetime;
-    }
+    ExpireTime() const;
 
     bool
-    ExpiresSoon(llarp_time_t now, llarp_time_t dlt = 5s) const override
-    {
-      return now >= (ExpireTime() - dlt);
-    }
+    ExpiresSoon(llarp_time_t now, llarp_time_t dlt = 5s) const override;
 
     bool
     Expired(llarp_time_t now) const override;

@@ -173,40 +173,22 @@ namespace llarp::net
     bool
     Load(std::span<const byte_t> buf);
 
-    inline std::span<const byte_t>
-    ConstBuffer() const
-    {
-      return {_buf.data(), _buf.size()};
-    }
+    std::span<const byte_t>
+    ConstBuffer() const;
 
     /// steal the underlying vector
-    inline std::vector<byte_t>
-    steal()
-    {
-      std::vector<byte_t> buf;
-      buf.resize(0);
-      std::swap(_buf, buf);
-      return buf;
-    }
+    std::vector<byte_t>
+    steal();
 
     /// resize underlying buffer.
-    inline void
-    truncate(size_t sz)
-    {
-      _buf.resize(sz);
-    }
+    void
+    truncate(size_t sz);
 
-    inline byte_t*
-    data()
-    {
-      return _buf.data();
-    }
+    byte_t*
+    data();
 
-    inline const byte_t*
-    data() const
-    {
-      return _buf.data();
-    }
+    const byte_t*
+    data() const;
 
     constexpr size_t
     capacity() const
@@ -214,17 +196,11 @@ namespace llarp::net
       return _max_size;
     }
 
-    inline size_t
-    size() const
-    {
-      return _buf.size();
-    }
+    size_t
+    size() const;
 
-    inline bool
-    empty() const
-    {
-      return _buf.empty();
-    }
+    bool
+    empty() const;
 
     byte_view_t
     view() const;
@@ -232,144 +208,65 @@ namespace llarp::net
     size_t
     payload_offset() const;
 
-    inline const byte_t&
-    icmp_type() const
-    {
-      return view()[payload_offset()];
-    }
+    const byte_t&
+    icmp_type() const;
 
-    inline const byte_t&
-    icmp_code() const
-    {
-      const auto off = payload_offset();
-      bounds_check(off + 1);
-      return view()[off + 1];
-    }
+    const byte_t&
+    icmp_code() const;
 
-    inline byte_t&
-    icmp_type()
-    {
-      return _buf[payload_offset()];
-    }
+    byte_t&
+    icmp_type();
 
-    inline byte_t&
-    icmp_code()
-    {
-      const auto off = payload_offset();
-      bounds_check(off + 1);
-      return _buf[off + 1];
-    }
+    byte_t&
+    icmp_code();
 
-    inline const uint16_t&
-    icmp_checksum() const
-    {
-      const auto off = payload_offset();
-      bounds_check(off + 2, sizeof(uint16_t));
-      const byte_t* ptr = view().data() + off + 2;
-      return *reinterpret_cast<const uint16_t*>(ptr);
-    }
+    const uint16_t&
+    icmp_checksum() const;
 
-    inline uint16_t*
-    icmp_checksum()
-    {
-      const auto off = payload_offset();
-      bounds_check(off + 2, sizeof(uint16_t));
-      byte_t* ptr = data() + off + 2;
-      return reinterpret_cast<uint16_t*>(ptr);
-    }
+    uint16_t*
+    icmp_checksum();
 
     struct CompareSize
     {
       bool
-      operator()(const IPPacket& left, const IPPacket& right)
-      {
-        return left.size() < right.size();
-      }
+      operator()(const IPPacket& left, const IPPacket& right);
     };
 
     struct CompareOrder
     {
       bool
-      operator()(const IPPacket& left, const IPPacket& right) const
-      {
-        return left.timestamp > right.timestamp;
-      }
+      operator()(const IPPacket& left, const IPPacket& right) const;
     };
 
-    inline ip_header*
-    Header()
-    {
-      return reinterpret_cast<ip_header*>(data());
-    }
+    ip_header*
+    Header();
 
-    inline const ip_header*
-    Header() const
-    {
-      return reinterpret_cast<const ip_header*>(data());
-    }
+    const ip_header*
+    Header() const;
 
-    inline ipv6_header*
-    HeaderV6()
-    {
-      return reinterpret_cast<ipv6_header*>(data());
-    }
+    ipv6_header*
+    HeaderV6();
 
-    inline const ipv6_header*
-    HeaderV6() const
-    {
-      return reinterpret_cast<const ipv6_header*>(data());
-    }
+    const ipv6_header*
+    HeaderV6() const;
 
-    inline int
-    Version() const
-    {
-      if (_buf.empty())
-        return 0;
-      return Header()->version;
-    }
+    int
+    Version() const;
 
-    inline byte_t
-    protocol() const
-    {
-      if (IsV4())
-        return Header()->protocol;
-      if (IsV6())
-        return HeaderV6()->protocol;
-      return 0;
-    }
+    byte_t
+    protocol() const;
 
-    inline bool
-    IsV4() const
-    {
-      return _buf.size() >= sizeof(ip_header) && Version() == 4;
-    }
+    bool
+    IsV4() const;
 
-    inline bool
-    IsV6() const
-    {
-      return _buf.size() >= sizeof(ipv6_header) && Version() == 6;
-    }
+    bool
+    IsV6() const;
 
-    inline service::ProtocolType
-    ServiceProtocol() const
-    {
-      if (IsV4())
-        return service::ProtocolType::TrafficV4;
-      if (IsV6())
-        return service::ProtocolType::TrafficV6;
+    service::ProtocolType
+    ServiceProtocol() const;
 
-      return service::ProtocolType::Control;
-    }
-
-    inline int
-    AF() const
-    {
-      if (IsV4())
-        return AF_INET;
-      if (IsV6())
-        return AF_INET6;
-      return AF_UNSPEC;
-    }
+    int
+    AF() const;
 
     net::ipv6addr_t
     srcv6() const;
@@ -395,27 +292,11 @@ namespace llarp::net
     net::ipv6addr_t
     dst4to6Lan() const;
 
-    inline net::ipaddr_t
-    srcaddr() const
-    {
-      if (IsV4())
-        return srcv4();
-      else if (IsV6())
-        return srcv6();
-      else
-        throw std::runtime_error{"invalid ip packet"};
-    }
+    net::ipaddr_t
+    srcaddr() const;
 
-    inline net::ipaddr_t
-    dstaddr() const
-    {
-      if (IsV4())
-        return dstv4();
-      else if (IsV6())
-        return dstv6();
-      else
-        throw std::runtime_error{"invalid ip packet"};
-    }
+    net::ipaddr_t
+    dstaddr() const;
 
     SockAddr
     src() const;
@@ -435,21 +316,11 @@ namespace llarp::net
     std::optional<std::pair<const char*, size_t>>
     L4Data() const;
 
-    inline std::optional<std::span<const byte_t>>
-    L4Buffer() const
-    {
-      if (auto data = L4Data())
-        return std::span<const byte_t>{reinterpret_cast<const byte_t*>(data->first), data->second};
-      return std::nullopt;
-    }
+    std::optional<std::span<const byte_t>>
+    L4Buffer() const;
 
-    inline std::optional<OwnedBuffer>
-    L4OwnedBuffer() const
-    {
-      if (auto data = L4Data())
-        return OwnedBuffer{reinterpret_cast<const byte_t*>(data->first), data->second};
-      return std::nullopt;
-    }
+    std::optional<OwnedBuffer>
+    L4OwnedBuffer() const;
 
     void
     UpdateIPv4Address(nuint32_t src, nuint32_t dst);

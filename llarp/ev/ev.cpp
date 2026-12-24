@@ -85,55 +85,56 @@ namespace llarp
   TCPAcceptor::TCPAcceptor(TCPConnectionPool& pool) : m_Pool{pool}
   {}
 
-  namespace detail
-  {
-    SendMMsgResult
-    udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
-    {
-#ifdef __linux__
-      std::vector<::mmsghdr> msgs(bufs.size());
-      std::vector<::iovec> iovs(bufs.size());
-      const int send_flags = static_cast<int>(
-          static_cast<unsigned>(MSG_DONTWAIT) | static_cast<unsigned>(MSG_NOSIGNAL));
-      auto* name =
-          const_cast<void*>(reinterpret_cast<const void*>(static_cast<const sockaddr*>(dest)));
-      const auto namelen = dest.sockaddr_len();
-      for (size_t i = 0; i < bufs.size(); ++i)
-      {
-        iovs[i].iov_base = const_cast<byte_t*>(bufs[i].data());
-        iovs[i].iov_len = bufs[i].size();
-        auto& hdr = msgs[i].msg_hdr;
-        hdr.msg_name = name;
-        hdr.msg_namelen = namelen;
-        hdr.msg_iov = &iovs[i];
-        hdr.msg_iovlen = 1;
-      }
-
-      size_t offset = 0;
-      while (offset < msgs.size())
-      {
-        const int ret = ::sendmmsg(
-            fd, msgs.data() + offset, static_cast<unsigned int>(msgs.size() - offset), send_flags);
-        if (ret < 0)
-        {
-          const int err = errno;
-          if (err == EINTR)
-            continue;
-          if (err == EAGAIN or err == EWOULDBLOCK or err == ENOBUFS)
-            return SendMMsgResult{.sent = offset, .would_block = true, .error = false};
-          return SendMMsgResult{.sent = offset, .would_block = false, .error = true};
-        }
-        if (ret == 0)
-          return SendMMsgResult{.sent = offset, .would_block = false, .error = true};
-        offset += static_cast<size_t>(ret);
-      }
-      return SendMMsgResult{.sent = offset, .would_block = false, .error = false};
-#else
-      (void)fd;
-      (void)dest;
-      (void)bufs;
-      return SendMMsgResult{.sent = 0, .would_block = true, .error = false};
-#endif
-    }
-  }  // namespace detail
 }  // namespace llarp
+
+namespace llarp::detail
+{
+  SendMMsgResult
+  udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
+  {
+#ifdef __linux__
+    std::vector<::mmsghdr> msgs(bufs.size());
+    std::vector<::iovec> iovs(bufs.size());
+    const int send_flags =
+        static_cast<int>(static_cast<unsigned>(MSG_DONTWAIT) | static_cast<unsigned>(MSG_NOSIGNAL));
+    auto* name =
+        const_cast<void*>(reinterpret_cast<const void*>(static_cast<const sockaddr*>(dest)));
+    const auto namelen = dest.sockaddr_len();
+    for (size_t i = 0; i < bufs.size(); ++i)
+    {
+      iovs[i].iov_base = const_cast<byte_t*>(bufs[i].data());
+      iovs[i].iov_len = bufs[i].size();
+      auto& hdr = msgs[i].msg_hdr;
+      hdr.msg_name = name;
+      hdr.msg_namelen = namelen;
+      hdr.msg_iov = &iovs[i];
+      hdr.msg_iovlen = 1;
+    }
+
+    size_t offset = 0;
+    while (offset < msgs.size())
+    {
+      const int ret = ::sendmmsg(
+          fd, msgs.data() + offset, static_cast<unsigned int>(msgs.size() - offset), send_flags);
+      if (ret < 0)
+      {
+        const int err = errno;
+        if (err == EINTR)
+          continue;
+        if (err == EAGAIN or err == EWOULDBLOCK or err == ENOBUFS)
+          return SendMMsgResult{.sent = offset, .would_block = true, .error = false};
+        return SendMMsgResult{.sent = offset, .would_block = false, .error = true};
+      }
+      if (ret == 0)
+        return SendMMsgResult{.sent = offset, .would_block = false, .error = true};
+      offset += static_cast<size_t>(ret);
+    }
+    return SendMMsgResult{.sent = offset, .would_block = false, .error = false};
+#else
+    (void)fd;
+    (void)dest;
+    (void)bufs;
+    return SendMMsgResult{.sent = 0, .would_block = true, .error = false};
+#endif
+  }
+}  // namespace llarp::detail

@@ -64,58 +64,63 @@ namespace llarp
   }
 #endif
 
-  namespace detail
+}  // namespace llarp
+
+namespace llarp::detail
+{
+
+  template <typename T>
+  constexpr bool is_span = false;
+  template <typename T, std::size_t Extent>
+  constexpr bool is_span<std::span<T, Extent>> = true;
+
+  template <typename T>
+  constexpr bool is_string_view_compatible = std::is_convertible_v<T, std::string_view>
+      || std::is_constructible_v<std::span<const unsigned char>, const T&>
+      || std::is_constructible_v<std::span<const std::byte>, const T&>;
+
+  template <typename Char, typename = std::enable_if_t<sizeof(Char) == 1>>
+  std::string_view
+  to_sv(std::span<const Char> x)
   {
+    return {reinterpret_cast<const char*>(x.data()), x.size()};
+  }
 
-    template <typename T>
-    constexpr bool is_span = false;
-    template <typename T, std::size_t Extent>
-    constexpr bool is_span<std::span<T, Extent>> = true;
+  template <typename Class, typename SignFunc>
+  auto
+  append_signature_helper(Class& self, SignFunc sign)
+  {
+    using Char = std::conditional_t<
+        std::is_invocable_v<SignFunc, std::string_view&&>,
+        char,
+        std::conditional_t<
+            std::is_invocable_v<SignFunc, std::span<const unsigned char>&&>,
+            unsigned char,
+            std::conditional_t<
+                std::is_invocable_v<SignFunc, std::span<const std::byte>&&>,
+                std::byte,
+                void>>>;
+    static_assert(
+        !std::is_void_v<Char>,
+        "append_signature signing function must take a string_view (or unsigned "
+        "char/std::byte variants)");
 
-    template <typename T>
-    constexpr bool is_string_view_compatible = std::is_convertible_v<T, std::string_view>
-        || std::is_constructible_v<std::span<const unsigned char>, const T&>
-        || std::is_constructible_v<std::span<const std::byte>, const T&>;
-
-    template <typename Char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    std::string_view
-    to_sv(std::span<const Char> x)
+    auto result = sign(self.template view_for_signing<Char>());
+    if constexpr (
+        std::is_same_v<decltype(result), char*> || std::is_same_v<decltype(result), const char*>)
+      return std::string_view{result};
+    else
     {
-      return {reinterpret_cast<const char*>(x.data()), x.size()};
-    }
-
-    template <typename Class, typename SignFunc>
-    auto
-    append_signature_helper(Class& self, SignFunc sign)
-    {
-      using Char = std::conditional_t<
-          std::is_invocable_v<SignFunc, std::string_view&&>,
-          char,
-          std::conditional_t<
-              std::is_invocable_v<SignFunc, std::span<const unsigned char>&&>,
-              unsigned char,
-              std::conditional_t<
-                  std::is_invocable_v<SignFunc, std::span<const std::byte>&&>,
-                  std::byte,
-                  void>>>;
       static_assert(
-          !std::is_void_v<Char>,
-          "append_signature signing function must take a string_view (or unsigned "
-          "char/std::byte variants)");
-
-      auto result = sign(self.template view_for_signing<Char>());
-      if constexpr (
-          std::is_same_v<decltype(result), char*> || std::is_same_v<decltype(result), const char*>)
-        return std::string_view{result};
-      else
-      {
-        static_assert(
-            sizeof(*result.data()) == 1,
-            "append_signature signing function must return a container of bytes/chars");
-        return result;
-      }
+          sizeof(*result.data()) == 1,
+          "append_signature signing function must return a container of bytes/chars");
+      return result;
     }
-  }  // namespace detail
+  }
+}  // namespace llarp::detail
+
+namespace llarp
+{
 
   /// Class that allows you to build a bt-encoded list manually, optionally without copying or
   /// allocating memory.  This is essentially the reverse of bt_list_consumer: where it lets you
@@ -222,14 +227,7 @@ namespace llarp
 
     // Appends a string value, but does not call append_intermediate_ends()
     void
-    append_impl(std::string_view s)
-    {
-      char buf[21];  // length + ':'
-      auto* ptr = write_integer(s.size(), buf);
-      *ptr++ = ':';
-      buffer_append({buf, static_cast<size_t>(ptr - buf)});
-      buffer_append(s);
-    }
+    append_impl(std::string_view s);
     template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
     void
     append_impl(std::span<const Char> s)
@@ -249,18 +247,15 @@ namespace llarp
     /// beyond the end of the buffer an exception is raised.  Note that this will happen during
     /// construction if the given buffer is not large enough to contain the `le` encoding of an
     /// empty list.
-    bt_list_producer(char* begin, char* end) : bt_list_producer{begin, end, 'l'}
-    {}
+    bt_list_producer(char* begin, char* end);
 
     /// Constructs a list producer that writes into the range [begin, begin+size).  If a write would
     /// go beyond the end of the buffer an exception is raised.
-    bt_list_producer(char* begin, size_t len) : bt_list_producer{begin, begin + len, 'l'}
-    {}
+    bt_list_producer(char* begin, size_t len);
 
     /// Constructs a list producer that writes to an internal, expandable string.  `reserve` can
     /// be passed a non-zero value to reserve an initial size in the std::string.
-    explicit bt_list_producer(size_t reserve = 0) : bt_list_producer{'l', reserve}
-    {}
+    explicit bt_list_producer(size_t reserve = 0);
 
     ~bt_list_producer();
 
@@ -288,45 +283,17 @@ namespace llarp
     ///
     /// (If you just want a copy of the string, use `view()` instead).
     std::string
-    str() &&
-    {
-      if (parent())
-        throw std::logic_error{"Cannot call bt_producer .str() on a sublist/subdict"};
-      auto* s = std::get_if<std::string>(&out);
-      if (!s)
-        throw std::logic_error{"Cannot call bt_producer .str() when using an external buffer"};
-
-      std::string ret;
-      ret.swap(*s);
-      // Leave behind an empty producer
-      *s += ret[0];
-      *s += 'e';
-      next = 1;
-      return ret;
-    }
+    str() &&;
 
     /// Returns a reference to the `std::string`, when in string-builder mode.  Unlike `str()`, this
     /// method *can* be used on a subdict/sublist, but always returns a reference to the root
     /// object's string (unlike `.view()` which just returns the view of the current sub-producer).
     const std::string&
-    str_ref()
-    {
-      if (auto* p = parent())
-        return p->str_ref();
-      if (auto* s = std::get_if<std::string>(&out))
-        return *s;
-      throw std::logic_error{"Cannot call bt_producer .str_ref() when using an external buffer"};
-    }
+    str_ref();
 
     /// Calls `.reserve()` on the underlying std::string, if using string-builder mode.
     void
-    reserve(size_t new_cap)
-    {
-      if (auto* p = parent())
-        return p->reserve(new_cap);
-      if (auto* s = std::get_if<std::string>(&out))
-        s->reserve(new_cap);
-    }
+    reserve(size_t new_cap);
 
     /// Returns a view of the current serialized list values suitable for signing.  The returned
     /// value is the currently serialized list data up to but not including the terminating `e`
@@ -346,14 +313,7 @@ namespace llarp
     /// Returns the end position in the buffer.  (This is primarily useful for external buffer
     /// mode, but still works in string mode).
     const char*
-    end() const
-    {
-      if (auto* s = std::get_if<std::string>(&out))
-        return s->data() + next + 1;
-      auto* bs = std::get_if<buf_span>(&out);
-      assert(bs);
-      return bs->init + next + 1;
-    }
+    end() const;
 
     /// Appends an element containing binary string data
     template <
@@ -542,11 +502,7 @@ namespace llarp
     {}
 #else
     void
-    check_incrementing_key(std::string_view this_key)
-    {
-      assert(last_key.empty() || this_key > last_key);
-      last_key = this_key;
-    }
+    check_incrementing_key(std::string_view this_key);
 #endif
 
    public:
@@ -554,18 +510,15 @@ namespace llarp
     /// beyond the end of the buffer an exception is raised.  Note that this will happen during
     /// construction if the given buffer is not large enough to contain the `de` encoding of an
     /// empty list.
-    bt_dict_producer(char* begin, char* end) : bt_list_producer{begin, end, 'd'}
-    {}
+    bt_dict_producer(char* begin, char* end);
 
     /// Constructs a dict producer that writes into the range [begin, begin+size).  If a write would
     /// go beyond the end of the buffer an exception is raised.
-    bt_dict_producer(char* begin, size_t len) : bt_list_producer{begin, begin + len, 'd'}
-    {}
+    bt_dict_producer(char* begin, size_t len);
 
     /// Constructs a dict producer that writes to an internal, expandable string.  `reserve` can
     /// be passed a non-zero value to reserve an initial size in the std::string.
-    explicit bt_dict_producer(size_t reserve = 0) : bt_list_producer{'d', reserve}
-    {}
+    explicit bt_dict_producer(size_t reserve = 0);
 
     /// Returns a string_view (or basic_string_view<Char>) into the currently serialized data
     /// buffer.  Note that the returned view includes the `e` dict end serialization markers which
@@ -584,29 +537,17 @@ namespace llarp
     ///
     /// (If you just want a copy of the string, use `view()` instead).
     std::string
-    str() &&
-    {
-#ifndef NDEBUG
-      last_key = {};
-#endif
-      return std::move(*this).bt_list_producer::str();
-    }
+    str() &&;
 
     /// Returns a reference to the `std::string`, when in string-builder mode.  Unlike `str()`, this
     /// method *can* be used on a subdict/sublist, but always returns a reference to the root
     /// object's string (unlike `.view()` which just returns the view of the current sub-producer).
     const std::string&
-    str_ref()
-    {
-      return bt_list_producer::str_ref();
-    }
+    str_ref();
 
     /// Calls `.reserve()` on the underlying std::string, if using string-builder mode.
     void
-    reserve(size_t new_cap)
-    {
-      bt_list_producer::reserve(new_cap);
-    }
+    reserve(size_t new_cap);
 
     /// Returns a view of the current serialized dict keys/values suitable for signing.  The
     /// returned value is the currently serialized dict data up to but not including the terminating
@@ -623,10 +564,7 @@ namespace llarp
 
     /// Returns the end position in the buffer.
     const char*
-    end() const
-    {
-      return bt_list_producer::end();
-    }
+    end() const;
 
     /// Appends a key-value pair with a string or integer value.  The key must be > the last key
     /// added, but this is only enforced (with an assertion) in debug builds.
@@ -732,14 +670,7 @@ namespace llarp
     /// If doing more complex lifetime management, take care not to allow the child instance to
     /// outlive the parent.
     bt_dict_producer
-    append_dict(std::string_view key)
-    {
-      if (has_child)
-        throw std::logic_error{"Cannot call append_dict while another nested list/dict is active"};
-      check_incrementing_key(key);
-      append_impl(key);
-      return bt_dict_producer{this};
-    }
+    append_dict(std::string_view key);
 
     /// Appends a list to this dict with the given key (which must be ascii-larger than the previous
     /// key).  Returns a new bt_list_producer that references the parent dict.  The parent cannot be
@@ -750,14 +681,7 @@ namespace llarp
     /// If doing more complex lifetime management, take care not to allow the child instance to
     /// outlive the parent.
     bt_list_producer
-    append_list(std::string_view key)
-    {
-      if (has_child)
-        throw std::logic_error{"Cannot call append_list while another nested list/dict is active"};
-      check_incrementing_key(key);
-      append_impl(key);
-      return bt_list_producer{this};
-    }
+    append_list(std::string_view key);
 
     /// Appends a bt_value, bt_dict, or bt_list to this bt_dict.  You must include the
     /// bt_value_producer.hpp header (either directly or via bt.hpp) to use this method.
@@ -805,129 +729,5 @@ namespace llarp
       bt_list_producer::append_encoded(encoded);
     }
   };
-
-  inline bt_list_producer::bt_list_producer(bt_list_producer* parent, char prefix)
-      : data{parent}, out{parent->out}, from{parent->next}
-  {
-    parent->has_child = true;
-    buffer_append(std::string_view{&prefix, 1});
-    append_intermediate_ends();
-    for (; parent; parent = parent->parent())
-      parent->next++;
-  }
-
-  inline bt_list_producer::bt_list_producer(bt_dict_producer* parent, char prefix)
-      : bt_list_producer{static_cast<bt_list_producer*>(parent), prefix}
-  {
-    data = parent;
-  }
-
-  inline bt_list_producer::bt_list_producer(
-      bt_list_producer&& other)  // NOLINT(bugprone-exception-escape)
-      : data{std::move(other.data)}, out{other.out}, from{other.from}, next{other.next}
-  {
-    if (other.has_child)
-      throw std::logic_error{"Cannot move bt_list/dict_producer with active sublists/subdicts"};
-    var::visit(
-        [](auto& x) {
-          if constexpr (!std::is_same_v<output&, decltype(x)>)
-            x = nullptr;
-        },
-        other.data);
-  }
-
-  inline bt_list_producer*
-  bt_list_producer::parent()
-  {
-    if (auto* parent = std::get_if<bt_list_producer*>(&data))
-      return *parent;
-    if (auto* parent = std::get_if<bt_dict_producer*>(&data))
-      return static_cast<bt_list_producer*>(*parent);
-    return nullptr;
-  }
-
-  inline void
-  bt_list_producer::buffer_append(std::string_view d)
-  {
-    if (auto* s = std::get_if<std::string>(&out))
-    {
-      s->resize(next);  // Truncate any trailing e's
-      s->append(d);
-    }
-    else
-    {
-      auto* bs = std::get_if<buf_span>(&out);
-      assert(bs);
-      size_t avail = std::distance(bs->init + next, bs->end);
-      if (d.size() > avail)
-        throw std::length_error{"Cannot write bt_producer: buffer size exceeded"};
-      std::copy(d.begin(), d.end(), bs->init + next);
-    }
-    for (auto* p = this; p; p = p->parent())
-      p->next += d.size();
-  }
-
-  inline void
-  bt_list_producer::append_intermediate_ends()
-  {
-    size_t count = 0;
-    for (auto* p = this; p; p = p->parent())
-      count++;
-
-    if (auto* s = std::get_if<std::string>(&out))
-      s->append(count, 'e');
-    else
-    {
-      auto* bs = std::get_if<buf_span>(&out);
-      assert(bs);
-      auto* begin = bs->init + next;
-      auto* end = begin + count;
-      if (end > bs->end)
-        throw std::length_error{"Cannot write bt_producer: buffer size exceeded"};
-      std::fill(begin, end, 'e');
-    }
-  }
-
-  inline bt_list_producer::~bt_list_producer()
-  {
-    auto* p = parent();
-    if (!p)
-      return;
-    assert(!has_child);
-    assert(p->has_child);
-    p->has_child = false;
-  }
-
-  inline bt_list_producer::bt_list_producer(char* begin, char* end, char prefix)
-      : data{buf_span{begin, end}}, out{*std::get_if<output>(&data)}, from{0}, next{0}
-  {
-    buffer_append(std::string_view{&prefix, 1});
-    append_intermediate_ends();
-  }
-
-  inline bt_list_producer::bt_list_producer(char prefix, size_t reserve)
-      : data{std::string{}}, out{*std::get_if<output>(&data)}, from{0}, next{0}
-  {
-    if (reserve > 0)
-      std::get_if<std::string>(&out)->reserve(reserve);
-    buffer_append(std::string_view{&prefix, 1});
-    append_intermediate_ends();
-  }
-
-  inline bt_list_producer
-  bt_list_producer::append_list()
-  {
-    if (has_child)
-      throw std::logic_error{"Cannot call append_list while another nested list/dict is active"};
-    return bt_list_producer{this};
-  }
-
-  inline bt_dict_producer
-  bt_list_producer::append_dict()
-  {
-    if (has_child)
-      throw std::logic_error{"Cannot call append_dict while another nested list/dict is active"};
-    return bt_dict_producer{this};
-  }
 
 }  // namespace llarp

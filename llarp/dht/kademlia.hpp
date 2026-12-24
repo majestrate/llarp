@@ -9,19 +9,12 @@ namespace llarp::dht
   {
     const Key_t us;
 
-    XorMetric(const Key_t& ourKey) : us(ourKey)
-    {}
+    XorMetric(const Key_t& ourKey);
 
     bool
-    operator()(const Key_t& left, const Key_t& right) const
-    {
-      return (us ^ left) < (us ^ right);
-    }
+    operator()(const Key_t& left, const Key_t& right) const;
 
     bool
-    operator()(const RouterContact& left, const RouterContact& right) const
-    {
-      return (us ^ left.pubkey.as_array()) < (us ^ right.pubkey.as_array());
-    }
+    operator()(const RouterContact& left, const RouterContact& right) const;
   };
 }  // namespace llarp::dht

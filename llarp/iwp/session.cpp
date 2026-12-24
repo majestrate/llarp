@@ -247,10 +247,21 @@ namespace llarp::iwp
   void
   Session::QueueEncryptPacket(std::span<const byte_t> data)
   {
-    if ((m_State == State::LinkIntro or m_State == State::Ready)
-        and data.size() >= PacketOverhead + CommandOverhead)
+    if (m_State == State::LinkIntro or m_State == State::Ready)
+    {
+      if (data.size() < PacketOverhead + CommandOverhead)
+      {
+        log::warning(
+            logcat,
+            "dropping short outbound packet ({} < {}) to {}",
+            data.size(),
+            PacketOverhead + CommandOverhead,
+            m_RemoteAddr);
+        return;
+      }
       log::debug(
           logcat, "Command {} to {}", static_cast<int>(data[PacketOverhead + 1]), m_RemoteAddr);
+    }
     m_EncryptNext.emplace_back(data.begin(), data.end());
   }
 
@@ -378,6 +389,48 @@ namespace llarp::iwp
     }
     if (not m_ToHash.empty())
       m_Parent->TriggerHashing(shared_from_this());
+  }
+
+  bool
+  Session::TryMarkPlaintextQueued()
+  {
+    return not m_PlaintextQueued.exchange(true, std::memory_order_acq_rel);
+  }
+
+  void
+  Session::ClearPlaintextQueued()
+  {
+    m_PlaintextQueued.store(false, std::memory_order_release);
+  }
+
+  PubKey
+  Session::GetPubKey() const
+  {
+    return m_RemoteRC.pubkey;
+  }
+
+  const SockAddr&
+  Session::GetRemoteEndpoint() const
+  {
+    return m_RemoteAddr;
+  }
+
+  RouterContact
+  Session::GetRemoteRC() const
+  {
+    return m_RemoteRC;
+  }
+
+  size_t
+  Session::SendQueueBacklog() const
+  {
+    return m_TXMsgs.size();
+  }
+
+  bool
+  Session::IsInbound() const
+  {
+    return m_Inbound;
   }
 
   ILinkLayer*

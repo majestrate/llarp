@@ -9,13 +9,16 @@
 #include <set>
 #include <vector>
 
+namespace llarp::dht::detail
+{
+  extern const log::CategoryLogger_ptr bucket_logcat;
+}  // namespace llarp::dht::detail
+
 namespace llarp::dht
 {
   template <typename Val_t>
   struct Bucket
   {
-    inline static auto logcat = log::Cat("dht");
-
     using BucketStorage_t = std::map<Key_t, Val_t, XorMetric>;
     using Random_t = std::function<uint64_t()>;
 
@@ -79,7 +82,8 @@ namespace llarp::dht
     {
       if (nodes.size() < N || nodes.empty())
       {
-        log::warning(logcat, "Not enough dht nodes, have {} want {}", nodes.size(), N);
+        log::warning(
+            detail::bucket_logcat, "Not enough dht nodes, have {} want {}", nodes.size(), N);
         return false;
       }
       if (nodes.size() == N)

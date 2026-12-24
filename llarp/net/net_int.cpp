@@ -7,46 +7,47 @@
 #include <llarp/encoding/endian.hpp>
 #include <algorithm>
 
+namespace llarp::net
+{
+  huint16_t
+  ToHost(port_t x)
+  {
+    return huint16_t{llarp::big_to_host(x.n)};
+  }
+
+  huint32_t
+  ToHost(ipv4addr_t x)
+  {
+    return huint32_t{llarp::big_to_host(x.n)};
+  }
+
+  huint128_t
+  ToHost(ipv6addr_t x)
+  {
+    return {ntoh128(x.n)};
+  }
+
+  port_t
+  ToNet(huint16_t x)
+  {
+    return port_t{llarp::host_to_big(x.h)};
+  }
+
+  ipv4addr_t
+  ToNet(huint32_t x)
+  {
+    return ipv4addr_t{llarp::host_to_big(x.h)};
+  }
+
+  ipv6addr_t
+  ToNet(huint128_t x)
+  {
+    return ipv6addr_t{hton128(x.h)};
+  }
+}  // namespace llarp::net
+
 namespace llarp
 {
-  namespace net
-  {
-    huint16_t
-    ToHost(port_t x)
-    {
-      return huint16_t{llarp::big_to_host(x.n)};
-    }
-
-    huint32_t
-    ToHost(ipv4addr_t x)
-    {
-      return huint32_t{llarp::big_to_host(x.n)};
-    }
-
-    huint128_t
-    ToHost(ipv6addr_t x)
-    {
-      return {ntoh128(x.n)};
-    }
-
-    port_t
-    ToNet(huint16_t x)
-    {
-      return port_t{llarp::host_to_big(x.h)};
-    }
-
-    ipv4addr_t
-    ToNet(huint32_t x)
-    {
-      return ipv4addr_t{llarp::host_to_big(x.h)};
-    }
-
-    ipv6addr_t
-    ToNet(huint128_t x)
-    {
-      return ipv6addr_t{hton128(x.h)};
-    }
-  }  // namespace net
 
   template <>
   void

@@ -8,7 +8,6 @@
 #include <llarp/routing/handler.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/util/compare_ptr.hpp>
-#include <llarp/util/logging.hpp>
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>
@@ -119,16 +118,11 @@ namespace llarp::path
                       routing::IMessageHandler,
                       std::enable_shared_from_this<TransitHop>
   {
-    inline static auto logcat = log::Cat("path");
-
     friend TransitWorker;
     explicit TransitHop(runtime::Actor& actor);
 
     runtime::Actor&
-    owningActor() const noexcept override
-    {
-      return m_Actor;
-    }
+    owningActor() const noexcept override;
 
     TransitHopInfo info{};
     SharedSecret pathKey{};
@@ -141,34 +135,22 @@ namespace llarp::path
     bool destroy = false;
 
     PathID_t
-    RXID() const override
-    {
-      return info.rxID;
-    }
+    RXID() const override;
 
     void
     Stop();
 
     bool
-    operator<(const TransitHop& other) const
-    {
-      return info < other.info;
-    }
+    operator<(const TransitHop& other) const;
 
     bool
-    IsEndpoint(const RouterID& us) const
-    {
-      return info.upstream == us;
-    }
+    IsEndpoint(const RouterID& us) const;
 
     llarp_time_t
     ExpireTime() const;
 
     llarp_time_t
-    LastRemoteActivityAt() const override
-    {
-      return m_LastActivity;
-    }
+    LastRemoteActivityAt() const override;
 
     runtime::Task<bool>
     HandleLRSM(uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r) override;
@@ -180,10 +162,7 @@ namespace llarp::path
     Expired(llarp_time_t now) const override;
 
     bool
-    ExpiresSoon(llarp_time_t now, llarp_time_t dlt) const override
-    {
-      return now >= ExpireTime() - dlt;
-    }
+    ExpiresSoon(llarp_time_t now, llarp_time_t dlt) const override;
 
     // send routing message when end of path
     runtime::Task<bool>
@@ -229,12 +208,7 @@ namespace llarp::path
     HandleCloseExitMessage(const routing::CloseExitMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
-    HandleHiddenServiceFrame(const service::ProtocolFrame& /*frame*/) override
-    {
-      /// TODO: implement me
-      log::warning(logcat, "Got hidden service data on transit hop");
-      return runtime::make_ready_task(false);
-    }
+    HandleHiddenServiceFrame(const service::ProtocolFrame& frame) override;
 
     bool
     HandleGotIntroMessage(const dht::GotIntroMessage& msg);

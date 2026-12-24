@@ -7,6 +7,7 @@
 #include <queue>
 
 #ifdef __linux__
+#include <unistd.h>
 #ifdef ANDROID
 #include <llarp/vpn/android.hpp>
 #else

@@ -98,58 +98,61 @@ namespace llarp::vpn
         throw std::runtime_error{fmt::format("llarp::vpn::Exec() failed to run command: {}", cmd)};
     }
   }  // namespace
+}  // namespace llarp::vpn
 
-  /** apple_route_manager */
-  // The lo0 host route for the tun address must be removed when the daemon
-  // exits, but the AppleInterface object is retained by event-loop handles
-  // beyond context teardown, so its destructor does not reliably run before
-  // process exit.  Track added routes and flush them via atexit(3); the
-  // handler must not log, as logging may already be torn down by then.
-  namespace detail
+/** apple_route_manager */
+// The lo0 host route for the tun address must be removed when the daemon
+// exits, but the AppleInterface object is retained by event-loop handles
+// beyond context teardown, so its destructor does not reliably run before
+// process exit.  Track added routes and flush them via atexit(3); the
+// handler must not log, as logging may already be torn down by then.
+namespace llarp::vpn::detail
+{
+  util::Mutex g_routes_mutex;
+
+  inline std::vector<std::string>&
+  _Routes()
   {
-    util::Mutex g_routes_mutex;
+    // Deliberately heap-allocated and never freed: atexit handlers and
+    // static destructors run interleaved in reverse registration order, so
+    // a plain static vector could be destroyed before RouteFlush() runs and it
+    // would then iterate a dead object.  A leaked vector has no destructor
+    // to register, making Flush() safe no matter when it fires.
+    static auto* routes = new std::vector<std::string>();
+    return *routes;
+  }
 
-    inline std::vector<std::string>&
-    _Routes()
-    {
-      // Deliberately heap-allocated and never freed: atexit handlers and
-      // static destructors run interleaved in reverse registration order, so
-      // a plain static vector could be destroyed before RouteFlush() runs and it
-      // would then iterate a dead object.  A leaked vector has no destructor
-      // to register, making Flush() safe no matter when it fires.
-      static auto* routes = new std::vector<std::string>();
-      return *routes;
-    }
+  template <typename Visit_t>
+  void
+  WithRoutes(Visit_t&& visit)
+  {
+    util::Lock lock{g_routes_mutex};
+    visit(_Routes());
+  }
 
-    template <typename Visit_t>
-    void
-    WithRoutes(Visit_t&& visit)
-    {
-      util::Lock lock{g_routes_mutex};
-      visit(_Routes());
-    }
+  inline void
+  RouteFlush()
+  {
+    WithRoutes([](auto& routes) {
+      for (const auto& ip : routes)
+      {
+        Exec({"/sbin/route", "-n", "delete", "-host", ip, "-interface", "lo0"}, false);
+      }
+      routes.clear();
+    });
+  }
 
-    inline void
-    RouteFlush()
-    {
-      WithRoutes([](auto& routes) {
-        for (const auto& ip : routes)
-        {
-          Exec({"/sbin/route", "-n", "delete", "-host", ip, "-interface", "lo0"}, false);
-        }
-        routes.clear();
-      });
-    }
+  inline void
+  RouteTrack(std::string ip)
+  {
+    static bool registered = (::atexit(&RouteFlush), true);
+    (void)registered;
+    WithRoutes([ip = std::move(ip)](auto& routes) mutable { routes.push_back(std::move(ip)); });
+  }
+}  // namespace llarp::vpn::detail
 
-    inline void
-    RouteTrack(std::string ip)
-    {
-      static bool registered = (::atexit(&RouteFlush), true);
-      (void)registered;
-      WithRoutes([ip = std::move(ip)](auto& routes) mutable { routes.push_back(std::move(ip)); });
-    }
-  }  // namespace detail
-
+namespace llarp::vpn
+{
   // UTUN_OPT_IFNAME from <net/if_utun.h>, hardcoded so we don't depend on that
   // header existing in older SDKs.
   inline constexpr int apple_utun_opt_ifname = 2;

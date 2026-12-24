@@ -83,10 +83,7 @@ namespace llarp::service
     ~Endpoint() override;
 
     std::weak_ptr<bool>
-    AliveToken() const
-    {
-      return m_Alive;
-    }
+    AliveToken() const;
 
     /// return true if we are ready to recv packets from the void.
     /// really should be ReadyForInboundTraffic() but the diff is HUGE and we need to rewrite this
@@ -116,10 +113,7 @@ namespace llarp::service
 
     /// return true if we have a resolvable ip address
     virtual bool
-    HasIfAddr() const
-    {
-      return false;
-    }
+    HasIfAddr() const;
 
     virtual std::string
     GetIfName() const = 0;
@@ -132,26 +126,17 @@ namespace llarp::service
 
     /// get our ifaddr if it is set
     virtual net::ipv6addr_t
-    GetIfAddr() const
-    {
-      return {0};
-    }
+    GetIfAddr() const;
 
     /// get the exit policy for our exit if we have one
     /// override me
     virtual std::optional<net::TrafficPolicy>
-    GetExitPolicy() const
-    {
-      return std::nullopt;
-    };
+    GetExitPolicy() const;
 
     /// get the ip ranges we claim to own
     /// override me
     virtual std::set<IPRange>
-    GetOwnedRanges() const
-    {
-      return {};
-    };
+    GetOwnedRanges() const;
 
     virtual void
     Thaw() {};
@@ -195,16 +180,10 @@ namespace llarp::service
     HandlePathDied(path::Path_ptr p) override;
 
     virtual vpn::EgresPacketRouter*
-    EgresPacketRouter()
-    {
-      return nullptr;
-    };
+    EgresPacketRouter();
 
     virtual vpn::NetworkInterface*
-    GetVPNInterface()
-    {
-      return nullptr;
-    }
+    GetVPNInterface();
 
     bool
     PublishIntroSet(const EncryptedIntroSet& i, AbstractRouter* r) override;
@@ -294,10 +273,7 @@ namespace llarp::service
     Stop() override;
 
     const Identity&
-    GetIdentity() const
-    {
-      return m_Identity;
-    }
+    GetIdentity() const;
 
     void
     MapExitRange(IPRange range, service::Address exit);
@@ -332,10 +308,7 @@ namespace llarp::service
     void MarkAddressOutbound(AddressVariant_t) override;
 
     bool
-    ShouldBundleRC() const override
-    {
-      return false;
-    }
+    ShouldBundleRC() const override;
 
     void
     BlacklistSNode(const RouterID snode) override;
@@ -351,11 +324,7 @@ namespace llarp::service
     ShouldBuildMore(llarp_time_t now) const override;
 
     virtual llarp_time_t
-    PathAlignmentTimeout() const
-    {
-      constexpr auto DefaultPathAlignmentTimeout = 30s;
-      return DefaultPathAlignmentTimeout;
-    }
+    PathAlignmentTimeout() const;
 
     runtime::Task<std::optional<ConvoTag>>
     EnsurePathTo(std::variant<Address, RouterID> addr, llarp_time_t timeout) override;
@@ -533,18 +502,10 @@ namespace llarp::service
     DoNetworkIsolation(bool failed);
 
     virtual bool
-    SetupNetworking()
-    {
-      // XXX: override me
-      return true;
-    }
+    SetupNetworking();
 
     virtual bool
-    IsolationFailed()
-    {
-      // XXX: override me
-      return false;
-    }
+    IsolationFailed();
 
     /// return true if we are ready to do outbound and inbound traffic
     bool
@@ -695,16 +656,10 @@ namespace llarp::service
     TriggerPump();
 
     runtime::Actor&
-    actor() override
-    {
-      return m_Actor;
-    }
+    actor() override;
 
     runtime::Actor*
-    owningActor() override
-    {
-      return &m_Actor;
-    }
+    owningActor() override;
   };
 
   using Endpoint_ptr = std::shared_ptr<Endpoint>;

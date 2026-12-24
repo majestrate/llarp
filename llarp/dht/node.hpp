@@ -12,19 +12,12 @@ namespace llarp::dht
     RouterContact rc{};
     Key_t ID{};
 
-    RCNode()
-    {
-      ID.Zero();
-    }
+    RCNode();
 
-    RCNode(const RouterContact& other) : rc(other), ID(other.pubkey)
-    {}
+    RCNode(const RouterContact& other);
 
     bool
-    operator<(const RCNode& other) const
-    {
-      return rc.last_updated < other.rc.last_updated;
-    }
+    operator<(const RCNode& other) const;
   };
 
   struct ISNode
@@ -33,20 +26,11 @@ namespace llarp::dht
 
     Key_t ID{};
 
-    ISNode()
-    {
-      ID.Zero();
-    }
+    ISNode();
 
-    ISNode(service::EncryptedIntroSet other) : introset(std::move(other))
-    {
-      ID = Key_t(introset.derivedSigningKey.as_array());
-    }
+    ISNode(service::EncryptedIntroSet other);
 
     bool
-    operator<(const ISNode& other) const
-    {
-      return introset.signedAt < other.introset.signedAt;
-    }
+    operator<(const ISNode& other) const;
   };
 }  // namespace llarp::dht

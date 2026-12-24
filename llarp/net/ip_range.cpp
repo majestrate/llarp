@@ -5,6 +5,122 @@
 
 namespace llarp
 {
+  IPRange::IPRange(std::string _range)
+  {
+    if (not FromString(_range))
+      throw std::invalid_argument{
+          fmt::format("IP string '{}' cannot be parsed as IP range", _range)};
+  }
+
+  IPRange
+  IPRange::V4MappedRange()
+  {
+    return IPRange{Addr_t::from_host(0x0000'ffff'0000'0000UL), net::netmask_ipv6_bits(96)};
+  }
+
+  IPRange
+  IPRange::FromIPv4(byte_t a, byte_t b, byte_t c, byte_t d, byte_t mask)
+  {
+    return IPRange{
+        net::ExpandV4(net::ipaddr_ipv4_bits(a, b, c, d)), net::netmask_ipv6_bits(mask + 96)};
+  }
+
+  IPRange
+  IPRange::FromIPv4(net::ipv4addr_t addr, net::ipv4addr_t netmask)
+  {
+    return IPRange{net::ExpandV4(addr), net::netmask_ipv6_bits(bits::count_bits(netmask) + 96)};
+  }
+
+  bool
+  IPRange::IsV4() const
+  {
+    return V4MappedRange().Contains(addr);
+  }
+
+  int
+  IPRange::Family() const
+  {
+    if (IsV4())
+      return AF_INET;
+    return AF_INET6;
+  }
+
+  int
+  IPRange::HostmaskBits() const
+  {
+    if (IsV4())
+    {
+      return bits::count_bits(net::TruncateV6(netmask_bits));
+    }
+    return bits::count_bits(netmask_bits);
+  }
+
+  bool
+  IPRange::operator*(const IPRange& other) const
+  {
+    return Contains(other) or other.Contains(*this);
+  }
+
+  bool
+  IPRange::Contains(const IPRange& other) const
+  {
+    return Contains(other.addr) and Contains(other.HighestAddr());
+  }
+
+  bool
+  IPRange::Contains(const net::ipv4addr_t& ip) const
+  {
+    if (not IsV4())
+      return false;
+    return Contains(net::ExpandV4(ip));
+  }
+
+  net::ipaddr_t
+  IPRange::BaseAddr() const
+  {
+    if (IsV4())
+    {
+      return net::ToNet(net::ToHost(net::TruncateV6(addr)) + huint32_t{1});
+    }
+    return net::ToNet(net::ToHost(addr) + huint128_t{1});
+  }
+
+  bool
+  IPRange::Contains(const net::ipaddr_t& ip) const
+  {
+    return var::visit([this](auto&& addr_v) { return Contains(addr_v); }, ip);
+  }
+
+  IPRange::Addr_t
+  IPRange::HighestAddr() const
+  {
+    return net::ToNet(
+        net::ToHost(addr & netmask_bits)
+        + (huint128_t{1} << (128 - bits::count_bits_128(netmask_bits.n))) - huint128_t{1});
+  }
+
+  bool
+  IPRange::operator<(const IPRange& other) const
+  {
+    const auto maskedA = net::ToHost(addr & netmask_bits),
+               maskedB = net::ToHost(other.addr & other.netmask_bits);
+    const auto h_net_bits = net::ToHost(netmask_bits);
+    const auto h_other_bits = net::ToHost(other.netmask_bits);
+    return std::tie(maskedA, h_net_bits) < std::tie(maskedB, h_other_bits);
+  }
+
+  bool
+  IPRange::operator==(const IPRange& other) const
+  {
+    return addr == other.addr and netmask_bits == other.netmask_bits;
+  }
+
+  std::string
+  IPRange::ToString() const
+  {
+    return BaseAddressString() + "/" + std::to_string(HostmaskBits());
+  }
+
   bool
   IPRange::FromString(std::string str)
   {

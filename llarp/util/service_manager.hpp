@@ -35,18 +35,12 @@ namespace llarp::sys
     virtual ~I_SystemLayerManager() = default;
 
     /// disable all reporting to system layer
-    inline void
-    disable()
-    {
-      m_disable = true;
-    }
+    void
+    disable();
 
     /// give our current lokinet context to the system layer manager
-    inline void
-    give_context(llarp::Context* ctx)
-    {
-      m_Context = ctx;
-    }
+    void
+    give_context(llarp::Context* ctx);
 
     /// system told us to enter this state
     virtual void
@@ -58,47 +52,22 @@ namespace llarp::sys
 
     /// report our stats on each timer tick
     virtual void
-    report_periodic_stats() {};
+    report_periodic_stats();
 
     void
-    starting()
-    {
-      if (m_disable)
-        return;
-      we_changed_our_state(ServiceState::Starting);
-    }
+    starting();
 
     void
-    ready()
-    {
-      if (m_disable)
-        return;
-      we_changed_our_state(ServiceState::Running);
-    }
+    ready();
 
     void
-    stopping()
-    {
-      if (m_disable)
-        return;
-      we_changed_our_state(ServiceState::Stopping);
-    }
+    stopping();
 
     void
-    stopped()
-    {
-      if (m_disable)
-        return;
-      we_changed_our_state(ServiceState::Stopped);
-    }
+    stopped();
 
     void
-    failed()
-    {
-      if (m_disable)
-        return;
-      we_changed_our_state(ServiceState::Failed);
-    }
+    failed();
   };
 
   extern I_SystemLayerManager* const service_manager;
@@ -106,13 +75,11 @@ namespace llarp::sys
   class NOP_SystemLayerHandler : public I_SystemLayerManager
   {
    protected:
-    void
-    we_changed_our_state(ServiceState) override
-    {}
+    void we_changed_our_state(ServiceState) override;
 
    public:
     void
-    report_changed_state() override {};
-    void system_changed_our_state(ServiceState) override{};
+    report_changed_state() override;
+    void system_changed_our_state(ServiceState) override;
   };
 }  // namespace llarp::sys
