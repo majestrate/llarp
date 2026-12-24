@@ -1,0 +1,31 @@
+FROM debian:stable-slim AS build
+
+RUN apt update -q -y && apt upgrade -q -y
+RUN apt install -q -y libuv1-dev libsodium-dev libjemalloc-dev libssl-dev libcrypt-dev
+RUN apt install -q -y build-essential cmake git pkg-config automake libtool ninja-build
+WORKDIR /usr/local/src
+COPY . ./llarp
+RUN mkdir -p llarp/build && cd llarp && cmake -B build -S . -DNATIVE_BUILD=OFF -DWITH_SETCAP=OFF -G Ninja && ninja -C build && ninja -C build install
+
+
+FROM debian:stable-slim
+
+RUN apt update -q -y && apt upgrade -q -y
+RUN apt install -q -y --no-install-recommends \
+    libuv1-dev \
+    libsodium-dev \
+    libjemalloc-dev \
+    libcrypt1 \
+    iputils-ping \
+    bind9-host \
+    bind9-dnsutils \
+    iproute2 \
+    iperf3 \
+    tcpdump \
+    curl \
+    procps
+RUN mkdir -p /var/lib/llarpd/ /data/ /bootstrap/ /clients/ /scripts/
+COPY ./contrib/docker/testnet/entrypoint.sh /scripts/entrypoint.sh
+RUN chmod +x /scripts/entrypoint.sh
+COPY --from=build /usr/local/bin/llarpd /usr/local/bin/
+ENTRYPOINT ["/bin/bash", "/scripts/entrypoint.sh"]

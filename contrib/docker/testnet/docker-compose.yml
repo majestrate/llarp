@@ -6,17 +6,20 @@
 #     CLIENT_OUTBOUND_COUNT=N or --scale client-outbound=N) connecting to client-inbound
 #
 # Usage:
-#   docker compose up
+#   docker compose up --build
 #   RELAY_COUNT=50 CLIENT_OUTBOUND_COUNT=4 docker compose up
 #   docker compose up --scale relay=8 --scale client-outbound=4
-#   LLARP_IMAGE=ghcr.io/majestrate/llarp:stable RELAY_COUNT=6 docker compose up
+#   LLARP_IMAGE=llarp:testnet RELAY_COUNT=6 docker compose up --no-build
 #
 # Note: non-TESTNET builds exclude the bootstrap node from first-hop selection, and
 # default client paths use 4 hops (LLARP_PATH_LEN=4). Use at least 4 relays (6+ recommended)
 # for default 4-hop paths, or lower LLARP_PATH_LEN when testing with fewer relays.
 
 x-llarp-common: &llarp-common
-  image: ${LLARP_IMAGE:-ghcr.io/majestrate/llarp:dev}
+  image: ${LLARP_IMAGE:-llarp:testnet}
+  build:
+    context: ../../..
+    dockerfile: Dockerfile.testnet
   entrypoint: ["/bin/bash", "/scripts/entrypoint.sh"]
   networks:
     - llarp-testnet

@@ -11,7 +11,7 @@ RUN mkdir -p llarp/build && cd llarp && cmake -B build -S . -DNATIVE_BUILD=OFF -
 FROM alpine:3.25
 
 RUN apk update && apk upgrade
-RUN apk add --no-cache bash libuv libsodium jemalloc libssl3 libstdc++ iputils bind-tools iproute2 iperf3
+RUN apk add --no-cache bash libuv libsodium jemalloc libssl3 libstdc++
 RUN mkdir -p /var/lib/llarpd/
 RUN mkdir -p /data/
 COPY ./contrib/docker/entrypoint.sh /entrypoint.sh

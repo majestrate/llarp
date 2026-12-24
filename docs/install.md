@@ -81,8 +81,9 @@ Initialize submodules before building the images:
     $ git submodule update --init --recursive
     $ docker build -t llarp .
     $ docker build -t llarp:alpine -f Dockerfile.alpine .
+    $ docker build -t llarp:testnet -f Dockerfile.testnet .
 
-The Debian image builds with the default Linux libcrypt setting. The Alpine image passes `-DWITH_LIBCRYPT=OFF`. Both images start `contrib/docker/entrypoint.sh`, which runs `llarpd -r`.
+The Debian image builds with the default Linux libcrypt setting. The Alpine image passes `-DWITH_LIBCRYPT=OFF`. Both production images start `contrib/docker/entrypoint.sh`, which runs `llarpd -r`. `Dockerfile.testnet` builds the local testnet variant with networking diagnostics/benchmarking tools and `contrib/docker/testnet/entrypoint.sh` for use with `contrib/docker/testnet/docker-compose.yml`.
 
 ## FreeBSD <span id="freebsd-install" />
 
