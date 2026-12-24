@@ -4,9 +4,41 @@ The stakeless open-net implementation of LLARP (low latency anonymous routing pr
 
 ![nist-free-cryptography](./contrib/llarp-cryptography-branding.svg)
 
-### Documentation is hosted on github pages and can be found [here](https://majestrate.github.io/llarp/).
+Documentation is hosted on GitHub Pages: [https://majestrate.github.io/llarp/](https://majestrate.github.io/llarp/).
 
-#### You can learn more about the high level, how to use it and the internals of the protocol [here](docs/readme.md)
+In-tree docs live in [`docs/`](docs/readme.md):
+
+* [Install and build](docs/install.md)
+* [How to use LLARP](docs/ideal-ux.md)
+* [DNS](docs/dns-overview.md)
+* [Exit setup](docs/exit-setup.md)
+
+## Quick start
+
+Linux is the supported build platform. See [docs/install.md](docs/install.md) for dependencies and other platforms.
+
+```bash
+git clone --recursive https://github.com/majestrate/llarp
+cmake -B llarp/build -S llarp -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+cmake --build llarp/build -j"$(nproc)"
+```
+
+Generate a default config and run the daemon:
+
+```bash
+./llarp/build/daemon/llarpd -g
+./llarp/build/daemon/llarpd
+```
+
+As a non-root user the default config path is `~/.llarpd/llarpd.ini`. As root it is `/var/lib/llarpd/llarpd.ini`.
+
+Point the system DNS resolver at LLARP, then map `.loki` and `.snode` names through that resolver. See [docs/ideal-ux.md](docs/ideal-ux.md).
+
+## Nightly builds
+
+Nightly GitHub Actions builds publish Docker images and a Linux musl static `llarpd` artifact:
+
+[https://github.com/majestrate/llarp/actions/workflows/nightly.yaml](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
 
 # License
 
@@ -20,7 +52,3 @@ Copyright © 2018-2026 Jeff Becker
 Copyright © 2018-2023 The Oxen Project
 Copyright © 2018-2020 Rick V. (Historical Windows NT port and portions)
 ```
-
-## Nightly builds
-
-You can get nightly builds [here](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml).

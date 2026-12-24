@@ -10,9 +10,11 @@ This is where LLARP user documentation lives.
 
 [How is LLARP different to \[insert network technology name here\] ?](net-comparisons.md)
 
-<!-- [How does LLARP work?](high-level-overview.md) -->
+[How does LLARP work?](high-level-overview.md)
 
 [LLARP and DNS](dns-overview.md)
+
+[Exit setup](exit-setup.md)
 
 [What LLARP can't do](we-cannot-make-sandwiches.md)
 

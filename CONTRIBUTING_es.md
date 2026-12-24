@@ -3,7 +3,7 @@
 
 * Actuar como un adulto responsable.
 
-* CORRER `make format` SIEMPRE ANTES DEL COMMIT.
+* CORRER `./contrib/format.sh` SIEMPRE ANTES DEL COMMIT.
 
 # Lo que NO debe
 

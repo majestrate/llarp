@@ -1,9 +1,12 @@
-## drone-ci docker jizz
+# CI Docker helpers
 
-To rebuild all ci images and push them to the oxen registry server do:
+This directory contains leftover Drone CI image rebuild scripts from the earlier Oxen Lokinet pipeline.
 
-    $ docker login registry.oxen.rocks
-    $ ./rebuild-docker-images.py
+Current CI is GitHub Actions:
 
-If you aren't part of the Oxen team, you'll likely need to set up your own registry and change
-registry.oxen.rocks to your own domain name in order to do anything useful with this.
+* `.github/workflows/CI.yaml` builds and pushes the Debian and Alpine images, and deploys docs to GitHub Pages
+* `.github/workflows/nightly.yaml` publishes nightly images and a Linux musl static `llarpd` artifact
+
+The Dockerfiles used by those workflows are `Dockerfile` and `Dockerfile.alpine` at the repository root.
+
+If you still use `rebuild-docker-images.py`, log in to your own registry and update the image names. The historical registry was `registry.oxen.rocks`.

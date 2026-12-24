@@ -1,16 +1,16 @@
 #!/bin/bash
 
-# Script to invoke resolvconf (if installed) to add/remove lokinet into/from the resolvconf DNS
+# Script to invoke resolvconf (if installed) to add/remove LLARP into/from the resolvconf DNS
 # server list.  This script does not add if any of these are true:
 #
 # - /sbin/resolvconf does not exist
 # - the systemd-resolved service is active
-# - a `no-resolvconf=1` item is present in the [dns] section of lokinet.ini
+# - a `no-resolvconf=1` item is present in the [dns] section of llarpd.ini
 #
 # It always attempts to remove if resolvconf is installed (so that commenting out while running,
 # then stopping still removes the added entry).
 #
-# Usage: lokinet-resolvconf {add|remove} /etc/loki/lokinet.ini
+# Usage: lokinet-resolvconf {add|remove} /var/lib/llarpd/llarpd.ini
 
 set -e
 
@@ -18,7 +18,7 @@ action="$1"
 conf="$2"
 
 if [[ ! ("$action" == "add" || "$action" == "remove") || ! -f "$conf" ]]; then
-    echo "Usage: $0 {add|remove} /path/to/lokinet.ini" >&2
+    echo "Usage: $0 {add|remove} /path/to/llarpd.ini" >&2
     exit 1
 fi
 

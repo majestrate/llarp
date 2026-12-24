@@ -1,12 +1,20 @@
-directory for git submodules
+Directory for git submodules.
 
-* CLI11: cli argument parser
-* cpr: curl for people, used by lokinet-bootstrap toolchain (to be removed)
-* ghc-filesystem: `std::filesystem` shim lib for older platforms (like macos)
-* ngtcp2: quic implementation
-* nlohmann: json parser
-* oxen-logging: spdlog wrapper library
-* oxen-mq: zmq wrapper library for threadpool and rpc
-* pybind11: for pybind modules
-* sqlite_orm: for peer stats db
-* uvw: libuv header only library for main event loop
+Current submodules:
+
+* CLI11: command-line parser
+* fmt: formatting library
+* spdlog: logging library
+* uvw: header-only libuv wrapper used by the event loop
+
+Initialize them with:
+
+    git submodule update --init --recursive
+
+CMake can also use system packages when they are new enough:
+
+* libfmt >= 12.1.0
+* libspdlog >= 1.17.0
+* CLI11 >= 2.6.2
+
+`test/Catch2` is a separate submodule used when `-DWITH_TESTS=ON`.

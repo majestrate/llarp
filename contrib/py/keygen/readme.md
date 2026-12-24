@@ -1,4 +1,4 @@
-# lokinet key generator
+# LLARP key generator
 
 requires:
 
@@ -11,4 +11,4 @@ usage:
 ./keygen.py --keyfile somekeyfile.private
 ```
 
-this will overwrite the keyfile with new keys
+This overwrites the keyfile with a new identity and prints the corresponding `.loki` address.

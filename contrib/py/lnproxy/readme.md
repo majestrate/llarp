@@ -1,8 +1,8 @@
 # LN Proxy
 
-embedded lokinet that provides an http tunnel proxy (using http connect)
+Python helper that embeds LLARP and provides an HTTP CONNECT tunnel proxy.
 
-if `python3-requests` is installed then we can bootstrap from url using `--bootstrap-url` flag
+If `python3-requests` is installed, the proxy can bootstrap from a URL with `--bootstrap-url`.
 
 usage:
 

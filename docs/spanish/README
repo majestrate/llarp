@@ -1,5 +1,5 @@
-Carpeta de las Especificaciones del Protocolo
+Carpeta de las especificaciones del protocolo
 
-Todo los documentos de esta carpeta están licenciados como CC0 y son del dominio público.
+Todos los documentos de esta carpeta están licenciados como CC0 y son del dominio público.
 
-Por favor tome nota que la implementación de referencia de LLARP está licenciada bajo la licencia ZLIB.
+La implementación de LLARP en este repositorio está licenciada bajo la GNU General Public License, versión 3 o posterior. Vea el archivo `LICENSE` en la raíz del proyecto.

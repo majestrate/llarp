@@ -1,13 +1,7 @@
-# liblokinet examples
+# liblokinet example
 
-building:
+This directory is a leftover standalone example. It builds `udptest` and links a CMake target named `lokinet`.
 
-    $ mkdir -p build
-    $ cd build
-    $ cp /path/to/liblokinet.so .
-    $ cmake .. -DCMAKE_EXE_LINKER_FLAGS='-L.'
-    $ make
+The main LLARP build no longer produces a `lokinet` shared library. The current daemon target is `llarpd`, and the in-tree libraries are the `lokinet-*` static archives plus the `lokinet-amalgum` interface.
 
-running:
-
-    $ ./udptest /path/to/bootstrap.signed
+Do not treat this example as a supported SDK build unless the `lokinet` library target is restored.
