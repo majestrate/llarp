@@ -1,5 +1,5 @@
-Lokinet is the reference implementation of LLARP (low latency anonymous routing protocol), a layer 3 onion routing protocol.
+LLARP is the open-net implementation of the low latency anonymous routing protocol, a layer 3 onion routing protocol.
 
-This installer provides the needed control panel to get up an running on Lokinet.
+This repository does not currently ship a GUI installer. Build `llarpd` from source as described in `docs/install.md`, or use the nightly Docker images and static binary artifacts from GitHub Actions.
 
-You can view additional documentation and information on Lokinet at https://lokinet.org
+Project documentation: https://majestrate.github.io/llarp/

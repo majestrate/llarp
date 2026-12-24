@@ -1,11 +1,10 @@
-LLARP now talks to systemd directly via sdbus to set up DNS, but in order for this to work the
-user running llarpd (assumed `_llarpd` in these example files) needs permission to set dns servers
-and domains.
+LLARP talks to systemd-resolved over sd-bus to set DNS. The user running `llarpd` needs permission to set DNS servers and domains.
+
+The example `contrib/systemd/llarp.service` unit runs as `_llarp`. The polkit files in this directory currently name `_llarpd`. Edit `llarpd.rules` and `llarpd.pkla` so the username matches the account that runs the daemon.
 
 To set up the permissions:
 
-- If lokinet is running as some user other than `_llarpd` the change the `_llarpd` username inside
-  `llarpd.rules` and `llarpd.pkla`.
+- If `llarpd` runs as some user other than the name in the example files, change that username inside `llarpd.rules` and `llarpd.pkla`.
 
 - If on a Debian or Debian-derived distribution (such as Ubuntu) using polkit 105,
   copy `llarpd.pkla` to `/var/lib/polkit-1/localauthority/10-vendor.d/llarpd.pkla` (for a distro
@@ -15,11 +14,10 @@ To set up the permissions:
   (local install).
 
 Make use of it by switching to systemd-resolved:
+
 ```
 sudo ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 sudo systemctl enable --now systemd-resolved
 ```
 
-
-Alternatively you can have systemd-resolved use the DNS provided at `127.3.2.1:53` by llarpd by
-copying the `llarpd.conf` file in this directory to `/etc/systemd/resolved.conf.d/llarpd.conf`.
+Alternatively you can have systemd-resolved use the DNS provided by `llarpd` on Linux at `127.3.2.1:53` by copying `llarpd.conf` from this directory to `/etc/systemd/resolved.conf.d/llarpd.conf`.

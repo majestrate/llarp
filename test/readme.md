@@ -1,5 +1,11 @@
-unit tests and such
+Unit tests
 
-to enable unit tests, add cmake flag `-DWITH_TESTS=ON`
+Enable unit tests with `-DWITH_TESTS=ON`. This also needs the `test/Catch2` submodule.
 
-unit tests can be built and run with the `check` target.
+```bash
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug -DWITH_TESTS=ON
+cmake --build build -j"$(nproc)"
+cmake --build build --target check
+```
+
+`check` builds and runs `testAll`.

@@ -17,6 +17,6 @@ Steps to reproduce the behavior:
 If applicable, add screenshots or log files to help explain your problem.
 
 **Device and Operating system (please complete the following information):**
- - OS: [e.g. iOS, Windows, Android]
--  Device: [ e.g. Mac, PC, IPhone]
- - Lokinet Version number or Git commit hash:
+ - OS: [e.g. Linux, FreeBSD, Android]
+ - Device: [e.g. PC, router, phone]
+ - LLARP version or Git commit hash:

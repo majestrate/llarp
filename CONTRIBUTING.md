@@ -3,7 +3,7 @@
 
 * Act like a responsible adult.
 
-* RUN `./contrib/format.sh` BEFORE COMMITING ALWAYS.
+* RUN `./contrib/format.sh` BEFORE COMMITING ALWAYS. That script requires clang-format 23.
 
 # Do NOT
 

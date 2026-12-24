@@ -1,7 +1,7 @@
 # Last Modified: Fri 05 Feb 2021 08:13:58 PM UTC
 #include <tunables/global>
 
-profile lokinet /usr/bin/lokinet {
+profile llarpd /usr/local/bin/llarpd {
   #include <abstractions/base>
   #include <abstractions/nameservice>
 
@@ -12,16 +12,16 @@ profile lokinet /usr/bin/lokinet {
   network inet6 dgram,
   network netlink raw,
 
-  /etc/loki/lokinet.ini r,
+  /var/lib/llarpd/llarpd.ini r,
   /dev/net/tun rw,
-  /usr/bin/lokinet mr,
+  /usr/local/bin/llarpd mr,
 
-  owner /{var/,}lib/lokinet/ rw,
-  owner /{var/,}lib/lokinet/** rwk,
-  owner ${HOME}/.lokinet/ rw,
-  owner ${HOME}/.lokinet/** rwk,
+  owner /var/lib/llarpd/ rw,
+  owner /var/lib/llarpd/** rwk,
+  owner ${HOME}/.llarpd/ rw,
+  owner ${HOME}/.llarpd/** rwk,
   owner @{PROC}/@{pid}/task/@{pid}/comm rw,
-  owner /tmp/lokinet.*/{**,} rw,
+  owner /tmp/llarpd.*/{**,} rw,
 
-  #include if exists <local/usr.bin.lokinet>
+  #include if exists <local/usr.bin.llarpd>
 }

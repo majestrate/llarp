@@ -1,98 +1,105 @@
 # LLARP project structure
 
-this codebase is a bit large. this is a high level map of the current code structure.
+This is a high level map of the current code structure.
 
-## LLARP executable main functions `(/daemon)`
+## Top-level layout
 
-* `main.cpp`: LLARP daemon executable
+* `/daemon`: `llarpd` executable
+* `/include`: public and semi-internal headers (`llarp.hpp`, `lokinet.h`, `lokinet/`)
+* `/llarp`: core protocol and platform library
+* `/crypto`: NTRU / libntrup sources used by the cryptography library
+* `/jni`: Android JNI bindings
+* `/test`: unit tests and the Catch2 submodule
+* `/cmake`: CMake modules
+* `/docs`: user and developer documentation
+* `/external`: vendored submodules
+* `/contrib`: packaging, bootstrap, DNS, and helper scripts
+
+## LLARP executable `(/daemon)`
+
+* `main.cpp`: `llarpd` entry point, CLI flags, config generation
 
 ## LLARP public headers `(/include)`
 
-`llarp.hpp`: semi-internal C++ header for LLARP executables
-
+* `llarp.hpp`: semi-internal C++ header for LLARP executables
+* `lokinet.h` and `lokinet/`: C API headers left from the earlier liblokinet interface
 
 ## LLARP core library `(/llarp)`
 
-* `/llarp`: contains a few straggling compilation units
-* `/llarp/android`: android platform compat shims
-* `/llarp/config`: configuration structs, generation/parsing/validating of config files
-* `/llarp/consensus`: network consenus and inter relay testing
-* `/llarp/constants`: contains all compile time constants
-* `/llarp/crypto`: cryptography interface and implementation, includes various secure helpers
-* `/llarp/dht`: dht message structs, parsing, validation and handlers of dht related parts of the protocol
-* `/llarp/dns`: dns subsytem, dns udp wire parsers, resolver, server, rewriter/interceptor, the works
+* `/llarp`: remaining compilation units such as context, nodedb, and bootstrap
+* `/llarp/android`: Android platform compatibility shims
+* `/llarp/config`: configuration structs, generation, parsing, and validation
+* `/llarp/consensus`: network consensus and inter-relay testing
+* `/llarp/constants`: compile time constants and default paths
+* `/llarp/crypto`: cryptography interface and implementation
+* `/llarp/dht`: DHT message structs, parsing, validation, and handlers
+* `/llarp/dns`: DNS wire parsers, resolver, server, rewriter, interceptor
+* `/llarp/encoding`: bencode and related encoding helpers
 * `/llarp/ev`: event loop interfaces and implementations
-* `/llarp/exit`: `.snode` endpoint "backend"
-* `/llarp/handlers`: packet endpoint "frontends"
-* `/llarp/iwp`: "internet wire protocol", hacky homegrown durable udp wire protocol used in LLARP
-* `/llarp/link`: linklayer (node to node) communcation subsystem
-* `/llarp/messages`: linklayer message parsing and handling
-* `/llarp/net`: wrappers and helpers for ip addresses / ip ranges / sockaddrs, hides platform specific implemenation details
-* `/llarp/path`: onion routing path logic, both client and relay side, path selection algorithms.
-* `/llarp/router`: the relm of the god objects
-* `/llarp/routing`: routing messages (onion routed messages sent over paths), parsing, validation and handler interfaces.
-* `/llarp/service`: `.loki` endpoint "backend"
-* `/llarp/tooling`: network simulation tooling
-* `/llarp/util`: utility function dumping ground
-* `/llarp/vpn`: vpn tunnel implemenation for each supported platform
+* `/llarp/exit`: exit-node session backend used when a client sets `[network] exit=true`
+* `/llarp/handlers`: packet endpoint frontends (`tun`, `exit` for `.snode`, and `null`)
+* `/llarp/iwp`: UDP wire protocol used between LLARP nodes
+* `/llarp/layers`: layer stubs used by the current refactor
+* `/llarp/link`: link-layer node-to-node communication
+* `/llarp/linux`: Linux-specific helpers, including sd-bus DNS integration
+* `/llarp/messages`: link-layer message parsing and handling
+* `/llarp/net`: IP address, IP range, and sockaddr helpers
+* `/llarp/path`: onion routing path logic for clients and relays
+* `/llarp/router`: router runtime objects
+* `/llarp/routing`: onion-routed messages sent over paths
+* `/llarp/runtime`: coroutine actor and task helpers
+* `/llarp/serialize`: message serialization helpers
+* `/llarp/service`: `.loki` endpoint backend
+* `/llarp/simulation`: simulation context sources; the default CMake build does not compile them
+* `/llarp/tooling`: leftover simulation tooling sources; CMake currently exposes an empty `lokinet-tooling` interface library
+* `/llarp/util`: utility functions
+* `/llarp/vpn`: tunnel implementation for each wired platform
 
-
-## component relations
+## Component relations
 
 ### `/llarp/service` / `/llarp/handlers` / `/llarp/exit`
 
-for all codepaths for traffic over LLARP, there is 2 parts, the "frontend" and the "backend".
+Traffic over LLARP has a frontend and a backend.
 
-the "backend" is responsible for sending and recieving data inside LLARP using our internal formats via paths, it handles flow management, lookups, timeouts, handover, and all state we have inside LLARP.
+The backend sends and receives data inside LLARP using internal formats over paths. It handles flow management, lookups, timeouts, handover, and LLARP session state.
 
-the "fontend", is a translation layer that takes in IP Packets from the OS, and send it to the backend to go where ever it wants to go, and recieves data from the "backend" and sends it to the OS as an IP Packet.
+The frontend translates IP packets from the OS to the backend, and writes backend payloads back to the OS as IP packets.
 
-there are 2 'backends': `.snode` and `.loki`
+Client traffic uses the `.loki` backend in `/llarp/service` with the `tun` frontend. Relay `.snode` traffic uses the `handlers/exit` frontend. Acting as an internet exit uses `/llarp/exit`.
 
-there are 2 'frontends': "tun" (generic OS vpn interface) and "null" (does nothing)
+There is also a `null` frontend that does nothing.
 
-* `//TODO: the backends need to be split up into multiple sub components as they are a kitchen sink.`
-* `//TODO: the frontends blend into the backend too much and need to have their boundery clearer.`
+### `/llarp/ev` / `/llarp/net` / `/llarp/vpn`
 
+These contain most of the OS and platform-specific bits. `MakeNativePlatform` currently wires Linux, Android, and Apple. FreeBSD has no VPN platform. Windows tunnel headers are present but not selected.
 
-### `/llarp/ev` /  `/llarp/net` / `/llarp/vpn`
+### `/llarp/link` / `/llarp/iwp`
 
-these contain most of the os/platform specific bits
+Node-to-node traffic logic and the UDP wire protocol.
 
-* `//TODO: untangle these`
+## Vendored libraries `(/external)`
 
+Current submodules:
 
-### `/llarp/link` /  `/llarp/iwp`
+* `CLI11`
+* `fmt`
+* `spdlog`
+* `uvw`
 
-node to node traffic logic and wire protocol dialects
+`test/Catch2` is a separate test submodule.
 
-* `//TODO: make better definitions of interfaces`
-* `//TODO: separte implementation details from interfaces`
+## Contrib `(/contrib)`
 
-
-## platform contrib code `(/contrib)`
-
-grab bag directory for non core related platform specific non source code
-
-* `/contrib/format.sh`: clang-format / jsonnetfmt / swiftformat helper, will check or correct code style.
-
-system layer and packaging related:
-
-* `/contrib/NetworkManager`
-* `/contrib/apparmor`
-* `/contrib/systemd-resolved`
-* `/contrib/llarp-resolvconf`
-* `/contrib/bootstrap`
-
-build shims / ci helpers
-
-* `/contrib/ci`
-* `/contrib/patches`
-* `/contrib/cross`
-* `/contrib/android.sh`
-* `/contrib/android-configure.sh`
-* `/contrib/windows.sh`
-* `/contrib/windows-configure.sh`
-* `/contrib/mac.sh`
-* `/contrib/ios.sh`
-* `/contrib/cross.sh`
+* `/contrib/format.sh`: clang-format 23 helper; also runs swiftformat when that tool is installed
+* `/contrib/NetworkManager`: dnsmasq snippet for `.loki` / `.snode`
+* `/contrib/apparmor`: AppArmor profile for `llarpd`
+* `/contrib/systemd`: example `llarp.service`
+* `/contrib/systemd-resolved`: polkit and resolved drop-in files
+* `/contrib/lokinet-resolvconf`: resolvconf helper script
+* `/contrib/bootstrap`: signed bootstrap files and list builder
+* `/contrib/configs`: example ini snippets
+* `/contrib/docker`: container entrypoint and sample config
+* `/contrib/ci`: leftover CI helper scripts
+* `/contrib/cross` and `/contrib/cross.sh`: cross-compile helpers
+* `/contrib/android.sh` and `/contrib/android-configure.sh`
+* `/contrib/py`: Python helpers, including keygen
