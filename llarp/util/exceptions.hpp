@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdexcept>
+
 namespace llarp::util
 {
   class bind_socket_error : public std::runtime_error

@@ -12,6 +12,8 @@ if_nametoindex(const char* __ifname) __THROW;
 #include <net/if.h>
 #endif
 
+#include <string>
+
 namespace llarp::net
 {
   /// get the name of the loopback interface

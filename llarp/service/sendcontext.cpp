@@ -5,6 +5,7 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <cmath>
 #include <utility>
 #include <unordered_set>
 #include <llarp/crypto/crypto.hpp>

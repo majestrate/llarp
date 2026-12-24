@@ -1,6 +1,8 @@
 #pragma once
 
 #include <llarp/util/time.hpp>
+#include <functional>
+#include <optional>
 #include <unordered_map>
 
 namespace llarp::util

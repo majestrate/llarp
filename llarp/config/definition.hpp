@@ -6,6 +6,7 @@
 #include <llarp/util/str.hpp>
 #include <llarp/util/fs.hpp>
 
+#include <array>
 #include <iostream>
 #include <memory>
 #include <set>

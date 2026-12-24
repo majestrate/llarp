@@ -6,9 +6,12 @@
 
 #include <llarp/encoding/hex.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <compare>
 #include <cstddef>
+#include <cstring>
 #include <tuple>
 #include <type_traits>
 

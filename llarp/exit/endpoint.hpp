@@ -8,6 +8,7 @@
 #include <llarp/util/priority_queue.hpp>
 #include <llarp/util/time.hpp>
 
+#include <deque>
 #include <queue>
 #include <map>
 

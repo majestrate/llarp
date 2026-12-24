@@ -5,9 +5,10 @@
 
 #include <llarp/util/buffer.hpp>
 
-#include <functional>
-#include <optional>
 #include <cstdint>
+#include <functional>
+#include <limits>
+#include <optional>
 
 /**
  * crypto.hpp

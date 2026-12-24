@@ -1,13 +1,8 @@
 #pragma once
-#include <fcntl.h>
-#include <sys/types.h>
-#include <sys/ioctl.h>
-#include <sys/socket.h>
-#include <cerrno>
-#include <stdexcept>
-#include <fmt/format.h>
 
 #include <llarp/util/ioctl.hpp>
+
+#include <stdexcept>
 
 namespace llarp::vpn
 {
@@ -19,7 +14,7 @@ namespace llarp::vpn
 
   struct IOCTL : util::IOCTL
   {
-    explicit IOCTL(int af) : util::IOCTL{::socket(af, SOCK_DGRAM, IPPROTO_IP)} {};
-    explicit IOCTL(const util::FD& fd) : util::IOCTL{fd} {};
+    explicit IOCTL(int af);
+    explicit IOCTL(const util::FD& fd);
   };
 }  // namespace llarp::vpn

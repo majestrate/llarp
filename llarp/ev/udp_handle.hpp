@@ -6,6 +6,7 @@
 #include <concepts>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <type_traits>
 #include <vector>
 

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <functional>
+#include <tuple>
 
 #include <llarp/encoding/endian.hpp>
 

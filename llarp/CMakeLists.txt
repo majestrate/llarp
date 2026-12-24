@@ -62,6 +62,7 @@ add_library(lokinet-platform
   net/net_bits.cpp
   net/net_int.cpp
   net/sock_addr.cpp
+  vpn/common.cpp
   vpn/packet_router.cpp
   vpn/egres_packet_router.cpp
   vpn/platform.cpp

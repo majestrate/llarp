@@ -8,6 +8,8 @@
 #include <mutex>
 #include <condition_variable>
 #include <optional>
+#include <string>
+#include <tuple>
 
 #include <llarp/util/thread/annotations.hpp>
 

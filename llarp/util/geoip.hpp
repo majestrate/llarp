@@ -1,6 +1,7 @@
 #pragma once
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/util/thread/threading.hpp>
+#include <memory>
 #include <unordered_set>
 #include <unordered_map>
 

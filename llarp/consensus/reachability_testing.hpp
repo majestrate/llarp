@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <queue>
 #include <random>
 #include <unordered_map>

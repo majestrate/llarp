@@ -3,6 +3,7 @@
 
 #include <llarp/util/logging.hpp>
 #include <climits>
+#include <cstdlib>
 #include <cstring>
 
 #ifdef __linux__

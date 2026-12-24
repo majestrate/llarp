@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <mutex>
+#include <unordered_map>
 #include <llarp/util/time.hpp>
 namespace llarp::log
 {
