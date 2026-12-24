@@ -1,6 +1,6 @@
 #pragma once
 
-#include <llarp/net/uint128.hpp>
+#include <llarp/util/uint128.hpp>
 #include <llarp/net/address_info.hpp>
 #include <llarp/net/net_int.hpp>
 #include <llarp/net/net.h>

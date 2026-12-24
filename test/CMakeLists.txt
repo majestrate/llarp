@@ -32,6 +32,8 @@ add_executable(testAll
   util/test_llarp_util_bits.cpp
   util/test_llarp_util_decaying_hashset.cpp
   util/test_llarp_util_log_level.cpp
+  util/test_llarp_util_replay_filter.cpp
+  util/test_llarp_util_rotating_bloom_filter.cpp
   util/test_llarp_util_str.cpp
   test_llarp_encrypted_frame.cpp
   test_llarp_router_contact.cpp)

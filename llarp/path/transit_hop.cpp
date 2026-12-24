@@ -18,13 +18,42 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/encoding/endian.hpp>
+#include <sodium/crypto_shorthash_siphash24.h>
+#include <sodium/utils.h>
 #include <algorithm>
+#include <array>
+#include <cstring>
 
 namespace llarp::path
 {
   namespace
   {
     auto logcat = log::Cat("path");
+
+    /// Keyed SipHash-2-4-128 of `nonce` using the hop's `pathKey` and `pathID`.
+    std::pair<uint64_t, uint64_t>
+    HashTransitNonce(
+        const SharedSecret& pathKey, const PathID_t& pathID, const TunnelNonce& nonce) noexcept
+    {
+      static_assert(SHAREDKEYSIZE == 2 * crypto_shorthash_siphashx24_KEYBYTES);
+      static_assert(crypto_shorthash_siphashx24_BYTES == 2 * sizeof(uint64_t));
+
+      constexpr size_t HalfKey = crypto_shorthash_siphashx24_KEYBYTES;
+      std::array<unsigned char, TUNNONCESIZE + HalfKey + PathID_t::SIZE> msg{};
+      std::memcpy(msg.data(), nonce.data(), TUNNONCESIZE);
+      std::memcpy(msg.data() + TUNNONCESIZE, pathKey.data() + HalfKey, HalfKey);
+      std::memcpy(msg.data() + TUNNONCESIZE + HalfKey, pathID.data(), PathID_t::SIZE);
+
+      std::array<unsigned char, crypto_shorthash_siphashx24_BYTES> out{};
+      crypto_shorthash_siphashx24(out.data(), msg.data(), msg.size(), pathKey.data());
+      ::sodium_memzero(msg.data() + TUNNONCESIZE, HalfKey);
+
+      uint64_t h1 = 0;
+      uint64_t h2 = 0;
+      std::memcpy(&h1, out.data(), sizeof(h1));
+      std::memcpy(&h2, out.data() + sizeof(h1), sizeof(h2));
+      return {h1, h2};
+    }
   }  // namespace
   std::string
   TransitHopInfo::ToString() const
@@ -155,11 +184,19 @@ namespace llarp::path
   {
     util::SetThreadName("llarp-down");
     auto& queue = *m_DownstreamShards[shard_idx];
-    auto process = [this](auto& item) -> bool {
+    auto& replay_filter = *m_DownstreamReplayFilters[shard_idx];
+    auto process = [this, &replay_filter](auto& item, llarp_time_t now) -> bool {
       auto& ev = item.second;
       auto transit_hop_ptr = item.first.lock();
       if (not transit_hop_ptr)
         return false;
+      const auto [h1, h2] =
+          HashTransitNonce(transit_hop_ptr->pathKey, transit_hop_ptr->info.rxID, ev.second);
+      if (not replay_filter.Insert(h1, h2, now))
+      {
+        log::debug(logcat, "dropping replayed downstream packet on {}", transit_hop_ptr->info);
+        return false;
+      }
       RelayDownstreamMessage msg{};
       const std::span<byte_t> buf(ev.first);
       msg.pathid = PathID_t{transit_hop_ptr->info.rxID};
@@ -172,14 +209,15 @@ namespace llarp::path
 
     while (auto maybe = queue.popFrontOrDisabled())
     {
-      bool pushed = process(*maybe);
+      const auto now = time_now_ms();
+      bool pushed = process(*maybe, now);
       size_t count = 1;
       while (count < 64)
       {
         auto next = queue.tryPopFront();
         if (not next)
           break;
-        pushed = process(*next) or pushed;
+        pushed = process(*next, now) or pushed;
         ++count;
       }
       if (pushed)
@@ -192,11 +230,19 @@ namespace llarp::path
   {
     util::SetThreadName("llarp-up");
     auto& queue = *m_UpstreamShards[shard_idx];
-    auto process = [this](auto& item) -> bool {
+    auto& replay_filter = *m_UpstreamReplayFilters[shard_idx];
+    auto process = [this, &replay_filter](auto& item, llarp_time_t now) -> bool {
       auto transit_hop_ptr = item.first.lock();
       if (not transit_hop_ptr)
         return false;
       auto& ev = item.second;
+      const auto [h1, h2] =
+          HashTransitNonce(transit_hop_ptr->pathKey, transit_hop_ptr->info.txID, ev.second);
+      if (not replay_filter.Insert(h1, h2, now))
+      {
+        log::debug(logcat, "dropping replayed upstream packet on {}", transit_hop_ptr->info);
+        return false;
+      }
       const std::span<byte_t> buf(ev.first);
       RelayUpstreamMessage msg{};
       CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.second);
@@ -209,14 +255,15 @@ namespace llarp::path
 
     while (auto maybe = queue.popFrontOrDisabled())
     {
-      bool pushed = process(*maybe);
+      const auto now = time_now_ms();
+      bool pushed = process(*maybe, now);
       size_t count = 1;
       while (count < 64)
       {
         auto next = queue.tryPopFront();
         if (not next)
           break;
-        pushed = process(*next) or pushed;
+        pushed = process(*next, now) or pushed;
         ++count;
       }
       if (pushed)
@@ -315,12 +362,22 @@ namespace llarp::path
       downstream_threads = 1;
 
     m_UpstreamShards.reserve(upstream_threads);
+    m_UpstreamReplayFilters.reserve(upstream_threads);
     for (size_t i = 0; i < upstream_threads; ++i)
+    {
       m_UpstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_length));
+      m_UpstreamReplayFilters.emplace_back(
+          std::make_unique<ReplayFilter_t>(replay_rotate_interval));
+    }
 
     m_DownstreamShards.reserve(downstream_threads);
+    m_DownstreamReplayFilters.reserve(downstream_threads);
     for (size_t i = 0; i < downstream_threads; ++i)
+    {
       m_DownstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_length));
+      m_DownstreamReplayFilters.emplace_back(
+          std::make_unique<ReplayFilter_t>(replay_rotate_interval));
+    }
 
     m_NumUpstreamShards.store(m_UpstreamShards.size(), std::memory_order_release);
     m_NumDownstreamShards.store(m_DownstreamShards.size(), std::memory_order_release);

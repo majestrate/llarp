@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <llarp/link/session.hpp>
 #include <llarp/iwp/message_buffer.hpp>
-#include <llarp/iwp/replay_filter.hpp>
 
 #include <concepts>
 #include <map>
@@ -14,6 +13,7 @@
 #include <unordered_set>
 
 #include <llarp/util/priority_queue.hpp>
+#include <llarp/util/replay_filter.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/runtime/actor.hpp>
 
@@ -278,7 +278,7 @@ namespace llarp::iwp
     std::unordered_map<uint64_t, OutboundMessage> m_TXMsgs;
 
     /// sliding-window replay filter for completed/timed-out rxids
-    ReplayFilter<> m_ReplayFilter;
+    util::ReplayFilter m_ReplayFilter;
     /// rx messages to send in next round of multiacks
     util::descending_priority_queue<uint64_t> m_SendMACKs;
 
