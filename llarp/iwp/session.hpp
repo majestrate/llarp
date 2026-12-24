@@ -6,7 +6,6 @@
 #include <llarp/iwp/replay_filter.hpp>
 
 #include <concepts>
-#include <cstring>
 #include <deque>
 #include <map>
 #include <ranges>
@@ -27,16 +26,6 @@ namespace llarp::iwp
   ILinkSession::Packet_t
   CreatePacket(Command cmd, size_t plainsize, size_t min_pad = 16, size_t pad_variance = 16);
 
-  struct TunnelNonceHash
-  {
-    size_t
-    operator()(const TunnelNonce& nonce) const noexcept
-    {
-      size_t h = 0;
-      std::memcpy(&h, nonce.data(), sizeof(h));
-      return h;
-    }
-  };
   /// Time how long we try delivery for
   static constexpr std::chrono::milliseconds DeliveryTimeout = 2500ms;
   /// Time how long we wait to receive a message
@@ -314,7 +303,7 @@ namespace llarp::iwp
     /// session key
     SharedSecret m_SessionKey;
     /// recently accepted packet nonces, used to drop replays
-    std::unordered_set<TunnelNonce, TunnelNonceHash> m_SeenNonces;
+    std::unordered_set<TunnelNonce> m_SeenNonces;
     std::deque<TunnelNonce> m_NonceOrder;
     /// session token
     AlignedBuffer<24> token;

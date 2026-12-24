@@ -136,6 +136,7 @@ namespace llarp
       return false;
     }
 
+    static_assert(digest.size() == hash.size());
     if (!llarp_eq(digest.data(), hash.data(), digest.size()))
     {
       log::error(logcat, "message authentication failed");
