@@ -3,7 +3,7 @@
 
 * Actuar como un adulto responsable.
 
-* CORRER `./contrib/format.sh` SIEMPRE ANTES DEL COMMIT.
+* CORRER `./contrib/format.sh` SIEMPRE ANTES DEL COMMIT. Ese script requiere clang-format 23.
 
 # Lo que NO debe
 

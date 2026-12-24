@@ -36,8 +36,8 @@ This is a high level map of the current code structure.
 * `/llarp/dns`: DNS wire parsers, resolver, server, rewriter, interceptor
 * `/llarp/encoding`: bencode and related encoding helpers
 * `/llarp/ev`: event loop interfaces and implementations
-* `/llarp/exit`: `.snode` endpoint backend
-* `/llarp/handlers`: packet endpoint frontends
+* `/llarp/exit`: exit-node session backend used when a client sets `[network] exit=true`
+* `/llarp/handlers`: packet endpoint frontends (`tun`, `exit` for `.snode`, and `null`)
 * `/llarp/iwp`: UDP wire protocol used between LLARP nodes
 * `/llarp/layers`: layer stubs used by the current refactor
 * `/llarp/link`: link-layer node-to-node communication
@@ -50,8 +50,8 @@ This is a high level map of the current code structure.
 * `/llarp/runtime`: coroutine actor and task helpers
 * `/llarp/serialize`: message serialization helpers
 * `/llarp/service`: `.loki` endpoint backend
-* `/llarp/simulation`: simulation context
-* `/llarp/tooling`: network simulation tooling
+* `/llarp/simulation`: simulation context sources; the default CMake build does not compile them
+* `/llarp/tooling`: leftover simulation tooling sources; CMake currently exposes an empty `lokinet-tooling` interface library
 * `/llarp/util`: utility functions
 * `/llarp/vpn`: tunnel implementation for each wired platform
 
@@ -65,9 +65,9 @@ The backend sends and receives data inside LLARP using internal formats over pat
 
 The frontend translates IP packets from the OS to the backend, and writes backend payloads back to the OS as IP packets.
 
-There are 2 backends: `.snode` and `.loki`.
+Client traffic uses the `.loki` backend in `/llarp/service` with the `tun` frontend. Relay `.snode` traffic uses the `handlers/exit` frontend. Acting as an internet exit uses `/llarp/exit`.
 
-There are 2 frontends: `tun` (OS VPN interface) and `null` (does nothing).
+There is also a `null` frontend that does nothing.
 
 ### `/llarp/ev` / `/llarp/net` / `/llarp/vpn`
 
@@ -90,9 +90,9 @@ Current submodules:
 
 ## Contrib `(/contrib)`
 
-* `/contrib/format.sh`: clang-format 23 helper; also runs swiftformat and jsonnetfmt when those tools are installed
+* `/contrib/format.sh`: clang-format 23 helper; also runs swiftformat when that tool is installed
 * `/contrib/NetworkManager`: dnsmasq snippet for `.loki` / `.snode`
-* `/contrib/apparmor`
+* `/contrib/apparmor`: AppArmor profile for `llarpd`
 * `/contrib/systemd`: example `llarp.service`
 * `/contrib/systemd-resolved`: polkit and resolved drop-in files
 * `/contrib/lokinet-resolvconf`: resolvconf helper script
@@ -102,5 +102,4 @@ Current submodules:
 * `/contrib/ci`: leftover CI helper scripts
 * `/contrib/cross` and `/contrib/cross.sh`: cross-compile helpers
 * `/contrib/android.sh` and `/contrib/android-configure.sh`
-* `/contrib/py`: Python helpers, including keygen and lnproxy
-* `/contrib/liblokinet`: standalone example that still expects a `lokinet` library target the main build no longer produces
+* `/contrib/py`: Python helpers, including keygen

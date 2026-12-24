@@ -6,7 +6,7 @@ Using DNS in LLARP allows for a low-configuration setup with the current set of 
 
 LLARP provides 2 internal TLDs: `.loki` and `.snode`.
 
-On Linux the daemon binds DNS to `127.3.2.1:53` by default. On other platforms the default is `127.0.0.1:53`. Override this with `[dns] bind=`.
+On Linux the daemon binds DNS to `127.3.2.1:53` by default. Builds with systemd support also bind `127.0.0.1:0`. On other platforms the default is `127.0.0.1:53`. Override this with `[dns] bind=`.
 
 ## .snode
 

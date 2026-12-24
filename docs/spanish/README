@@ -3,3 +3,5 @@ Carpeta de las especificaciones del protocolo
 Todos los documentos de esta carpeta están licenciados como CC0 y son del dominio público.
 
 La implementación de LLARP en este repositorio está licenciada bajo la GNU General Public License, versión 3 o posterior. Vea el archivo `LICENSE` en la raíz del proyecto.
+
+`vision-general.txt` es un resumen histórico de 2018. La documentación de usuario actual está en [`docs/`](../readme.md).

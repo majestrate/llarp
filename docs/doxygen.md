@@ -6,7 +6,7 @@ Building the developer docs requires:
 * doxygen
 * mkdocs
 
-`docs/CMakeLists.txt` also uses doxybook2. If `doxybook2` is not already installed, CMake downloads a Linux amd64 build of v1.4.0.
+`docs/CMakeLists.txt` also uses doxybook2. If `doxybook2` is not already installed, CMake downloads a Linux amd64 build of v1.4.0 during configure, so that step needs network access.
 
 Install packages on Debian:
 

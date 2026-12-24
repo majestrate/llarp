@@ -14,9 +14,9 @@ Build and start the daemon as described in [install.md](install.md). The default
 
 Set the system DNS resolver to the resolver provided by LLARP. Make sure the upstream DNS provider that LLARP uses for non-LLARP names is set as desired. See the `llarpd.ini` `[dns]` section: `bind=` and `upstream=`.
 
-On Linux the default DNS bind is `127.3.2.1:53`. On other platforms the default is `127.0.0.1:53`.
+On Linux the default DNS bind is `127.3.2.1:53`. Builds with systemd support also bind `127.0.0.1:0`. On other platforms the default is `127.0.0.1:53`.
 
-Configure an exit provider if you want to tunnel IP traffic through LLARP. This is off by default. To enable an exit, see the `llarpd.ini` `[network]` section and add one or more `exit-node=exitaddrgoeshere.loki` lines. Each `exit-node` entry is used to stripe traffic by destination IP.
+Configure an exit provider if you want to tunnel IP traffic through LLARP. This is off by default. To enable an exit, see the `llarpd.ini` `[network]` section and add one or more `exit-node=` lines with the exit's full zbase32 `.loki` address. Each `exit-node` entry maps an IP range, defaulting to all addresses. Traffic to a destination IP is sent through an exit whose range contains that address. If several exits match, one is chosen and then reused for that destination.
 
 Per-flow isolation (`ip + proto/port`) is not implemented.
 

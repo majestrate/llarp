@@ -2,7 +2,7 @@
 
 Tier 1:
 
-* [Linux](#linux-install) (amd64/arm64/mips64el/riscv64)
+* [Linux](#linux-install) (amd64/arm64)
 * [FreeBSD](#freebsd-install)
 
 Tier 2:
@@ -28,7 +28,7 @@ Build requirements:
 * pkg-config
 * libuv
 * libsodium >= 1.0.18
-* libcrypt / libxcrypt on Linux, unless `WITH_LIBCRYPT=OFF` or a static build
+* libcrypt / libxcrypt on Linux, unless `WITH_LIBCRYPT=OFF` or a static build. On Debian and Ubuntu the development package is `libcrypt-dev`. CMake also defaults `WITH_LIBCRYPT=ON` on macOS.
 * automake, autoconf, and libtool when using `-DBUILD_STATIC_DEPS=ON`
 
 Optional:
@@ -40,13 +40,15 @@ Optional:
 
 Vendored submodules provide CLI11, fmt, spdlog, uvw, and Catch2 when suitable system packages are not used.
 
+`-DBUILD_STATIC_DEPS=ON` downloads libuv and libsodium, enables `STATIC_LINK`, and turns off systemd, GeoIP, jemalloc, and the libcrypt default.
+
 ## Linux <span id="linux-install" />
 
 Linux is the most supported platform. Compile from source via git.
 
 For Debian, install the following packages:
 
-    $ sudo apt install build-essential cmake git pkg-config automake autoconf libtool libuv1-dev libsodium-dev libxcrypt-dev libsystemd-dev libgeoip-dev libjemalloc-dev
+    $ sudo apt install build-essential cmake git pkg-config automake autoconf libtool libuv1-dev libsodium-dev libcrypt-dev libsystemd-dev libgeoip-dev libjemalloc-dev
 
 Clone the git repo and build:
 
@@ -62,6 +64,8 @@ To install the binary:
 
     $ sudo cmake --install llarp/build
 
+On Linux, `WITH_SETCAP=ON` is the default. Install then runs `setcap cap_net_admin,cap_net_bind_service=+eip` on `llarpd`. If `setcap` is missing, CMake skips installing the binary unless you pass `-DWITH_SETCAP=OFF`.
+
 An example systemd unit can be found at `contrib/systemd/llarp.service`. That unit runs as user `_llarp`.
 
 ### Unit tests
@@ -72,14 +76,19 @@ An example systemd unit can be found at `contrib/systemd/llarp.service`. That un
 
 ### Docker
 
+Initialize submodules before building the images:
+
+    $ git submodule update --init --recursive
     $ docker build -t llarp .
     $ docker build -t llarp:alpine -f Dockerfile.alpine .
+
+The Debian image builds with the default Linux libcrypt setting. The Alpine image passes `-DWITH_LIBCRYPT=OFF`. Both images start `contrib/docker/entrypoint.sh`, which runs `llarpd -r`.
 
 ## FreeBSD <span id="freebsd-install" />
 
 FreeBSD currently has no VPN platform code. The daemon can be built, but creating a tunnel interface will fail at runtime.
 
-    $ pkg install cmake git pkgconf libuv sodium
+    $ pkg install cmake git pkgconf libuv libsodium
     $ git clone --recursive https://github.com/majestrate/llarp
     $ cmake -B llarp/build -S llarp -DCMAKE_BUILD_TYPE=Release
     $ cmake --build llarp/build -j$(sysctl -n hw.ncpu)
@@ -125,13 +134,21 @@ Default paths:
 | root | `/var/lib/llarpd` | `/var/lib/llarpd/llarpd.ini` |
 | non-root | `~/.llarpd` | `~/.llarpd/llarpd.ini` |
 
-Override the data directory with `[router] data-dir=` or `LLARP_DATA_DIR`.
+Override the data directory with `[router] data-dir=` or `LLARP_DATA_DIR`. The data directory must already exist when the config is loaded.
 
-On first start with no config path, `llarpd` creates the default config if it does not already exist.
+On first start with no config path, `llarpd` creates the default config if it does not already exist. An explicit config path must already exist unless you pass `-g`.
 
-A bootstrap file is expected at `<data-dir>/bootstrap.signed`. Fallback bootstrap data is also compiled in from `contrib/bootstrap/`.
+A bootstrap file is loaded from `<data-dir>/bootstrap.signed` when no other bootstrap sources are configured. If that list is still empty, fallback bootstrap data compiled in from `contrib/bootstrap/` is used.
 
-Creating a tunnel interface needs `CAP_NET_ADMIN` (and usually `CAP_NET_BIND_SERVICE` for DNS). On Linux, `make install` can apply those capabilities with `setcap` when `WITH_SETCAP=ON`.
+Creating a tunnel interface needs `CAP_NET_ADMIN` (and usually `CAP_NET_BIND_SERVICE` for DNS). On Linux, `cmake --install` can apply those capabilities with `setcap` when `WITH_SETCAP=ON`.
+
+## Relay containers
+
+The suggested relay deployment is the published container `ghcr.io/majestrate/llarp:release`. A sample Compose file is `contrib/docker/docker-compose.yml`:
+
+    $ docker compose -f contrib/docker/docker-compose.yml up
+
+Set `LLARP_PUBLIC_IP` to the relay public address before starting it. The sample publishes UDP port 1090 and stores runtime data in the `data` volume. The container entrypoint runs `llarpd -r`.
 
 ## Distro Packaging <span id="mom-cancel-my-meetings-arch-linux-broke-again" />
 
