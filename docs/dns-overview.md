@@ -21,7 +21,9 @@ In both cases, IP traffic to addresses mapped to `.snode` names has the destinat
 
 The `.loki` TLD addresses anonymously published routes to LLARP clients on the network.
 
-`localhost.loki` refers to the local client. `exit.localhost.loki` is used when an exit mapping is active.
+`localhost.loki` refers to the local client.
+
+When an exit mapping is active, client DNS also answers `exit.localhost.loki`. An `A` query returns a CNAME to the mapped exit `.loki` address and the local TUN address. A `CNAME` query returns the mapped exit address. A `TXT` query returns the current exit map as `range=address;` entries. If no exit is mapped, those queries return NXDOMAIN. Client TUN `AAAA` queries still follow the IPv6 behavior below.
 
 Short names such as `example.loki` are parsed, but the current DHT `FindName` handler returns an empty mapping. Prefer the full zbase32 `.loki` address.
 
@@ -32,9 +34,9 @@ Short names such as `example.loki` are parsed, but the current DHT `FindName` ha
 * `A` records for address mapping
 * `AAAA` queries are implemented; the client TUN endpoint currently leaves IPv6 mapping disabled, while an exit endpoint enables IPv6 when its configured range is IPv6
 * `MX` records that point at the queried name
-* `CNAME` records for helper names such as `random.snode` and `localhost.loki`
+* `CNAME` records for helper names such as `random.snode`, `localhost.loki`, and `exit.localhost.loki`
 * `PTR` queries for reverse lookups of mapped addresses
-* `TXT` records for relay contact data and some `localhost.loki` queries
+* `TXT` records for relay contact data, `exit.localhost.loki` exit maps, and `netid.localhost.loki`
 
 Subdomains of a full `.loki` address map to the same client address, so `www.<zbase32>.loki` resolves like `<zbase32>.loki`.
 
