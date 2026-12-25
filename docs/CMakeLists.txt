@@ -55,6 +55,8 @@ set(doc_src
         net-comparisons.md
         project-structure.md
         we-cannot-make-sandwiches.md
+        wire-protocol.md
+        sdtls-wire-protocol.md
         doxygen.md
 )
 configure_file(readme.md pages/index.md COPYONLY)
