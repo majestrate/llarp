@@ -109,6 +109,8 @@ namespace llarp
     Zero();
     bool
     IsZero() const;
+    bool
+    IsValidIdentity() const;
 
    public:
     std::string

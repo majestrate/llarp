@@ -422,7 +422,8 @@ namespace llarp
     for (const auto& router : sessionsNeeded)
     {
       log::debug(logcat, "ensuring session to {} for previously made commitment", router);
-      _sessionMaker->EnsureSessionTo(router);
+      if (not co_await _sessionMaker->HavePendingSessionTo(router))
+        _sessionMaker->MakeSessionTo(router);
     }
 
     for (const auto& router : sessionsClosed)

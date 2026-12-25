@@ -19,6 +19,8 @@ add_executable(testAll
   path/test_path.cpp
   runtime/test_llarp_runtime_actor.cpp
   path/test_path_build_failures.cpp
+  profiling/test_llarp_profiling.cpp
+  router/test_connect_reachability_tracker.cpp
   link/test_iwp_messages.cpp
   link/test_link_factory.cpp
   router/test_llarp_router_version.cpp

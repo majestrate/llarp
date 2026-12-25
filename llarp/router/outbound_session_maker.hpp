@@ -4,13 +4,14 @@
 
 #include <llarp/router/i_rc_lookup_handler.hpp>
 #include <llarp/runtime/actor.hpp>
-#include <llarp/util/thread/threading.hpp>
 
 #include <llarp/profiling.hpp>
+#include <llarp/router/connect_reachability_tracker.hpp>
 
 #include <unordered_map>
 #include <list>
 #include <memory>
+#include <vector>
 
 namespace llarp
 {
@@ -48,6 +49,8 @@ namespace llarp
     using WaitersQueue = std::list<SessionWaiter*>;
 
    public:
+    explicit OutboundSessionMaker(runtime::Actor& actor);
+
     ~OutboundSessionMaker() override;
 
     bool
@@ -57,22 +60,30 @@ namespace llarp
     OnConnectTimeout(ILinkSession* session) override;
 
     runtime::Task<SessionResult>
-    CreateSessionTo(RouterID router) override EXCLUDES(_mutex);
+    CreateSessionTo(RouterID router) override;
 
     runtime::Task<SessionResult>
-    CreateSessionTo(RouterContact rc) override EXCLUDES(_mutex);
+    CreateSessionTo(RouterContact rc) override;
 
     void
-    EnsureSessionTo(RouterID router) override EXCLUDES(_mutex);
+    MakeSessionTo(RouterID router) override;
 
-    bool
-    HavePendingSessionTo(const RouterID& router) const override EXCLUDES(_mutex);
+    runtime::Task<bool>
+    HavePendingSessionTo(const RouterID& router) const override;
 
     runtime::Task<void>
     ConnectToRandomRouters(int numDesired) override;
 
     runtime::Task<bool>
-    ShouldConnectTo(RouterID router) const override EXCLUDES(_mutex);
+    ShouldConnectTo(RouterID router) const override;
+
+    /// routers whose RCs should be purged after an hour of failed connects
+    runtime::Task<std::vector<RouterID>>
+    TakeExpiredUnreachable(llarp_time_t now);
+
+    /// clear the unreachable mark after a live session is observed
+    runtime::Task<void>
+    MarkReachable(const RouterID& router);
 
     void
     Init(
@@ -88,6 +99,12 @@ namespace llarp
     {
       us = std::move(r);
     }
+
+    runtime::Actor&
+    Actor() noexcept;
+
+    const runtime::Actor&
+    Actor() const noexcept;
 
     /// always maintain this many connections to other routers
     size_t minConnectedRouters = 4;
@@ -105,10 +122,10 @@ namespace llarp
     StartSessionToRC(RouterContact rc);
 
     runtime::Task<void>
-    DoEstablish(RouterID router) EXCLUDES(_mutex);
+    DoEstablish(RouterID router);
 
     runtime::Task<void>
-    GotRouterContact(RouterID router, RouterContact rc) EXCLUDES(_mutex);
+    GotRouterContact(RouterID router, RouterContact rc);
 
     void
     InvalidRouter(const RouterID& router);
@@ -122,23 +139,26 @@ namespace llarp
     runtime::Task<void>
     VerifyRC(RouterContact rc);
 
-    void
-    CreatePendingSession(const RouterID& router) EXCLUDES(_mutex);
+    runtime::Task<void>
+    FinalizeRequest(const RouterID& router, const SessionResult type);
 
     void
-    FinalizeRequest(const RouterID& router, const SessionResult type) EXCLUDES(_mutex);
+    RegisterWaiter(SessionWaiter* waiter);
 
-    mutable util::Mutex _mutex;  // protects pendingSessions, pendingCallbacks
+    void
+    ResumeWaiter(SessionWaiter* waiter);
 
-    std::unordered_map<RouterID, std::shared_ptr<PendingSession>> pendingSessions
-        GUARDED_BY(_mutex);
+    runtime::Actor& m_Actor;
 
-    std::unordered_map<RouterID, WaitersQueue> pendingWaiters GUARDED_BY(_mutex);
+    std::unordered_map<RouterID, std::shared_ptr<PendingSession>> pendingSessions;
+
+    std::unordered_map<RouterID, WaitersQueue> pendingWaiters;
 
     AbstractRouter* _router = nullptr;
     ILinkManager* _linkManager = nullptr;
     I_RCLookupHandler* _rcLookup = nullptr;
     Profiling* _profiler = nullptr;
+    ConnectReachabilityTracker _reachability;
     std::shared_ptr<NodeDB> _nodedb;
     EventLoop_ptr _loop;
     runtime::Actor* _worker = nullptr;

@@ -51,6 +51,12 @@ namespace llarp
     return ::sodium_is_zero(data(), size());
   }
 
+  bool
+  RouterID::IsValidIdentity() const
+  {
+    return PubKey{as_array()}.IsValidIdentity();
+  }
+
   std::string
   RouterID::ToString() const
   {

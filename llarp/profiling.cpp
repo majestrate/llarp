@@ -9,23 +9,29 @@ namespace llarp
   static auto logcat = log::Cat("profiling");
 
   void
-  RouterProfile::Decay()
+  RouterProfile::Decay(llarp_time_t now)
   {
     connectGoodCount /= 2;
     connectTimeoutCount /= 2;
     pathSuccessCount /= 2;
     pathFailCount /= 2;
     pathTimeoutCount /= 2;
-    lastDecay = llarp::time_now_ms();
+    lastDecay = now;
   }
 
   void
-  RouterProfile::Tick()
+  RouterProfile::Tick(llarp_time_t now)
   {
     static constexpr auto updateInterval = 30s;
-    const auto now = llarp::time_now_ms();
     if (lastDecay < now && now - lastDecay > updateInterval)
-      Decay();
+      Decay(now);
+  }
+
+  bool
+  RouterProfile::Empty() const
+  {
+    return connectTimeoutCount == 0 and connectGoodCount == 0 and pathSuccessCount == 0
+        and pathFailCount == 0 and pathTimeoutCount == 0;
   }
 
   bool
@@ -59,7 +65,7 @@ namespace llarp
     return checkIsGood(pathFailCount, pathSuccessCount, chances);
   }
 
-  Profiling::Profiling() : m_DisableProfiling(true)
+  Profiling::Profiling(runtime::Actor& actor) : m_Actor{actor}, m_DisableProfiling(true)
   {}
 
   void
@@ -74,94 +80,149 @@ namespace llarp
     m_DisableProfiling.store(false);
   }
 
-  bool
+  runtime::Actor&
+  Profiling::Actor() noexcept
+  {
+    return m_Actor;
+  }
+
+  const runtime::Actor&
+  Profiling::Actor() const noexcept
+  {
+    return m_Actor;
+  }
+
+  runtime::Task<bool>
   Profiling::IsBadForConnect(const RouterID& r, uint64_t chances)
   {
     if (m_DisableProfiling.load())
-      return false;
-    util::Lock lock{m_ProfilesMutex};
+      co_return false;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
     auto itr = m_Profiles.find(r);
     if (itr == m_Profiles.end())
-      return false;
-    return not itr->second.IsGoodForConnect(chances);
+      co_return false;
+    co_return not itr->second.IsGoodForConnect(chances);
   }
 
-  bool
+  runtime::Task<bool>
   Profiling::IsBadForPath(const RouterID& r, uint64_t chances)
   {
     if (m_DisableProfiling.load())
-      return false;
-    util::Lock lock{m_ProfilesMutex};
+      co_return false;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
     auto itr = m_Profiles.find(r);
     if (itr == m_Profiles.end())
-      return false;
-    return not itr->second.IsGoodForPath(chances);
+      co_return false;
+    co_return not itr->second.IsGoodForPath(chances);
   }
 
-  bool
+  runtime::Task<bool>
   Profiling::IsBad(const RouterID& r, uint64_t chances)
   {
     if (m_DisableProfiling.load())
-      return false;
-    util::Lock lock{m_ProfilesMutex};
+      co_return false;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
     auto itr = m_Profiles.find(r);
     if (itr == m_Profiles.end())
-      return false;
-    return not itr->second.IsGood(chances);
+      co_return false;
+    co_return not itr->second.IsGood(chances);
   }
 
-  void
+  runtime::Task<bool>
+  Profiling::ShouldPurge(const RouterID& r)
+  {
+    if (m_DisableProfiling.load())
+      co_return false;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+    auto itr = m_Profiles.find(r);
+    if (itr == m_Profiles.end())
+      co_return false;
+    co_return not itr->second.IsGoodForPath(profiling_chances)
+        or not itr->second.IsGoodForConnect(profiling_chances);
+  }
+
+  runtime::Task<void>
   Profiling::Tick()
   {
-    util::Lock lock(m_ProfilesMutex);
-    for (auto& [rid, profile] : m_Profiles)
-      profile.Tick();
+    co_await Tick(llarp::time_now_ms());
   }
 
-  void
+  runtime::Task<void>
+  Profiling::Tick(llarp_time_t now)
+  {
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+    for (auto itr = m_Profiles.begin(); itr != m_Profiles.end();)
+    {
+      itr->second.Tick(now);
+      if (itr->second.Empty())
+        itr = m_Profiles.erase(itr);
+      else
+        ++itr;
+    }
+  }
+
+  runtime::Task<size_t>
+  Profiling::NumProfiles()
+  {
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return 0;
+    co_return m_Profiles.size();
+  }
+
+  runtime::Task<void>
   Profiling::MarkConnectTimeout(const RouterID& r)
   {
     if (m_DisableProfiling.load())
-      return;
-    util::Lock lock{m_ProfilesMutex};
+      co_return;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
     auto& profile = m_Profiles[r];
     profile.connectTimeoutCount += 1;
     profile.lastUpdated = llarp::time_now_ms();
   }
 
-  void
+  runtime::Task<void>
   Profiling::MarkConnectSuccess(const RouterID& r)
   {
-    util::Lock lock{m_ProfilesMutex};
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
     auto& profile = m_Profiles[r];
     profile.connectGoodCount += 1;
     profile.lastUpdated = llarp::time_now_ms();
   }
 
-  void
+  runtime::Task<void>
   Profiling::ClearProfile(const RouterID& r)
   {
-    util::Lock lock{m_ProfilesMutex};
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
     m_Profiles.erase(r);
   }
 
-  void
+  runtime::Task<void>
   Profiling::MarkHopFail(const RouterID& r)
   {
     if (m_DisableProfiling.load())
-      return;
-    util::Lock lock{m_ProfilesMutex};
+      co_return;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
     auto& profile = m_Profiles[r];
     profile.pathFailCount += 1;
     profile.lastUpdated = llarp::time_now_ms();
   }
 
-  void
+  runtime::Task<void>
   Profiling::MarkPathFail(path::Path* p)
   {
     if (m_DisableProfiling.load())
-      return;
-    util::Lock lock{m_ProfilesMutex};
+      co_return;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
     bool first = true;
     for (const auto& hop : p->hops)
     {
@@ -177,12 +238,13 @@ namespace llarp
     }
   }
 
-  void
+  runtime::Task<void>
   Profiling::MarkPathTimeout(path::Path* p)
   {
     if (m_DisableProfiling.load())
-      return;
-    util::Lock lock{m_ProfilesMutex};
+      co_return;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
     for (const auto& hop : p->hops)
     {
       auto& profile = m_Profiles[hop.rc.pubkey];
@@ -191,10 +253,11 @@ namespace llarp
     }
   }
 
-  void
+  runtime::Task<void>
   Profiling::MarkPathSuccess(path::Path* p)
   {
-    util::Lock lock{m_ProfilesMutex};
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
     const auto sz = p->hops.size();
     for (const auto& hop : p->hops)
     {
@@ -209,7 +272,7 @@ namespace llarp
   }
 
   bool
-  Profiling::Save(const fs::path fpath)
+  Profiling::SaveNow(const fs::path fpath)
   {
     if (m_DisableProfiling.load())
     {
@@ -217,22 +280,19 @@ namespace llarp
       return true;
     }
     std::vector<byte_t> buf;
+    buf.resize((m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8)) + 8);
+    auto storage = std::span<byte_t>{buf};
+    auto out = storage;
+    try
     {
-      util::Lock lock{m_ProfilesMutex};
-      buf.resize((m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8)) + 8);
-      auto storage = std::span<byte_t>{buf};
-      auto out = storage;
-      try
-      {
-        serialize::Encode(out, *this);
-      }
-      catch (const std::exception& e)
-      {
-        log::warning(logcat, "Failed to encode profiling data: {}", e.what());
-        return false;
-      }
-      buf.resize(llarp::span_consumed(storage, out).size());
+      serialize::Encode(out, *this);
     }
+    catch (const std::exception& e)
+    {
+      log::warning(logcat, "Failed to encode profiling data: {}", e.what());
+      return false;
+    }
+    buf.resize(llarp::span_consumed(storage, out).size());
 
     try
     {
@@ -249,7 +309,7 @@ namespace llarp
   }
 
   bool
-  Profiling::Load(const fs::path fname)
+  Profiling::LoadNow(const fs::path fname)
   {
     if (m_DisableProfiling.load())
     {
@@ -261,7 +321,6 @@ namespace llarp
       std::string data = util::slurp_file(fname);
       auto view =
           std::span<const byte_t>{reinterpret_cast<const byte_t*>(data.data()), data.size()};
-      util::Lock lock{m_ProfilesMutex};
       serialize::Decode(view, *this);
     }
     catch (const std::exception& e)
@@ -271,6 +330,49 @@ namespace llarp
     }
     m_LastSave = llarp::time_now_ms();
     return true;
+  }
+
+  runtime::Task<bool>
+  Profiling::Save(const fs::path fpath)
+  {
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+    co_return SaveNow(fpath);
+  }
+
+  runtime::Task<bool>
+  Profiling::Load(const fs::path fname)
+  {
+    if (m_DisableProfiling.load())
+    {
+      m_LastSave = llarp::time_now_ms();
+      co_return true;
+    }
+    std::string data;
+    try
+    {
+      data = util::slurp_file(fname);
+    }
+    catch (const std::exception& e)
+    {
+      log::warning(logcat, "failed to load router profiles from {}: {}", fname, e.what());
+      co_return false;
+    }
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+    try
+    {
+      auto view =
+          std::span<const byte_t>{reinterpret_cast<const byte_t*>(data.data()), data.size()};
+      serialize::Decode(view, *this);
+    }
+    catch (const std::exception& e)
+    {
+      log::warning(logcat, "failed to load router profiles from {}: {}", fname, e.what());
+      co_return false;
+    }
+    m_LastSave = llarp::time_now_ms();
+    co_return true;
   }
 
   bool

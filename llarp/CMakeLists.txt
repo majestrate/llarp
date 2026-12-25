@@ -265,6 +265,7 @@ add_library(lokinet-context
   context.cpp
   link/link_manager.cpp
   router/outbound_message_handler.cpp
+  router/connect_reachability_tracker.cpp
   router/outbound_session_maker.cpp
   router/rc_lookup_handler.cpp
   router/rc_gossiper.cpp

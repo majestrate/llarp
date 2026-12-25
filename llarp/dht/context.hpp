@@ -83,7 +83,7 @@ namespace llarp::dht
     DHTSendTo(const RouterID& peer, IMessage* msg, bool keepalive = true) = 0;
 
     /// get routers closest to target excluding requester
-    virtual bool
+    virtual runtime::Task<bool>
     HandleExploritoryRouterLookup(
         const Key_t& requester,
         uint64_t txid,

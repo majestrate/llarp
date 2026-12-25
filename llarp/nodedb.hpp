@@ -29,8 +29,6 @@ namespace llarp
     };
     using NodeMap = std::unordered_map<RouterID, Entry>;
 
-    mutable runtime::Actor m_DefaultActor;
-
     NodeMap m_Entries;
 
     const fs::path m_Root;
@@ -51,15 +49,10 @@ namespace llarp
     GetPathForPubkey(RouterID pk) const;
 
    public:
-    NodeDB(fs::path rootdir, runtime::Actor& diskActor);
-
-    explicit NodeDB(fs::path rootdir);
+    explicit NodeDB(fs::path rootdir, runtime::Actor& diskActor);
 
     /// in memory nodedb
     explicit NodeDB(runtime::Actor& diskActor);
-
-    /// in memory nodedb (owns a default disk actor; tests must start it)
-    NodeDB();
 
     runtime::Actor&
     actor() const noexcept
@@ -127,7 +120,10 @@ namespace llarp
 
         for (const auto& rc : entries)
         {
-          if (co_await visit(rc))
+          const bool accepted = co_await visit(rc);
+          if (not co_await m_DiskActor.schedule())
+            co_return std::nullopt;
+          if (accepted)
             co_return rc;
         }
 
@@ -172,7 +168,11 @@ namespace llarp
             entries.push_back(item.second.rc);
         }
         for (const auto& rc : entries)
+        {
           co_await visit(rc);
+          if (not co_await m_DiskActor.schedule())
+            co_return;
+        }
       }
       else
       {
@@ -204,7 +204,11 @@ namespace llarp
           }
         }
         for (const auto& rc : entries)
+        {
           co_await visit(rc);
+          if (not co_await m_DiskActor.schedule())
+            co_return;
+        }
       }
       else
       {
@@ -241,7 +245,10 @@ namespace llarp
         std::unordered_set<RouterID> removed;
         for (const auto& rc : entries)
         {
-          if (co_await visit(rc))
+          const bool remove = co_await visit(rc);
+          if (not co_await m_DiskActor.schedule())
+            co_return;
+          if (remove)
             removed.insert(rc.pubkey);
         }
         if (removed.empty())

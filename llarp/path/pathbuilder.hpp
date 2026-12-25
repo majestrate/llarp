@@ -51,6 +51,11 @@ namespace llarp::path
     bool
     BuildCooldownHit(RouterID edge) const;
 
+    /// pick a first hop
+    /// coolingDown is set when eligible edges exist but each is build-limited
+    runtime::Task<std::optional<RouterContact>>
+    SelectFirstHop(std::set<RouterID> exclude, bool& coolingDown) const;
+
    private:
     runtime::Actor& m_BuilderActor;
 
@@ -129,10 +134,6 @@ namespace llarp::path
 
     void
     Build(std::vector<RouterContact> hops, PathRole roles = ePathRoleAny) override;
-
-    /// pick a first hop
-    runtime::Task<std::optional<RouterContact>>
-    SelectFirstHop(std::set<RouterID> exclude = {}) const;
 
     runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;

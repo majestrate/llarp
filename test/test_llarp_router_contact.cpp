@@ -6,6 +6,7 @@
 #include <llarp/router_contact.hpp>
 #include <llarp/serialize.hpp>
 #include <llarp/net/net_int.hpp>
+#include <llarp/net/sock_addr.hpp>
 #include <llarp/util/time.hpp>
 
 namespace
@@ -32,6 +33,51 @@ namespace llarp
 
     REQUIRE(rc.Sign(sign));
     REQUIRE(rc.Verify(time_now_ms()));
+  }
+
+  TEST_CASE("RouterContact rejects zero keys and signatures", "[RC][RouterContact][zero]")
+  {
+    RouterContact rc;
+
+    SecretKey sign;
+    cmanager.instance()->identity_keygen(sign);
+
+    SecretKey encr;
+    cmanager.instance()->encryption_keygen(encr);
+
+    rc.enckey = encr.toPublic();
+    rc.pubkey = sign.toPublic();
+
+    REQUIRE(rc.Sign(sign));
+    REQUIRE(rc.Verify(time_now_ms()));
+
+    RouterContact zeroPub = rc;
+    zeroPub.pubkey.Zero();
+    REQUIRE_FALSE(zeroPub.Verify(time_now_ms()));
+
+    RouterContact smallOrderPub = rc;
+    smallOrderPub.pubkey.Zero();
+    smallOrderPub.pubkey.data()[0] = 1;
+    REQUIRE_FALSE(smallOrderPub.Verify(time_now_ms()));
+
+    RouterContact zeroEnc = rc;
+    zeroEnc.enckey.Zero();
+    REQUIRE_FALSE(zeroEnc.Sign(sign));
+    REQUIRE_FALSE(zeroEnc.Verify(time_now_ms()));
+
+    RouterContact zeroSig = rc;
+    zeroSig.signature.Zero();
+    REQUIRE_FALSE(zeroSig.Verify(time_now_ms()));
+
+    RouterContact zeroAddr = rc;
+    AddressInfo addr;
+    addr.dialect = "iwp";
+    addr.fromSockAddr(SockAddr{1, 1, 1, 1, huint16_t{1090}});
+    addr.rank = 1;
+    addr.pubkey.Zero();
+    zeroAddr.addrs.push_back(addr);
+    REQUIRE_FALSE(zeroAddr.Sign(sign));
+    REQUIRE_FALSE(zeroAddr.Verify(time_now_ms()));
   }
 
   TEST_CASE("RouterContact Decode Version 1", "[RC][RouterContact][V1]")

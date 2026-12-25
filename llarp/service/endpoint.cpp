@@ -1032,12 +1032,11 @@ namespace llarp::service
     auto blacklist = SnodeBlacklist();
     const auto maybe = co_await m_router->nodedb()->GetRandom(
         [exclude, r = m_router](const auto& rc) -> runtime::Task<bool> {
-          if (exclude.count(rc.pubkey) != 0 or r->routerProfiling().IsBadForPath(rc.pubkey))
+          if (exclude.count(rc.pubkey) != 0)
             co_return false;
-          const bool invalid = co_await r->IsInvalidRelay(rc.pubkey);
-          if (not co_await r->nodedb()->actor().schedule())
+          if (co_await r->routerProfiling().IsBadForPath(rc.pubkey))
             co_return false;
-          co_return not invalid;
+          co_return not co_await r->IsInvalidRelay(rc.pubkey);
         });
 
     if (maybe)
@@ -1356,7 +1355,7 @@ namespace llarp::service
   void
   Endpoint::EnsureRouterIsKnown(const RouterID& router)
   {
-    if (router.IsZero())
+    if (not router.IsValidIdentity())
       return;
     if (not m_KnownRoutersFilter.Insert(router))
       return;
@@ -1376,6 +1375,9 @@ namespace llarp::service
     using llarp::dht::FindRouterMessage;
     auto self = GetSelf();
     co_await m_Actor.schedule();
+
+    if (not router.IsValidIdentity())
+      co_return std::nullopt;
 
     auto& routers = m_state->m_PendingRouters;
     if (routers.find(router) != routers.end())
@@ -1805,7 +1807,9 @@ namespace llarp::service
   void
   Endpoint::HandlePathDied(path::Path_ptr p)
   {
-    m_router->routerProfiling().MarkPathTimeout(p.get());
+    m_router->routerProfiling().Actor().dispatch([profiling = &m_router->routerProfiling(), p]() {
+      return profiling->MarkPathTimeout(p.get());
+    });
     m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
       if (auto k = weak.lock())
         co_await self->ManualRebuild(1);

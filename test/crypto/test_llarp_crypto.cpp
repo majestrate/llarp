@@ -16,6 +16,22 @@ TEST_CASE("Identity key")
   SECTION("Keygen")
   {
     REQUIRE_FALSE(secret.IsZero());
+    REQUIRE(secret.toPublic().IsValidIdentity());
+  }
+
+  SECTION("Reject zero and small-order identity keys")
+  {
+    PubKey zero;
+    REQUIRE_FALSE(zero.IsValidIdentity());
+
+    PubKey identityPoint;
+    identityPoint.data()[0] = 1;
+    REQUIRE_FALSE(identityPoint.IsValidIdentity());
+
+    RouterID zeroRouter;
+    REQUIRE(zeroRouter.ToString() == "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy.snode");
+    REQUIRE_FALSE(zeroRouter.IsValidIdentity());
+    REQUIRE(RouterID{secret.toPublic()}.IsValidIdentity());
   }
 
   SECTION("Sign-verify")
