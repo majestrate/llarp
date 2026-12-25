@@ -627,6 +627,9 @@ namespace llarp
     auto unreachable = co_await _outboundSessionMaker.TakeExpiredUnreachable(now);
     if (not co_await m_LogicActor.schedule())
       co_return;
+    // Clients keep RCs they cannot currently reach; relays drop them from nodedb.
+    if (not IsServiceNode())
+      co_return;
     for (const auto& router : unreachable)
     {
       if (IsBootstrapNode(router))

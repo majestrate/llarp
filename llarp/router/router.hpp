@@ -415,7 +415,7 @@ namespace llarp
     runtime::Task<void>
     Tick();
 
-    /// drop RCs for routers we have failed to connect to for an hour
+    /// drop RCs for routers relays have failed to connect to for an hour
     runtime::Task<void>
     PurgeUnreachableRouters(llarp_time_t now);
 
