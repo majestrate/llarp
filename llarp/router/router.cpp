@@ -612,7 +612,7 @@ namespace llarp
   runtime::Task<void>
   Router::SaveProfilesAsync(fs::path path)
   {
-    co_await routerProfiling().Save(path);
+    co_await routerProfiling().Save(path, m_DiskActor);
   }
 
   bool
@@ -642,6 +642,19 @@ namespace llarp
       if (not co_await m_LogicActor.schedule())
         co_return;
 
+      const auto maybeRC = co_await _nodedb->Get(router);
+      if (not co_await m_LogicActor.schedule())
+        co_return;
+      if (co_await _linkManager.HasSessionTo(router))
+      {
+        if (not co_await m_LogicActor.schedule())
+          co_return;
+        co_await _outboundSessionMaker.MarkReachable(router);
+        continue;
+      }
+      if (not co_await m_LogicActor.schedule())
+        co_return;
+
       log::warning(
           logcat,
           "removing RC for {} after {} of failed connection attempts",
@@ -650,6 +663,24 @@ namespace llarp
       co_await _nodedb->Remove(router);
       if (not co_await m_LogicActor.schedule())
         co_return;
+
+      // A reconnect can finish while the RC is being removed from disk.
+      if (co_await _linkManager.HasSessionTo(router))
+      {
+        if (not co_await m_LogicActor.schedule())
+          co_return;
+        if (maybeRC)
+        {
+          co_await _nodedb->Put(*maybeRC);
+          if (not co_await m_LogicActor.schedule())
+            co_return;
+        }
+        co_await _outboundSessionMaker.MarkReachable(router);
+        continue;
+      }
+      if (not co_await m_LogicActor.schedule())
+        co_return;
+
       co_await _linkManager.DeregisterPeer(router);
       if (not co_await m_LogicActor.schedule())
         co_return;

@@ -8,6 +8,8 @@
 
 #include <atomic>
 #include <map>
+#include <optional>
+#include <vector>
 
 namespace llarp::serialize
 {
@@ -112,7 +114,7 @@ namespace llarp
     Load(const fs::path fname);
 
     runtime::Task<bool>
-    Save(const fs::path fname);
+    Save(const fs::path fname, runtime::Actor& diskActor);
 
     /// Load profiles from disk. Safe before the actor starts.
     bool
@@ -121,6 +123,14 @@ namespace llarp
     /// Save profiles to disk. Must be called on the profiling actor, or before it starts.
     bool
     SaveNow(const fs::path fname);
+
+    /// Encode profiles on the profiling actor. Empty means profiling is disabled.
+    runtime::Task<std::optional<std::vector<byte_t>>>
+    EncodeForSave();
+
+    /// Record a successful profile write. Must run on the profiling actor.
+    runtime::Task<void>
+    MarkSaved();
 
     bool
     ShouldSave(llarp_time_t now) const;
@@ -139,6 +149,9 @@ namespace llarp
 
    private:
     friend class llarp::serialize::BEncode;
+
+    std::optional<std::vector<byte_t>>
+    EncodeNow() const;
 
     runtime::Actor& m_Actor;
     std::map<RouterID, RouterProfile> m_Profiles;
