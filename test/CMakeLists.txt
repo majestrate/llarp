@@ -11,6 +11,7 @@ add_executable(testAll
   crypto/test_llarp_crypto_types.cpp
   crypto/test_llarp_crypto.cpp
   crypto/test_llarp_key_manager.cpp
+  dht/test_llarp_dht_bucket.cpp
   dns/test_llarp_dns_dns.cpp
   net/test_llarp_net.cpp
   net/test_sock_addr.cpp
