@@ -157,6 +157,9 @@ namespace llarp::service
     void
     SendPacketsToRemote();
 
+    bool
+    HandleStoppedHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame);
+
     const dht::Key_t location;
     const Address addr;
     uint64_t m_UpdateIntrosetTX = 0;
@@ -177,6 +180,7 @@ namespace llarp::service
     std::vector<ReadyWaiter*> m_ReadyWaiters;
     llarp_time_t m_LastIntrosetUpdateAt = 0s;
     llarp_time_t m_LastKeepAliveAt = 0s;
+    llarp_time_t m_LastDeadResetAt = 0s;
 
     std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
     uint16_t m_LookupFails = 0;

@@ -1108,7 +1108,8 @@ namespace llarp::path
   {
     if (auto parent = m_PathSet.lock())
     {
-      MarkActive(parent->Now());
+      if (_status != ePathIgnore)
+        MarkActive(parent->Now());
       auto self = shared_from_this();
       if (owningActor().on_actor())
         co_return parent->HandlePathHiddenServiceFrameFast(std::move(self), frame);
