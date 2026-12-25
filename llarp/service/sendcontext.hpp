@@ -82,6 +82,7 @@ namespace llarp::service
 
    private:
     thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
+    bool m_OrderedSendRetryArmed{false};
 
    public:
     ServiceInfo remoteIdent;
@@ -112,6 +113,10 @@ namespace llarp::service
     runtime::Task<AuthResult>
     AsyncSendAuth();
 
+   protected:
+    void
+    TickOrderedSend();
+
    private:
     runtime::Task<void>
     FlushBatch(
@@ -136,6 +141,10 @@ namespace llarp::service
 
     void
     FlushOrderedSend();
+
+    runtime::Task<void>
+    RetryOrderedSendAfter(
+        std::shared_ptr<void> selfRef, std::shared_ptr<path::PathSet> epRef, llarp_time_t delay);
 
     virtual bool
     IntroGenerated() const = 0;

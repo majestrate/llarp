@@ -189,6 +189,10 @@ namespace llarp::path
     size_t
     NumInStatus(PathStatus st) const;
 
+    /// get the total number of tracked paths in any status
+    size_t
+    NumPaths() const;
+
     /// get the number of paths that match the role that are available
     size_t
     AvailablePaths(PathRole role) const;

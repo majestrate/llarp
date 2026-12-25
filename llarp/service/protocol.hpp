@@ -10,6 +10,7 @@
 #include <llarp/service/intro.hpp>
 #include <llarp/service/handler.hpp>
 #include <llarp/path/pathset.hpp>
+#include <llarp/util/thread/ordered_completion_queue.hpp>
 
 #include <deque>
 #include <vector>
@@ -138,7 +139,7 @@ namespace llarp::service
         SharedSecret shared,
         ServiceInfo si,
         Endpoint* handler,
-        uint64_t ticket);
+        thread::KeyedTicket ticket);
 
     bool
     DecryptPayloadInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into) const;

@@ -29,6 +29,7 @@
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/path/pathset.hpp>
+#include <llarp/util/fair_queue.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/util/str.hpp>
 #include <llarp/util/buffer.hpp>
@@ -509,6 +510,12 @@ namespace llarp::service
         now, m_state->m_RemoteSessions, m_state->m_DeadSessions, Sessions());
     // expire convotags
     EndpointUtil::ExpireConvoSessions(now, Sessions());
+    m_OrderedRecv.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
+    m_OrderedSend.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
+    if (m_OrderedRecv.HasStalledGap())
+      FlushOrderedRecv();
+    if (m_OrderedSend.HasStalledGap())
+      FlushOrderedSend();
 
     if (NumInStatus(path::ePathEstablished) > 1)
     {
@@ -1458,9 +1465,9 @@ namespace llarp::service
       return true;
     }
 
-    const uint64_t ticket = AllocateRecvTicket();
+    auto ticket = AllocateRecvTicket(frame.T);
     ProtocolFrame::SpawnFastDecrypt(
-        Loop(), std::move(p), frame, std::move(shared), std::move(si), this, ticket);
+        Loop(), std::move(p), frame, std::move(shared), std::move(si), this, std::move(ticket));
     return true;
   }
 
@@ -1477,21 +1484,23 @@ namespace llarp::service
     return true;
   }
 
-  uint64_t
-  Endpoint::AllocateRecvTicket()
+  thread::KeyedTicket
+  Endpoint::AllocateRecvTicket(const ConvoTag& tag)
   {
-    return m_OrderedRecv.AllocateTicket();
+    return m_OrderedRecv.AllocateTicket(tag);
   }
 
   void
   Endpoint::EnqueueOrderedRecv(
-      uint64_t ticket,
+      const ConvoTag& tag,
+      thread::KeyedTicket ticket,
       path::Path_ptr fromPath,
       PathID_t pathid,
       std::vector<std::shared_ptr<ProtocolMessage>> msgs)
   {
     m_OrderedRecv.Complete(
-        ticket,
+        tag,
+        std::move(ticket),
         OrderedRecvBatch{
             .fromPath = std::move(fromPath), .pathid = pathid, .msgs = std::move(msgs)},
         [this]() { TriggerOrderedRecvFlush(); });
@@ -1516,7 +1525,7 @@ namespace llarp::service
   void
   Endpoint::FlushOrderedRecv()
   {
-    m_OrderedRecv.Drain([this](OrderedRecvBatch&& batch) {
+    const auto deadline = m_OrderedRecv.Drain([this](OrderedRecvBatch&& batch) {
       if (not batch.fromPath)
         return;
       for (auto& msg_ptr : batch.msgs)
@@ -1527,6 +1536,29 @@ namespace llarp::service
           log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
       }
     });
+    if (deadline and not m_OrderedRecvRetryArmed and m_Actor.running())
+    {
+      if (auto loop = Loop())
+      {
+        const auto now = decltype(m_OrderedRecv)::Clock::now();
+        const auto delay =
+            *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
+        m_OrderedRecvRetryArmed = true;
+        loop->spawn(RetryOrderedRecvAfter(delay));
+      }
+    }
+  }
+
+  runtime::Task<void>
+  Endpoint::RetryOrderedRecvAfter(llarp_time_t delay)
+  {
+    auto keepalive = GetSelf();
+    if (auto loop = Loop())
+      co_await loop->sleep(delay, m_Actor);
+    if (not co_await m_Actor.schedule())
+      co_return;
+    m_OrderedRecvRetryArmed = false;
+    FlushOrderedRecv();
   }
 
   bool
@@ -1724,6 +1756,8 @@ namespace llarp::service
   Endpoint::RemoveConvoTag(const ConvoTag& t)
   {
     Sessions().erase(t);
+    m_OrderedRecv.EraseKey(t);
+    m_OrderedSend.EraseKey(t);
   }
 
   void
@@ -2234,28 +2268,23 @@ namespace llarp::service
     return true;
   }
 
-  bool
-  operator>(const SendEvent_t& lhs, const SendEvent_t& rhs) noexcept
-  {
-    return lhs.first->S > rhs.first->S;
-  }
-
   runtime::Task<void>
   Endpoint::Pump(llarp_time_t now)
   {
     auto self = GetSelf();
     if (not co_await m_Actor.schedule())
       co_return;
-    // handle inbound traffic sorted
-    util::descending_priority_queue<ProtocolMessage> queue;
-    while (auto maybe = m_InboundTrafficQueue.tryPopFront())
+    // Handle inbound traffic sorted by seqno within each conversation and interleaved
+    // round-robin across conversations so lower-seqno clients cannot starve higher-seqno ones.
+    for (const auto& msg_ptr : util::OrderRoundRobinByFlow(
+             m_InboundTrafficQueue.drain(),
+             m_InboundDrainCursor,
+             [](const ProtocolMessagePtr& m) { return m->tag; },
+             [](const ProtocolMessagePtr& a, const ProtocolMessagePtr& b) {
+               return a->seqno < b->seqno;
+             }))
     {
-      // succ it out
-      queue.emplace(std::move(**maybe));
-    }
-    while (not queue.empty())
-    {
-      const auto& msg = queue.top();
+      const auto& msg = *msg_ptr;
       log::debug(
           logcat,
           "{} handle inbound packet on {} {} bytes seqno={}",
@@ -2271,7 +2300,6 @@ namespace llarp::service
       {
         log::warning(logcat, "Failed to handle inbound message");
       }
-      queue.pop();
     }
 
     // TODO: locking on this container
@@ -2283,7 +2311,7 @@ namespace llarp::service
       {
         deadAddrs.push_back(itr->first);
         itr->second->Stop();
-        Sessions().erase(itr->second->currentConvoTag);
+        RemoveConvoTag(itr->second->currentConvoTag);
         m_state->m_DeadSessions.emplace(itr->first, itr->second);
         itr = m_state->m_RemoteSessions.erase(itr);
       }
@@ -2324,37 +2352,40 @@ namespace llarp::service
       log::warning(logcat, "Pump() Flush: {}", e.what());
     }
 
-    util::descending_priority_queue<SendEvent_t> sendq;
-
-    // send queue flush
-    while (auto item = m_SendQueue.tryPopFront())
-    {
-      m_Overhead.RecordOverhead(*item->first);
-      sendq.emplace(std::move(*item));
-    }
+    // Send queue flush: preserve sequence ordering within each conversation while
+    // interleaving round-robin across conversations.
+    auto pendingSends = m_SendQueue.drain();
+    for (const auto& item : pendingSends)
+      m_Overhead.RecordOverhead(*item.first);
     std::vector<ConvoTag> sentTags;
-    runtime::Actor* current_actor = &m_Actor;
-    while (not sendq.empty())
+    auto orderedSends = util::OrderRoundRobinByFlow(
+        std::move(pendingSends),
+        m_SendDrainCursor,
+        [](const SendEvent_t& e) { return e.first->T.T; },
+        [](const SendEvent_t& a, const SendEvent_t& b) { return a.first->S < b.first->S; });
+    if (not orderedSends.empty())
     {
-      auto item = sendq.top();
-      sendq.pop();
-      auto& path = item.second;
-      auto& msg = item.first;
-      auto& path_actor = path->owningActor();
-      if (&path_actor != current_actor)
+      runtime::Actor* current_actor = &m_Actor;
+      for (auto& item : orderedSends)
       {
-        if (not co_await path_actor.schedule())
-          co_return;
-        current_actor = &path_actor;
+        auto& path = item.second;
+        auto& msg = item.first;
+        auto& path_actor = path->owningActor();
+        if (&path_actor != current_actor)
+        {
+          if (not co_await path_actor.schedule())
+            co_return;
+          current_actor = &path_actor;
+        }
+        msg->S = path->NextSeqNo();
+        if (co_await path->SendRoutingMessage(*msg, Router()))
+          sentTags.push_back(msg->T.T);
       }
-      msg->S = path->NextSeqNo();
-      if (co_await path->SendRoutingMessage(*msg, Router()))
-        sentTags.push_back(msg->T.T);
-    }
-    if (current_actor != &m_Actor)
-    {
-      if (not co_await m_Actor.schedule())
-        co_return;
+      if (current_actor != &m_Actor)
+      {
+        if (not co_await m_Actor.schedule())
+          co_return;
+      }
     }
     for (const auto& tag : sentTags)
       ConvoTagTX(tag);
@@ -2519,7 +2550,19 @@ namespace llarp::service
   void
   Endpoint::FlushPendingTraffic()
   {
+    struct PendingRemote
+    {
+      ConvoTag tag{};
+      path::Path_ptr path;
+      SharedSecret key{};
+      Introduction replyIntro{};
+      std::deque<ProtocolMessage> pending;
+    };
+
     std::unordered_set<Address> sent{};
+    std::vector<PendingRemote> ready;
+    ready.reserve(m_state->m_PendingTraffic.size());
+
     for (auto& [remote, pkts] : m_state->m_PendingTraffic)
     {
       // sanity check.
@@ -2587,32 +2630,52 @@ namespace llarp::service
         }
       }
 
-      if (fail)
+      if (fail or pending.empty())
         continue;
 
-      static constexpr size_t MaxChunkPayloadBytes =
-          constants::service_proto_message_max_size - 256;
-      while (not pending.empty())
-      {
-        std::deque<ProtocolMessage> chunk;
-        size_t approx_bytes = 0;
-        while (not pending.empty())
-        {
-          const size_t msg_bytes = pending.front().payload.size() + 256;
-          if (not chunk.empty() and approx_bytes + msg_bytes > MaxChunkPayloadBytes)
-            break;
-          approx_bytes += msg_bytes;
-          chunk.emplace_back(std::move(pending.front()));
-          pending.pop_front();
-        }
-        const uint64_t ticket = m_OrderedSend.AllocateTicket();
-        Loop()->spawn(FlushPendingTrafficBatchAsync(
-            GetSelf(), ticket, std::move(chunk), p, K, replyIntro, tag));
-      }
+      ready.push_back(
+          PendingRemote{
+              .tag = tag,
+              .path = std::move(p),
+              .key = K,
+              .replyIntro = replyIntro,
+              .pending = std::move(pending)});
     }
 
     for (const auto& addr : sent)
       m_state->m_PendingTraffic.erase(addr);
+
+    static constexpr size_t MaxChunkPayloadBytes = constants::service_proto_message_max_size - 256;
+    util::DrainRoundRobinBuckets(
+        ready,
+        m_PendingFlushCursor,
+        [](const PendingRemote& a, const PendingRemote& b) { return a.tag < b.tag; },
+        [&](PendingRemote& item) {
+          if (item.pending.empty())
+            return false;
+
+          std::deque<ProtocolMessage> chunk;
+          size_t approx_bytes = 0;
+          while (not item.pending.empty())
+          {
+            const size_t msg_bytes = item.pending.front().payload.size() + 256;
+            if (not chunk.empty() and approx_bytes + msg_bytes > MaxChunkPayloadBytes)
+              break;
+            approx_bytes += msg_bytes;
+            chunk.emplace_back(std::move(item.pending.front()));
+            item.pending.pop_front();
+          }
+          auto ticket = m_OrderedSend.AllocateTicket(item.tag);
+          Loop()->spawn(FlushPendingTrafficBatchAsync(
+              GetSelf(),
+              std::move(ticket),
+              std::move(chunk),
+              item.path,
+              item.key,
+              item.replyIntro,
+              item.tag));
+          return not item.pending.empty();
+        });
   }
 
   void
@@ -2635,7 +2698,7 @@ namespace llarp::service
   Endpoint::FlushOrderedSend()
   {
     auto* r = Router();
-    m_OrderedSend.Drain([this, r](std::vector<EncodedSendEvent>&& batch) {
+    const auto deadline = m_OrderedSend.Drain([this, r](std::vector<EncodedSendEvent>&& batch) {
       for (auto& ev : batch)
       {
         if (not ev.path or not ev.path->IsReady())
@@ -2663,12 +2726,35 @@ namespace llarp::service
         }
       }
     });
+    if (deadline and not m_OrderedSendRetryArmed and m_Actor.running())
+    {
+      if (auto loop = Loop())
+      {
+        const auto now = decltype(m_OrderedSend)::Clock::now();
+        const auto delay =
+            *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
+        m_OrderedSendRetryArmed = true;
+        loop->spawn(RetryOrderedSendAfter(delay));
+      }
+    }
+  }
+
+  runtime::Task<void>
+  Endpoint::RetryOrderedSendAfter(llarp_time_t delay)
+  {
+    auto keepalive = GetSelf();
+    if (auto loop = Loop())
+      co_await loop->sleep(delay, m_Actor);
+    if (not co_await m_Actor.schedule())
+      co_return;
+    m_OrderedSendRetryArmed = false;
+    FlushOrderedSend();
   }
 
   runtime::Task<void>
   Endpoint::FlushPendingTrafficBatchAsync(
       std::shared_ptr<path::PathSet> epRef,
-      uint64_t ticket,
+      thread::KeyedTicket ticket,
       std::deque<ProtocolMessage> msgs,
       path::Path_ptr p,
       SharedSecret K,
@@ -2713,7 +2799,8 @@ namespace llarp::service
       ev.tag = tag;
       events.emplace_back(std::move(ev));
     }
-    m_OrderedSend.Complete(ticket, std::move(events), [this]() { TriggerOrderedSendFlush(); });
+    m_OrderedSend.Complete(
+        tag, std::move(ticket), std::move(events), [this]() { TriggerOrderedSendFlush(); });
     (void)epRef;
   }
 

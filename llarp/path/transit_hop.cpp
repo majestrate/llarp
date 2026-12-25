@@ -16,6 +16,7 @@
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/util/buffer.hpp>
+#include <llarp/util/fair_queue.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/encoding/endian.hpp>
 #include <sodium/crypto_shorthash_siphash24.h>
@@ -274,6 +275,7 @@ namespace llarp::path
   runtime::Task<void>
   TransitWorker::Gather()
   {
+    static constexpr size_t MaxBatchQuantum = 8;
     auto* r = m_PathContext.Router();
 
     std::unordered_map<TransitHop_ptr, std::vector<RelayUpstreamMessage>> upstream;
@@ -285,8 +287,45 @@ namespace llarp::path
       }
     }
 
-    for (auto& [ptr, msgs] : upstream)
+    if (upstream.size() == 1)
+    {
+      auto& [ptr, msgs] = *upstream.begin();
       co_await ptr->HandleAllUpstream(std::move(msgs), r);
+    }
+    else if (upstream.size() > 1)
+    {
+      struct UpBucket
+      {
+        PathID_t key{};
+        TransitHop_ptr hop;
+        std::vector<RelayUpstreamMessage> msgs;
+        size_t idx{0};
+      };
+      std::vector<UpBucket> buckets;
+      buckets.reserve(upstream.size());
+      for (auto& [ptr, msgs] : upstream)
+      {
+        buckets.push_back(UpBucket{.key = ptr->RXID(), .hop = ptr, .msgs = std::move(msgs)});
+      }
+      std::vector<std::pair<TransitHop_ptr, std::vector<RelayUpstreamMessage>>> slices;
+      util::DrainRoundRobinBuckets(
+          buckets,
+          m_UpstreamCursor,
+          [](const UpBucket& a, const UpBucket& b) { return a.key < b.key; },
+          [&](UpBucket& b) {
+            if (b.idx >= b.msgs.size())
+              return false;
+            const size_t end = std::min(b.msgs.size(), b.idx + MaxBatchQuantum);
+            std::vector<RelayUpstreamMessage> chunk;
+            chunk.reserve(end - b.idx);
+            for (; b.idx < end; ++b.idx)
+              chunk.emplace_back(std::move(b.msgs[b.idx]));
+            slices.emplace_back(b.hop, std::move(chunk));
+            return b.idx < b.msgs.size();
+          });
+      for (auto& [ptr, chunk] : slices)
+        co_await ptr->HandleAllUpstream(std::move(chunk), r);
+    }
 
     std::unordered_map<TransitHop_ptr, std::vector<RelayDownstreamMessage>> downstream;
     while (auto maybe = m_DownstreamGather.tryPopFront())
@@ -296,8 +335,46 @@ namespace llarp::path
         downstream[transit_hop].emplace_back(std::move(maybe->second));
       }
     }
-    for (auto& [ptr, msgs] : downstream)
+
+    if (downstream.size() == 1)
+    {
+      auto& [ptr, msgs] = *downstream.begin();
       co_await ptr->HandleAllDownstream(std::move(msgs), r);
+    }
+    else if (downstream.size() > 1)
+    {
+      struct DownBucket
+      {
+        PathID_t key{};
+        TransitHop_ptr hop;
+        std::vector<RelayDownstreamMessage> msgs;
+        size_t idx{0};
+      };
+      std::vector<DownBucket> buckets;
+      buckets.reserve(downstream.size());
+      for (auto& [ptr, msgs] : downstream)
+      {
+        buckets.push_back(DownBucket{.key = ptr->RXID(), .hop = ptr, .msgs = std::move(msgs)});
+      }
+      std::vector<std::pair<TransitHop_ptr, std::vector<RelayDownstreamMessage>>> slices;
+      util::DrainRoundRobinBuckets(
+          buckets,
+          m_DownstreamCursor,
+          [](const DownBucket& a, const DownBucket& b) { return a.key < b.key; },
+          [&](DownBucket& b) {
+            if (b.idx >= b.msgs.size())
+              return false;
+            const size_t end = std::min(b.msgs.size(), b.idx + MaxBatchQuantum);
+            std::vector<RelayDownstreamMessage> chunk;
+            chunk.reserve(end - b.idx);
+            for (; b.idx < end; ++b.idx)
+              chunk.emplace_back(std::move(b.msgs[b.idx]));
+            slices.emplace_back(b.hop, std::move(chunk));
+            return b.idx < b.msgs.size();
+          });
+      for (auto& [ptr, chunk] : slices)
+        co_await ptr->HandleAllDownstream(std::move(chunk), r);
+    }
   }
 
   // handle data in upstream direction

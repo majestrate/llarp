@@ -6,6 +6,7 @@
 #include <array>
 #include <condition_variable>
 #include <functional>
+#include <queue>
 #include <thread>
 
 #include <catch2/catch.hpp>
@@ -643,6 +644,24 @@ TEST_CASE("popFrontWithTimeout times out and wakes on push")
   REQUIRE(*val == 42);
 }
 
+TEST_CASE("Queue drain and drainTo respect bounds and preserve FIFO order")
+{
+  Queue<int> queue(8);
+  REQUIRE(queue.drain().empty());
+
+  for (int i = 1; i <= 5; ++i)
+    REQUIRE(queue.tryPushBack(i) == QueueReturn::Success);
+
+  std::vector<int> partial{0};
+  REQUIRE(queue.drainTo(partial, 2) == 2);
+  REQUIRE(partial == std::vector<int>{0, 1, 2});
+
+  auto rest = queue.drain();
+  REQUIRE(rest == std::vector<int>{3, 4, 5});
+  REQUIRE(queue.empty());
+  REQUIRE(queue.drainTo(partial, 0) == 0);
+}
+
 TEST_CASE("OrderedCompletionQueue reorders completions and coalesces flush triggers")
 {
   OrderedCompletionQueue<int, 32, 4> queue;
@@ -695,6 +714,226 @@ TEST_CASE("OrderedCompletionQueue skips missing ticket once reorder window fills
   REQUIRE(delivered == std::vector<int>{10, 20, 30});
 }
 
+TEST_CASE("KeyedOrderedCompletionQueue isolates flows and avoids cross-flow HOL blocking")
+{
+  KeyedOrderedCompletionQueue<int, std::pair<int, int>, 64, 4> queue;
+  const auto a0 = queue.AllocateTicket(1);
+  const auto a1 = queue.AllocateTicket(1);
+  const auto b0 = queue.AllocateTicket(2);
+  const auto b1 = queue.AllocateTicket(2);
+
+  int scheduled = 0;
+  auto schedule = [&]() { ++scheduled; };
+
+  // Flow 1 stalls on a0 while a1 finishes; flow 2 completes out of order.
+  queue.Complete(1, a1, {1, 1}, schedule);
+  queue.Complete(2, b1, {2, 1}, schedule);
+  queue.Complete(2, b0, {2, 0}, schedule);
+  REQUIRE(scheduled == 1);
+
+  std::vector<std::pair<int, int>> delivered;
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<std::pair<int, int>>{{2, 0}, {2, 1}});
+
+  // Once a0 arrives, flow 1 delivers a0 then a1 in order.
+  queue.Complete(1, a0, {1, 0}, schedule);
+  REQUIRE(scheduled == 2);
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<std::pair<int, int>>{{2, 0}, {2, 1}, {1, 0}, {1, 1}});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue delivers round-robin across ready flows")
+{
+  KeyedOrderedCompletionQueue<int, std::pair<int, int>, 64, 8> queue;
+  const auto a0 = queue.AllocateTicket(1);
+  const auto a1 = queue.AllocateTicket(1);
+  const auto b0 = queue.AllocateTicket(2);
+  const auto b1 = queue.AllocateTicket(2);
+  const auto c0 = queue.AllocateTicket(3);
+  const auto c1 = queue.AllocateTicket(3);
+
+  auto noop = []() {};
+  // Complete all of flow 1 first, then flow 2, then flow 3.
+  queue.Complete(1, a0, {1, 0}, noop);
+  queue.Complete(1, a1, {1, 1}, noop);
+  queue.Complete(2, b0, {2, 0}, noop);
+  queue.Complete(2, b1, {2, 1}, noop);
+  queue.Complete(3, c0, {3, 0}, noop);
+  queue.Complete(3, c1, {3, 1}, noop);
+
+  std::vector<std::pair<int, int>> delivered;
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  // Pass 1: 1, 2, 3; Pass 2: 1, 2, 3.
+  REQUIRE(
+      delivered
+      == std::vector<std::pair<int, int>>{{1, 0}, {2, 0}, {3, 0}, {1, 1}, {2, 1}, {3, 1}});
+
+  // Next drain rotates starting flow so flow 2 goes first.
+  const auto a2 = queue.AllocateTicket(1);
+  const auto b2 = queue.AllocateTicket(2);
+  const auto c2 = queue.AllocateTicket(3);
+  queue.Complete(1, a2, {1, 2}, noop);
+  queue.Complete(2, b2, {2, 2}, noop);
+  queue.Complete(3, c2, {3, 2}, noop);
+
+  delivered.clear();
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<std::pair<int, int>>{{2, 2}, {3, 2}, {1, 2}});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue scopes reorder window skips and handles EraseKey/PruneKeys")
+{
+  KeyedOrderedCompletionQueue<int, std::pair<int, int>, 64, 3> queue;
+  const auto a0 = queue.AllocateTicket(1);
+  const auto a1 = queue.AllocateTicket(1);
+  const auto a2 = queue.AllocateTicket(1);
+  const auto a3 = queue.AllocateTicket(1);
+  const auto b0 = queue.AllocateTicket(2);
+  const auto b1 = queue.AllocateTicket(2);
+  (void)a0;  // dropped for flow 1 only
+
+  auto noop = []() {};
+  queue.Complete(1, a1, {1, 1}, noop);
+  queue.Complete(1, a2, {1, 2}, noop);
+  queue.Complete(1, a3, {1, 3}, noop);
+  // Flow 2 only has b1 completed (b0 still in flight); must NOT be skipped by flow 1's window.
+  queue.Complete(2, b1, {2, 1}, noop);
+
+  std::vector<std::pair<int, int>> delivered;
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<std::pair<int, int>>{{1, 1}, {1, 2}, {1, 3}});
+
+  // Re-entrant EraseKey during Drain and stale completion after EraseKey must be safe.
+  const auto c0 = queue.AllocateTicket(3);
+  const auto c1 = queue.AllocateTicket(3);
+  queue.Complete(2, b0, {2, 0}, noop);
+  queue.Complete(3, c0, {3, 0}, noop);
+  queue.Complete(3, c1, {3, 1}, noop);
+
+  delivered.clear();
+  queue.Drain([&](std::pair<int, int>&& v) {
+    delivered.push_back(v);
+    if (v == std::pair<int, int>{3, 0})
+      queue.EraseKey(3);
+  });
+  // Flow 2 delivers both b0 and b1; flow 3 stops after c0 once erased.
+  REQUIRE(std::ranges::count(delivered, std::pair<int, int>{2, 0}) == 1);
+  REQUIRE(std::ranges::count(delivered, std::pair<int, int>{2, 1}) == 1);
+  REQUIRE(std::ranges::count(delivered, std::pair<int, int>{3, 0}) == 1);
+  REQUIRE(std::ranges::count(delivered, std::pair<int, int>{3, 1}) == 0);
+
+  // Stale completion for erased key 3 is ignored; PruneKeys removes idle key 1.
+  queue.Complete(3, c1, {3, 1}, noop);
+  queue.PruneKeys([](int key) { return key == 2; });
+  delivered.clear();
+  queue.Drain([&](std::pair<int, int>&& v) { delivered.push_back(v); });
+  REQUIRE(delivered.empty());
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue rechecks reorder window after delivering contiguous prefix")
+{
+  KeyedOrderedCompletionQueue<int, int, 64, 3> queue;
+  const auto t0 = queue.AllocateTicket(1);
+  const auto t1 = queue.AllocateTicket(1);
+  const auto t2 = queue.AllocateTicket(1);
+  const auto t3 = queue.AllocateTicket(1);
+  const auto t4 = queue.AllocateTicket(1);
+  (void)t1;  // dropped after contiguous prefix t0
+
+  auto noop = []() {};
+  queue.Complete(1, t0, 0, noop);
+  queue.Complete(1, t2, 2, noop);
+  queue.Complete(1, t3, 3, noop);
+  queue.Complete(1, t4, 4, noop);
+
+  // Delivering t0 leaves 3 pending entries (t2, t3, t4) past the gap at t1, which meets
+  // MaxReorderWindow=3 and must skip t1 within the same Drain() without stalling.
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{0, 2, 3, 4});
+
+  // Also verify multiple consecutive gaps within a single Drain().
+  const auto t5 = queue.AllocateTicket(1);
+  const auto t6 = queue.AllocateTicket(1);
+  const auto t7 = queue.AllocateTicket(1);
+  const auto t8 = queue.AllocateTicket(1);
+  const auto t9 = queue.AllocateTicket(1);
+  const auto t10 = queue.AllocateTicket(1);
+  const auto t11 = queue.AllocateTicket(1);
+  (void)t6;  // dropped
+  (void)t8;  // dropped
+  queue.Complete(1, t5, 5, noop);
+  queue.Complete(1, t7, 7, noop);
+  queue.Complete(1, t9, 9, noop);
+  queue.Complete(1, t10, 10, noop);
+  queue.Complete(1, t11, 11, noop);
+
+  delivered.clear();
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{5, 7, 9, 10, 11});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue rejects stale completions after EraseKey and key reuse")
+{
+  KeyedOrderedCompletionQueue<int, int, 64, 4> queue;
+  auto noop = []() {};
+
+  const auto old0 = queue.AllocateTicket(1);
+  const auto old1 = queue.AllocateTicket(1);
+  // Queue old0 before erasing the flow (still buffered in m_Completed).
+  queue.Complete(1, old0, 100, noop);
+
+  queue.EraseKey(1);
+
+  // Reallocate the same key; ticket generation must differ from the erased flow.
+  const auto new0 = queue.AllocateTicket(1);
+  const auto new1 = queue.AllocateTicket(1);
+  REQUIRE(new0.generation != old0.generation);
+  REQUIRE(new0.seq == 0);
+
+  // Complete old1 after reallocation and both new tickets out of order.
+  queue.Complete(1, old1, 101, noop);
+  queue.Complete(1, new1, 201, noop);
+  queue.Complete(1, new0, 200, noop);
+
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{200, 201});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue PruneKeys removes expired flows with buffered completions")
+{
+  KeyedOrderedCompletionQueue<int, int, 64, 4> queue;
+  auto noop = []() {};
+
+  // Flow 1 has buffered out-of-order completion t1 waiting on missing t0.
+  const auto old0 = queue.AllocateTicket(1);
+  const auto old1 = queue.AllocateTicket(1);
+  const auto keep0 = queue.AllocateTicket(2);
+  queue.Complete(1, old1, 11, noop);
+  queue.Complete(2, keep0, 20, noop);
+
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{20});
+
+  // Flow 1 expires while old1 is still buffered; PruneKeys must remove it anyway.
+  queue.PruneKeys([](int key) { return key == 2; });
+
+  // Late arrival of old0 must not resurrect or deliver the pruned flow's buffered old1.
+  queue.Complete(1, old0, 10, noop);
+  delivered.clear();
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered.empty());
+
+  // Reusing key 1 after pruning starts a fresh generation cleanly.
+  const auto fresh0 = queue.AllocateTicket(1);
+  REQUIRE(fresh0.generation != old0.generation);
+  queue.Complete(1, fresh0, 30, noop);
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{30});
+}
+
 TEST_CASE("ShardForPointer distributes aligned pointers deterministically")
 {
   REQUIRE(ShardForPointer(nullptr, 0) == 0);
@@ -714,4 +953,315 @@ TEST_CASE("ShardForPointer distributes aligned pointers deterministically")
   }
   for (size_t c : counts)
     REQUIRE(c > 0);
+}
+
+TEST_CASE("Queue::drainTo drains into queue adaptors")
+{
+  Queue<int> src{16};
+  REQUIRE(src.tryPushBack(30) == QueueReturn::Success);
+  REQUIRE(src.tryPushBack(10) == QueueReturn::Success);
+  REQUIRE(src.tryPushBack(20) == QueueReturn::Success);
+  REQUIRE(src.tryPushBack(40) == QueueReturn::Success);
+
+  std::priority_queue<int, std::vector<int>, std::greater<>> minHeap;
+  REQUIRE(src.drainTo(minHeap, 0) == 0);
+  REQUIRE(minHeap.empty());
+
+  REQUIRE(src.drainTo(minHeap, 2) == 2);
+  REQUIRE(minHeap.size() == 2);
+  REQUIRE(src.size() == 2);
+
+  REQUIRE(src.drainTo(minHeap) == 2);
+  REQUIRE(src.empty());
+  REQUIRE(minHeap.size() == 4);
+
+  std::vector<int> ordered;
+  while (not minHeap.empty())
+  {
+    ordered.push_back(minHeap.top());
+    minHeap.pop();
+  }
+  REQUIRE(ordered == std::vector<int>{10, 20, 30, 40});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue skips tickets dropped when completion ring is full")
+{
+  // Small ring (capacity 2) with large reorder window (64): a low-volume flow with only 1
+  // subsequent completion must still recover immediately when an earlier ticket overflows.
+  KeyedOrderedCompletionQueue<int, int, 2, 64> queue;
+  const auto a0 = queue.AllocateTicket(1);
+  const auto a1 = queue.AllocateTicket(1);
+  const auto b0 = queue.AllocateTicket(2);
+  const auto b1 = queue.AllocateTicket(2);
+
+  size_t flushes = 0;
+  auto schedule = [&]() { ++flushes; };
+
+  // Fill the 2-slot completion ring with flow 2's entries, then overflow with flow 1's a0.
+  queue.Complete(2, b0, 200, schedule);
+  queue.Complete(2, b1, 201, schedule);
+  queue.Complete(1, a0, 100, schedule);  // ring full -> recorded in m_Dropped
+  REQUIRE(flushes == 1);
+
+  std::vector<int> delivered;
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{200, 201});
+
+  // Flow 1's next completion a1 must deliver immediately without waiting for 64 buffered items.
+  delivered.clear();
+  queue.Complete(1, a1, 101, schedule);
+  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE(delivered == std::vector<int>{101});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue recovers stalled gap after MaxReorderDelay")
+{
+  KeyedOrderedCompletionQueue<int, int, 16, 64> queue;
+  using Queue_t = decltype(queue);
+  using Clock_t = Queue_t::Clock;
+  const auto t0 = queue.AllocateTicket(1);
+  (void)t0;  // never completed
+  const auto t1 = queue.AllocateTicket(1);
+
+  const auto start = Clock_t::now();
+  queue.Complete(1, t1, 42, [] {});
+
+  std::vector<int> delivered;
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start)
+      == start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
+
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay - 1ms)
+      == start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
+
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered == std::vector<int>{42});
+  REQUIRE_FALSE(queue.NextGapDeadline().has_value());
+  REQUIRE_FALSE(queue.HasStalledGap(start + Queue_t::MaxReorderDelay));
+
+  // Late arrival of skipped ticket t0 must be discarded so per-flow order is never reversed.
+  delivered.clear();
+  queue.Complete(1, t0, 99, [] {});
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered.empty());
+}
+
+TEST_CASE("OrderedCompletionQueue skips overflow-dropped tickets and exposes gap deadline")
+{
+  OrderedCompletionQueue<int, 2, 64> queue;
+  using Queue_t = decltype(queue);
+  using Clock_t = Queue_t::Clock;
+  const auto t0 = queue.AllocateTicket();
+  const auto t1 = queue.AllocateTicket();
+  const auto t2 = queue.AllocateTicket();
+  const auto t3 = queue.AllocateTicket();
+
+  size_t flushes = 0;
+  auto schedule = [&]() { ++flushes; };
+
+  // Fill the 2-slot completion ring with out-of-order tickets, then overflow with t0.
+  queue.Complete(t1, 10, schedule);
+  queue.Complete(t2, 20, schedule);
+  queue.Complete(t0, 0, schedule);  // ring full -> recorded in m_Dropped
+  REQUIRE(flushes == 1);
+
+  std::vector<int> delivered;
+  REQUIRE_FALSE(queue.Drain([&](int&& v) { delivered.push_back(v); }).has_value());
+  REQUIRE(delivered == std::vector<int>{10, 20});
+  REQUIRE_FALSE(queue.NextGapDeadline().has_value());
+
+  // Missing t3 followed by t4 exposes a bounded deadline and recovers once reached.
+  const auto t4 = queue.AllocateTicket();
+  (void)t3;
+  const auto start = Clock_t::now();
+  delivered.clear();
+  queue.Complete(t4, 40, schedule);
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start)
+      == start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
+  REQUIRE(queue.NextGapDeadline() == start + Queue_t::MaxReorderDelay);
+  REQUIRE_FALSE(queue.HasStalledGap(start));
+  REQUIRE(queue.HasStalledGap(start + Queue_t::MaxReorderDelay));
+
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered == std::vector<int>{40});
+  REQUIRE_FALSE(queue.NextGapDeadline().has_value());
+
+  // Late arrival of skipped ticket t3 must be discarded rather than delivered out of order.
+  delivered.clear();
+  queue.Complete(t3, 30, schedule);
+  queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
+
+  // If a predecessor completes into m_Completed before Drain runs at the deadline, it must be
+  // merged and delivered in order before any timeout skip occurs.
+  const auto t5 = queue.AllocateTicket();
+  const auto t6 = queue.AllocateTicket();
+  delivered.clear();
+  queue.Complete(t6, 60, schedule);
+  queue.Drain([&](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(delivered.empty());
+  queue.Complete(t5, 50, schedule);
+  queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered == std::vector<int>{50, 60});
+}
+
+TEST_CASE("OrderedCompletionQueue bounds dropped-only gaps via window and deadline")
+{
+  // Capacity 2 completion ring, reorder window 3.
+  OrderedCompletionQueue<int, 2, 3> queue;
+  using Queue_t = decltype(queue);
+  using Clock_t = Queue_t::Clock;
+
+  const auto start = Clock_t::now();
+
+  // Deliver t0 so nextDeliverTicket becomes 1; t0 can now fill m_Completed as a stale completion
+  // while t1 is missing, leaving m_Pending empty and routing subsequent tickets to m_Dropped.
+  const auto t0 = queue.AllocateTicket();
+  std::vector<int> delivered;
+  queue.Complete(t0, 0, [] {});
+  REQUIRE_FALSE(queue.Drain([&](int&& v) { delivered.push_back(v); }, start).has_value());
+  REQUIRE(delivered == std::vector<int>{0});
+
+  const auto t1 = queue.AllocateTicket();
+  (void)t1;  // never completed
+  const auto t2 = queue.AllocateTicket();
+  const auto t3 = queue.AllocateTicket();
+  const auto t4 = queue.AllocateTicket();
+  const auto t5 = queue.AllocateTicket();
+  const auto t6 = queue.AllocateTicket();
+  const auto t7 = queue.AllocateTicket();
+
+  // Fill the 2-slot m_Completed ring with stale t0 entries, then drop t2 with empty m_Pending.
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t2, 20, [] {});
+
+  delivered.clear();
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start)
+      == start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
+
+  // At the deadline, missing t1 and dropped t2 are skipped so nextDeliverTicket advances to 3.
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered.empty());
+
+  // Missing t3 while t4, t5, t6 drop into m_Dropped with m_Pending empty:
+  // after 2 drops (< MaxReorderWindow) a gap deadline is exposed; the 3rd drop reaches
+  // MaxReorderWindow and immediately advances past t3..t6, clearing m_DroppedTickets.
+  (void)t3;
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t4, 40, [] {});
+  queue.Complete(t5, 50, [] {});
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+      == start + Queue_t::MaxReorderDelay + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
+
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t6, 60, [] {});
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered.empty());
+
+  // After advancing past t3..t6, t7 is immediately deliverable without stalling.
+  queue.Complete(t7, 70, [] {});
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered == std::vector<int>{70});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue bounds dropped-only gaps when another flow fills the ring")
+{
+  // Capacity 2 completion ring, reorder window 3.
+  KeyedOrderedCompletionQueue<int, int, 2, 3> queue;
+  using Queue_t = decltype(queue);
+  using Clock_t = Queue_t::Clock;
+
+  const auto start = Clock_t::now();
+
+  // Flow 1: missing f1_0; Flow 2 fills the 2-slot m_Completed ring so Flow 1's completions drop
+  // into m_Dropped while Flow 1's pending map remains completely empty.
+  const auto f1_0 = queue.AllocateTicket(1);
+  (void)f1_0;
+  const auto f1_1 = queue.AllocateTicket(1);
+  const auto f1_2 = queue.AllocateTicket(1);
+  const auto f1_3 = queue.AllocateTicket(1);
+  const auto f1_4 = queue.AllocateTicket(1);
+
+  const auto f2_0 = queue.AllocateTicket(2);
+  const auto f2_1 = queue.AllocateTicket(2);
+  queue.Complete(2, f2_0, 200, [] {});
+  queue.Complete(2, f2_1, 201, [] {});
+
+  // Flow 1 drops f1_1 while pending is empty -> must still expose a gap deadline.
+  queue.Complete(1, f1_1, 101, [] {});
+
+  std::vector<int> delivered;
+  const auto deadline = queue.Drain([&](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(delivered == std::vector<int>{200, 201});
+  REQUIRE(deadline == start + Queue_t::MaxReorderDelay);
+
+  // At the deadline, Flow 1 advances past missing f1_0 and dropped f1_1 (nextDeliverTicket = 2).
+  delivered.clear();
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered.empty());
+
+  // Now f1_2 is missing while f1_3, f1_4, f1_5 overflow into m_Dropped with pending still empty:
+  // after 2 drops (< MaxReorderWindow) a deadline is exposed; the 3rd drop hits MaxReorderWindow
+  // and immediately clears flow.dropped.
+  const auto f1_5 = queue.AllocateTicket(1);
+  const auto f1_6 = queue.AllocateTicket(1);
+  (void)f1_2;
+  const auto f2_2 = queue.AllocateTicket(2);
+  const auto f2_3 = queue.AllocateTicket(2);
+  queue.Complete(2, f2_2, 202, [] {});
+  queue.Complete(2, f2_3, 203, [] {});
+  queue.Complete(1, f1_3, 103, [] {});
+  queue.Complete(1, f1_4, 104, [] {});
+
+  delivered.clear();
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+      == start + Queue_t::MaxReorderDelay + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered == std::vector<int>{202, 203});
+
+  const auto f2_4 = queue.AllocateTicket(2);
+  const auto f2_5 = queue.AllocateTicket(2);
+  queue.Complete(2, f2_4, 204, [] {});
+  queue.Complete(2, f2_5, 205, [] {});
+  queue.Complete(1, f1_5, 105, [] {});
+
+  delivered.clear();
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered == std::vector<int>{204, 205});
+
+  // Flow 1's next ticket f1_6 delivers immediately (all dropped tickets were cleared).
+  delivered.clear();
+  queue.Complete(1, f1_6, 106, [] {});
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered == std::vector<int>{106});
 }

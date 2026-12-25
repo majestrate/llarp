@@ -20,7 +20,18 @@ namespace llarp::service
   bool
   OutboundContext::Stop()
   {
+    if (IsStopped())
+      return true;
     markedBad = true;
+    if (not currentConvoTag.IsZero() and not remoteIntro.pathID.IsZero() and m_Endpoint)
+    {
+      if (auto p = GetPathByRouter(remoteIntro.router))
+      {
+        m_Endpoint->ResetConvoTag(currentConvoTag, std::move(p), remoteIntro.pathID);
+        if (auto* r = m_Endpoint->Router())
+          r->TriggerPump();
+      }
+    }
     return path::Builder::Stop();
   }
 
@@ -28,7 +39,7 @@ namespace llarp::service
   OutboundContext::IsDone(llarp_time_t now) const
   {
     (void)now;
-    return AvailablePaths(path::ePathRoleAny) == 0 && ShouldRemove();
+    return NumPaths() == 0 && ShouldRemove();
   }
 
   bool
@@ -40,6 +51,8 @@ namespace llarp::service
   bool
   OutboundContext::HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t seq)
   {
+    if (IsStopped())
+      return true;
     // pick another intro
     if (dst == remoteIntro.pathID && remoteIntro.router == p->Endpoint())
     {
@@ -183,19 +196,39 @@ namespace llarp::service
   void
   OutboundContext::HandlePathBuildTimeout(path::Path_ptr p)
   {
-    ShiftIntroRouter(p->Endpoint());
+    if (not IsStopped())
+      ShiftIntroRouter(p->Endpoint());
     path::Builder::HandlePathBuildTimeout(p);
   }
 
   void
   OutboundContext::HandlePathBuildFailedAt(path::Path_ptr p, RouterID hop)
   {
-    if (p->Endpoint() == hop)
+    if (not IsStopped() and p->Endpoint() == hop)
     {
       // shift intro when we fail at the pivot
       ShiftIntroRouter(p->Endpoint());
     }
     path::Builder::HandlePathBuildFailedAt(p, hop);
+  }
+
+  bool
+  OutboundContext::HandleStoppedHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame)
+  {
+    if (not IsStopped())
+      return false;
+    if (not frame.R and not frame.T.IsZero() and not frame.F.IsZero() and m_Endpoint)
+    {
+      const auto now = m_Endpoint->Now();
+      if (m_LastDeadResetAt == 0s or now >= m_LastDeadResetAt + 250ms)
+      {
+        m_LastDeadResetAt = now;
+        m_Endpoint->ResetConvoTag(frame.T, std::move(p), frame.F);
+        if (auto* r = m_Endpoint->Router())
+          r->TriggerPump();
+      }
+    }
+    return true;
   }
 
   runtime::Task<bool>
@@ -214,6 +247,8 @@ namespace llarp::service
   {
     if (not m_Endpoint->actor().on_actor())
       return false;
+    if (HandleStoppedHiddenServiceFrame(p, frame))
+      return true;
     m_LastInboundTraffic = m_Endpoint->Now();
     m_GotInboundTraffic = true;
     if (m_AuthWaiter == nullptr and m_Endpoint->TryFastHiddenServiceFrame(p, frame))
@@ -697,6 +732,8 @@ namespace llarp::service
   void
   OutboundContext::HandlePathDied(path::Path_ptr path)
   {
+    if (IsStopped())
+      return;
     // unconditionally update introset
     UpdateIntroSet();
     const RouterID endpoint{path->Endpoint()};
@@ -741,6 +778,9 @@ namespace llarp::service
   OutboundContext::Tick(llarp_time_t now)
   {
     co_await path::Builder::Tick(now);
+    if (IsStopped())
+      co_return;
+    TickOrderedSend();
     if (ShouldKeepAlive(now))
       KeepAlive();
   }
@@ -750,6 +790,8 @@ namespace llarp::service
   {
     auto self = shared_from_this();
     co_await m_Endpoint->actor().schedule();
+    if (HandleStoppedHiddenServiceFrame(p, frame))
+      co_return;
     m_LastInboundTraffic = m_Endpoint->Now();
     m_GotInboundTraffic = true;
     if (frame.R)

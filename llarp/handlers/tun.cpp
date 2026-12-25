@@ -19,6 +19,7 @@
 #include <llarp/service/name.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/nodedb.hpp>
+#include <llarp/util/fair_queue.hpp>
 #include <llarp/util/str.hpp>
 #include <llarp/util/logging/buffer.hpp>
 #include <llarp/dns/srv_data.hpp>
@@ -455,6 +456,24 @@ namespace llarp::handlers
     return m_IPToAddr.find(ip) != m_IPToAddr.end();
   }
 
+  void
+  TunEndpoint::FlushNetworkToUserPktQueue()
+  {
+    if (m_NetworkToUserPktQueue.empty() or not m_NetIf)
+      return;
+
+    auto queued = std::exchange(m_NetworkToUserPktQueue, {});
+    for (auto& write : util::OrderRoundRobinByFlow(
+             std::move(queued),
+             m_NetworkToUserDrainCursor,
+             [](const WritePacket& w) { return w.src; },
+             [](const WritePacket& a, const WritePacket& b) { return a.seqno < b.seqno; },
+             [](const net::ipv6addr_t& a, const net::ipv6addr_t& b) { return a.n < b.n; }))
+    {
+      m_NetIf->WritePacket(std::move(write.pkt));
+    }
+  }
+
   runtime::Task<void>
   TunEndpoint::Pump(llarp_time_t now)
   {
@@ -462,23 +481,13 @@ namespace llarp::handlers
     if (not co_await actor().schedule())
       co_return;
     // flush any packets queued prior to Pump
-    while (not m_NetworkToUserPktQueue.empty())
-    {
-      m_NetIf->WritePacket(m_NetworkToUserPktQueue.top().pkt);
-      m_NetworkToUserPktQueue.pop();
-    }
+    FlushNetworkToUserPktQueue();
 
     co_await Endpoint::Pump(now);
 
     // flush any packets produced during Endpoint::Pump so we don't trigger a second Pump cycle
     if (actor().on_actor())
-    {
-      while (not m_NetworkToUserPktQueue.empty())
-      {
-        m_NetIf->WritePacket(m_NetworkToUserPktQueue.top().pkt);
-        m_NetworkToUserPktQueue.pop();
-      }
-    }
+      FlushNetworkToUserPktQueue();
   }
 
   static bool
@@ -1442,9 +1451,10 @@ namespace llarp::handlers
       return true;
     }
     WritePacket write;
+    write.src = src;
     write.seqno = seqno;
     write.pkt = std::move(pkt);
-    m_NetworkToUserPktQueue.push(std::move(write));
+    m_NetworkToUserPktQueue.push_back(std::move(write));
     // wake up so we ensure that all packets are written to user
     TriggerPumpFlush();
     return true;
@@ -1640,12 +1650,6 @@ namespace llarp::handlers
   TunEndpoint::HasAddress(const AlignedBuffer<32>& addr) const
   {
     return m_AddrToIP.find(addr) != m_AddrToIP.end();
-  }
-
-  bool
-  TunEndpoint::WritePacket::operator>(const WritePacket& other) const
-  {
-    return seqno > other.seqno;
   }
 
 }  // namespace llarp::handlers
