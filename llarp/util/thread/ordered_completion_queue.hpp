@@ -97,24 +97,6 @@ namespace llarp::thread
       }
     }
 
-    template <typename DeliverFn>
-    void
-    DeliverOne(uint64_t ticket, T value, DeliverFn&& deliver, TimePoint now)
-    {
-      AdvancePastDropped();
-      if (ticket <= m_NextDeliverTicket)
-      {
-        if (ticket == m_NextDeliverTicket)
-          ++m_NextDeliverTicket;
-        deliver(std::move(value));
-        DrainContiguous(deliver, now);
-        return;
-      }
-
-      m_Pending.emplace(ticket, std::move(value));
-      DrainContiguous(deliver, now);
-    }
-
    public:
     OrderedCompletionQueue() = default;
     OrderedCompletionQueue(const OrderedCompletionQueue&) = delete;
@@ -158,9 +140,8 @@ namespace llarp::thread
           if (*dropped >= m_NextDeliverTicket)
             m_DroppedTickets.insert(*dropped);
         }
-        DrainContiguous(deliver, now);
         while (auto maybe = m_Completed.tryPopFront())
-          DeliverOne(maybe->ticket, std::move(maybe->value), deliver, now);
+          m_Pending.emplace(maybe->ticket, std::move(maybe->value));
         DrainContiguous(deliver, now);
         m_FlushScheduled.store(false, std::memory_order_seq_cst);
         if (m_Completed.empty() and m_Dropped.empty())
@@ -344,7 +325,6 @@ namespace llarp::thread
           auto& flow = it->second;
           if (maybe->ticket.seq >= flow.nextDeliverTicket)
             flow.dropped.insert(maybe->ticket.seq);
-          SkipStalledWindowIfNeeded(flow, now);
         }
 
         while (auto maybe = m_Completed.tryPopFront())
@@ -352,9 +332,7 @@ namespace llarp::thread
           auto it = m_Flows.find(maybe->key);
           if (it == m_Flows.end() or it->second.generation != maybe->ticket.generation)
             continue;
-          auto& flow = it->second;
-          flow.pending.emplace(maybe->ticket.seq, std::move(maybe->value));
-          SkipStalledWindowIfNeeded(flow, now);
+          it->second.pending.emplace(maybe->ticket.seq, std::move(maybe->value));
         }
 
         readyKeys.clear();

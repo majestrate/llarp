@@ -1081,4 +1081,18 @@ TEST_CASE("OrderedCompletionQueue skips overflow-dropped tickets and exposes gap
       start + OrderedCompletionQueue<int, 2, 64>::MaxReorderDelay);
   REQUIRE(delivered == std::vector<int>{40});
   REQUIRE_FALSE(queue.NextGapDeadline().has_value());
+
+  // If a predecessor completes into m_Completed before Drain runs at the deadline, it must be
+  // merged and delivered in order before any timeout skip occurs.
+  const auto t5 = queue.AllocateTicket();
+  const auto t6 = queue.AllocateTicket();
+  delivered.clear();
+  queue.Complete(t6, 60, schedule);
+  queue.Drain([&](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(delivered.empty());
+  queue.Complete(t5, 50, schedule);
+  queue.Drain(
+      [&](int&& v) { delivered.push_back(v); },
+      start + OrderedCompletionQueue<int, 2, 64>::MaxReorderDelay);
+  REQUIRE(delivered == std::vector<int>{50, 60});
 }
