@@ -162,7 +162,10 @@ namespace llarp
 
     runtime::Task<void>
     SendBatchNoWait(
-        RouterID remote, LinkLayer_ptr link, std::vector<ILinkLayer::OutboundMessageItem> batch);
+        RouterID remote,
+        LinkLayer_ptr link,
+        std::vector<ILinkLayer::OutboundMessageItem> batch,
+        size_t reserved = 0);
 
     runtime::Task<SendStatus>
     SendAsync(
@@ -252,6 +255,8 @@ namespace llarp
     };
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
     std::unordered_set<RouterID> m_RefreshingSessions;
+    std::unordered_map<RouterID, size_t> m_PendingDispatched;
+    std::unordered_set<RouterID> m_DeferredPeers;
 
     MessageQueueStats m_queueStats;
     util::ContentionKiller m_Killer;

@@ -1037,6 +1037,12 @@ TEST_CASE("KeyedOrderedCompletionQueue recovers stalled gap after MaxReorderDela
   REQUIRE(delivered == std::vector<int>{42});
   REQUIRE_FALSE(queue.NextGapDeadline().has_value());
   REQUIRE_FALSE(queue.HasStalledGap(start + Queue_t::MaxReorderDelay));
+
+  // Late arrival of skipped ticket t0 must be discarded so per-flow order is never reversed.
+  delivered.clear();
+  queue.Complete(1, t0, 99, [] {});
+  queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
 }
 
 TEST_CASE("OrderedCompletionQueue skips overflow-dropped tickets and exposes gap deadline")
@@ -1078,6 +1084,12 @@ TEST_CASE("OrderedCompletionQueue skips overflow-dropped tickets and exposes gap
   queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
   REQUIRE(delivered == std::vector<int>{40});
   REQUIRE_FALSE(queue.NextGapDeadline().has_value());
+
+  // Late arrival of skipped ticket t3 must be discarded rather than delivered out of order.
+  delivered.clear();
+  queue.Complete(t3, 30, schedule);
+  queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
 
   // If a predecessor completes into m_Completed before Drain runs at the deadline, it must be
   // merged and delivered in order before any timeout skip occurs.

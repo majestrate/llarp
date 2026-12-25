@@ -141,7 +141,10 @@ namespace llarp::thread
             m_DroppedTickets.insert(*dropped);
         }
         while (auto maybe = m_Completed.tryPopFront())
-          m_Pending.emplace(maybe->ticket, std::move(maybe->value));
+        {
+          if (maybe->ticket >= m_NextDeliverTicket)
+            m_Pending.emplace(maybe->ticket, std::move(maybe->value));
+        }
         DrainContiguous(deliver, now);
         m_FlushScheduled.store(false, std::memory_order_seq_cst);
         if (m_Completed.empty() and m_Dropped.empty())
@@ -332,7 +335,8 @@ namespace llarp::thread
           auto it = m_Flows.find(maybe->key);
           if (it == m_Flows.end() or it->second.generation != maybe->ticket.generation)
             continue;
-          it->second.pending.emplace(maybe->ticket.seq, std::move(maybe->value));
+          if (maybe->ticket.seq >= it->second.nextDeliverTicket)
+            it->second.pending.emplace(maybe->ticket.seq, std::move(maybe->value));
         }
 
         readyKeys.clear();

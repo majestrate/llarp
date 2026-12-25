@@ -421,6 +421,8 @@ namespace llarp
       m_Actor.stop();
     m_SessionCache.clear();
     m_RefreshingSessions.clear();
+    m_PendingDispatched.clear();
+    m_DeferredPeers.clear();
     while (auto maybe = outboundQueue.tryPopFront())
     {
       if (maybe->waiter)
@@ -512,18 +514,39 @@ namespace llarp
 
   runtime::Task<void>
   OutboundMessageHandler::SendBatchNoWait(
-      RouterID remote, LinkLayer_ptr link, std::vector<ILinkLayer::OutboundMessageItem> batch)
+      RouterID remote,
+      LinkLayer_ptr link,
+      std::vector<ILinkLayer::OutboundMessageItem> batch,
+      size_t reserved)
   {
-    if (batch.empty())
-      co_return;
-    if (link)
+    if (not batch.empty())
     {
-      batch = co_await link->SendBatchNoWait(remote, std::move(batch));
-      if (batch.empty())
-        co_return;
-      InvalidateSessionCache(remote);
+      if (link)
+      {
+        batch = co_await link->SendBatchNoWait(remote, std::move(batch));
+        if (not batch.empty())
+        {
+          InvalidateSessionCache(remote);
+          co_await _router->linkManager().SendBatchNoWait(remote, std::move(batch));
+        }
+      }
+      else
+      {
+        co_await _router->linkManager().SendBatchNoWait(remote, std::move(batch));
+      }
     }
-    co_await _router->linkManager().SendBatchNoWait(remote, std::move(batch));
+    if (reserved > 0 and co_await actor().schedule())
+    {
+      if (auto itr = m_PendingDispatched.find(remote); itr != m_PendingDispatched.end())
+      {
+        if (itr->second <= reserved)
+          m_PendingDispatched.erase(itr);
+        else
+          itr->second -= reserved;
+      }
+      if (m_DeferredPeers.erase(remote) > 0)
+        TriggerPump();
+    }
   }
 
   runtime::Task<SendStatus>
@@ -681,6 +704,12 @@ namespace llarp
         return 0;
       };
 
+      auto pendingDispatchedForPeer = [&](const RouterID& remote) -> size_t {
+        if (auto itr = m_PendingDispatched.find(remote); itr != m_PendingDispatched.end())
+          return itr->second;
+        return 0;
+      };
+
       auto collectLiveSessions = [&](const RouterID& remote) {
         std::vector<std::shared_ptr<ILinkSession>> live;
         if (auto cache_itr = m_SessionCache.find(remote); cache_itr != m_SessionCache.end())
@@ -701,7 +730,7 @@ namespace llarp
         auto [itr, inserted] = peerInflight.try_emplace(remote, 0);
         if (inserted)
         {
-          size_t initial = batchedForPeer(remote);
+          size_t initial = batchedForPeer(remote) + pendingDispatchedForPeer(remote);
           for (const auto& sess : collectLiveSessions(remote))
             initial += sess->SendQueueBacklog();
           itr->second = initial;
@@ -720,13 +749,17 @@ namespace llarp
           size_t current = 0;
           for (const auto& sess : liveSessions)
             current += sess->SendQueueBacklog();
-          itr->second = current + batchedForPeer(remote);
+          const size_t batched = batchedForPeer(remote);
+          const size_t pending = pendingDispatchedForPeer(remote);
+          itr->second = current + batched + pending;
           if (itr->second < MAX_LINK_INFLIGHT_MESSAGES)
           {
             for (const auto& sess : liveSessions)
               sess->ClearBackpressured();
             return true;
           }
+          if (pending > 0 or batched > 0)
+            m_DeferredPeers.insert(remote);
           backpressuredPeers.insert(remote);
           return false;
         }
@@ -785,7 +818,10 @@ namespace llarp
               const bool count_inflight = (entry.waiter == nullptr);
               dispatchEntry(std::move(entry));
               if (count_inflight)
-                ++peerInflight[dst];
+              {
+                if (auto inflight_itr = peerInflight.find(dst); inflight_itr != peerInflight.end())
+                  ++inflight_itr->second;
+              }
               made_progress = true;
               sent_count++;
               break;
@@ -815,10 +851,15 @@ namespace llarp
 
     for (auto& [remote, batch] : noWaitBatches)
     {
-      actor().dispatch(
-          [this, remote, link = std::move(batch.link), items = std::move(batch.items)]() mutable {
-            return SendBatchNoWait(remote, std::move(link), std::move(items));
-          });
+      const size_t count = batch.items.size();
+      m_PendingDispatched[remote] += count;
+      actor().dispatch([this,
+                        remote,
+                        count,
+                        link = std::move(batch.link),
+                        items = std::move(batch.items)]() mutable {
+        return SendBatchNoWait(remote, std::move(link), std::move(items), count);
+      });
     }
 
     return has_more;
