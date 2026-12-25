@@ -569,7 +569,8 @@ namespace llarp
       }
       catch (const runtime::ActorNotRunning&)
       {
-        // OutboundMessageHandler is stopping; stopActor() clears reservations.
+        log::debug(
+            logcat, "skipping reservation release for {}: outbound handler stopping", remote);
       }
     }
   }
