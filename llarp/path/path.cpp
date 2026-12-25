@@ -273,11 +273,11 @@ namespace llarp::path
             *failedAt,
             LRStatusCodeToString(currentStatus),
             HopsString());
-        r->routerProfiling().MarkHopFail(*failedAt);
+        co_await r->routerProfiling().MarkHopFail(*failedAt);
         co_await r->RecordPathBuildFailure(*failedAt);
       }
       else
-        r->routerProfiling().MarkPathFail(this);
+        co_await r->routerProfiling().MarkPathFail(this);
       log::debug(logcat, "LR_Status message processed, path build failed");
 
       if (currentStatus & LR_StatusRecord::FAIL_TIMEOUT)
@@ -451,7 +451,9 @@ namespace llarp::path
         if (dlt >= path::build_timeout)
         {
           log::warning(logcat, "{} waited for {} and no path was built", Name(), ToString(dlt));
-          r->routerProfiling().MarkPathFail(this);
+          co_await r->routerProfiling().MarkPathFail(this);
+          if (not co_await owningActor().schedule())
+            co_return;
           EnterState(ePathExpired, now);
           co_return;
         }
@@ -483,7 +485,9 @@ namespace llarp::path
       if (dlt >= path::alive_timeout)
       {
         log::warning(logcat, "{} waited for {} and path looks dead", Name(), ToString(dlt));
-        r->routerProfiling().MarkPathFail(this);
+        co_await r->routerProfiling().MarkPathFail(this);
+        if (not co_await owningActor().schedule())
+          co_return;
         EnterState(ePathTimeout, now);
       }
     }
@@ -1083,7 +1087,7 @@ namespace llarp::path
       // finish initializing introduction
       intro.expiresAt = buildStarted + hops[0].lifetime;
 
-      r->routerProfiling().MarkPathSuccess(this);
+      co_await r->routerProfiling().MarkPathSuccess(this);
 
       // persist session with upstream router until the path is done
       co_await r->PersistSessionUntil(Upstream(), intro.expiresAt);

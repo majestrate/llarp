@@ -2,10 +2,11 @@
 
 #include <llarp/path/path.hpp>
 #include <llarp/router_id.hpp>
+#include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/util/fs.hpp>
-#include <llarp/util/thread/annotations.hpp>
-#include <llarp/util/thread/threading.hpp>
 
+#include <atomic>
 #include <map>
 
 namespace llarp::serialize
@@ -41,63 +42,85 @@ namespace llarp
     bool
     IsGoodForPath(uint64_t chances) const;
 
+    /// return true if every tracked counter has decayed to zero
+    bool
+    Empty() const;
+
     /// decay stats
     void
-    Decay();
+    Decay(llarp_time_t now);
 
     // rotate stats if timeout reached
     void
-    Tick();
+    Tick(llarp_time_t now);
   };
 
   struct Profiling
   {
-    Profiling();
+    explicit Profiling(runtime::Actor& actor);
 
     static constexpr int profiling_chances = 4;
 
     /// generic variant
-    bool
-    IsBad(const RouterID& r, uint64_t chances = profiling_chances) EXCLUDES(m_ProfilesMutex);
+    runtime::Task<bool>
+    IsBad(const RouterID& r, uint64_t chances = profiling_chances);
 
     /// check if this router should have paths built over it
-    bool
-    IsBadForPath(const RouterID& r, uint64_t chances = profiling_chances) EXCLUDES(m_ProfilesMutex);
+    runtime::Task<bool>
+    IsBadForPath(const RouterID& r, uint64_t chances = profiling_chances);
 
     /// check if this router should be connected directly to
+    runtime::Task<bool>
+    IsBadForConnect(const RouterID& r, uint64_t chances = profiling_chances);
+
+    /// return true if profiling currently considers this router unusable
+    runtime::Task<bool>
+    ShouldPurge(const RouterID& r);
+
+    runtime::Task<void>
+    MarkConnectTimeout(const RouterID& r);
+
+    runtime::Task<void>
+    MarkConnectSuccess(const RouterID& r);
+
+    runtime::Task<void>
+    MarkPathTimeout(path::Path* p);
+
+    runtime::Task<void>
+    MarkPathFail(path::Path* p);
+
+    runtime::Task<void>
+    MarkPathSuccess(path::Path* p);
+
+    runtime::Task<void>
+    MarkHopFail(const RouterID& r);
+
+    runtime::Task<void>
+    ClearProfile(const RouterID& r);
+
+    runtime::Task<void>
+    Tick();
+
+    runtime::Task<void>
+    Tick(llarp_time_t now);
+
+    /// number of stored router profiles
+    runtime::Task<size_t>
+    NumProfiles();
+
+    runtime::Task<bool>
+    Load(const fs::path fname);
+
+    runtime::Task<bool>
+    Save(const fs::path fname);
+
+    /// Load profiles from disk. Safe before the actor starts.
     bool
-    IsBadForConnect(const RouterID& r, uint64_t chances = profiling_chances)
-        EXCLUDES(m_ProfilesMutex);
+    LoadNow(const fs::path fname);
 
-    void
-    MarkConnectTimeout(const RouterID& r) EXCLUDES(m_ProfilesMutex);
-
-    void
-    MarkConnectSuccess(const RouterID& r) EXCLUDES(m_ProfilesMutex);
-
-    void
-    MarkPathTimeout(path::Path* p) EXCLUDES(m_ProfilesMutex);
-
-    void
-    MarkPathFail(path::Path* p) EXCLUDES(m_ProfilesMutex);
-
-    void
-    MarkPathSuccess(path::Path* p) EXCLUDES(m_ProfilesMutex);
-
-    void
-    MarkHopFail(const RouterID& r) EXCLUDES(m_ProfilesMutex);
-
-    void
-    ClearProfile(const RouterID& r) EXCLUDES(m_ProfilesMutex);
-
-    void
-    Tick() EXCLUDES(m_ProfilesMutex);
-
+    /// Save profiles to disk. Must be called on the profiling actor, or before it starts.
     bool
-    Load(const fs::path fname) EXCLUDES(m_ProfilesMutex);
-
-    bool
-    Save(const fs::path fname) EXCLUDES(m_ProfilesMutex);
+    SaveNow(const fs::path fname);
 
     bool
     ShouldSave(llarp_time_t now) const;
@@ -108,11 +131,17 @@ namespace llarp
     void
     Enable();
 
+    runtime::Actor&
+    Actor() noexcept;
+
+    const runtime::Actor&
+    Actor() const noexcept;
+
    private:
     friend class llarp::serialize::BEncode;
 
-    mutable util::Mutex m_ProfilesMutex;  // protects m_Profiles
-    std::map<RouterID, RouterProfile> m_Profiles GUARDED_BY(m_ProfilesMutex);
+    runtime::Actor& m_Actor;
+    std::map<RouterID, RouterProfile> m_Profiles;
     llarp_time_t m_LastSave = 0s;
     std::atomic<bool> m_DisableProfiling;
   };

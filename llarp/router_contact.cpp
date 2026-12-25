@@ -155,6 +155,19 @@ namespace llarp
   bool
   RouterContact::Sign(const SecretKey& secretkey)
   {
+    if (enckey.IsZero() or secretkey.IsZero())
+    {
+      log::error(logcat, "cannot sign RC with a zero key");
+      return false;
+    }
+    for (const auto& addr : addrs)
+    {
+      if (addr.pubkey.IsZero())
+      {
+        log::error(logcat, "cannot sign RC with a zero address key");
+        return false;
+      }
+    }
     pubkey = llarp::seckey_topublic(secretkey);
     std::array<byte_t, MAX_RC_SIZE> tmp{};
     std::span<byte_t> buf;
@@ -185,6 +198,20 @@ namespace llarp
   bool
   RouterContact::Verify(llarp_time_t now, bool allowExpired) const
   {
+    if (pubkey.IsZero() or enckey.IsZero() or signature.IsZero())
+    {
+      log::error(logcat, "rejecting RC with zero key or signature: {}", *this);
+      return false;
+    }
+    for (const auto& addr : addrs)
+    {
+      if (addr.pubkey.IsZero())
+      {
+        log::error(logcat, "rejecting RC with zero address key: {}", *this);
+        return false;
+      }
+    }
+
     if (netID != NetID::DefaultValue())
     {
       log::error(

@@ -15,11 +15,12 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
-static const char skiplist_subdirs[] = "0123456789abcdef";
-static const std::string RC_FILE_EXT = ".signed";
+static constexpr std::string_view skiplist_subdirs = "0123456789abcdef";
+static constexpr std::string_view RC_FILE_EXT = ".signed";
 
 namespace llarp
 {
@@ -45,16 +46,9 @@ namespace llarp
     if (not fs::is_directory(nodedbDir))
       throw std::runtime_error{fmt::format("nodedb {} is not a directory", nodedbDir)};
 
-    for (const char& ch : skiplist_subdirs)
+    for (const char ch : skiplist_subdirs)
     {
-      // this seems to be a problem on all targets
-      // perhaps cpp17::fs is just as screwed-up
-      // attempting to create a folder with no name
-      // what does this mean...?
-      if (!ch)
-        continue;
-
-      fs::path sub = nodedbDir / std::string(&ch, 1);
+      fs::path sub = nodedbDir / std::string{ch};
       fs::create_directory(sub);
     }
   }
@@ -69,13 +63,7 @@ namespace llarp
     EnsureSkiplist(m_Root);
   }
 
-  NodeDB::NodeDB(fs::path root) : NodeDB{std::move(root), m_DefaultActor}
-  {}
-
   NodeDB::NodeDB(runtime::Actor& diskActor) : m_Root{}, m_DiskActor{diskActor}, m_NextFlushAt{0s}
-  {}
-
-  NodeDB::NodeDB() : NodeDB{m_DefaultActor}
   {}
 
   void
@@ -131,13 +119,9 @@ namespace llarp
       co_return;
     std::set<fs::path> purge;
 
-    for (const char& ch : skiplist_subdirs)
+    for (const char ch : skiplist_subdirs)
     {
-      if (!ch)
-        continue;
-      std::string p;
-      p += ch;
-      fs::path sub = m_Root / p;
+      fs::path sub = m_Root / std::string{ch};
       const auto now = llarp::time_now_ms();
       llarp::util::IterDir(sub, [&](const fs::path& f) -> bool {
         // skip files that are not suffixed with .signed

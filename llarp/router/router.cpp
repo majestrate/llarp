@@ -55,6 +55,8 @@ namespace llarp
       , inbound_link_msg_parser{this}
       , _hiddenServiceContext{this}
       , m_RoutePoker{std::make_shared<RoutePoker>()}
+      , _routerProfiling{m_LogicActor}
+      , _outboundSessionMaker{m_LogicActor}
       , _rcLookupHandler{m_LogicActor, m_WorkerActor, _linkManager}
   {
     m_keyManager = std::make_shared<KeyManager>();
@@ -455,10 +457,9 @@ namespace llarp
 
     if (const auto maybe =
             co_await nodedb()->GetRandom([this](const auto& rc) -> runtime::Task<bool> {
-              const bool invalid = co_await IsInvalidRelay(rc.pubkey);
-              if (not co_await nodedb()->actor().schedule())
+              if (co_await routerProfiling().IsBadForPath(rc.pubkey))
                 co_return false;
-              co_return not invalid;
+              co_return not co_await IsInvalidRelay(rc.pubkey);
             }))
       co_return maybe->pubkey;
     co_return std::nullopt;
@@ -611,14 +612,49 @@ namespace llarp
   runtime::Task<void>
   Router::SaveProfilesAsync(fs::path path)
   {
-    co_await ScheduleDiskIO();
-    routerProfiling().Save(path);
+    co_await routerProfiling().Save(path);
   }
 
   bool
   Router::IsServiceNode() const
   {
     return m_isServiceNode;
+  }
+
+  runtime::Task<void>
+  Router::PurgeUnreachableRouters(llarp_time_t now)
+  {
+    auto unreachable = co_await _outboundSessionMaker.TakeExpiredUnreachable(now);
+    if (not co_await m_LogicActor.schedule())
+      co_return;
+    for (const auto& router : unreachable)
+    {
+      if (IsBootstrapNode(router))
+        continue;
+
+      if (co_await _linkManager.HasSessionTo(router))
+      {
+        if (not co_await m_LogicActor.schedule())
+          co_return;
+        co_await _outboundSessionMaker.MarkReachable(router);
+        continue;
+      }
+      if (not co_await m_LogicActor.schedule())
+        co_return;
+
+      log::warning(
+          logcat,
+          "removing RC for {} after {} of failed connection attempts",
+          router,
+          ToString(ConnectReachabilityTracker::PurgeAge));
+      co_await _nodedb->Remove(router);
+      if (not co_await m_LogicActor.schedule())
+        co_return;
+      co_await _linkManager.DeregisterPeer(router);
+      if (not co_await m_LogicActor.schedule())
+        co_return;
+      co_await routerProfiling().ClearProfile(router);
+    }
   }
 
   runtime::Task<void>
@@ -927,6 +963,28 @@ namespace llarp
     else
       log::info(logcat, "Loaded {} bootstrap routers", bootstrapRCList.size());
 
+    // profiling can load before actors start so Configure stays synchronous
+    _profilesFile = conf.router.m_dataDir / "profiles.dat";
+    if (conf.network.m_enableProfiling.value_or(false))
+    {
+      log::info(logcat, "router profiling enabled");
+      routerProfiling().Enable();
+      if (not fs::exists(_profilesFile))
+      {
+        log::info(logcat, "no profiles file at {} skipping", _profilesFile);
+      }
+      else
+      {
+        log::info(logcat, "loading router profiles from {}", _profilesFile);
+        routerProfiling().LoadNow(_profilesFile);
+      }
+    }
+    else
+    {
+      routerProfiling().Disable();
+      log::info(logcat, "router profiling disabled");
+    }
+
     // Init components after relevant config settings loaded
     _outboundMessageHandler.Init(this, &m_LogicActor);
     m_LogicActor.start("llarp-logic");
@@ -949,29 +1007,6 @@ namespace llarp
     InitInboundLinks();
     // outbound links
     InitOutboundLinks();
-
-    // profiling
-    _profilesFile = conf.router.m_dataDir / "profiles.dat";
-
-    // Network config
-    if (conf.network.m_enableProfiling.value_or(false))
-    {
-      log::info(logcat, "router profiling enabled");
-      if (not fs::exists(_profilesFile))
-      {
-        log::info(logcat, "no profiles file at {} skipping", _profilesFile);
-      }
-      else
-      {
-        log::info(logcat, "loading router profiles from {}", _profilesFile);
-        routerProfiling().Load(_profilesFile);
-      }
-    }
-    else
-    {
-      routerProfiling().Disable();
-      log::info(logcat, "router profiling disabled");
-    }
 
     // API config
     if (not IsServiceNode())
@@ -1097,7 +1132,7 @@ namespace llarp
     if (not co_await m_LogicActor.schedule())
       co_return;
 
-    routerProfiling().Tick();
+    co_await routerProfiling().Tick(now);
 
     if (ShouldReportStats(now))
     {
@@ -1265,6 +1300,11 @@ namespace llarp
     }
 
     co_await _nodedb->Tick(now);
+    co_await m_LogicActor.schedule();
+    if (_stopping)
+      co_return;
+
+    co_await PurgeUnreachableRouters(now);
     co_await m_LogicActor.schedule();
     if (_stopping)
       co_return;

@@ -108,7 +108,7 @@ namespace llarp::dht
     DHTSendTo(const RouterID& peer, IMessage* msg, bool keepalive = true) override;
 
     /// get routers closest to target excluding requester
-    bool
+    runtime::Task<bool>
     HandleExploritoryRouterLookup(
         const Key_t& requester,
         uint64_t txid,
@@ -609,7 +609,7 @@ namespace llarp::dht
         1s);
   }
 
-  bool
+  runtime::Task<bool>
   Context::HandleExploritoryRouterLookup(
       const Key_t& requester,
       uint64_t txid,
@@ -620,13 +620,13 @@ namespace llarp::dht
     const Key_t t(target.as_array());
     std::set<Key_t> foundRouters;
     if (!_nodes)
-      return false;
+      co_return false;
 
     const size_t nodeCount = _nodes->size();
     if (nodeCount == 0)
     {
       log::error(logcat, "cannot handle exploritory router lookup, no dht peers");
-      return false;
+      co_return false;
     }
     log::debug(logcat, "We have {} connected nodes into the DHT", nodeCount);
     // ourKey should never be in the connected list
@@ -644,19 +644,21 @@ namespace llarp::dht
           "have {} dht peers ({} eligible)",
           nodeCount,
           availableNodes);
-      return false;
+      co_return false;
     }
     for (const auto& f : foundRouters)
     {
       const RouterID id{f.data()};
       // discard shit routers
-      if (router->routerProfiling().IsBadForConnect(id))
+      if (co_await router->routerProfiling().IsBadForConnect(id))
         continue;
       closer.emplace_back(id);
     }
+    if (not co_await router->logicActor().schedule())
+      co_return false;
     log::debug(logcat, "Gave {} routers for exploration", closer.size());
     reply.emplace_back(new GotRouterMessage(txid, closer, false));
-    return true;
+    co_return true;
   }
 
   void

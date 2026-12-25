@@ -8,8 +8,10 @@
 #include <llarp/nodedb.hpp>
 #include <llarp/router/i_rc_lookup_handler.hpp>
 #include <llarp/link/i_link_manager.hpp>
-#include <llarp/util/thread/threading.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/util/time.hpp>
+
+#include <set>
 #include <utility>
 
 namespace llarp
@@ -47,7 +49,8 @@ namespace llarp
 
     if (not _rcLookup->SessionIsAllowed(router))
     {
-      FinalizeRequest(router, SessionResult::InvalidRouter);
+      m_Actor.dispatch(
+          [this, router] { return FinalizeRequest(router, SessionResult::InvalidRouter); });
       return false;
     }
 
@@ -69,17 +72,13 @@ namespace llarp
         "Session establish attempt to {} timed out. {}",
         router,
         session->GetRemoteEndpoint());
-    FinalizeRequest(router, SessionResult::Timeout);
+    m_Actor.dispatch([this, router] { return FinalizeRequest(router, SessionResult::Timeout); });
   }
 
   OutboundSessionMaker::~OutboundSessionMaker()
   {
-    std::unordered_map<RouterID, WaitersQueue> remaining;
-    {
-      util::Lock l(_mutex);
-      remaining = std::exchange(pendingWaiters, {});
-      pendingSessions.clear();
-    }
+    auto remaining = std::exchange(pendingWaiters, {});
+    pendingSessions.clear();
     for (auto& [router, waiters] : remaining)
     {
       for (auto* waiter : waiters)
@@ -91,39 +90,56 @@ namespace llarp
     }
   }
 
+  void
+  OutboundSessionMaker::ResumeWaiter(SessionWaiter* waiter)
+  {
+    if (_loop)
+      _loop->spawn(ResumeOnLoop(_loop, waiter->handle));
+    else
+      waiter->handle.resume();
+  }
+
+  void
+  OutboundSessionMaker::RegisterWaiter(SessionWaiter* waiter)
+  {
+    auto itr_pair = pendingWaiters.emplace(waiter->router, WaitersQueue{});
+    itr_pair.first->second.push_back(waiter);
+    const bool alreadyPending = pendingSessions.find(waiter->router) != pendingSessions.end();
+    if (not alreadyPending)
+      pendingSessions.emplace(waiter->router, nullptr);
+
+    if (waiter->rc)
+    {
+      m_Actor.dispatch(
+          [this, r = std::move(*waiter->rc)]() mutable { return StartSessionToRC(std::move(r)); });
+      return;
+    }
+
+    if (alreadyPending)
+    {
+      log::debug(logcat, "has pending session to {}", waiter->router);
+      return;
+    }
+
+    m_Actor.dispatch([this, r = waiter->router] { return StartSessionTo(r); });
+  }
+
   bool
   OutboundSessionMaker::SessionWaiter::await_suspend(std::coroutine_handle<> h)
   {
-    if (not owner._router->logicActor().on_actor() and not owner._router->logicActor().running())
+    if (not owner.m_Actor.on_actor() and not owner.m_Actor.running())
     {
       result = SessionResult::NoLink;
       return false;
     }
     handle = h;
-    bool alreadyPending = false;
+    if (owner.m_Actor.on_actor())
     {
-      util::Lock l(owner._mutex);
-      auto itr_pair = owner.pendingWaiters.emplace(router, WaitersQueue{});
-      itr_pair.first->second.push_back(this);
-      alreadyPending = owner.pendingSessions.find(router) != owner.pendingSessions.end();
-      if (not alreadyPending)
-        owner.pendingSessions.emplace(router, nullptr);
-    }
-
-    if (rc)
-    {
-      owner._router->logicActor().dispatch(
-          [&o = owner, r = std::move(*rc)]() mutable { return o.StartSessionToRC(std::move(r)); });
+      owner.RegisterWaiter(this);
       return true;
     }
 
-    if (alreadyPending)
-    {
-      log::debug(logcat, "has pending session to {}", router);
-      return true;
-    }
-
-    owner._router->logicActor().dispatch([&o = owner, r = router] { return o.StartSessionTo(r); });
+    owner.m_Actor.dispatch([this] { owner.RegisterWaiter(this); });
     return true;
   }
 
@@ -134,11 +150,9 @@ namespace llarp
   }
 
   void
-  OutboundSessionMaker::EnsureSessionTo(RouterID router)
+  OutboundSessionMaker::MakeSessionTo(RouterID router)
   {
-    if (HavePendingSessionTo(router))
-      return;
-    _router->logicActor().dispatch(
+    m_Actor.dispatch(
         [this, router]() -> runtime::Task<void> { (void)co_await CreateSessionTo(router); });
   }
 
@@ -149,16 +163,17 @@ namespace llarp
     // to the remote
     if (co_await _linkManager->HasOutboundSessionTo(router))
     {
-      co_await _router->logicActor().schedule();
-      FinalizeRequest(router, SessionResult::Establish);
+      co_await FinalizeRequest(router, SessionResult::Establish);
       co_return;
     }
-    co_await _router->logicActor().schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
 
     log::debug(logcat, "Creating session establish attempt to {}.", router);
 
     auto outcome = co_await _rcLookup->GetRC(router);
-    co_await _router->logicActor().schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     co_await OnRouterContactResult(router, outcome);
   }
 
@@ -177,31 +192,39 @@ namespace llarp
     // to the remote
     if (co_await _linkManager->HasOutboundSessionTo(router))
     {
-      co_await _router->logicActor().schedule();
-      FinalizeRequest(router, SessionResult::Establish);
+      co_await FinalizeRequest(router, SessionResult::Establish);
       co_return;
     }
-    co_await _router->logicActor().schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
 
     co_await GotRouterContact(router, std::move(rc));
   }
 
-  bool
+  runtime::Task<bool>
   OutboundSessionMaker::HavePendingSessionTo(const RouterID& router) const
   {
-    util::Lock l(_mutex);
-    return pendingSessions.find(router) != pendingSessions.end();
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+    co_return pendingSessions.find(router) != pendingSessions.end();
   }
 
   runtime::Task<void>
   OutboundSessionMaker::ConnectToRandomRouters(int numDesired)
   {
-    co_await _router->logicActor().schedule();
+    if (not co_await m_Actor.schedule())
+      co_return;
     int remainingDesired = numDesired;
     std::set<RouterID> exclude{us};
     do
     {
-      auto filter = [exclude](const auto& rc) -> bool { return exclude.count(rc.pubkey) == 0; };
+      auto filter = [this, exclude](const auto& rc) -> runtime::Task<bool> {
+        if (exclude.count(rc.pubkey) != 0)
+          co_return false;
+        if (co_await _profiler->IsBadForConnect(rc.pubkey))
+          co_return false;
+        co_return true;
+      };
 
       RouterContact other;
       if (const auto maybe = co_await _nodedb->GetRandom(filter))
@@ -210,7 +233,7 @@ namespace llarp
       }
       else
         break;
-      if (not co_await _router->logicActor().schedule())
+      if (not co_await m_Actor.schedule())
         co_return;
 
       exclude.insert(other.pubkey);
@@ -219,13 +242,13 @@ namespace llarp
         continue;
       }
       const bool has_session = co_await _linkManager->HasSessionTo(other.pubkey);
-      co_await _router->logicActor().schedule();
-      if (not(has_session || HavePendingSessionTo(other.pubkey)))
+      if (not co_await m_Actor.schedule())
+        co_return;
+      if (not(has_session || co_await HavePendingSessionTo(other.pubkey)))
       {
-        _router->logicActor().dispatch(
-            [this, rc = std::move(other)]() mutable -> runtime::Task<void> {
-              (void)co_await CreateSessionTo(std::move(rc));
-            });
+        m_Actor.dispatch([this, rc = std::move(other)]() mutable -> runtime::Task<void> {
+          (void)co_await CreateSessionTo(std::move(rc));
+        });
         --remainingDesired;
       }
 
@@ -235,6 +258,34 @@ namespace llarp
         "connecting to {} out of {} random routers",
         numDesired - remainingDesired,
         numDesired);
+  }
+
+  OutboundSessionMaker::OutboundSessionMaker(runtime::Actor& actor)
+      : m_Actor{actor}, _reachability{actor}
+  {}
+
+  runtime::Actor&
+  OutboundSessionMaker::Actor() noexcept
+  {
+    return m_Actor;
+  }
+
+  const runtime::Actor&
+  OutboundSessionMaker::Actor() const noexcept
+  {
+    return m_Actor;
+  }
+
+  runtime::Task<std::vector<RouterID>>
+  OutboundSessionMaker::TakeExpiredUnreachable(llarp_time_t now)
+  {
+    co_return co_await _reachability.TakeExpired(now);
+  }
+
+  runtime::Task<void>
+  OutboundSessionMaker::MarkReachable(const RouterID& router)
+  {
+    co_await _reachability.RecordSuccess(router);
   }
 
   void
@@ -258,65 +309,56 @@ namespace llarp
   runtime::Task<void>
   OutboundSessionMaker::DoEstablish(RouterID router)
   {
-    LinkLayer_ptr link;
-    RouterContact rc;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+
+    auto itr = pendingSessions.find(router);
+
+    if (itr == pendingSessions.end() or not itr->second)
     {
-      std::unique_lock l{_mutex};
-
-      auto itr = pendingSessions.find(router);
-
-      if (itr == pendingSessions.end() or not itr->second)
-      {
-        co_return;
-      }
-
-      link = itr->second->link;
-      rc = itr->second->rc;
+      co_return;
     }
+
+    auto link = itr->second->link;
+    auto rc = itr->second->rc;
 
     if (not co_await link->TryEstablishTo(std::move(rc)))
     {
-      co_await _router->logicActor().schedule();
-      FinalizeRequest(router, SessionResult::EstablishFail);
+      co_await FinalizeRequest(router, SessionResult::EstablishFail);
     }
   }
 
   runtime::Task<void>
   OutboundSessionMaker::GotRouterContact(RouterID router, RouterContact rc)
   {
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+
+    // in case other request found RC for this router after this request was
+    // made
+    auto itr = pendingSessions.find(router);
+    if (itr == pendingSessions.end())
     {
-      std::unique_lock l{_mutex};
-
-      // in case other request found RC for this router after this request was
-      // made
-      auto itr = pendingSessions.find(router);
-      if (itr == pendingSessions.end())
-      {
-        co_return;
-      }
-
-      LinkLayer_ptr link = _linkManager->GetCompatibleLink(rc);
-
-      if (not link)
-      {
-        l.unlock();
-        FinalizeRequest(router, SessionResult::NoLink);
-        co_return;
-      }
-
-      auto session = std::make_shared<PendingSession>(rc, link);
-
-      itr->second = session;
+      co_return;
     }
+
+    LinkLayer_ptr link = _linkManager->GetCompatibleLink(rc);
+
+    if (not link)
+    {
+      co_await FinalizeRequest(router, SessionResult::NoLink);
+      co_return;
+    }
+
+    itr->second = std::make_shared<PendingSession>(rc, link);
+
     if (co_await ShouldConnectTo(router))
     {
-      co_await _router->logicActor().schedule();
       co_await DoEstablish(router);
     }
     else
     {
-      co_await _router->logicActor().schedule();
-      FinalizeRequest(router, SessionResult::NoLink);
+      co_await FinalizeRequest(router, SessionResult::NoLink);
     }
   }
 
@@ -325,17 +367,19 @@ namespace llarp
   {
     if (router == us or not _rcLookup->SessionIsAllowed(router))
       co_return false;
+    if (co_await _profiler->IsBadForConnect(router))
+      co_return false;
     if (co_await _linkManager->HasOutboundSessionTo(router))
       co_return false;
     if (_router->IsServiceNode())
       co_return true;
 
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+
     size_t numPending = 0;
-    {
-      util::Lock lock(_mutex);
-      if (pendingSessions.find(router) == pendingSessions.end())
-        numPending += pendingSessions.size();
-    }
+    if (pendingSessions.find(router) == pendingSessions.end())
+      numPending += pendingSessions.size();
 
     co_return (co_await _linkManager->NumberOfConnectedRouters()) + numPending
         < maxConnectedRouters;
@@ -344,20 +388,22 @@ namespace llarp
   void
   OutboundSessionMaker::InvalidRouter(const RouterID& router)
   {
-    FinalizeRequest(router, SessionResult::InvalidRouter);
+    m_Actor.dispatch(
+        [this, router] { return FinalizeRequest(router, SessionResult::InvalidRouter); });
   }
 
   void
   OutboundSessionMaker::RouterNotFound(const RouterID& router)
   {
-    FinalizeRequest(router, SessionResult::RouterNotFound);
+    m_Actor.dispatch(
+        [this, router] { return FinalizeRequest(router, SessionResult::RouterNotFound); });
   }
 
   runtime::Task<void>
   OutboundSessionMaker::OnRouterContactResult(
       const RouterID& router, const RCRequestOutcome& outcome)
   {
-    if (not HavePendingSessionTo(router))
+    if (not co_await HavePendingSessionTo(router))
     {
       log::error(logcat, "no pending session to {}", router);
       co_return;
@@ -393,18 +439,11 @@ namespace llarp
   {
     if (not co_await _rcLookup->CheckRC(rc))
     {
-      FinalizeRequest(rc.pubkey, SessionResult::InvalidRouter);
+      co_await FinalizeRequest(rc.pubkey, SessionResult::InvalidRouter);
       co_return;
     }
 
-    FinalizeRequest(rc.pubkey, SessionResult::Establish);
-  }
-
-  void
-  OutboundSessionMaker::CreatePendingSession(const RouterID& router)
-  {
-    util::Lock l(_mutex);
-    pendingSessions.emplace(router, nullptr);
+    co_await FinalizeRequest(rc.pubkey, SessionResult::Establish);
   }
 
   runtime::Task<void>
@@ -414,45 +453,45 @@ namespace llarp
     coro.resume();
   }
 
-  void
+  runtime::Task<void>
   OutboundSessionMaker::FinalizeRequest(const RouterID& router, const SessionResult type)
   {
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+
     WaitersQueue movedWaiters;
+    const bool established = type == SessionResult::Establish;
+    const auto now = _router ? _router->Now() : llarp::time_now_ms();
+
+    auto itr = pendingWaiters.find(router);
+
+    if (itr != pendingWaiters.end())
     {
-      util::Lock l(_mutex);
-
-      if (type == SessionResult::Establish)
-      {
-        _profiler->MarkConnectSuccess(router);
-      }
-      else
-      {
-        // TODO: add non timeout related fail case
-        _profiler->MarkConnectTimeout(router);
-      }
-
-      auto itr = pendingWaiters.find(router);
-
-      if (itr != pendingWaiters.end())
-      {
-        movedWaiters.splice(movedWaiters.begin(), itr->second);
-        pendingWaiters.erase(itr);
-      }
+      movedWaiters.splice(movedWaiters.begin(), itr->second);
+      pendingWaiters.erase(itr);
     }
+
+    pendingSessions.erase(router);
 
     for (auto* waiter : movedWaiters)
     {
       waiter->result = type;
-      if (_loop)
-        _loop->spawn(ResumeOnLoop(_loop, waiter->handle));
-      else
-        waiter->handle.resume();
+      ResumeWaiter(waiter);
     }
 
-    {
-      util::Lock l(_mutex);
-      pendingSessions.erase(router);
-    }
+    _profiler->Actor().dispatch([this, router, established]() -> runtime::Task<void> {
+      if (established)
+        co_await _profiler->MarkConnectSuccess(router);
+      else
+        co_await _profiler->MarkConnectTimeout(router);
+    });
+
+    _reachability.Actor().dispatch([this, router, established, now]() -> runtime::Task<void> {
+      if (established)
+        co_await _reachability.RecordSuccess(router);
+      else
+        co_await _reachability.RecordFailure(router, now);
+    });
   }
 
 }  // namespace llarp

@@ -5,13 +5,14 @@
 #include <llarp/config/config.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/nodedb.hpp>
+#include <llarp/runtime/actor.hpp>
 
 using llarp_nodedb = llarp::NodeDB;
 
 TEST_CASE("FindClosestTo returns correct number of elements", "[nodedb][dht]")
 {
-  llarp_nodedb nodeDB{fs::current_path()};
-  auto& actor = nodeDB.actor();
+  llarp::runtime::Actor actor;
+  llarp_nodedb nodeDB{fs::current_path(), actor};
 
   constexpr uint64_t numRCs = 3;
   for (uint64_t i = 0; i < numRCs; ++i)
@@ -34,8 +35,8 @@ TEST_CASE("FindClosestTo returns correct number of elements", "[nodedb][dht]")
 
 TEST_CASE("FindClosestTo returns properly ordered set", "[nodedb][dht]")
 {
-  llarp_nodedb nodeDB{fs::current_path()};
-  auto& actor = nodeDB.actor();
+  llarp::runtime::Actor actor;
+  llarp_nodedb nodeDB{fs::current_path(), actor};
 
   // insert some RCs: a < b < c
   llarp::RouterContact a;

@@ -83,7 +83,7 @@ namespace llarp::dht
     }
     const Key_t k(targetKey);
     if (exploritory)
-      co_return dht.HandleExploritoryRouterLookup(From, txid, targetKey, replies);
+      co_return co_await dht.HandleExploritoryRouterLookup(From, txid, targetKey, replies);
     co_await dht.LookupRouterRelayed(From, txid, k, !iterative, replies);
     co_return true;
   }
