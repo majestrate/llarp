@@ -741,6 +741,7 @@ namespace llarp::service
   OutboundContext::Tick(llarp_time_t now)
   {
     co_await path::Builder::Tick(now);
+    TickOrderedSend();
     if (ShouldKeepAlive(now))
       KeepAlive();
   }

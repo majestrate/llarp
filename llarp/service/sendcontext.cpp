@@ -216,46 +216,46 @@ namespace llarp::service
     auto* r = m_Endpoint->Router();
     auto rttRMS = 0ms;
     size_t num{};
-    m_OrderedSend.Drain([this, r, &rttRMS, &num](std::vector<EncodedSendEvent>&& batch) {
-      for (auto& ev : batch)
-      {
-        if (not ev.path or not ev.path->IsReady())
-          continue;
-        const auto overhead = ev.overhead;
-        const auto total_size = ev.total_size;
-        const auto tag = ev.tag;
-        const auto rtt = (ev.path->intro.latency + remoteIntro.latency) * 2;
-        if (&ev.path->owningActor() == &m_Endpoint->actor())
-        {
-          if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r))
+    const auto deadline =
+        m_OrderedSend.Drain([this, r, &rttRMS, &num](std::vector<EncodedSendEvent>&& batch) {
+          for (auto& ev : batch)
           {
-            m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
-            lastGoodSend = r->Now();
-            m_Endpoint->ConvoTagTX(tag);
-            rttRMS += rtt * rtt.count();
-            ++num;
+            if (not ev.path or not ev.path->IsReady())
+              continue;
+            const auto overhead = ev.overhead;
+            const auto total_size = ev.total_size;
+            const auto tag = ev.tag;
+            const auto rtt = (ev.path->intro.latency + remoteIntro.latency) * 2;
+            if (&ev.path->owningActor() == &m_Endpoint->actor())
+            {
+              if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r))
+              {
+                m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
+                lastGoodSend = r->Now();
+                m_Endpoint->ConvoTagTX(tag);
+                rttRMS += rtt * rtt.count();
+                ++num;
+              }
+            }
+            else
+            {
+              auto path = std::move(ev.path);
+              path->owningActor().dispatch(
+                  [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r]() mutable {
+                    p->SubmitEncodedUpstream(std::move(payload), nonce, r);
+                  });
+              m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
+              lastGoodSend = r->Now();
+              m_Endpoint->ConvoTagTX(tag);
+              rttRMS += rtt * rtt.count();
+              ++num;
+            }
           }
-        }
-        else
-        {
-          auto path = std::move(ev.path);
-          path->owningActor().dispatch(
-              [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r]() mutable {
-                p->SubmitEncodedUpstream(std::move(payload), nonce, r);
-              });
-          m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
-          lastGoodSend = r->Now();
-          m_Endpoint->ConvoTagTX(tag);
-          rttRMS += rtt * rtt.count();
-          ++num;
-        }
-      }
-    });
+        });
     if (num > 0)
       estimatedRTT =
           std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
-    if (auto deadline = m_OrderedSend.NextGapDeadline();
-        deadline and not m_OrderedSendRetryArmed and m_Endpoint->actor().running())
+    if (deadline and not m_OrderedSendRetryArmed and m_Endpoint->actor().running())
     {
       if (auto loop = m_Endpoint->Loop())
       {
@@ -266,6 +266,13 @@ namespace llarp::service
         loop->spawn(RetryOrderedSendAfter(SelfRef(), m_Endpoint->GetSelf(), delay));
       }
     }
+  }
+
+  void
+  SendContext::TickOrderedSend()
+  {
+    if (m_OrderedSend.HasStalledGap())
+      FlushOrderedSend();
   }
 
   runtime::Task<void>

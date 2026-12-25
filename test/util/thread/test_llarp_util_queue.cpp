@@ -1027,13 +1027,19 @@ TEST_CASE("KeyedOrderedCompletionQueue recovers stalled gap after MaxReorderDela
   queue.Complete(1, t1, 42, [] {});
 
   std::vector<int> delivered;
-  queue.Drain([&](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start)
+      == start + Queue_t::MaxReorderDelay);
   REQUIRE(delivered.empty());
 
-  queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay - 1ms);
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay - 1ms)
+      == start + Queue_t::MaxReorderDelay);
   REQUIRE(delivered.empty());
 
-  queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
   REQUIRE(delivered == std::vector<int>{42});
   REQUIRE_FALSE(queue.NextGapDeadline().has_value());
   REQUIRE_FALSE(queue.HasStalledGap(start + Queue_t::MaxReorderDelay));
@@ -1041,7 +1047,9 @@ TEST_CASE("KeyedOrderedCompletionQueue recovers stalled gap after MaxReorderDela
   // Late arrival of skipped ticket t0 must be discarded so per-flow order is never reversed.
   delivered.clear();
   queue.Complete(1, t0, 99, [] {});
-  queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
   REQUIRE(delivered.empty());
 }
 
@@ -1065,7 +1073,7 @@ TEST_CASE("OrderedCompletionQueue skips overflow-dropped tickets and exposes gap
   REQUIRE(flushes == 1);
 
   std::vector<int> delivered;
-  queue.Drain([&](int&& v) { delivered.push_back(v); });
+  REQUIRE_FALSE(queue.Drain([&](int&& v) { delivered.push_back(v); }).has_value());
   REQUIRE(delivered == std::vector<int>{10, 20});
   REQUIRE_FALSE(queue.NextGapDeadline().has_value());
 
@@ -1075,13 +1083,17 @@ TEST_CASE("OrderedCompletionQueue skips overflow-dropped tickets and exposes gap
   const auto start = Clock_t::now();
   delivered.clear();
   queue.Complete(t4, 40, schedule);
-  queue.Drain([&](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start)
+      == start + Queue_t::MaxReorderDelay);
   REQUIRE(delivered.empty());
   REQUIRE(queue.NextGapDeadline() == start + Queue_t::MaxReorderDelay);
   REQUIRE_FALSE(queue.HasStalledGap(start));
   REQUIRE(queue.HasStalledGap(start + Queue_t::MaxReorderDelay));
 
-  queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
   REQUIRE(delivered == std::vector<int>{40});
   REQUIRE_FALSE(queue.NextGapDeadline().has_value());
 

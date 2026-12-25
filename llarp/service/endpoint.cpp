@@ -1525,7 +1525,7 @@ namespace llarp::service
   void
   Endpoint::FlushOrderedRecv()
   {
-    m_OrderedRecv.Drain([this](OrderedRecvBatch&& batch) {
+    const auto deadline = m_OrderedRecv.Drain([this](OrderedRecvBatch&& batch) {
       if (not batch.fromPath)
         return;
       for (auto& msg_ptr : batch.msgs)
@@ -1536,8 +1536,7 @@ namespace llarp::service
           log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
       }
     });
-    if (auto deadline = m_OrderedRecv.NextGapDeadline();
-        deadline and not m_OrderedRecvRetryArmed and m_Actor.running())
+    if (deadline and not m_OrderedRecvRetryArmed and m_Actor.running())
     {
       if (auto loop = Loop())
       {
@@ -2699,7 +2698,7 @@ namespace llarp::service
   Endpoint::FlushOrderedSend()
   {
     auto* r = Router();
-    m_OrderedSend.Drain([this, r](std::vector<EncodedSendEvent>&& batch) {
+    const auto deadline = m_OrderedSend.Drain([this, r](std::vector<EncodedSendEvent>&& batch) {
       for (auto& ev : batch)
       {
         if (not ev.path or not ev.path->IsReady())
@@ -2727,8 +2726,7 @@ namespace llarp::service
         }
       }
     });
-    if (auto deadline = m_OrderedSend.NextGapDeadline();
-        deadline and not m_OrderedSendRetryArmed and m_Actor.running())
+    if (deadline and not m_OrderedSendRetryArmed and m_Actor.running())
     {
       if (auto loop = Loop())
       {

@@ -113,6 +113,10 @@ namespace llarp::service
     runtime::Task<AuthResult>
     AsyncSendAuth();
 
+   protected:
+    void
+    TickOrderedSend();
+
    private:
     runtime::Task<void>
     FlushBatch(

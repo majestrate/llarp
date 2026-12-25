@@ -129,8 +129,10 @@ namespace llarp::thread
 
     /// Drain all currently completed items and deliver them in ticket order.
     /// Must be called on the owning actor thread from the scheduled flush callback.
+    /// Returns the deadline by which any remaining reorder gap will be skipped, or
+    /// std::nullopt if no gap is waiting, so callers can schedule an actor-thread retry.
     template <typename DeliverFn>
-    void
+    std::optional<TimePoint>
     Drain(DeliverFn&& deliver, TimePoint now = Clock::now())
     {
       while (true)
@@ -148,9 +150,9 @@ namespace llarp::thread
         DrainContiguous(deliver, now);
         m_FlushScheduled.store(false, std::memory_order_seq_cst);
         if (m_Completed.empty() and m_Dropped.empty())
-          return;
+          return NextGapDeadline();
         if (m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
-          return;
+          return NextGapDeadline();
       }
     }
 
@@ -313,8 +315,11 @@ namespace llarp::thread
     /// Drain all currently completed items and deliver ready entries in ticket order per key,
     /// interleaving across ready keys in round-robin order. Must be called on the owning actor
     /// thread from the scheduled flush callback.
+    /// Returns the earliest deadline by which any stalled flow reorder gap will be skipped,
+    /// or std::nullopt if no flow is waiting on a missing ticket, so callers can schedule an
+    /// actor-thread retry at that deadline.
     template <typename DeliverFn>
-    void
+    std::optional<TimePoint>
     Drain(DeliverFn&& deliver, TimePoint now = Clock::now())
     {
       std::vector<Key> readyKeys;
@@ -374,9 +379,9 @@ namespace llarp::thread
 
         m_FlushScheduled.store(false, std::memory_order_seq_cst);
         if (m_Completed.empty() and m_Dropped.empty())
-          return;
+          return NextGapDeadline();
         if (m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
-          return;
+          return NextGapDeadline();
       }
     }
 

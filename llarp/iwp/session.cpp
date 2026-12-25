@@ -1154,22 +1154,37 @@ namespace llarp::iwp
     if (m_PlaintextEmpty.test_and_set())
       co_return;
     static constexpr size_t MaxPlaintextBatch = 64;
-    // Drain newly decrypted packets into the persistent sequence-ordered heap first so
-    // out-of-order completions from parallel decrypt workers never split an eXMIT/eDATA pair
-    // across batches and trigger spurious eNACKs. Cap heap growth at the receive ring's
-    // capacity so sustained overload stays bounded in m_PlaintextRecv.
+    // Drain all currently buffered decrypted packets from m_PlaintextRecv into the
+    // sequence-ordered map so out-of-order completions from parallel decrypt workers never
+    // hide an earlier eXMIT behind newer completions and trigger spurious eNACKs. Keep memory
+    // strictly bounded at m_PlaintextRecv.capacity() by retaining the lowest-sequence packets
+    // and tail-dropping the highest-sequence ones under sustained overload.
     const size_t maxQueueSize = m_PlaintextRecv.capacity();
-    if (m_PlaintextQueue.size() < maxQueueSize)
+    for (size_t drained = 0; drained < maxQueueSize; ++drained)
     {
-      m_PlaintextRecv.drainTo(m_PlaintextQueue, maxQueueSize - m_PlaintextQueue.size());
+      auto maybe = m_PlaintextRecv.tryPopFront();
+      if (not maybe)
+        break;
+      auto& [seq, pkt] = *maybe;
+      if (m_PlaintextQueue.size() < maxQueueSize)
+      {
+        m_PlaintextQueue.emplace(seq, std::move(pkt));
+      }
+      else if (auto last = std::prev(m_PlaintextQueue.end()); seq < last->first)
+      {
+        auto node = m_PlaintextQueue.extract(last);
+        node.key() = seq;
+        node.mapped() = std::move(pkt);
+        m_PlaintextQueue.insert(std::move(node));
+      }
     }
     size_t processed = 0;
     while (not m_PlaintextQueue.empty() and processed < MaxPlaintextBatch)
     {
       if (m_State == State::Closed)
         break;
-      auto [seq, result] = std::move(const_cast<PlaintextEvent_t&>(m_PlaintextQueue.top()));
-      m_PlaintextQueue.pop();
+      auto node = m_PlaintextQueue.extract(m_PlaintextQueue.begin());
+      auto result = std::move(node.mapped());
       ++processed;
 
       if (result.size() < PacketOverhead + CommandOverhead)

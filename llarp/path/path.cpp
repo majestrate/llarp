@@ -844,7 +844,7 @@ namespace llarp::path
     {
       auto& [path, msgs] = *downstreams.begin();
       path->owningActor().dispatch([p = path, batch = std::move(msgs), router]() mutable {
-        return p->HandleAllDownstream(std::move(batch), router);
+        p->EnqueueDownstreamChunk(std::move(batch), router);
       });
     }
     else if (downstreams.size() > 1)
@@ -876,10 +876,67 @@ namespace llarp::path
               chunk.emplace_back(std::move(b.msgs[b.idx]));
             b.path->owningActor().dispatch(
                 [p = b.path, batch = std::move(chunk), router]() mutable {
-                  return p->HandleAllDownstream(std::move(batch), router);
+                  p->EnqueueDownstreamChunk(std::move(batch), router);
                 });
             return b.idx < b.msgs.size();
           });
+    }
+  }
+
+  void
+  Path::EnqueueDownstreamChunk(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r)
+  {
+    if (msgs.empty() or not owningActor().running())
+      return;
+    m_PendingDownstreamChunks.emplace_back(std::move(msgs));
+    if (m_DrainingDownstream)
+      return;
+    m_DrainingDownstream = true;
+    owningActor().dispatch(
+        [self = shared_from_this(), r]() { return self->DrainDownstreamChunks(r); });
+  }
+
+  runtime::Task<void>
+  Path::DrainDownstreamChunks(AbstractRouter* r)
+  {
+    auto self = shared_from_this();
+    struct DrainGuard
+    {
+      bool& flag;
+      ~DrainGuard()
+      {
+        flag = false;
+      }
+    } guard{m_DrainingDownstream};
+
+    if (not co_await owningActor().schedule())
+      co_return;
+
+    while (not m_PendingDownstreamChunks.empty())
+    {
+      auto chunk = std::move(m_PendingDownstreamChunks.front());
+      m_PendingDownstreamChunks.pop_front();
+      co_await HandleAllDownstream(std::move(chunk), r);
+      if (not owningActor().running())
+        break;
+      if (not co_await owningActor().schedule())
+        break;
+      if (not m_PendingDownstreamChunks.empty() and owningActor().running())
+      {
+        try
+        {
+          // Yield to the back of owningActor()'s mailbox between chunks so sibling paths
+          // sharing the same actor get fair round-robin turns while this path preserves
+          // strict per-path packet order.
+          if (not co_await owningActor().defer())
+            break;
+        }
+        catch (const std::exception&)
+        {
+          if (not owningActor().running())
+            break;
+        }
+      }
     }
   }
 

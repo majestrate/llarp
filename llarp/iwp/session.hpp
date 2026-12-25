@@ -318,7 +318,7 @@ namespace llarp::iwp
     const bool m_Inbound;
     std::atomic_flag m_PlaintextEmpty;
     std::atomic<bool> m_PlaintextQueued{false};
-    util::descending_priority_queue<PlaintextEvent_t> m_PlaintextQueue{};
+    std::map<uint64_t, Packet_t> m_PlaintextQueue{};
     bool m_HasQueuedTX{false};
     std::atomic_flag m_SentClosed;
 
@@ -398,8 +398,5 @@ namespace llarp::iwp
     runtime::Task<void>
     VerifyManyAsync(std::vector<std::pair<uint64_t, InboundMessage>> batch);
   };
-
-  bool
-  operator<(const Session::PlaintextEvent_t& lhs, const Session::PlaintextEvent_t& rhs);
 
 }  // namespace llarp::iwp
