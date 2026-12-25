@@ -11,6 +11,7 @@
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_sign_ed25519.h>
 #include <sodium/crypto_scalarmult_ed25519.h>
+#include <sodium/crypto_core_ed25519.h>
 
 namespace llarp
 {
@@ -82,6 +83,12 @@ namespace llarp
   PubKey::IsZero() const
   {
     return ::sodium_is_zero(data(), size());
+  }
+
+  bool
+  PubKey::IsValidIdentity() const
+  {
+    return ::crypto_core_ed25519_is_valid_point(data()) == 1;
   }
 
   PubKey::

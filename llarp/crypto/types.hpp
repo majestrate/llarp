@@ -284,6 +284,11 @@ namespace llarp
     bool
     IsZero() const;
 
+    /// Return true if this is a valid Ed25519 identity: on the curve, canonical,
+    /// and not a small-order point.
+    bool
+    IsValidIdentity() const;
+
     std::string
     ToString() const;
 

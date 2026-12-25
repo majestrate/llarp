@@ -198,9 +198,9 @@ namespace llarp
   bool
   RouterContact::Verify(llarp_time_t now, bool allowExpired) const
   {
-    if (pubkey.IsZero() or enckey.IsZero() or signature.IsZero())
+    if (not pubkey.IsValidIdentity() or enckey.IsZero() or signature.IsZero())
     {
-      log::error(logcat, "rejecting RC with zero key or signature: {}", *this);
+      log::error(logcat, "rejecting RC with invalid identity, zero key, or signature: {}", *this);
       return false;
     }
     for (const auto& addr : addrs)

@@ -1355,7 +1355,7 @@ namespace llarp::service
   void
   Endpoint::EnsureRouterIsKnown(const RouterID& router)
   {
-    if (router.IsZero())
+    if (not router.IsValidIdentity())
       return;
     if (not m_KnownRoutersFilter.Insert(router))
       return;
@@ -1375,6 +1375,9 @@ namespace llarp::service
     using llarp::dht::FindRouterMessage;
     auto self = GetSelf();
     co_await m_Actor.schedule();
+
+    if (not router.IsValidIdentity())
+      co_return std::nullopt;
 
     auto& routers = m_state->m_PendingRouters;
     if (routers.find(router) != routers.end())

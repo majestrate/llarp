@@ -55,6 +55,11 @@ namespace llarp
     zeroPub.pubkey.Zero();
     REQUIRE_FALSE(zeroPub.Verify(time_now_ms()));
 
+    RouterContact smallOrderPub = rc;
+    smallOrderPub.pubkey.Zero();
+    smallOrderPub.pubkey.data()[0] = 1;
+    REQUIRE_FALSE(smallOrderPub.Verify(time_now_ms()));
+
     RouterContact zeroEnc = rc;
     zeroEnc.enckey.Zero();
     REQUIRE_FALSE(zeroEnc.Sign(sign));

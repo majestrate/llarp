@@ -22,6 +22,11 @@ namespace llarp::dht
     /// lookup for us, send an immeidate reply
     const Key_t us = dht.OurKey();
     const Key_t k{targetKey};
+    if (not exploritory and not targetKey.IsValidIdentity())
+    {
+      log::error(logcat, "invalid relayed FRM key is not a valid identity");
+      co_return false;
+    }
     if (k == us)
     {
       auto path = dht.GetRouter()->pathContext().GetByUpstream(targetKey, pathID);
@@ -76,14 +81,14 @@ namespace llarp::dht
       co_return false;
     }
     RouterContact found;
-    if (targetKey.IsZero())
-    {
-      log::error(logcat, "invalid FRM from {} key is zero", From.ToHex());
-      co_return false;
-    }
     const Key_t k(targetKey);
     if (exploritory)
       co_return co_await dht.HandleExploritoryRouterLookup(From, txid, targetKey, replies);
+    if (not targetKey.IsValidIdentity())
+    {
+      log::error(logcat, "invalid FRM from {} key is not a valid identity", From.ToHex());
+      co_return false;
+    }
     co_await dht.LookupRouterRelayed(From, txid, k, !iterative, replies);
     co_return true;
   }

@@ -29,6 +29,8 @@ namespace llarp::dht
     for (const auto& pk : valuesFound)
     {
       // lookup router
+      if (not pk.IsValidIdentity())
+        continue;
       if (co_await router->nodedb()->Has(pk))
         continue;
       if (not co_await router->logicActor().schedule())

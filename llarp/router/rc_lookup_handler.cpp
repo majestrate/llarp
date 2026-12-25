@@ -110,6 +110,12 @@ namespace llarp
   runtime::Task<RCRequestOutcome>
   RCLookupHandler::GetRC(RouterID router, bool forceLookup)
   {
+    if (not router.IsValidIdentity())
+    {
+      log::warning(logcat, "refusing RC lookup for invalid identity {}", router);
+      co_return RCRequestOutcome{std::nullopt, RCRequestResult::InvalidRouter};
+    }
+
     if (not forceLookup)
     {
       if (const auto maybe = co_await _nodedb->Get(router); maybe.has_value())
@@ -253,7 +259,7 @@ namespace llarp
       co_return false;
     }
 
-    if (not rc.Verify(_dht->impl->Now()))
+    if (not rc.pubkey.IsValidIdentity() or not rc.Verify(_dht->impl->Now()))
     {
       log::warning(logcat, "RC for {} is invalid", RouterID(rc.pubkey));
       co_return false;
@@ -363,13 +369,15 @@ namespace llarp
     {
       log::error(logcat, "we have no bootstrap nodes specified");
     }
-    else if (not _bootstrapRCList.empty() && known < minKnownForBootstrap)
+    bool exploredBootstrap = false;
+    if (not _bootstrapRCList.empty() && known < minKnownForBootstrap)
     {
       for (const auto& rc : _bootstrapRCList)
       {
         log::info(logcat, "Doing explore via bootstrap node: {}", RouterID(rc.pubkey));
         _dht->impl->ExploreNetworkVia(dht::Key_t{rc.pubkey});
       }
+      exploredBootstrap = true;
     }
 
     if (useWhitelist)
@@ -429,6 +437,16 @@ namespace llarp
         log::debug(logcat, "Doing explore via public node: {}", RouterID(peer.rc.pubkey));
         _dht->impl->ExploreNetworkVia(dht::Key_t{peer.rc.pubkey});
         ++explored;
+      }
+    }
+
+    // Bootstrap is never a path edge; if every other peer is gone, explore via bootstrap.
+    if (explored == 0 and not exploredBootstrap and not _bootstrapRCList.empty())
+    {
+      for (const auto& rc : _bootstrapRCList)
+      {
+        log::info(logcat, "Doing explore via bootstrap node: {}", RouterID(rc.pubkey));
+        _dht->impl->ExploreNetworkVia(dht::Key_t{rc.pubkey});
       }
     }
   }

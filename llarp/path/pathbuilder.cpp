@@ -533,6 +533,8 @@ namespace llarp::path
   Builder::RefreshTimedOutRouter(RouterID router)
   {
     auto self = GetSelf();
+    if (not router.IsValidIdentity())
+      co_return;
     log::info(log_path, "looking up {} because of path build timeout", router);
     auto outcome = co_await m_router->rcLookupHandler().GetRC(router, true);
     if (not co_await m_router->logicActor().schedule())

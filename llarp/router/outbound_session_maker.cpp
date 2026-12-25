@@ -216,10 +216,13 @@ namespace llarp
       co_return;
     int remainingDesired = numDesired;
     std::set<RouterID> exclude{us};
+    const bool client = _router and not _router->IsServiceNode();
     do
     {
-      auto filter = [this, exclude](const auto& rc) -> runtime::Task<bool> {
+      auto filter = [this, exclude, client](const auto& rc) -> runtime::Task<bool> {
         if (exclude.count(rc.pubkey) != 0)
+          co_return false;
+        if (client and _router->IsBootstrapNode(rc.pubkey))
           co_return false;
         if (co_await _profiler->IsBadForConnect(rc.pubkey))
           co_return false;
@@ -253,6 +256,45 @@ namespace llarp
       }
 
     } while (remainingDesired > 0);
+
+    // Clients never use bootstrap as a path edge; reconnect so exploration can run through it.
+    if (client and remainingDesired > 0)
+    {
+      do
+      {
+        auto filter = [this, exclude](const auto& rc) -> runtime::Task<bool> {
+          if (exclude.count(rc.pubkey) != 0)
+            co_return false;
+          co_return _router->IsBootstrapNode(rc.pubkey);
+        };
+
+        RouterContact other;
+        if (const auto maybe = co_await _nodedb->GetRandom(filter))
+        {
+          other = *maybe;
+        }
+        else
+          break;
+        if (not co_await m_Actor.schedule())
+          co_return;
+
+        exclude.insert(other.pubkey);
+        if (not _rcLookup->SessionIsAllowed(other.pubkey))
+          continue;
+        const bool has_session = co_await _linkManager->HasSessionTo(other.pubkey);
+        if (not co_await m_Actor.schedule())
+          co_return;
+        if (not(has_session || co_await HavePendingSessionTo(other.pubkey)))
+        {
+          log::info(logcat, "returning to bootstrap node {}", RouterID{other.pubkey});
+          m_Actor.dispatch([this, rc = std::move(other)]() mutable -> runtime::Task<void> {
+            (void)co_await CreateSessionTo(std::move(rc));
+          });
+          --remainingDesired;
+        }
+      } while (remainingDesired > 0);
+    }
+
     log::debug(
         logcat,
         "connecting to {} out of {} random routers",

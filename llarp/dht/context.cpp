@@ -70,6 +70,8 @@ namespace llarp::dht
     runtime::Task<std::optional<std::vector<RouterContact>>>
     LookupRouter(RouterID target) override
     {
+      if (not target.IsValidIdentity())
+        co_return std::nullopt;
       Key_t askpeer;
       if (!_nodes->FindClosest(Key_t(target), askpeer))
       {
