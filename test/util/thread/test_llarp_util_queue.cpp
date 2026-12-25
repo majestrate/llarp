@@ -1115,3 +1115,153 @@ TEST_CASE("OrderedCompletionQueue skips overflow-dropped tickets and exposes gap
   queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay);
   REQUIRE(delivered == std::vector<int>{50, 60});
 }
+
+TEST_CASE("OrderedCompletionQueue bounds dropped-only gaps via window and deadline")
+{
+  // Capacity 2 completion ring, reorder window 3.
+  OrderedCompletionQueue<int, 2, 3> queue;
+  using Queue_t = decltype(queue);
+  using Clock_t = Queue_t::Clock;
+
+  const auto start = Clock_t::now();
+
+  // Deliver t0 so nextDeliverTicket becomes 1; t0 can now fill m_Completed as a stale completion
+  // while t1 is missing, leaving m_Pending empty and routing subsequent tickets to m_Dropped.
+  const auto t0 = queue.AllocateTicket();
+  std::vector<int> delivered;
+  queue.Complete(t0, 0, [] {});
+  REQUIRE_FALSE(queue.Drain([&](int&& v) { delivered.push_back(v); }, start).has_value());
+  REQUIRE(delivered == std::vector<int>{0});
+
+  const auto t1 = queue.AllocateTicket();
+  (void)t1;  // never completed
+  const auto t2 = queue.AllocateTicket();
+  const auto t3 = queue.AllocateTicket();
+  const auto t4 = queue.AllocateTicket();
+  const auto t5 = queue.AllocateTicket();
+  const auto t6 = queue.AllocateTicket();
+  const auto t7 = queue.AllocateTicket();
+
+  // Fill the 2-slot m_Completed ring with stale t0 entries, then drop t2 with empty m_Pending.
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t2, 20, [] {});
+
+  delivered.clear();
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start)
+      == start + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
+
+  // At the deadline, missing t1 and dropped t2 are skipped so nextDeliverTicket advances to 3.
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered.empty());
+
+  // Missing t3 while t4, t5, t6 drop into m_Dropped with m_Pending empty:
+  // after 2 drops (< MaxReorderWindow) a gap deadline is exposed; the 3rd drop reaches
+  // MaxReorderWindow and immediately advances past t3..t6, clearing m_DroppedTickets.
+  (void)t3;
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t4, 40, [] {});
+  queue.Complete(t5, 50, [] {});
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+      == start + Queue_t::MaxReorderDelay + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered.empty());
+
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t0, 0, [] {});
+  queue.Complete(t6, 60, [] {});
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered.empty());
+
+  // After advancing past t3..t6, t7 is immediately deliverable without stalling.
+  queue.Complete(t7, 70, [] {});
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered == std::vector<int>{70});
+}
+
+TEST_CASE("KeyedOrderedCompletionQueue bounds dropped-only gaps when another flow fills the ring")
+{
+  // Capacity 2 completion ring, reorder window 3.
+  KeyedOrderedCompletionQueue<int, int, 2, 3> queue;
+  using Queue_t = decltype(queue);
+  using Clock_t = Queue_t::Clock;
+
+  const auto start = Clock_t::now();
+
+  // Flow 1: missing f1_0; Flow 2 fills the 2-slot m_Completed ring so Flow 1's completions drop
+  // into m_Dropped while Flow 1's pending map remains completely empty.
+  const auto f1_0 = queue.AllocateTicket(1);
+  (void)f1_0;
+  const auto f1_1 = queue.AllocateTicket(1);
+  const auto f1_2 = queue.AllocateTicket(1);
+  const auto f1_3 = queue.AllocateTicket(1);
+  const auto f1_4 = queue.AllocateTicket(1);
+
+  const auto f2_0 = queue.AllocateTicket(2);
+  const auto f2_1 = queue.AllocateTicket(2);
+  queue.Complete(2, f2_0, 200, [] {});
+  queue.Complete(2, f2_1, 201, [] {});
+
+  // Flow 1 drops f1_1 while pending is empty -> must still expose a gap deadline.
+  queue.Complete(1, f1_1, 101, [] {});
+
+  std::vector<int> delivered;
+  const auto deadline = queue.Drain([&](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(delivered == std::vector<int>{200, 201});
+  REQUIRE(deadline == start + Queue_t::MaxReorderDelay);
+
+  // At the deadline, Flow 1 advances past missing f1_0 and dropped f1_1 (nextDeliverTicket = 2).
+  delivered.clear();
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered.empty());
+
+  // Now f1_2 is missing while f1_3, f1_4, f1_5 overflow into m_Dropped with pending still empty:
+  // after 2 drops (< MaxReorderWindow) a deadline is exposed; the 3rd drop hits MaxReorderWindow
+  // and immediately clears flow.dropped.
+  const auto f1_5 = queue.AllocateTicket(1);
+  const auto f1_6 = queue.AllocateTicket(1);
+  (void)f1_2;
+  const auto f2_2 = queue.AllocateTicket(2);
+  const auto f2_3 = queue.AllocateTicket(2);
+  queue.Complete(2, f2_2, 202, [] {});
+  queue.Complete(2, f2_3, 203, [] {});
+  queue.Complete(1, f1_3, 103, [] {});
+  queue.Complete(1, f1_4, 104, [] {});
+
+  delivered.clear();
+  REQUIRE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+      == start + Queue_t::MaxReorderDelay + Queue_t::MaxReorderDelay);
+  REQUIRE(delivered == std::vector<int>{202, 203});
+
+  const auto f2_4 = queue.AllocateTicket(2);
+  const auto f2_5 = queue.AllocateTicket(2);
+  queue.Complete(2, f2_4, 204, [] {});
+  queue.Complete(2, f2_5, 205, [] {});
+  queue.Complete(1, f1_5, 105, [] {});
+
+  delivered.clear();
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered == std::vector<int>{204, 205});
+
+  // Flow 1's next ticket f1_6 delivers immediately (all dropped tickets were cleared).
+  delivered.clear();
+  queue.Complete(1, f1_6, 106, [] {});
+  REQUIRE_FALSE(
+      queue.Drain([&](int&& v) { delivered.push_back(v); }, start + Queue_t::MaxReorderDelay)
+          .has_value());
+  REQUIRE(delivered == std::vector<int>{106});
+}

@@ -62,22 +62,44 @@ namespace llarp::thread
       }
     }
 
+    std::optional<uint64_t>
+    EarliestBufferedTicket() const
+    {
+      std::optional<uint64_t> earliest;
+      if (not m_Pending.empty())
+        earliest = m_Pending.begin()->first;
+      if (not m_DroppedTickets.empty())
+      {
+        const auto dropped = *m_DroppedTickets.begin();
+        if (not earliest or dropped < *earliest)
+          earliest = dropped;
+      }
+      return earliest;
+    }
+
     void
     SkipStalledWindowIfNeeded(TimePoint now)
     {
-      AdvancePastDropped();
-      if (m_Pending.empty() or m_Pending.begin()->first <= m_NextDeliverTicket)
+      while (true)
       {
-        m_GapSince = {};
-        return;
-      }
-      if (m_GapSince == TimePoint{})
-        m_GapSince = now;
-      if (m_Pending.size() >= MaxReorderWindow or (now - m_GapSince) >= MaxReorderDelay)
-      {
-        m_NextDeliverTicket = m_Pending.begin()->first;
-        m_GapSince = {};
         AdvancePastDropped();
+        const auto earliest = EarliestBufferedTicket();
+        if (not earliest or *earliest <= m_NextDeliverTicket)
+        {
+          m_GapSince = {};
+          return;
+        }
+        if (m_GapSince == TimePoint{})
+          m_GapSince = now;
+        const size_t bufferedCount = m_Pending.size() + m_DroppedTickets.size();
+        if (bufferedCount >= MaxReorderWindow or (now - m_GapSince) >= MaxReorderDelay)
+        {
+          m_NextDeliverTicket = *earliest;
+          m_GapSince = {};
+          AdvancePastDropped();
+          continue;
+        }
+        return;
       }
     }
 
@@ -161,8 +183,8 @@ namespace llarp::thread
     std::optional<TimePoint>
     NextGapDeadline() const
     {
-      if (m_Pending.empty() or m_Pending.begin()->first <= m_NextDeliverTicket
-          or m_GapSince == TimePoint{})
+      const auto earliest = EarliestBufferedTicket();
+      if (not earliest or *earliest <= m_NextDeliverTicket or m_GapSince == TimePoint{})
         return std::nullopt;
       return m_GapSince + MaxReorderDelay;
     }
@@ -252,22 +274,44 @@ namespace llarp::thread
       }
     }
 
+    static std::optional<uint64_t>
+    EarliestBufferedTicket(const FlowState& flow)
+    {
+      std::optional<uint64_t> earliest;
+      if (not flow.pending.empty())
+        earliest = flow.pending.begin()->first;
+      if (not flow.dropped.empty())
+      {
+        const auto dropped = *flow.dropped.begin();
+        if (not earliest or dropped < *earliest)
+          earliest = dropped;
+      }
+      return earliest;
+    }
+
     static void
     SkipStalledWindowIfNeeded(FlowState& flow, TimePoint now)
     {
-      AdvancePastDropped(flow);
-      if (flow.pending.empty() or flow.pending.begin()->first <= flow.nextDeliverTicket)
+      while (true)
       {
-        flow.gapSince = {};
-        return;
-      }
-      if (flow.gapSince == TimePoint{})
-        flow.gapSince = now;
-      if (flow.pending.size() >= MaxReorderWindow or (now - flow.gapSince) >= MaxReorderDelay)
-      {
-        flow.nextDeliverTicket = flow.pending.begin()->first;
-        flow.gapSince = {};
         AdvancePastDropped(flow);
+        const auto earliest = EarliestBufferedTicket(flow);
+        if (not earliest or *earliest <= flow.nextDeliverTicket)
+        {
+          flow.gapSince = {};
+          return;
+        }
+        if (flow.gapSince == TimePoint{})
+          flow.gapSince = now;
+        const size_t bufferedCount = flow.pending.size() + flow.dropped.size();
+        if (bufferedCount >= MaxReorderWindow or (now - flow.gapSince) >= MaxReorderDelay)
+        {
+          flow.nextDeliverTicket = *earliest;
+          flow.gapSince = {};
+          AdvancePastDropped(flow);
+          continue;
+        }
+        return;
       }
     }
 
@@ -390,18 +434,18 @@ namespace llarp::thread
     std::optional<TimePoint>
     NextGapDeadline() const
     {
-      std::optional<TimePoint> earliest;
+      std::optional<TimePoint> earliestDeadline;
       for (const auto& [key, flow] : m_Flows)
       {
         (void)key;
-        if (flow.pending.empty() or flow.pending.begin()->first <= flow.nextDeliverTicket
-            or flow.gapSince == TimePoint{})
+        const auto earliest = EarliestBufferedTicket(flow);
+        if (not earliest or *earliest <= flow.nextDeliverTicket or flow.gapSince == TimePoint{})
           continue;
         const auto deadline = flow.gapSince + MaxReorderDelay;
-        if (not earliest or deadline < *earliest)
-          earliest = deadline;
+        if (not earliestDeadline or deadline < *earliestDeadline)
+          earliestDeadline = deadline;
       }
-      return earliest;
+      return earliestDeadline;
     }
 
     /// Returns true if any flow has a reorder gap that has reached MaxReorderDelay.

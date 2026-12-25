@@ -519,33 +519,58 @@ namespace llarp
       std::vector<ILinkLayer::OutboundMessageItem> batch,
       size_t reserved)
   {
-    if (not batch.empty())
+    bool invalidateCache = false;
+    try
     {
-      if (link)
+      if (not batch.empty())
       {
-        batch = co_await link->SendBatchNoWait(remote, std::move(batch));
-        if (not batch.empty())
+        if (link)
         {
-          InvalidateSessionCache(remote);
+          batch = co_await link->SendBatchNoWait(remote, std::move(batch));
+          if (not batch.empty())
+          {
+            InvalidateSessionCache(remote);
+            co_await _router->linkManager().SendBatchNoWait(remote, std::move(batch));
+          }
+        }
+        else
+        {
           co_await _router->linkManager().SendBatchNoWait(remote, std::move(batch));
         }
       }
-      else
-      {
-        co_await _router->linkManager().SendBatchNoWait(remote, std::move(batch));
-      }
     }
-    if (reserved > 0 and co_await actor().schedule())
+    catch (const std::exception& ex)
     {
-      if (auto itr = m_PendingDispatched.find(remote); itr != m_PendingDispatched.end())
+      log::warning(
+          logcat, "failed to dispatch batch to {}: {}; releasing reservation", remote, ex.what());
+      invalidateCache = static_cast<bool>(link);
+    }
+    if (reserved > 0 or invalidateCache)
+    {
+      try
       {
-        if (itr->second <= reserved)
-          m_PendingDispatched.erase(itr);
-        else
-          itr->second -= reserved;
+        if (co_await actor().schedule())
+        {
+          if (invalidateCache)
+            m_SessionCache.erase(remote);
+          if (reserved > 0)
+          {
+            if (auto itr = m_PendingDispatched.find(remote); itr != m_PendingDispatched.end())
+            {
+              if (itr->second <= reserved)
+                m_PendingDispatched.erase(itr);
+              else
+                itr->second -= reserved;
+            }
+            if (m_DeferredPeers.erase(remote) > 0)
+              TriggerPump();
+          }
+        }
       }
-      if (m_DeferredPeers.erase(remote) > 0)
-        TriggerPump();
+      catch (const runtime::ActorNotRunning&)
+      {
+        // OutboundMessageHandler is stopping; stopActor() clears reservations.
+      }
     }
   }
 
