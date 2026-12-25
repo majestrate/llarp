@@ -120,3 +120,78 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  build-static-binary:
+    runs-on: ubuntu-latest
+    container:
+      image: alpine:latest
+    permissions:
+      contents: read
+    steps:
+      - name: Prepare Alpine for GitHub Actions
+        run: apk add --no-cache gcompat libc++ bash git
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          apk add --no-cache \
+            autoconf \
+            automake \
+            binutils \
+            clang \
+            cmake \
+            compiler-rt \
+            coreutils \
+            file \
+            libc++-dev \
+            libc++-static \
+            libtool \
+            linux-headers \
+            lld \
+            llvm \
+            llvm-libunwind-static \
+            make \
+            musl-dev \
+            perl \
+            pkgconf \
+            xz
+      - name: Build static musl binary
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive 'git config --global --add safe.directory "$toplevel/$sm_path"'
+          cmake -B build -S . \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DBUILD_STATIC_DEPS=ON \
+            -DSTATIC_LINK=ON \
+            -DNATIVE_BUILD=OFF \
+            -DWITH_LTO=ON \
+            -DWITH_SETCAP=OFF \
+            -DWITH_SYSTEMD=OFF \
+            -DWITH_TESTS=OFF \
+            -DSTRIP_SYMBOLS=ON
+          cmake --build build --parallel "$(nproc)"
+          file build/daemon/llarpd
+          if readelf -d build/daemon/llarpd | grep -q "NEEDED"; then
+            echo "Error: llarpd has dynamic library dependencies" >&2
+            readelf -d build/daemon/llarpd >&2
+            exit 1
+          fi
+          if ! strings build/daemon/llarpd | grep -q "MUSL_LOCPATH"; then
+            echo "Error: llarpd is not linked against musl libc" >&2
+            exit 1
+          fi
+          ./build/daemon/llarpd --help >/dev/null
+          mkdir -p dist
+          cp build/daemon/llarpd dist/llarpd
+          cp build/daemon/debug-symbols.tar.xz dist/debug-symbols.tar.xz
+          (cd dist && sha256sum llarpd debug-symbols.tar.xz > SHA256SUMS)
+      - name: Upload static binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: llarpd-linux-x86_64-musl-static
+          path: dist/
+          retention-days: 7

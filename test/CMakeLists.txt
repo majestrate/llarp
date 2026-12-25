@@ -11,6 +11,7 @@ add_executable(testAll
   crypto/test_llarp_crypto_types.cpp
   crypto/test_llarp_crypto.cpp
   crypto/test_llarp_key_manager.cpp
+  dht/test_llarp_dht_bucket.cpp
   dns/test_llarp_dns_dns.cpp
   net/test_llarp_net.cpp
   net/test_sock_addr.cpp
@@ -31,7 +32,12 @@ add_executable(testAll
   util/thread/test_llarp_util_queue.cpp
   util/test_llarp_util_bits.cpp
   util/test_llarp_util_decaying_hashset.cpp
+  util/test_llarp_util_codel.cpp
+  util/test_llarp_util_fair_queue.cpp
   util/test_llarp_util_log_level.cpp
+  util/test_llarp_util_mem.cpp
+  util/test_llarp_util_replay_filter.cpp
+  util/test_llarp_util_rotating_bloom_filter.cpp
   util/test_llarp_util_str.cpp
   test_llarp_encrypted_frame.cpp
   test_llarp_router_contact.cpp)

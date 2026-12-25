@@ -3,10 +3,8 @@
 #include <cstdint>
 #include <llarp/link/session.hpp>
 #include <llarp/iwp/message_buffer.hpp>
-#include <llarp/iwp/replay_filter.hpp>
 
 #include <concepts>
-#include <deque>
 #include <map>
 #include <ranges>
 #include <set>
@@ -15,6 +13,7 @@
 #include <unordered_set>
 
 #include <llarp/util/priority_queue.hpp>
+#include <llarp/util/replay_filter.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/runtime/actor.hpp>
 
@@ -161,6 +160,12 @@ namespace llarp::iwp
     size_t
     SendQueueBacklog() const override;
 
+    void
+    MarkBackpressured() noexcept override;
+
+    void
+    ClearBackpressured() noexcept override;
+
     ILinkLayer*
     GetLinkLayer() const override;
 
@@ -281,9 +286,14 @@ namespace llarp::iwp
 
     std::unordered_map<uint64_t, InboundMessage> m_RXMsgs;
     std::unordered_map<uint64_t, OutboundMessage> m_TXMsgs;
+    std::atomic<size_t> m_TXBacklog{0};
+    std::atomic<bool> m_Backpressured{false};
+
+    void
+    UpdateTXBacklog(bool notifyOnDrain) noexcept;
 
     /// sliding-window replay filter for completed/timed-out rxids
-    ReplayFilter<> m_ReplayFilter;
+    util::ReplayFilter m_ReplayFilter;
     /// rx messages to send in next round of multiacks
     util::descending_priority_queue<uint64_t> m_SendMACKs;
 
@@ -302,9 +312,6 @@ namespace llarp::iwp
 
     /// session key
     SharedSecret m_SessionKey;
-    /// recently accepted packet nonces, used to drop replays
-    std::unordered_set<TunnelNonce> m_SeenNonces;
-    std::deque<TunnelNonce> m_NonceOrder;
     /// session token
     AlignedBuffer<24> token;
 
@@ -315,6 +322,7 @@ namespace llarp::iwp
     const bool m_Inbound;
     std::atomic_flag m_PlaintextEmpty;
     std::atomic<bool> m_PlaintextQueued{false};
+    std::map<uint64_t, Packet_t> m_PlaintextQueue{};
     bool m_HasQueuedTX{false};
     std::atomic_flag m_SentClosed;
 
@@ -339,9 +347,6 @@ namespace llarp::iwp
 
     bool
     DecryptMessageInPlace(Packet_t& pkt);
-
-    bool
-    AcceptPacketNonce(const Packet_t& pkt);
 
     runtime::Task<void>
     HandleRecvMsgCompleted(InboundMessage& msg);
@@ -397,8 +402,5 @@ namespace llarp::iwp
     runtime::Task<void>
     VerifyManyAsync(std::vector<std::pair<uint64_t, InboundMessage>> batch);
   };
-
-  bool
-  operator<(const Session::PlaintextEvent_t& lhs, const Session::PlaintextEvent_t& rhs);
 
 }  // namespace llarp::iwp

@@ -9,6 +9,7 @@
 #include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/util/mem.h>
 #include <queue>
@@ -291,8 +292,10 @@ namespace llarp::iwp
     m_Parent->UnmapAddr(m_RemoteAddr);
     m_State = State::Closed;
     m_ToHash.clear();
+    m_PlaintextQueue = {};
     // Notify any in-flight outbound messages so callers (e.g., LRCM/LRSM) do not hang until timeout
     auto pending = std::exchange(m_TXMsgs, {});
+    UpdateTXBacklog(true);
     for (auto& [id, msg] : pending)
     {
       m_Stats.totalDroppedTX++;
@@ -339,6 +342,7 @@ namespace llarp::iwp
         const auto msgid = session->m_TXID++;
         session->m_TXMsgs.emplace(
             msgid, OutboundMessage{msgid, std::move(buf), now, &waiter, priority});
+        session->UpdateTXBacklog(false);
         session->m_ToHash.emplace(msgid);
         session->m_Parent->TriggerHashing(session->shared_from_this());
       }
@@ -371,6 +375,7 @@ namespace llarp::iwp
         m_TXMsgs.emplace(msgid, OutboundMessage{msgid, std::move(buf), now, nullptr, priority});
     if (inserted)
     {
+      UpdateTXBacklog(false);
       auto& msg = itr->second;
       CryptoManager::instance()->shorthash(
           msg.m_Digest, std::span<const byte_t>{msg.data(), msg.size()});
@@ -425,7 +430,32 @@ namespace llarp::iwp
   size_t
   Session::SendQueueBacklog() const
   {
-    return m_TXMsgs.size();
+    return m_TXBacklog.load(std::memory_order_seq_cst);
+  }
+
+  void
+  Session::MarkBackpressured() noexcept
+  {
+    m_Backpressured.store(true, std::memory_order_seq_cst);
+  }
+
+  void
+  Session::ClearBackpressured() noexcept
+  {
+    m_Backpressured.store(false, std::memory_order_seq_cst);
+  }
+
+  void
+  Session::UpdateTXBacklog(bool notifyOnDrain) noexcept
+  {
+    const size_t cur = m_TXMsgs.size();
+    m_TXBacklog.store(cur, std::memory_order_seq_cst);
+    if (notifyOnDrain and cur <= LINK_BACKPRESSURE_LOW_WATER
+        and m_Backpressured.exchange(false, std::memory_order_seq_cst))
+    {
+      if (auto* router = m_Parent->Router())
+        router->TriggerPump();
+    }
   }
 
   bool
@@ -849,6 +879,8 @@ namespace llarp::iwp
           ++itr;
         }
       }
+      if (not timed_out.empty())
+        UpdateTXBacklog(true);
     }
     for (auto& msg : timed_out)
     {
@@ -941,7 +973,7 @@ namespace llarp::iwp
   bool
   Session::HandleCreateSessionRequest(Packet_t pkt)
   {
-    if (not DecryptMessageInPlace(pkt) or not AcceptPacketNonce(pkt))
+    if (not DecryptMessageInPlace(pkt))
     {
       log::error(
           logcat,
@@ -1040,7 +1072,7 @@ namespace llarp::iwp
       co_return false;
     }
     Packet_t reply(token.size() + PacketOverhead);
-    if (not DecryptMessageInPlace(pkt) or not AcceptPacketNonce(pkt))
+    if (not DecryptMessageInPlace(pkt))
     {
       log::error(
           logcat, "{} intro ack decrypt failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
@@ -1099,28 +1131,6 @@ namespace llarp::iwp
     return CryptoManager::instance()->xchacha20(curbuf, m_SessionKey, N);
   }
 
-  bool
-  Session::AcceptPacketNonce(const Packet_t& pkt)
-  {
-    if (pkt.size() < PacketOverhead)
-      return false;
-    TunnelNonce N{};
-    std::ranges::copy(std::span{pkt.data() + HMACSIZE, N.size()}, N.begin());
-    constexpr size_t MaxSeenNonces = 4096;
-    if (not m_SeenNonces.insert(N).second)
-    {
-      log::debug(logcat, "replayed nonce from {}", m_RemoteAddr);
-      return false;
-    }
-    m_NonceOrder.push_back(N);
-    if (m_NonceOrder.size() > MaxSeenNonces)
-    {
-      m_SeenNonces.erase(m_NonceOrder.front());
-      m_NonceOrder.pop_front();
-    }
-    return true;
-  }
-
   runtime::Task<void>
   Session::Start()
   {
@@ -1149,25 +1159,45 @@ namespace llarp::iwp
     auto keepalive = weak_from_this().lock();
     if (m_PlaintextEmpty.test_and_set())
       co_return;
-    util::descending_priority_queue<PlaintextEvent_t> queue{};
-    while (auto maybe = m_PlaintextRecv.tryPopFront())
+    static constexpr size_t MaxPlaintextBatch = 64;
+    // Drain all currently buffered decrypted packets from m_PlaintextRecv into the
+    // sequence-ordered map so out-of-order completions from parallel decrypt workers never
+    // hide an earlier eXMIT behind newer completions and trigger spurious eNACKs. Keep memory
+    // strictly bounded at m_PlaintextRecv.capacity() by retaining the lowest-sequence packets
+    // and tail-dropping the highest-sequence ones under sustained overload.
+    const size_t maxQueueSize = m_PlaintextRecv.capacity();
+    for (size_t drained = 0; drained < maxQueueSize; ++drained)
     {
-      queue.emplace(std::move(*maybe));
+      auto maybe = m_PlaintextRecv.tryPopFront();
+      if (not maybe)
+        break;
+      auto& [seq, pkt] = *maybe;
+      if (m_PlaintextQueue.size() < maxQueueSize)
+      {
+        m_PlaintextQueue.emplace(seq, std::move(pkt));
+      }
+      else if (auto last = std::prev(m_PlaintextQueue.end()); seq < last->first)
+      {
+        auto node = m_PlaintextQueue.extract(last);
+        node.key() = seq;
+        node.mapped() = std::move(pkt);
+        m_PlaintextQueue.insert(std::move(node));
+      }
     }
-    while (not queue.empty())
+    size_t processed = 0;
+    while (not m_PlaintextQueue.empty() and processed < MaxPlaintextBatch)
     {
       if (m_State == State::Closed)
         break;
-      auto [seq, result] = std::move(const_cast<PlaintextEvent_t&>(queue.top()));
-      queue.pop();
+      auto node = m_PlaintextQueue.extract(m_PlaintextQueue.begin());
+      auto result = std::move(node.mapped());
+      ++processed;
 
       if (result.size() < PacketOverhead + CommandOverhead)
       {
         log::error(logcat, "short plaintext command packet from {}", m_RemoteAddr);
         continue;
       }
-      if (not AcceptPacketNonce(result))
-        continue;
 
       log::debug(
           logcat, "Command {} from {}", static_cast<int>(result[PacketOverhead + 1]), m_RemoteAddr);
@@ -1247,8 +1277,11 @@ namespace llarp::iwp
           return self->VerifyManyAsync(std::move(batch));
         });
       }
-      if (not m_PlaintextRecv.empty())
+      if (not m_PlaintextQueue.empty() or not m_PlaintextRecv.empty())
+      {
+        m_PlaintextEmpty.clear(std::memory_order_release);
         m_Parent->WakeupPlaintext(weak_from_this());
+      }
     }
   }
 
@@ -1291,6 +1324,8 @@ namespace llarp::iwp
       ptr += sizeof(uint64_t);
       numAcks--;
     }
+    if (not completed.empty())
+      UpdateTXBacklog(true);
     for (auto& msg : completed)
     {
       msg.Completed();
@@ -1481,6 +1516,7 @@ namespace llarp::iwp
       m_ToHash.erase(itr->first);
       auto msg = std::move(itr->second);
       m_TXMsgs.erase(itr);
+      UpdateTXBacklog(true);
       msg.Completed();
     }
     else if (first_ack || itr->second.ShouldFlush(now))
@@ -1549,7 +1585,7 @@ namespace llarp::iwp
         {
           // initial data
           // enter introduction phase
-          if (DecryptMessageInPlace(data) and AcceptPacketNonce(data))
+          if (DecryptMessageInPlace(data))
           {
             if (not co_await HandleGotIntro(std::move(data)))
               co_return false;

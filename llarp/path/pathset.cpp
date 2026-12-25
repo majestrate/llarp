@@ -383,6 +383,13 @@ namespace llarp::path
     return count;
   }
 
+  size_t
+  PathSet::NumPaths() const
+  {
+    Lock_t l(m_PathsMutex);
+    return m_Paths.size();
+  }
+
   void
   PathSet::AddPath(Path_ptr path)
   {

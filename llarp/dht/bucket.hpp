@@ -110,10 +110,8 @@ namespace llarp::dht
     bool
     FindCloseExcluding(const Key_t& target, Key_t& result, const std::set<Key_t>& exclude) const
     {
-      Key_t maxdist;
-      maxdist.Fill(0xff);
-      Key_t mindist;
-      mindist.Fill(0xff);
+      bool found = false;
+      Key_t mindist{};
       for (const auto& item : nodes)
       {
         if (exclude.count(item.first))
@@ -122,13 +120,26 @@ namespace llarp::dht
         }
 
         auto curDist = item.first ^ target;
-        if (curDist < mindist)
+        if (!found || curDist < mindist)
         {
+          found = true;
           mindist = curDist;
           result = item.first;
         }
       }
-      return mindist < maxdist;
+      return found;
+    }
+
+    size_t
+    CountExcluding(const std::set<Key_t>& exclude) const
+    {
+      size_t excludedPresent = 0;
+      for (const auto& key : exclude)
+      {
+        if (HasNode(key))
+          ++excludedPresent;
+      }
+      return nodes.size() > excludedPresent ? nodes.size() - excludedPresent : 0;
     }
 
     bool

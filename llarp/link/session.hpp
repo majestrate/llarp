@@ -134,9 +134,17 @@ namespace llarp
     virtual runtime::Task<bool>
     HandleLIM(const LinkIntroMessage& msg);
 
-    /// send queue current blacklog
+    /// send queue current backlog (thread-safe)
     virtual size_t
     SendQueueBacklog() const = 0;
+
+    /// mark that an upper-layer scheduler deferred data due to link backlog so this session
+    /// wakes Router::TriggerPump() once backlog drains below LINK_BACKPRESSURE_LOW_WATER.
+    virtual void
+    MarkBackpressured() noexcept;
+
+    virtual void
+    ClearBackpressured() noexcept;
 
     /// get parent link layer
     virtual ILinkLayer*

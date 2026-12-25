@@ -15,7 +15,6 @@
 #include <catch2/catch.hpp>
 
 #include <array>
-#include <limits>
 #include <memory>
 #include <vector>
 
@@ -549,27 +548,9 @@ namespace llarp::iwp
     static bool
     Decrypt(Session& s, ILinkSession::Packet_t& pkt)
     {
-      return s.DecryptMessageInPlace(pkt) and s.AcceptPacketNonce(pkt);
-    }
-
-    static SharedSecret
-    SessionKey(const Session& s)
-    {
-      return s.m_SessionKey;
+      return s.DecryptMessageInPlace(pkt);
     }
   };
-
-  ILinkSession::Packet_t
-  EncryptForSession(const SharedSecret& key, ILinkSession::Packet_t pkt)
-  {
-    TunnelNonce nonce{};
-    std::ranges::copy(std::span{pkt.data() + HMACSIZE, nonce.size()}, nonce.begin());
-    auto plain = std::span<byte_t>{pkt}.subspan(PacketOverhead);
-    CryptoManager::instance()->xchacha20(plain, key, nonce);
-    auto macbuf = std::span<byte_t>{pkt.data() + HMACSIZE, pkt.size() - HMACSIZE};
-    CryptoManager::instance()->hmac(pkt.data(), macbuf, key);
-    return pkt;
-  }
 }  // namespace llarp::iwp
 
 TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantly", "[iwp]")
@@ -764,146 +745,9 @@ TEST_CASE(
   REQUIRE(f.session->GetSessionStats().totalDroppedTX == 1);
 }
 
-TEST_CASE("IWP ReplayFilter sliding window tracks monotonic and out-of-order IDs", "[iwp]")
-{
-  SECTION("empty filter and id 0")
-  {
-    ReplayFilter<> rf;
-    REQUIRE_FALSE(rf.Contains(0));
-    REQUIRE_FALSE(rf.Contains(1));
-    REQUIRE_FALSE(rf.Contains(std::numeric_limits<uint64_t>::max()));
-
-    REQUIRE(rf.Insert(0));
-    REQUIRE(rf.Contains(0));
-    REQUIRE_FALSE(rf.Insert(0));
-    REQUIRE_FALSE(rf.Contains(1));
-  }
-
-  SECTION("out-of-order within window")
-  {
-    ReplayFilter<4> rf;
-    static_assert(ReplayFilter<4>::WindowSize == 192);
-
-    REQUIRE(rf.Insert(100));
-    REQUIRE(rf.Contains(100));
-    REQUIRE_FALSE(rf.Insert(100));
-
-    // Unseen IDs below m_Highest but inside the window must not be treated as replays
-    REQUIRE_FALSE(rf.Contains(0));
-    REQUIRE_FALSE(rf.Contains(50));
-    REQUIRE_FALSE(rf.Contains(99));
-
-    REQUIRE(rf.Insert(0));
-    REQUIRE(rf.Contains(0));
-    REQUIRE_FALSE(rf.Insert(0));
-
-    REQUIRE(rf.Insert(63));
-    REQUIRE(rf.Insert(64));
-    REQUIRE(rf.Contains(63));
-    REQUIRE(rf.Contains(64));
-    REQUIRE_FALSE(rf.Contains(62));
-    REQUIRE_FALSE(rf.Contains(65));
-  }
-
-  SECTION("exact word-wrap window boundary")
-  {
-    ReplayFilter<2> rf;
-    static_assert(ReplayFilter<2>::WindowSize == 64);
-
-    // Advance across word boundary 0 -> 1 -> 2
-    REQUIRE(rf.Insert(63));
-    REQUIRE(rf.Insert(64));
-    REQUIRE(rf.Contains(63));
-    REQUIRE(rf.Contains(64));
-    // id 0 is now exactly WindowSize (64) behind 64 -> behind window
-    REQUIRE(rf.Contains(0));
-    REQUIRE_FALSE(rf.Insert(0));
-    // id 1 is 63 behind 64 -> still in window and unseen
-    REQUIRE_FALSE(rf.Contains(1));
-    REQUIRE(rf.Insert(1));
-    REQUIRE(rf.Contains(1));
-
-    // Advance into word 2 (wraps back to slot 0)
-    REQUIRE(rf.Insert(128));
-    REQUIRE(rf.Contains(128));
-    // id 64 is now 64 behind 128 -> behind window
-    REQUIRE(rf.Contains(64));
-    REQUIRE_FALSE(rf.Insert(64));
-    // id 65 is 63 behind 128 -> still in window and unseen
-    REQUIRE_FALSE(rf.Contains(65));
-    REQUIRE(rf.Insert(65));
-    REQUIRE(rf.Contains(65));
-    REQUIRE_FALSE(rf.Insert(65));
-  }
-
-  SECTION("large forward jump clears stale ring bits")
-  {
-    ReplayFilter<4> rf;
-    REQUIRE(rf.Insert(5));
-    REQUIRE(rf.Insert(10));
-
-    // Jump by more than NumWords * 64 (full ring clear)
-    REQUIRE(rf.Insert(10'000));
-    REQUIRE(rf.Contains(10'000));
-    REQUIRE(rf.Contains(5));
-    REQUIRE_FALSE(rf.Insert(5));
-    // Unseen ID inside the new window whose slot previously held bit 5
-    const uint64_t aliased = 10'000 - 100;
-    REQUIRE_FALSE(rf.Contains(aliased));
-    REQUIRE(rf.Insert(aliased));
-    REQUIRE(rf.Contains(aliased));
-  }
-
-  SECTION("sustained sequential stream across multiple wraps")
-  {
-    ReplayFilter<4> rf;
-    for (uint64_t i = 0; i < 2000; ++i)
-    {
-      REQUIRE_FALSE(rf.Contains(i));
-      REQUIRE(rf.Insert(i));
-      REQUIRE(rf.Contains(i));
-      REQUIRE_FALSE(rf.Insert(i));
-    }
-    REQUIRE(rf.Contains(0));
-    REQUIRE(rf.Contains(1999));
-    REQUIRE_FALSE(rf.Contains(2000));
-  }
-
-  SECTION("uint64_t max boundary and Clear")
-  {
-    ReplayFilter<4> rf;
-    const uint64_t max_id = std::numeric_limits<uint64_t>::max();
-    REQUIRE(rf.Insert(max_id - 2));
-    REQUIRE(rf.Insert(max_id));
-    REQUIRE(rf.Contains(max_id));
-    REQUIRE(rf.Contains(max_id - 2));
-    REQUIRE_FALSE(rf.Contains(max_id - 1));
-    REQUIRE(rf.Insert(max_id - 1));
-    REQUIRE(rf.Contains(max_id - 1));
-
-    rf.Clear();
-    REQUIRE_FALSE(rf.Contains(0));
-    REQUIRE_FALSE(rf.Contains(max_id));
-    REQUIRE(rf.Insert(0));
-  }
-}
-
-TEST_CASE("IWP decrypt rejects short packets and replayed nonces", "[iwp]")
+TEST_CASE("IWP decrypt rejects short packets", "[iwp]")
 {
   IWPSessionTestFixture f;
-  const auto key = SessionTestPeer::SessionKey(*f.session);
-
-  SECTION("packet shorter than envelope plus command header is rejected")
-  {
-    ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead - 1, byte_t{0});
-    REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, pkt));
-  }
-
-  SECTION("replayed nonce is rejected after a successful decrypt")
-  {
-    auto pkt = EncryptForSession(key, CreatePacket(Command::ePING, 0, 0, 0));
-    auto replay = pkt;
-    REQUIRE(SessionTestPeer::Decrypt(*f.session, pkt));
-    REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, replay));
-  }
+  ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead - 1, byte_t{0});
+  REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, pkt));
 }

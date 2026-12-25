@@ -628,18 +628,22 @@ namespace llarp::dht
       log::error(logcat, "cannot handle exploritory router lookup, no dht peers");
       return false;
     }
-    log::debug(logcat, "We have {} connected nodes into the DHT", _nodes->size());
+    log::debug(logcat, "We have {} connected nodes into the DHT", nodeCount);
     // ourKey should never be in the connected list
     // requester is likely in the connected list
-    // 4 or connection nodes (minus a potential requestor), whatever is less
-    if (!_nodes->GetManyNearExcluding(
-            t, foundRouters, std::min(nodeCount, size_t{4}), std::set<Key_t>{ourKey, requester}))
+    // 4 or available connected nodes (excluding ourKey and requester), whatever is less
+    const std::set<Key_t> exclude{ourKey, requester};
+    const size_t availableNodes = _nodes->CountExcluding(exclude);
+    if (availableNodes == 0
+        || !_nodes->GetManyNearExcluding(
+            t, foundRouters, std::min(availableNodes, size_t{4}), exclude))
     {
       log::error(
           logcat,
           "not enough dht nodes to handle exploritory router lookup, "
-          "have {} dht peers",
-          nodeCount);
+          "have {} dht peers ({} eligible)",
+          nodeCount,
+          availableNodes);
       return false;
     }
     for (const auto& f : foundRouters)

@@ -14,7 +14,7 @@
 #include <llarp/util/formattable.hpp>
 #include <llarp/encoding/variant.hpp>
 
-#include <llarp/net/uint128.hpp>
+#include <llarp/util/uint128.hpp>
 
 namespace llarp
 {

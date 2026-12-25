@@ -5,7 +5,7 @@
 #include <numeric>
 #include <type_traits>
 #include <limits>
-#include <llarp/net/uint128.hpp>
+#include <llarp/util/uint128.hpp>
 #include <llarp/net/net_int.hpp>
 
 namespace llarp::bits

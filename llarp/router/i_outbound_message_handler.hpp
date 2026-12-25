@@ -41,9 +41,13 @@ namespace llarp
   struct ILinkMessage;
   struct RouterID;
 
-  static const size_t MAX_PATH_QUEUE_SIZE = 4096;
-  static const size_t MAX_OUTBOUND_QUEUE_SIZE = 8192;
-  static const size_t MAX_OUTBOUND_MESSAGES_PER_TICK = 2048;
+  static constexpr size_t MAX_PATH_QUEUE_SIZE = 512;
+  static constexpr size_t MAX_OUTBOUND_QUEUE_SIZE = 8192;
+  static constexpr size_t MAX_OUTBOUND_MESSAGES_PER_TICK = 2048;
+  /// Per-peer IWP link backlog ceiling (BQL) keeping queueing inside per-path fair queues.
+  static constexpr size_t MAX_LINK_INFLIGHT_MESSAGES = 128;
+  /// Low-watermark at which a backpressured link session wakes OutboundMessageHandler.
+  static constexpr size_t LINK_BACKPRESSURE_LOW_WATER = 96;
 
   struct IOutboundMessageHandler
   {

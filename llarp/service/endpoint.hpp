@@ -468,7 +468,7 @@ namespace llarp::service
     runtime::Task<void>
     FlushPendingTrafficBatchAsync(
         std::shared_ptr<path::PathSet> epRef,
-        uint64_t ticket,
+        thread::KeyedTicket ticket,
         std::deque<ProtocolMessage> msgs,
         path::Path_ptr p,
         SharedSecret K,
@@ -541,8 +541,13 @@ namespace llarp::service
       size_t total_size = 0;
     };
 
-    thread::OrderedCompletionQueue<OrderedRecvBatch> m_OrderedRecv;
-    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
+    thread::KeyedOrderedCompletionQueue<ConvoTag, OrderedRecvBatch> m_OrderedRecv;
+    thread::KeyedOrderedCompletionQueue<ConvoTag, std::vector<EncodedSendEvent>> m_OrderedSend;
+    bool m_OrderedRecvRetryArmed{false};
+    bool m_OrderedSendRetryArmed{false};
+    size_t m_InboundDrainCursor{0};
+    size_t m_SendDrainCursor{0};
+    size_t m_PendingFlushCursor{0};
 
    protected:
     IDataHandler* m_DataHandler = nullptr;
@@ -602,11 +607,17 @@ namespace llarp::service
     void
     FlushOrderedRecv();
 
+    runtime::Task<void>
+    RetryOrderedRecvAfter(llarp_time_t delay);
+
     void
     TriggerOrderedSendFlush();
 
     void
     FlushOrderedSend();
+
+    runtime::Task<void>
+    RetryOrderedSendAfter(llarp_time_t delay);
 
    protected:
     void
@@ -627,12 +638,13 @@ namespace llarp::service
     mutable runtime::Actor m_Actor;
 
    public:
-    uint64_t
-    AllocateRecvTicket();
+    thread::KeyedTicket
+    AllocateRecvTicket(const ConvoTag& tag);
 
     void
     EnqueueOrderedRecv(
-        uint64_t ticket,
+        const ConvoTag& tag,
+        thread::KeyedTicket ticket,
         path::Path_ptr fromPath,
         PathID_t pathid,
         std::vector<std::shared_ptr<ProtocolMessage>> msgs);

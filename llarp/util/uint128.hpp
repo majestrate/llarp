@@ -304,7 +304,7 @@ namespace std
     operator()(const llarp::uint128_t& i) const
     {
       size_t h = std::hash<uint64_t>()(i.lower);
-      h ^= std::hash<uint64_t>()(i.upper) + 0x9e3779b9 + (h << 6) + (h >> 2);
+      h ^= std::hash<uint64_t>()(i.upper) + 0x9e3779b9U + (h << 6U) + (h >> 2U);
       return h;
     }
   };

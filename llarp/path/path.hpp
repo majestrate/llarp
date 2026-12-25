@@ -80,6 +80,8 @@ namespace llarp::path
     PathContext& m_PathContext;
     runtime::Actor& m_Actor;
     std::atomic<bool> m_WakeupScheduled{false};
+    size_t m_UpstreamCursor{0};
+    size_t m_DownstreamCursor{0};
 
     void
     UpstreamWork(size_t shard_idx);
@@ -239,6 +241,12 @@ namespace llarp::path
     bool
     SubmitEncodedUpstream(std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r);
 
+    /// Enqueue a downstream message chunk for ordered single-consumer processing on
+    /// owningActor(), preserving per-path packet order across interleaved chunks.
+    /// Must be called on owningActor().
+    void
+    EnqueueDownstreamChunk(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r);
+
     runtime::Task<bool>
     SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
 
@@ -366,8 +374,13 @@ namespace llarp::path
     std::deque<llarp_time_t> m_LatencySamples;
     const std::string m_shortName;
     runtime::Actor& m_Actor;
+    std::deque<std::vector<RelayDownstreamMessage>> m_PendingDownstreamChunks;
+    bool m_DrainingDownstream{false};
     util::DecayingHashSet<TunnelNonce> m_UpstreamReplayFilter;
     util::DecayingHashSet<TunnelNonce> m_DownstreamReplayFilter;
+
+    runtime::Task<void>
+    DrainDownstreamChunks(AbstractRouter* r);
   };
 }  // namespace llarp::path
 

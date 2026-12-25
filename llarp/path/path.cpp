@@ -20,6 +20,7 @@
 #include <llarp/routing/transfer_traffic_message.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/buffer.hpp>
+#include <llarp/util/fair_queue.hpp>
 #include <llarp/util/logging.hpp>
 
 #include <llarp/encoding/endian.hpp>
@@ -776,6 +777,8 @@ namespace llarp::path
   runtime::Task<void>
   PathWorker::Wakeup()
   {
+    static constexpr size_t MaxBatchQuantum = 8;
+
     std::unordered_map<Path_ptr, std::vector<RelayUpstreamMessage>> upstreams;
     while (auto maybe = m_UpstreamGather.tryPopFront())
     {
@@ -793,16 +796,147 @@ namespace llarp::path
       }
     }
 
-    for (auto& [path, msgs] : upstreams)
-    {
-      co_await path->HandleAllUpstream(std::move(msgs), m_PathContext.Router());
-    }
     auto* router = m_PathContext.Router();
-    for (auto& [path, msgs] : downstreams)
+
+    if (upstreams.size() == 1)
     {
+      auto& [path, msgs] = *upstreams.begin();
+      co_await path->HandleAllUpstream(std::move(msgs), router);
+    }
+    else if (upstreams.size() > 1)
+    {
+      struct UpBucket
+      {
+        PathID_t key{};
+        Path_ptr path;
+        std::vector<RelayUpstreamMessage> msgs;
+        size_t idx{0};
+      };
+      std::vector<UpBucket> buckets;
+      buckets.reserve(upstreams.size());
+      for (auto& [path, msgs] : upstreams)
+      {
+        buckets.push_back(UpBucket{.key = path->RXID(), .path = path, .msgs = std::move(msgs)});
+      }
+      std::vector<std::pair<Path_ptr, std::vector<RelayUpstreamMessage>>> slices;
+      util::DrainRoundRobinBuckets(
+          buckets,
+          m_UpstreamCursor,
+          [](const UpBucket& a, const UpBucket& b) { return a.key < b.key; },
+          [&](UpBucket& b) {
+            if (b.idx >= b.msgs.size())
+              return false;
+            const size_t end = std::min(b.msgs.size(), b.idx + MaxBatchQuantum);
+            std::vector<RelayUpstreamMessage> chunk;
+            chunk.reserve(end - b.idx);
+            for (; b.idx < end; ++b.idx)
+              chunk.emplace_back(std::move(b.msgs[b.idx]));
+            slices.emplace_back(b.path, std::move(chunk));
+            return b.idx < b.msgs.size();
+          });
+      for (auto& [path, chunk] : slices)
+      {
+        co_await path->HandleAllUpstream(std::move(chunk), router);
+      }
+    }
+
+    if (downstreams.size() == 1)
+    {
+      auto& [path, msgs] = *downstreams.begin();
       path->owningActor().dispatch([p = path, batch = std::move(msgs), router]() mutable {
-        return p->HandleAllDownstream(std::move(batch), router);
+        p->EnqueueDownstreamChunk(std::move(batch), router);
       });
+    }
+    else if (downstreams.size() > 1)
+    {
+      struct DownBucket
+      {
+        PathID_t key{};
+        Path_ptr path;
+        std::vector<RelayDownstreamMessage> msgs;
+        size_t idx{0};
+      };
+      std::vector<DownBucket> buckets;
+      buckets.reserve(downstreams.size());
+      for (auto& [path, msgs] : downstreams)
+      {
+        buckets.push_back(DownBucket{.key = path->RXID(), .path = path, .msgs = std::move(msgs)});
+      }
+      util::DrainRoundRobinBuckets(
+          buckets,
+          m_DownstreamCursor,
+          [](const DownBucket& a, const DownBucket& b) { return a.key < b.key; },
+          [&](DownBucket& b) {
+            if (b.idx >= b.msgs.size())
+              return false;
+            const size_t end = std::min(b.msgs.size(), b.idx + MaxBatchQuantum);
+            std::vector<RelayDownstreamMessage> chunk;
+            chunk.reserve(end - b.idx);
+            for (; b.idx < end; ++b.idx)
+              chunk.emplace_back(std::move(b.msgs[b.idx]));
+            b.path->owningActor().dispatch(
+                [p = b.path, batch = std::move(chunk), router]() mutable {
+                  p->EnqueueDownstreamChunk(std::move(batch), router);
+                });
+            return b.idx < b.msgs.size();
+          });
+    }
+  }
+
+  void
+  Path::EnqueueDownstreamChunk(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r)
+  {
+    if (msgs.empty() or not owningActor().running())
+      return;
+    m_PendingDownstreamChunks.emplace_back(std::move(msgs));
+    if (m_DrainingDownstream)
+      return;
+    m_DrainingDownstream = true;
+    owningActor().dispatch(
+        [self = shared_from_this(), r]() { return self->DrainDownstreamChunks(r); });
+  }
+
+  runtime::Task<void>
+  Path::DrainDownstreamChunks(AbstractRouter* r)
+  {
+    auto self = shared_from_this();
+    struct DrainGuard
+    {
+      bool& flag;
+      ~DrainGuard()
+      {
+        flag = false;
+      }
+    } guard{m_DrainingDownstream};
+
+    if (not co_await owningActor().schedule())
+      co_return;
+
+    while (not m_PendingDownstreamChunks.empty())
+    {
+      auto chunk = std::move(m_PendingDownstreamChunks.front());
+      m_PendingDownstreamChunks.pop_front();
+      co_await HandleAllDownstream(std::move(chunk), r);
+      if (not owningActor().running())
+        break;
+      if (not co_await owningActor().schedule())
+        break;
+      if (not m_PendingDownstreamChunks.empty() and owningActor().running())
+      {
+        try
+        {
+          // Yield to the back of owningActor()'s mailbox between chunks so sibling paths
+          // sharing the same actor get fair round-robin turns while this path preserves
+          // strict per-path packet order.
+          if (not co_await owningActor().defer())
+            break;
+        }
+        catch (const std::exception&)
+        {
+          if (not owningActor().running())
+            break;
+        }
+      }
     }
   }
 
@@ -978,7 +1112,8 @@ namespace llarp::path
   {
     if (auto parent = m_PathSet.lock())
     {
-      MarkActive(parent->Now());
+      if (_status != ePathIgnore)
+        MarkActive(parent->Now());
       auto self = shared_from_this();
       if (owningActor().on_actor())
         co_return parent->HandlePathHiddenServiceFrameFast(std::move(self), frame);

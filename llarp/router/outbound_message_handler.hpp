@@ -6,6 +6,7 @@
 #include <llarp/link/server.hpp>
 #include <llarp/link/session.hpp>
 #include <llarp/runtime/actor.hpp>
+#include <llarp/util/codel.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/util/decaying_hashset.hpp>
 #include <llarp/path/path_types.hpp>
@@ -15,7 +16,9 @@
 #include <atomic>
 #include <list>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace llarp
 {
@@ -118,6 +121,7 @@ namespace llarp
       PathID_t pathid;
       RouterID router;
       LinkLayer_ptr link;
+      util::CoDelState::TimePoint enqueuedAt{};
 
       bool
       operator>(const MessageQueueEntry& other) const;
@@ -158,7 +162,10 @@ namespace llarp
 
     runtime::Task<void>
     SendBatchNoWait(
-        RouterID remote, LinkLayer_ptr link, std::vector<ILinkLayer::OutboundMessageItem> batch);
+        RouterID remote,
+        LinkLayer_ptr link,
+        std::vector<ILinkLayer::OutboundMessageItem> batch,
+        size_t reserved = 0);
 
     runtime::Task<SendStatus>
     SendAsync(
@@ -166,6 +173,9 @@ namespace llarp
 
     runtime::Task<void>
     RunScheduledPump();
+
+    runtime::Task<void>
+    RefreshSessionCache(RouterID remote);
 
     bool
     EnqueueIntoPathQueue(MessageQueueEntry entry);
@@ -233,14 +243,20 @@ namespace llarp
 
     std::unordered_map<PathID_t, MessageQueue> outboundMessageQueues;
 
+    std::unordered_map<PathID_t, util::CoDelState> m_PathCoDel;
+
     std::queue<PathID_t> roundRobinOrder;
 
     struct CachedSession
     {
       LinkLayer_ptr link;
       std::optional<bool> is_client;
+      std::vector<std::weak_ptr<ILinkSession>> sessions;
     };
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
+    std::unordered_set<RouterID> m_RefreshingSessions;
+    std::unordered_map<RouterID, size_t> m_PendingDispatched;
+    std::unordered_set<RouterID> m_DeferredPeers;
 
     MessageQueueStats m_queueStats;
     util::ContentionKiller m_Killer;
