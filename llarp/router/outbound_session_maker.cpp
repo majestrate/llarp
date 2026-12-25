@@ -127,25 +127,28 @@ namespace llarp
   bool
   OutboundSessionMaker::SessionWaiter::await_suspend(std::coroutine_handle<> h)
   {
-    if (not owner.m_Actor.on_actor() and not owner.m_Actor.running())
+    // Registration must happen on the session actor. CreateSessionTo hops first
+    // so a failed post cannot leave this waiter suspended and unregistered.
+    if (not owner.m_Actor.on_actor())
     {
       result = SessionResult::NoLink;
       return false;
     }
     handle = h;
-    if (owner.m_Actor.on_actor())
-    {
-      owner.RegisterWaiter(this);
-      return true;
-    }
-
-    owner.m_Actor.dispatch([this] { owner.RegisterWaiter(this); });
+    owner.RegisterWaiter(this);
     return true;
   }
 
   runtime::Task<SessionResult>
   OutboundSessionMaker::CreateSessionTo(RouterID router)
   {
+    if (not m_Actor.on_actor())
+    {
+      if (not m_Actor.running())
+        co_return SessionResult::NoLink;
+      if (not co_await m_Actor.schedule())
+        co_return SessionResult::NoLink;
+    }
     co_return co_await SessionWaiter{.owner = *this, .router = router, .rc = std::nullopt};
   }
 
@@ -180,6 +183,13 @@ namespace llarp
   runtime::Task<SessionResult>
   OutboundSessionMaker::CreateSessionTo(RouterContact rc)
   {
+    if (not m_Actor.on_actor())
+    {
+      if (not m_Actor.running())
+        co_return SessionResult::NoLink;
+      if (not co_await m_Actor.schedule())
+        co_return SessionResult::NoLink;
+    }
     const RouterID router{rc.pubkey};
     co_return co_await SessionWaiter{.owner = *this, .router = router, .rc = std::move(rc)};
   }
@@ -503,6 +513,8 @@ namespace llarp
 
     WaitersQueue movedWaiters;
     const bool established = type == SessionResult::Establish;
+    // NoLink is a local refusal or missing link; no connect attempt was made.
+    const bool localRefusal = type == SessionResult::NoLink;
     const auto now = _router ? _router->Now() : llarp::time_now_ms();
 
     auto itr = pendingWaiters.find(router);
@@ -521,19 +533,22 @@ namespace llarp
       ResumeWaiter(waiter);
     }
 
-    _profiler->Actor().dispatch([this, router, established]() -> runtime::Task<void> {
-      if (established)
-        co_await _profiler->MarkConnectSuccess(router);
-      else
-        co_await _profiler->MarkConnectTimeout(router);
-    });
+    if (established or not localRefusal)
+    {
+      _profiler->Actor().dispatch([this, router, established]() -> runtime::Task<void> {
+        if (established)
+          co_await _profiler->MarkConnectSuccess(router);
+        else
+          co_await _profiler->MarkConnectTimeout(router);
+      });
 
-    _reachability.Actor().dispatch([this, router, established, now]() -> runtime::Task<void> {
-      if (established)
-        co_await _reachability.RecordSuccess(router);
-      else
-        co_await _reachability.RecordFailure(router, now);
-    });
+      _reachability.Actor().dispatch([this, router, established, now]() -> runtime::Task<void> {
+        if (established)
+          co_await _reachability.RecordSuccess(router);
+        else
+          co_await _reachability.RecordFailure(router, now);
+      });
+    }
   }
 
 }  // namespace llarp

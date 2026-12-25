@@ -271,14 +271,9 @@ namespace llarp
     }
   }
 
-  bool
-  Profiling::SaveNow(const fs::path fpath)
+  std::optional<std::vector<byte_t>>
+  Profiling::EncodeNow() const
   {
-    if (m_DisableProfiling.load())
-    {
-      m_LastSave = llarp::time_now_ms();
-      return true;
-    }
     std::vector<byte_t> buf;
     buf.resize((m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8)) + 8);
     auto storage = std::span<byte_t>{buf};
@@ -290,13 +285,27 @@ namespace llarp
     catch (const std::exception& e)
     {
       log::warning(logcat, "Failed to encode profiling data: {}", e.what());
-      return false;
+      return std::nullopt;
     }
     buf.resize(llarp::span_consumed(storage, out).size());
+    return buf;
+  }
+
+  bool
+  Profiling::SaveNow(const fs::path fpath)
+  {
+    if (m_DisableProfiling.load())
+    {
+      m_LastSave = llarp::time_now_ms();
+      return true;
+    }
+    const auto encoded = EncodeNow();
+    if (not encoded)
+      return false;
 
     try
     {
-      util::dump_file(fpath, buf.data(), buf.size());
+      util::dump_file(fpath, encoded->data(), encoded->size());
     }
     catch (const std::exception& e)
     {
@@ -332,12 +341,48 @@ namespace llarp
     return true;
   }
 
-  runtime::Task<bool>
-  Profiling::Save(const fs::path fpath)
+  runtime::Task<std::optional<std::vector<byte_t>>>
+  Profiling::EncodeForSave()
   {
     if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return std::nullopt;
+    if (m_DisableProfiling.load())
+    {
+      m_LastSave = llarp::time_now_ms();
+      co_return std::vector<byte_t>{};
+    }
+    co_return EncodeNow();
+  }
+
+  runtime::Task<void>
+  Profiling::MarkSaved()
+  {
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+    m_LastSave = llarp::time_now_ms();
+  }
+
+  runtime::Task<bool>
+  Profiling::Save(const fs::path fpath, runtime::Actor& diskActor)
+  {
+    const auto encoded = co_await EncodeForSave();
+    if (not encoded)
       co_return false;
-    co_return SaveNow(fpath);
+    if (encoded->empty())
+      co_return true;
+    if (not co_await diskActor.schedule())
+      co_return false;
+    try
+    {
+      util::dump_file(fpath, encoded->data(), encoded->size());
+    }
+    catch (const std::exception& e)
+    {
+      log::warning(logcat, "Failed to save profiling data to {}: {}", fpath, e.what());
+      co_return false;
+    }
+    co_await MarkSaved();
+    co_return true;
   }
 
   runtime::Task<bool>

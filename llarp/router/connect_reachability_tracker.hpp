@@ -11,7 +11,7 @@
 namespace llarp
 {
   /// Tracks routers we have tried and failed to connect to.
-  /// A router that stays unreachable for PurgeAge is eligible to have its RC removed.
+  /// Relays may drop the RC after the router stays unreachable for PurgeAge.
   class ConnectReachabilityTracker
   {
    public:
