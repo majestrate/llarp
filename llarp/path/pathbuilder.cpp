@@ -235,8 +235,10 @@ namespace llarp::path
   }
 
   runtime::Task<std::optional<RouterContact>>
-  Builder::SelectFirstHop(std::set<RouterID> exclude) const
+  Builder::SelectFirstHop(std::set<RouterID> exclude, bool& coolingDown) const
   {
+    coolingDown = false;
+
     auto peers = co_await m_router->GetPeers(true);
     if (not co_await BuilderActor().schedule())
       co_return std::nullopt;
@@ -251,9 +253,6 @@ namespace llarp::path
           continue;
 #endif
         if (exclude.count(rc.pubkey))
-          continue;
-
-        if (BuildCooldownHit(rc.pubkey))
           continue;
 
         if (co_await m_router->routerProfiling().IsBadForPath(rc.pubkey))
@@ -271,6 +270,14 @@ namespace llarp::path
         }
         if (not co_await BuilderActor().schedule())
           co_return std::nullopt;
+
+        // Clients keep few edges by default, so the per-edge limiter can cover
+        // every usable first hop until the limiter decays.
+        if (BuildCooldownHit(rc.pubkey))
+        {
+          coolingDown = true;
+          continue;
+        }
 
         co_return rc;
       }
@@ -373,10 +380,14 @@ namespace llarp::path
 
     std::vector<RouterContact> hops;
     {
-      const auto maybe = co_await SelectFirstHop(exclude);
+      bool coolingDown = false;
+      const auto maybe = co_await SelectFirstHop(exclude, coolingDown);
       if (not maybe.has_value())
       {
-        log::warning(log_path, "{} has no first hop candidate", Name());
+        if (coolingDown)
+          log::debug(log_path, "{} first hop edges are cooling down", Name());
+        else
+          log::warning(log_path, "{} has no first hop candidate", Name());
         co_return std::nullopt;
       }
       hops.emplace_back(*maybe);
