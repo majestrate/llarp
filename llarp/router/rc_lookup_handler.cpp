@@ -262,6 +262,7 @@ namespace llarp
     if (not rc.pubkey.IsValidIdentity() or not rc.Verify(_dht->impl->Now()))
     {
       log::warning(logcat, "RC for {} is invalid", RouterID(rc.pubkey));
+      _dht->impl->DelRCNodeAsync(dht::Key_t{rc.pubkey});
       co_return false;
     }
 
@@ -316,15 +317,14 @@ namespace llarp
     if (!SessionIsAllowed(newrc.pubkey))
       return false;
 
-    _worker.dispatch([this, newrc] { return CheckRC(newrc); });
-
-    // update dht if required
-    if (_dht->impl->Nodes()->HasNode(dht::Key_t{newrc.pubkey}))
+    if (not newrc.pubkey.IsValidIdentity() or not newrc.Verify(_dht->impl->Now()))
     {
-      _dht->impl->Nodes()->PutNode(newrc);
+      log::warning(logcat, "renegotiated RC for {} is invalid", RouterID(newrc.pubkey));
+      _dht->impl->DelRCNodeAsync(dht::Key_t{newrc.pubkey});
+      return false;
     }
 
-    // TODO: check for other places that need updating the RC
+    _worker.dispatch([this, newrc] { return CheckRC(newrc); });
     return true;
   }
 
