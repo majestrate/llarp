@@ -50,7 +50,10 @@ namespace llarp::path
     bool
     HasTransitHop(const TransitHopInfo& info);
 
-    void
+    bool
+    PathIDTaken(const PathID_t& id);
+
+    bool
     PutTransitHop(std::shared_ptr<TransitHop> hop);
 
     HopHandler_ptr
@@ -88,7 +91,7 @@ namespace llarp::path
     bool
     HopIsUs(const RouterID& k) const;
 
-    void
+    bool
     AddOwnPath(PathSet_ptr set, Path_ptr p);
 
     void

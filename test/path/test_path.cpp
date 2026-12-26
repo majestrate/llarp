@@ -1,12 +1,15 @@
 #include <llarp/crypto/crypto_libsodium.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/path/path_context.hpp>
+#include <llarp/path/pathset.hpp>
 #include <llarp/path/transit_hop.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <catch2/catch.hpp>
 
 #include <atomic>
 #include <chrono>
+#include <optional>
+#include <span>
 #include <thread>
 
 using Path_t   = llarp::path::Path;
@@ -31,6 +34,108 @@ MakePath(std::vector< char > hops)
     pathHops.push_back(MakeHop(hop));
   return std::make_shared< Path_t >(
       pathHops, std::weak_ptr<llarp::path::PathSet>{}, 0, "test", actor);
+}
+
+namespace
+{
+  struct StubPathSet final : llarp::path::PathSet
+  {
+    StubPathSet() : PathSet{1}
+    {}
+
+    llarp::path::PathSet_ptr
+    GetSelf() override
+    {
+      return nullptr;
+    }
+    std::weak_ptr<llarp::path::PathSet>
+    GetWeak() override
+    {
+      return {};
+    }
+    llarp::runtime::Task<void>
+    BuildOne(llarp::path::PathRole) override
+    {
+      co_return;
+    }
+    void
+    Build(std::vector<RC_t>, llarp::path::PathRole) override
+    {}
+    void
+    HandlePathBuilt(Path_ptr) override
+    {}
+    llarp_time_t
+    Now() const override
+    {
+      return 0s;
+    }
+    bool
+    Stop() override
+    {
+      return true;
+    }
+    bool
+    IsStopped() const override
+    {
+      return false;
+    }
+    std::string
+    Name() const override
+    {
+      return "stub";
+    }
+    bool
+    ShouldRemove() const override
+    {
+      return false;
+    }
+    void
+    BlacklistSNode(const llarp::RouterID) override
+    {}
+    void
+    ResetInternalState() override
+    {}
+    llarp::runtime::Task<void>
+    BuildOneAlignedTo(llarp::RouterID) override
+    {
+      co_return;
+    }
+    void
+    SendPacketToRemote(std::span<const byte_t>, llarp::service::ProtocolType) override
+    {}
+    llarp::runtime::Task<std::optional<std::vector<RC_t>>>
+    GetHopsForBuild() override
+    {
+      co_return std::nullopt;
+    }
+  };
+}  // namespace
+
+TEST_CASE("PathContext rejects colliding owned and transit path IDs", "[path]")
+{
+  llarp::runtime::Actor actor;
+  actor.start("test-pathid");
+  llarp::path::PathContext ctx{nullptr};
+
+  auto owned = MakePath({'a', 'b', 'c', 'd'});
+  auto set = std::make_shared<StubPathSet>();
+  REQUIRE(ctx.AddOwnPath(set, owned));
+
+  auto hop = std::make_shared<llarp::path::TransitHop>(actor);
+  hop->info.txID = owned->TXID();
+  hop->info.rxID.Fill(0x42);
+  REQUIRE(ctx.HasTransitHop(hop->info));
+  REQUIRE_FALSE(ctx.PutTransitHop(hop));
+
+  hop->info.txID.Fill(0x24);
+  hop->info.rxID = owned->RXID();
+  REQUIRE(ctx.HasTransitHop(hop->info));
+  REQUIRE_FALSE(ctx.PutTransitHop(hop));
+
+  hop->info.rxID.Fill(0x43);
+  REQUIRE_FALSE(ctx.HasTransitHop(hop->info));
+  REQUIRE(ctx.PutTransitHop(hop));
+  actor.stop();
 }
 
 TEST_CASE("UniqueEndpointSet_t has unique endpoints", "[path]")

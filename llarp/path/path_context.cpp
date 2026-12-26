@@ -148,21 +148,37 @@ namespace llarp::path
     }
   }
 
-  void
+  bool
+  PathContext::PathIDTaken(const PathID_t& id)
+  {
+    if (MapHas<util::Lock>(m_OurPaths, id, [](const Path_ptr& path) { return path != nullptr; }))
+      return true;
+    return MapHas<SyncTransitMap_t::Lock_t>(
+        m_TransitPaths, id, [](const std::shared_ptr<TransitHop>& hop) { return hop != nullptr; });
+  }
+
+  bool
   PathContext::AddOwnPath(PathSet_ptr set, Path_ptr path)
   {
+    if (PathIDTaken(path->TXID()) or PathIDTaken(path->RXID()))
+    {
+      log::error(
+          logcat,
+          "refusing owned path with colliding path ids tx={} rx={}",
+          path->TXID(),
+          path->RXID());
+      return false;
+    }
     set->AddPath(path);
     MapPut<util::Lock>(m_OurPaths, path->TXID(), path);
     MapPut<util::Lock>(m_OurPaths, path->RXID(), path);
+    return true;
   }
 
   bool
   PathContext::HasTransitHop(const TransitHopInfo& info)
   {
-    return MapHas<SyncTransitMap_t::Lock_t>(
-        m_TransitPaths, info.txID, [info](const std::shared_ptr<TransitHop>& hop) -> bool {
-          return info == hop->info;
-        });
+    return PathIDTaken(info.txID) or PathIDTaken(info.rxID);
   }
 
   std::optional<std::weak_ptr<TransitHop>>
@@ -314,11 +330,17 @@ namespace llarp::path
     return num / 2;
   }
 
-  void
+  bool
   PathContext::PutTransitHop(std::shared_ptr<TransitHop> hop)
   {
+    if (PathIDTaken(hop->info.txID) or PathIDTaken(hop->info.rxID))
+    {
+      log::error(logcat, "refusing transit hop with colliding path ids {}", hop->info);
+      return false;
+    }
     MapPut<SyncTransitMap_t::Lock_t>(m_TransitPaths, hop->info.txID, hop);
     MapPut<SyncTransitMap_t::Lock_t>(m_TransitPaths, hop->info.rxID, hop);
+    return true;
   }
 
   runtime::Task<void>

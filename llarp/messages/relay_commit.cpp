@@ -182,7 +182,18 @@ namespace llarp
       co_await self->context->Router()->PersistSessionUntil(
           self->hop->info.upstream, self->hop->ExpireTime() + 10s);
       // put hop
-      self->context->PutTransitHop(self->hop);
+      if (not self->context->PutTransitHop(self->hop))
+      {
+        co_await LR_StatusMessage::CreateAndSend(
+            self->context->Router(),
+            self->hop,
+            self->hop->info.rxID,
+            self->hop->info.downstream,
+            self->hop->pathKey,
+            LR_StatusRecord::FAIL_DUPLICATE_HOP);
+        self->hop = nullptr;
+        co_return;
+      }
       // forward to next hop
       const auto status =
           co_await self->context->ForwardLRCM(self->hop->info.upstream, self->frames);
@@ -213,7 +224,8 @@ namespace llarp
         co_await self->context->Router()->PersistSessionUntil(
             self->hop->info.downstream, self->hop->ExpireTime() + 10s);
         // put hop
-        self->context->PutTransitHop(self->hop);
+        if (not self->context->PutTransitHop(self->hop))
+          status = LR_StatusRecord::FAIL_DUPLICATE_HOP;
       }
 
       if (not co_await LR_StatusMessage::CreateAndSend(

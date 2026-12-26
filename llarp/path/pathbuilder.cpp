@@ -147,7 +147,13 @@ namespace llarp
     if (ctx->pathset->IsStopped())
       co_return;
 
-    ctx->router->pathContext().AddOwnPath(ctx->pathset, ctx->path);
+    if (not ctx->router->pathContext().AddOwnPath(ctx->pathset, ctx->path))
+    {
+      if (not co_await ctx->path->owningActor().schedule())
+        co_return;
+      ctx->path->EnterState(path::ePathFailed, ctx->router->Now());
+      co_return;
+    }
     ctx->pathset->PathBuildStarted(ctx->path);
 
     const RouterID remote = ctx->path->Upstream();
