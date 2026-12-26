@@ -103,7 +103,7 @@ namespace llarp::serialize
     if (not inet_ntop(AF_INET6, &info.netmask.s6_addr[0], tmp.data(), tmp.size()))
       throw std::invalid_argument{"invalid exit info netmask"};
     out.append("b", std::string_view{tmp.data()});
-    out.append_span("k", info.pubkey);
+    out.append("k", info.pubkey);
     out.append("v", info.version);
   }
 
@@ -202,11 +202,11 @@ namespace llarp::serialize
         {
           auto nested = pairs.append_dict();
           nested.append("d", profile.lastDecay.count());
-          nested.append_span("f", pairKey.from);
+          nested.append("f", pairKey.from);
           nested.append("p", profile.successCount);
           nested.append("q", profile.timeoutCount);
           nested.append("s", profile.failCount);
-          nested.append_span("t", pairKey.to);
+          nested.append("t", pairKey.to);
           nested.append("u", profile.lastUpdated.count());
         }
         continue;

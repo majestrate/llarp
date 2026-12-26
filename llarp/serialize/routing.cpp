@@ -21,7 +21,7 @@ namespace llarp::serialize
   BEncode::encode(bt_dict_producer& out, const routing::DataDiscardMessage& msg)
   {
     out.append("A", "D");
-    out.append_span("P", msg.P);
+    out.append("P", msg.P);
     out.append("S", msg.S);
     out.append("V", msg.version);
   }
@@ -92,14 +92,14 @@ namespace llarp::serialize
   BEncode::encode(bt_dict_producer& out, const routing::PathTransferMessage& msg)
   {
     out.append("A", "T");
-    out.append_span("P", msg.P);
+    out.append("P", msg.P);
     out.append("S", msg.S);
     {
       auto nested = out.append_dict("T");
       encode(nested, msg.T);
     }
     out.append("V", llarp::constants::proto_version);
-    out.append_span("Y", msg.Y);
+    out.append("Y", msg.Y);
   }
 
   void
@@ -184,8 +184,7 @@ namespace llarp::serialize
       throw bt_deserialize_invalid{"unexpected dht routing type"};
     if (in.skip_until("M"))
     {
-      auto raw = in.consume_list_data();
-      auto span = std::span<const byte_t>{reinterpret_cast<const byte_t*>(raw.data()), raw.size()};
+      auto span = in.consume_list_data();
       dht::Key_t fromKey;
       fromKey.Zero();
       if (not dht::DecodeMesssageList(fromKey, span, msg.M, true))
@@ -210,7 +209,7 @@ namespace llarp::serialize
       }
     }
     out.append("E", msg.E);
-    out.append_span("I", msg.I);
+    out.append("I", msg.I);
     out.append("S", msg.S);
     out.append("T", msg.T);
     out.append("V", msg.version);
@@ -223,7 +222,7 @@ namespace llarp::serialize
       }
     }
     out.append("X", msg.X);
-    out.append_span("Z", msg.Z);
+    out.append("Z", msg.Z);
   }
 
   void
@@ -272,8 +271,8 @@ namespace llarp::serialize
     out.append("S", msg.S);
     out.append("T", msg.T);
     out.append("V", msg.version);
-    out.append_span("Y", msg.Y);
-    out.append_span("Z", msg.Z);
+    out.append("Y", msg.Y);
+    out.append("Z", msg.Z);
   }
 
   void
@@ -309,8 +308,8 @@ namespace llarp::serialize
     out.append("S", msg.S);
     out.append("T", msg.T);
     out.append("V", msg.version);
-    out.append_span("Y", msg.Y);
-    out.append_span("Z", msg.Z);
+    out.append("Y", msg.Y);
+    out.append("Z", msg.Z);
   }
 
   void
@@ -345,11 +344,11 @@ namespace llarp::serialize
   BEncode::encode(bt_dict_producer& out, const routing::UpdateExitMessage& msg)
   {
     out.append("A", "V");
-    out.append_span("P", msg.P);
+    out.append("P", msg.P);
     out.append("S", msg.S);
     out.append("T", msg.T);
     out.append("V", msg.version);
-    out.append_span("Z", msg.Z);
+    out.append("Z", msg.Z);
   }
 
   void
@@ -397,8 +396,8 @@ namespace llarp::serialize
     out.append("A", "C");
     out.append("S", msg.S);
     out.append("V", msg.version);
-    out.append_span("Y", msg.Y);
-    out.append_span("Z", msg.Z);
+    out.append("Y", msg.Y);
+    out.append("Z", msg.Z);
   }
 
   void
@@ -421,18 +420,18 @@ namespace llarp::serialize
   {
     out.append("A", "H");
     if (not IsZero(frame.C))
-      out.append_span("C", frame.C);
+      out.append("C", frame.C);
     if (frame.D.size() > 0)
-      out.append_span("D", frame.D);
-    out.append_span("F", frame.F);
+      out.append("D", frame.D);
+    out.append("F", frame.F);
     if (not frame.N.IsZero())
-      out.append_span("N", frame.N);
+      out.append("N", frame.N);
     if (frame.R)
       out.append("R", frame.R);
     if (not frame.T.IsZero())
-      out.append_span("T", frame.T);
+      out.append("T", frame.T);
     out.append("V", frame.version);
-    out.append_span("Z", frame.Z);
+    out.append("Z", frame.Z);
   }
 
   void

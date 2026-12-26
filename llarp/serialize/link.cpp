@@ -83,10 +83,10 @@ namespace llarp::serialize
   BEncode::encode(bt_dict_producer& out, const RelayUpstreamMessage& msg)
   {
     out.append("a", "u");
-    out.append_span("p", msg.pathid);
+    out.append("p", msg.pathid);
     out.append("v", llarp::constants::proto_version);
-    out.append_span("x", msg.X);
-    out.append_span("y", msg.Y);
+    out.append("x", msg.X);
+    out.append("y", msg.Y);
   }
 
   void
@@ -121,10 +121,10 @@ namespace llarp::serialize
   BEncode::encode(bt_dict_producer& out, const RelayDownstreamMessage& msg)
   {
     out.append("a", "d");
-    out.append_span("p", msg.pathid);
+    out.append("p", msg.pathid);
     out.append("v", llarp::constants::proto_version);
-    out.append_span("x", msg.X);
-    out.append_span("y", msg.Y);
+    out.append("x", msg.X);
+    out.append("y", msg.Y);
   }
 
   void
@@ -159,7 +159,7 @@ namespace llarp::serialize
   BEncode::encode(bt_dict_producer& out, const LinkIntroMessage& msg)
   {
     out.append("a", "i");
-    out.append_span("n", msg.N);
+    out.append("n", msg.N);
     out.append("p", msg.P);
     if (msg.rc.version == 0)
     {
@@ -174,7 +174,7 @@ namespace llarp::serialize
     else
       throw std::invalid_argument{"unsupported rc version"};
     out.append("v", llarp::constants::proto_version);
-    out.append_span("z", msg.Z);
+    out.append("z", msg.Z);
   }
 
   void
@@ -245,7 +245,7 @@ namespace llarp::serialize
   {
     out.append("a", "s");
     encode_frames(out, msg.frames);
-    out.append_span("p", msg.pathid);
+    out.append("p", msg.pathid);
     out.append("s", msg.status);
     out.append("v", llarp::constants::proto_version);
   }
@@ -294,8 +294,7 @@ namespace llarp::serialize
     require_type(in, 'm');
     if (in.key() != "m")
       throw bt_deserialize_invalid{"dht immediate missing messages"};
-    auto raw = in.consume_list_data();
-    auto span = std::span<const byte_t>{reinterpret_cast<const byte_t*>(raw.data()), raw.size()};
+    auto span = in.consume_list_data();
     const auto from = msg.session ? dht::Key_t{msg.session->GetPubKey()} : dht::Key_t{};
     if (not dht::DecodeMesssageList(from, span, msg.msgs))
       throw bt_deserialize_invalid{"dht immediate message list"};
@@ -327,13 +326,13 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const LR_CommitRecord& record)
   {
-    out.append_span("c", record.commkey);
-    out.append_span("i", record.nextHop);
+    out.append("c", record.commkey);
+    out.append("i", record.nextHop);
     if (record.lifetime > 10s and record.lifetime < path::default_lifetime)
       out.append("l", record.lifetime.count());
-    out.append_span("n", record.tunnelNonce);
-    out.append_span("r", record.rxid);
-    out.append_span("t", record.txid);
+    out.append("n", record.tunnelNonce);
+    out.append("r", record.rxid);
+    out.append("t", record.txid);
     if (record.nextRC)
     {
       if (record.nextRC->version == 0)

@@ -15,6 +15,7 @@ add_executable(testAll
   dht/test_llarp_dht_bucket.cpp
   dht/test_llarp_hopstats.cpp
   dns/test_llarp_dns_dns.cpp
+  encoding/test_bt_encoding.cpp
   net/test_llarp_net.cpp
   net/test_sock_addr.cpp
   nodedb/test_nodedb.cpp

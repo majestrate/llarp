@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -55,12 +56,12 @@ namespace llarp
   /// True if the type is integral and of a size we support swapping.  (We also allow size-1
   /// values to be passed here for completeness, though nothing is ever swapped for such a value).
   template <typename T>
-  constexpr bool is_endian_swappable = std::is_integral_v<T>
-      && (sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8);
+  concept is_endian_swappable =
+      std::integral<T> && (sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4 || sizeof(T) == 8);
 
   /// Byte swaps an integer value unconditionally.  You usually want to use one of the other
   /// endian-aware functions rather than this.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   byteswap_inplace(T& val)
   {
@@ -74,7 +75,7 @@ namespace llarp
 
   /// Converts a host-order integer value into a little-endian value, mutating it.  Does nothing
   /// on little-endian platforms.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   host_to_little_inplace(T& val)
   {
@@ -84,7 +85,7 @@ namespace llarp
 
   /// Converts a host-order integer value into a little-endian value, returning it.  Does no
   /// converstion on little-endian platforms.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   T
   host_to_little(T val)
   {
@@ -94,7 +95,7 @@ namespace llarp
 
   /// Converts a little-endian integer value into a host-order (native) integer value, mutating
   /// it.  Does nothing on little-endian platforms.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   little_to_host_inplace(T& val)
   {
@@ -104,7 +105,7 @@ namespace llarp
 
   /// Converts a little-order integer value into a host-order (native) integer value, returning
   /// it.  Does no conversion on little-endian platforms.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   T
   little_to_host(T val)
   {
@@ -114,7 +115,7 @@ namespace llarp
 
   /// Converts a host-order integer value into a big-endian value, mutating it.  Does nothing on
   /// big-endian platforms.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   host_to_big_inplace(T& val)
   {
@@ -124,7 +125,7 @@ namespace llarp
 
   /// Converts a host-order integer value into a big-endian value, returning it.  Does no
   /// conversion on big-endian platforms.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   T
   host_to_big(T val)
   {
@@ -134,7 +135,7 @@ namespace llarp
 
   /// Converts a big-endian value into a host-order (native) integer value, mutating it.  Does
   /// nothing on big-endian platforms.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   big_to_host_inplace(T& val)
   {
@@ -144,7 +145,7 @@ namespace llarp
 
   /// Converts a big-order integer value into a host-order (native) integer value, returning it.
   /// Does no conversion on big-endian platforms.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   T
   big_to_host(T val)
   {
@@ -154,7 +155,7 @@ namespace llarp
 
   /// Loads a host-order integer value from a memory location containing little-endian bytes.
   /// (There is no alignment requirement on the given pointer address).
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   T
   load_little_to_host(const void* from)
   {
@@ -166,7 +167,7 @@ namespace llarp
 
   /// Loads a little-endian integer value from a memory location containing host order bytes.
   /// (There is no alignment requirement on the given pointer address).
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   T
   load_host_to_little(const void* from)
   {
@@ -178,7 +179,7 @@ namespace llarp
 
   /// Loads a host-order integer value from a memory location containing big-endian bytes.  (There
   /// is no alignment requirement on the given pointer address).
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   T
   load_big_to_host(const void* from)
   {
@@ -190,7 +191,7 @@ namespace llarp
 
   /// Loads a big-endian integer value from a memory location containing host order bytes.  (There
   /// is no alignment requirement on the given pointer address).
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   T
   load_host_to_big(const void* from)
   {
@@ -202,7 +203,7 @@ namespace llarp
 
   /// Writes a little-endian integer value into the given memory location, copying and converting
   /// it (if necessary) from the given host-order integer value.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   write_host_as_little(T val, void* to)
   {
@@ -212,7 +213,7 @@ namespace llarp
 
   /// Writes a big-endian integer value into the given memory location, copying and converting it
   /// (if necessary) from the given host-order integer value.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   write_host_as_big(T val, void* to)
   {
@@ -222,7 +223,7 @@ namespace llarp
 
   /// Writes a host-order integer value into the given memory location, copying and converting it
   /// (if necessary) from the given little-endian integer value.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   write_little_as_host(T val, void* to)
   {
@@ -232,7 +233,7 @@ namespace llarp
 
   /// Writes a host-order integer value into the given memory location, copying and converting it
   /// (if necessary) from the given big-endian integer value.
-  template <typename T, typename = std::enable_if_t<is_endian_swappable<T>>>
+  template <is_endian_swappable T>
   void
   write_big_as_host(T val, void* to)
   {

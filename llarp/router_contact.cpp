@@ -188,7 +188,7 @@ namespace llarp
       bt_dict_producer out{reinterpret_cast<char*>(tmp.data()), tmp.size()};
       serialize::BEncode::encode(out, *this);
       auto view = out.view();
-      signed_bt_dict = std::string{view};
+      signed_bt_dict = std::string{view.data(), view.size()};
       buf = std::span<byte_t>{tmp.data(), view.size()};
     }
     catch (const std::exception&)

@@ -22,11 +22,11 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const service::EncryptedIntroSet& intro)
   {
-    out.append_span("d", intro.derivedSigningKey);
-    out.append_span("n", intro.nounce);
+    out.append("d", intro.derivedSigningKey);
+    out.append("n", intro.nounce);
     out.append("s", intro.signedAt.count());
-    out.append_span("x", intro.introsetPayload);
-    out.append_span("z", intro.sig);
+    out.append("x", intro.introsetPayload);
+    out.append("z", intro.sig);
   }
 
   void
@@ -56,11 +56,11 @@ namespace llarp::serialize
     if (msg.tagName.Empty())
     {
       out.append("O", msg.relayOrder);
-      out.append_span("S", msg.location);
+      out.append("S", msg.location);
     }
     else
     {
-      out.append_span("N", msg.tagName);
+      out.append("N", msg.tagName);
       out.append("O", msg.relayOrder);
     }
     out.append("T", msg.txID);
@@ -73,7 +73,7 @@ namespace llarp::serialize
     out.append("A", "R");
     out.append("E", msg.exploritory ? 1 : 0);
     out.append("I", msg.iterative ? 1 : 0);
-    out.append_span("K", msg.targetKey);
+    out.append("K", msg.targetKey);
     out.append("T", msg.txid);
     out.append("V", msg.version);
   }
@@ -83,9 +83,9 @@ namespace llarp::serialize
   {
     out.append("A", "H");
     if (msg.targetKey)
-      out.append_span("K", *msg.targetKey);
+      out.append("K", *msg.targetKey);
     if (msg.peer)
-      out.append_span("P", *msg.peer);
+      out.append("P", *msg.peer);
     out.append("T", msg.txid);
     out.append("V", llarp::constants::proto_version);
   }
@@ -94,23 +94,23 @@ namespace llarp::serialize
   BEncode::encode(bt_dict_producer& out, const dht::GotHopStatsMessage& msg)
   {
     out.append("A", "Q");
-    out.append_span("K", msg.answerer);
+    out.append("K", msg.answerer);
     {
       auto records = out.append_list("R");
       for (const auto& record : msg.records)
       {
         auto nested = records.append_dict();
-        nested.append_span("f", record.from);
+        nested.append("f", record.from);
         nested.append("p", record.successCount);
         nested.append("q", record.timeoutCount);
         nested.append("s", record.failCount);
-        nested.append_span("t", record.to);
+        nested.append("t", record.to);
         nested.append("u", record.lastUpdated.count());
       }
     }
     out.append("T", msg.txid);
     out.append("V", llarp::constants::proto_version);
-    out.append_span("Z", msg.Z);
+    out.append("Z", msg.Z);
   }
 
   void
@@ -126,7 +126,7 @@ namespace llarp::serialize
       }
     }
     if (msg.closer)
-      out.append_span("K", *msg.closer);
+      out.append("K", *msg.closer);
     out.append("T", msg.txid);
     out.append("V", msg.version);
   }
@@ -136,7 +136,7 @@ namespace llarp::serialize
   {
     out.append("A", "S");
     if (msg.closerTarget)
-      out.append_span("K", *msg.closerTarget);
+      out.append("K", *msg.closerTarget);
     if (not msg.nearKeys.empty())
     {
       auto near = out.append_list("N");
@@ -183,7 +183,7 @@ namespace llarp::serialize
   BEncode::encode(bt_dict_producer& out, const dht::FindNameMessage& msg)
   {
     out.append("A", "N");
-    out.append_span("H", msg.NameHash);
+    out.append("H", msg.NameHash);
     out.append("T", msg.TxID);
   }
 
@@ -196,7 +196,7 @@ namespace llarp::serialize
         std::span<const byte_t>{
             reinterpret_cast<const byte_t*>(msg.result.ciphertext.data()),
             msg.result.ciphertext.size()});
-    out.append_span("N", msg.result.nonce);
+    out.append("N", msg.result.nonce);
     out.append("T", msg.TxID);
   }
 

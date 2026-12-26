@@ -3,14 +3,14 @@
 namespace llarp
 {
   std::string
-  to_hex(std::string_view s)
+  to_hex(std::span<const byte_t> s)
   {
-    return to_hex<>(s);
+    return to_hex(s.begin(), s.end());
   }
 
   std::string
-  from_hex(std::string_view s)
+  from_hex(std::span<const byte_t> s)
   {
-    return from_hex<>(s);
+    return from_hex(s.begin(), s.end());
   }
 }  // namespace llarp

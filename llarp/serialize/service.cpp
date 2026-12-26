@@ -17,10 +17,10 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const service::Introduction& intro)
   {
-    out.append_span("k", intro.router);
+    out.append("k", intro.router);
     if (intro.latency > 0s)
       out.append("l", intro.latency.count());
-    out.append_span("p", intro.pathID);
+    out.append("p", intro.pathID);
     out.append("v", intro.version);
     out.append("x", intro.expiresAt.count());
   }
@@ -43,11 +43,11 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const service::ServiceInfo& info)
   {
-    out.append_span("e", info.enckey);
-    out.append_span("s", info.signkey);
+    out.append("e", info.enckey);
+    out.append("s", info.signkey);
     out.append("v", llarp::constants::proto_version);
     if (not IsZero(info.vanity))
-      out.append_span("x", info.vanity);
+      out.append("x", info.vanity);
   }
 
   void
@@ -67,7 +67,7 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const service::Identity& ident)
   {
-    out.append_span("s", ident.signkey);
+    out.append("s", ident.signkey);
     out.append("v", ident.version);
   }
 
@@ -100,9 +100,9 @@ namespace llarp::serialize
         encode(nested, item);
       }
     }
-    out.append_span("k", intro.sntrupKey);
+    out.append("k", intro.sntrupKey);
     if (not intro.topic.ToString().empty())
-      out.append_span("n", intro.topic);
+      out.append("n", intro.topic);
     if (not intro.supportedProtocols.empty())
     {
       auto list = out.append_list("p");
@@ -119,7 +119,7 @@ namespace llarp::serialize
       out.append_encoded("s", llarp::bt_serialize(intro.SRVs));
     out.append("t", intro.timestampSignedAt.count());
     out.append("v", intro.version);
-    out.append_span("z", intro.signature);
+    out.append("z", intro.signature);
   }
 
   void
@@ -175,8 +175,16 @@ namespace llarp::serialize
     }
     if (in.skip_until("s"))
     {
-      auto encoded = in.consume_list_data();
-      llarp::bt_deserialize(encoded, intro.SRVs);
+      auto list = in.consume_list_consumer();
+      while (not list.is_finished())
+      {
+        auto nested = list.consume_list_consumer();
+        dns::SRVData srv;
+        decode(nested, srv);
+        if (not nested.is_finished())
+          throw bt_deserialize_invalid{"unexpected trailing data in introset srv record"};
+        intro.SRVs.emplace_back(srv.toTuple());
+      }
     }
     if (in.skip_until("t"))
       intro.timestampSignedAt = llarp_time_t{in.consume_integer<uint64_t>()};
@@ -202,7 +210,7 @@ namespace llarp::serialize
       encode(nested, msg.sender);
     }
     if (not msg.tag.IsZero())
-      out.append_span("t", msg.tag);
+      out.append("t", msg.tag);
     out.append("v", msg.version);
   }
 

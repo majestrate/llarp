@@ -60,7 +60,7 @@ namespace llarp::service
       auto nested = out.append_dict("s");
       serialize::BEncode::encode(nested, sender);
     }
-    out.append_span("t", tag);
+    out.append("t", tag);
     out.append("v", version);
     const auto view = out.view();
     return std::vector<char>{view.begin(), view.end()};

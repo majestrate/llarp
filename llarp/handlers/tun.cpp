@@ -387,7 +387,7 @@ namespace llarp::handlers
         {
           std::string_view bdata{data.data(), data.size()};
           log::debug(logcat, "{} parsing address map data: {}", Name(), bdata);
-          const auto parsed = llarp::bt_deserialize<llarp::bt_dict>(bdata);
+          const auto parsed = llarp::bt_deserialize<llarp::bt_dict>(llarp::to_const_span(bdata));
           for (const auto& [key, value] : parsed)
           {
             net::ipv6addr_t ip{};

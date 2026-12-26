@@ -3,14 +3,19 @@
 // This header is here to provide just the basic bt_value/bt_dict/bt_list definitions without
 // needing to include the full bt_serialize.hpp header.
 
+#include <concepts>
 #include <cstdint>
 #include <list>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <variant>
+
+#include <llarp/encoding/byte_type.hpp>
 
 namespace llarp
 {
@@ -53,11 +58,14 @@ namespace llarp::detail
     return {{bt_value{std::get<Is>(tuple)}...}};
   }
   template <typename T>
-  constexpr bool is_tuple = false;
+  inline constexpr bool is_tuple_v = false;
   template <typename... T>
-  constexpr bool is_tuple<std::tuple<T...>> = true;
+  inline constexpr bool is_tuple_v<std::tuple<T...>> = true;
   template <typename S, typename T>
-  constexpr bool is_tuple<std::pair<S, T>> = true;
+  inline constexpr bool is_tuple_v<std::pair<S, T>> = true;
+
+  template <typename T>
+  concept is_tuple = is_tuple_v<std::remove_cvref_t<T>>;
 }  // namespace llarp::detail
 
 namespace llarp
@@ -75,17 +83,13 @@ namespace llarp
     using bt_variant::bt_variant;
     using bt_variant::operator=;
 
-    template <
-        typename T,
-        typename U = std::remove_reference_t<T>,
-        std::enable_if_t<std::is_integral_v<U> && std::is_unsigned_v<U>, int> = 0>
+    template <typename T>
+      requires std::unsigned_integral<std::remove_cvref_t<T>>
     bt_value(T&& uint) : bt_variant{static_cast<uint64_t>(uint)}
     {}
 
-    template <
-        typename T,
-        typename U = std::remove_reference_t<T>,
-        std::enable_if_t<std::is_integral_v<U> && std::is_signed_v<U>, int> = 0>
+    template <typename T>
+      requires std::signed_integral<std::remove_cvref_t<T>>
     bt_value(T&& sint) : bt_variant{static_cast<int64_t>(sint)}
     {}
 
@@ -99,10 +103,15 @@ namespace llarp
         : bt_variant{detail::tuple_to_list(pair, std::index_sequence_for<S, T>{})}
     {}
 
-    template <
-        typename T,
-        typename U = std::remove_reference_t<T>,
-        std::enable_if_t<!std::is_integral_v<U> && !detail::is_tuple<U>, int> = 0>
+    template <detail::byte_like Char, std::size_t Extent>
+    bt_value(std::span<Char, Extent> s)
+        : bt_variant{std::string_view{reinterpret_cast<const char*>(s.data()), s.size()}}
+    {}
+
+    template <typename T>
+      requires(
+          !std::integral<std::remove_cvref_t<T>> && !detail::is_tuple<T>
+          && !detail::is_byte_span<T>)
     bt_value(T&& v) : bt_variant{std::forward<T>(v)}
     {}
 
