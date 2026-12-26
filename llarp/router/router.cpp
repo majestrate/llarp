@@ -1309,9 +1309,14 @@ namespace llarp
       connectToNum = strictConnect;
     }
 
-    // if we need more sessions to routers and we are not a service node kicked from the network or
-    // we are a client we shall connect out to others
-    if (connected < connectToNum and (LooksFunded() or not isSvcNode))
+    // Relays attempt a full mesh with every known relay. Clients keep a small
+    // set of random router connections.
+    if (isSvcNode)
+    {
+      if (LooksFunded() and not decom)
+        co_await _outboundSessionMaker.ConnectToAllRelays();
+    }
+    else if (connected < connectToNum)
     {
       size_t dlt = connectToNum - connected;
       log::debug(logcat, "connecting to {} random routers to keep alive", dlt);
