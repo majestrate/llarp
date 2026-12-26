@@ -11,7 +11,7 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/crypto/crypto.hpp>
-#include <llarp/util/mem.h>
+#include <llarp/util/mem.hpp>
 #include <queue>
 #include <utility>
 
@@ -993,8 +993,8 @@ namespace llarp::iwp
           m_RemoteAddr);
       return false;
     }
-    const auto begin = pkt.data() + PacketOverhead;
-    if (not llarp_eq(begin, token.data(), token.size()))
+    const std::span<const byte_t, 24> got{pkt.data() + PacketOverhead, token.size()};
+    if (not ConstTimeEq(got, token))
     {
       log::error(logcat, "{} token mismatch from {}", m_Parent->PrintableName(), m_RemoteAddr);
       return false;
@@ -1111,7 +1111,7 @@ namespace llarp::iwp
     }
     ShortHash expected{};
     std::ranges::copy(buf.first(expected.size()), expected.begin());
-    if (not llarp_eq(H.data(), expected.data(), H.size()))
+    if (not ConstTimeEq(H, expected))
     {
       log::debug(
           logcat,
