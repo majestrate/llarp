@@ -97,7 +97,8 @@ namespace llarp::service
     auto msg = BuildRequestMessage();
     if (!msg)
       co_return false;
-    co_await path->owningActor().schedule();
+    auto& pathActor = path->owningActor();
+    co_await pathActor.schedule();
     const bool sent = co_await path->SendRoutingMessage(*msg, r);
     if (not sent and state->actor)
       co_await state->actor->schedule();

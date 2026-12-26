@@ -6,6 +6,7 @@
 #include <llarp/nodedb.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/transit_hop.hpp>
+#include <llarp/profiling.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/routing/path_confirm_message.hpp>
@@ -95,7 +96,7 @@ namespace llarp
       switch (sendStatus)
       {
         case SendStatus::Success:
-          // do nothing, will forward success message later
+          co_await router->routerProfiling().MarkPairSuccess(RouterID{router->pubkey()}, nextHop);
           co_return;
         case SendStatus::Timeout:
           status = LR_StatusRecord::FAIL_TIMEOUT;
@@ -117,6 +118,10 @@ namespace llarp
           std::abort();
           break;
       }
+      if (status == LR_StatusRecord::FAIL_TIMEOUT)
+        co_await router->routerProfiling().MarkPairTimeout(RouterID{router->pubkey()}, nextHop);
+      else
+        co_await router->routerProfiling().MarkPairFail(RouterID{router->pubkey()}, nextHop);
       co_await router->ScheduleWork();
       co_await LR_StatusMessage::CreateAndSend(router, path, pathid, nextHop, pathKey, status);
     }
@@ -235,8 +240,8 @@ namespace llarp
     static runtime::Task<void>
     RunAsync(std::shared_ptr<LRCMFrameDecrypt> self, runtime::Actor& owner)
     {
-      auto buf = co_await self->decrypter.AsyncDecrypt(
-          self->frames[0], self->context->Router()->workerActor());
+      auto& workerActor = self->context->Router()->workerActor();
+      auto buf = co_await self->decrypter.AsyncDecrypt(self->frames[0], workerActor);
 
       auto now = self->context->Router()->Now();
       auto& info = self->hop->info;
@@ -272,7 +277,7 @@ namespace llarp
 
       // generate path key and nonceXOR on worker actor
       {
-        co_await self->context->Router()->workerActor().schedule();
+        co_await workerActor.schedule();
         auto crypto = CryptoManager::instance();
         const KeyExchangeNonce n{self->record.tunnelNonce.data()};
         if (!crypto->dh_server(
@@ -294,6 +299,10 @@ namespace llarp
 
       // TODO: check if we really want to accept it
       self->hop->started = now;
+      co_await self->context->Router()->routerProfiling().MarkPairSuccess(
+          info.downstream, RouterID{self->context->Router()->pubkey()});
+      if (not co_await owner.schedule())
+        co_return;
 
       size_t sz = self->frames[0].size();
       // shift
@@ -333,7 +342,8 @@ namespace llarp
     // copy frames so we own them
     auto frameDecrypt = std::make_shared<LRCMFrameDecrypt>(context, this);
     // decrypt frames async
-    co_await LRCMFrameDecrypt::RunAsync(std::move(frameDecrypt), context->Router()->logicActor());
+    auto& logicActor = context->Router()->logicActor();
+    co_await LRCMFrameDecrypt::RunAsync(std::move(frameDecrypt), logicActor);
     co_return true;
   }
 

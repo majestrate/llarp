@@ -70,8 +70,9 @@ namespace llarp
   runtime::Task<void>
   RCGossiper::GossipRC(RouterContact rc)
   {
-    if (m_router)
-      co_await m_router->logicActor().schedule();
+    auto* logicActor = m_router ? &m_router->logicActor() : nullptr;
+    if (logicActor)
+      co_await logicActor->schedule();
     // only distribute public routers
     if (not rc.IsPublicRouter())
       co_return;
@@ -95,8 +96,8 @@ namespace llarp
     }
 
     auto peers = co_await m_LinkManager->GetPeers(true);
-    if (m_router)
-      co_await m_router->logicActor().schedule();
+    if (logicActor)
+      co_await logicActor->schedule();
 
     if (m_Filter.Contains(pubkey))
       co_return;
@@ -148,9 +149,9 @@ namespace llarp
     const auto priority = gossip.Priority();
     for (const auto& peer : keys)
     {
-      if (m_router)
+      if (logicActor)
       {
-        m_router->logicActor().dispatch(
+        logicActor->dispatch(
             [lm = m_LinkManager, peer, msg = encoded, priority]() mutable -> runtime::Task<void> {
               (void)co_await lm->SendTo(peer, std::move(msg), priority);
             });

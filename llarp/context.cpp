@@ -82,7 +82,8 @@ namespace llarp
   Context::makeNodeDB()
   {
     fs::path root = config->router.data_dir_file(nodedb_dirname);
-    return std::make_shared<NodeDB>(root, router->diskActor());
+    auto& diskActor = router->diskActor();
+    return std::make_shared<NodeDB>(root, diskActor);
   }
 
   std::shared_ptr<AbstractRouter>

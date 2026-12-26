@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include <llarp/dht/localrouterlookup.hpp>
+#include <llarp/dht/relayedrouterlookup.hpp>
 
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/gotrouter.hpp>
@@ -16,23 +16,22 @@ namespace llarp::dht
     auto logcat = log::Cat("dht");
   }
 
-  LocalRouterLookup::LocalRouterLookup(
+  RelayedRouterLookup::RelayedRouterLookup(
       const PathID_t& path, uint64_t txid, const RouterID& _target, AbstractContext* ctx)
-      : RecursiveRouterLookup(TXOwner{ctx->OurKey(), txid}, _target, ctx), localPath(path)
+      : RecursiveRouterLookup(TXOwner{ctx->OurKey(), txid}, _target, ctx), pathID(path)
   {}
 
   runtime::Task<void>
-  LocalRouterLookup::SendReply()
+  RelayedRouterLookup::SendReply()
   {
-    auto path =
-        parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
+    auto path = parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), pathID);
     if (!path)
     {
       log::warning(
           logcat,
-          "did not send reply for relayed dht request, no such local path "
+          "did not send reply for relayed dht request, no such path "
           "for pathid={}",
-          localPath.ToHex());
+          pathID.ToHex());
       co_return;
     }
     if (valuesFound.size())
@@ -62,7 +61,7 @@ namespace llarp::dht
           logcat,
           "failed to send routing message when informing result of dht "
           "request, pathid={}",
-          localPath.ToHex());
+          pathID.ToHex());
     }
   }
 }  // namespace llarp::dht

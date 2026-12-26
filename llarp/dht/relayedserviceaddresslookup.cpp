@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include <llarp/dht/localserviceaddresslookup.hpp>
+#include <llarp/dht/relayedserviceaddresslookup.hpp>
 
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
@@ -12,28 +12,27 @@ namespace llarp::dht
 {
   static auto logcat = log::Cat("dht");
 
-  LocalServiceAddressLookup::LocalServiceAddressLookup(
+  RelayedServiceAddressLookup::RelayedServiceAddressLookup(
       const PathID_t& pathid,
       uint64_t txid,
       uint64_t relayOrder,
       const Key_t& addr,
       AbstractContext* ctx,
       [[maybe_unused]] const Key_t& askpeer)
-      : ServiceAddressLookup(TXOwner{ctx->OurKey(), txid}, addr, ctx, relayOrder), localPath(pathid)
+      : ServiceAddressLookup(TXOwner{ctx->OurKey(), txid}, addr, ctx, relayOrder), pathID(pathid)
   {}
 
   runtime::Task<void>
-  LocalServiceAddressLookup::SendReply()
+  RelayedServiceAddressLookup::SendReply()
   {
-    auto path =
-        parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
+    auto path = parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), pathID);
     if (!path)
     {
       log::warning(
           logcat,
-          "did not send reply for relayed dht request, no such local path "
+          "did not send reply for relayed dht request, no such path "
           "for pathid={}",
-          localPath.ToHex());
+          pathID.ToHex());
       co_return;
     }
     // pick newest if we have more than 1 result
@@ -56,7 +55,7 @@ namespace llarp::dht
           logcat,
           "failed to send routing message when informing result of dht "
           "request, pathid={}",
-          localPath.ToHex());
+          pathID.ToHex());
     }
   }
 }  // namespace llarp::dht

@@ -8,12 +8,14 @@
 #include <llarp/dht/node.hpp>
 #include <llarp/dht/txholder.hpp>
 #include <llarp/dht/txowner.hpp>
+#include <llarp/profiling.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/service/intro_set.hpp>
 #include <llarp/util/time.hpp>
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace llarp
 {
@@ -36,6 +38,7 @@ namespace llarp::dht
     using PendingIntrosetLookups = TXHolder<TXOwner, service::EncryptedIntroSet>;
     using PendingRouterLookups = TXHolder<RouterID, RouterContact>;
     using PendingExploreLookups = TXHolder<RouterID, RouterID>;
+    using PendingHopStatsLookups = TXHolder<RouterID, HopStatsRecord>;
 
     virtual ~AbstractContext() = 0;
 
@@ -65,6 +68,14 @@ namespace llarp::dht
 
     virtual bool
     HasRouterLookup(const RouterID& target) const = 0;
+
+    virtual bool
+    HasHopStatsLookup(const RouterID& target) const = 0;
+
+    /// Ask target for hop stats using a DHT TX. Direct sessions use DHTSendTo;
+    /// otherwise the query is sent down a path ending at target.
+    virtual runtime::Task<std::vector<HopStatsRecord>>
+    LookupHopStats(RouterID target, std::optional<RouterID> peer = std::nullopt) = 0;
 
     /// issue dht lookup for router via askpeer and send reply to local path
     virtual void
@@ -138,6 +149,9 @@ namespace llarp::dht
     virtual const Key_t&
     OurKey() const = 0;
 
+    virtual uint64_t
+    NextID() = 0;
+
     virtual PendingIntrosetLookups&
     pendingIntrosetLookups() = 0;
 
@@ -155,6 +169,12 @@ namespace llarp::dht
 
     virtual const PendingExploreLookups&
     pendingExploreLookups() const = 0;
+
+    virtual PendingHopStatsLookups&
+    pendingHopStatsLookups() = 0;
+
+    virtual const PendingHopStatsLookups&
+    pendingHopStatsLookups() const = 0;
 
     virtual Bucket<ISNode>*
     services() = 0;

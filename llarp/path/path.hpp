@@ -125,6 +125,8 @@ namespace llarp::path
 
     llarp_time_t buildStarted = 0s;
 
+    bool m_GotConfirm = false;
+
     Path(
         const std::vector<RouterContact>& routers,
         std::weak_ptr<PathSet> parent,
@@ -222,6 +224,9 @@ namespace llarp::path
 
     bool
     Expired(llarp_time_t now) const override;
+
+    bool
+    GotConfirm() const noexcept;
 
     /// build a new path on the same set of hops as us
     /// regenerates keys

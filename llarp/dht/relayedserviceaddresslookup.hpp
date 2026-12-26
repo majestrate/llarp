@@ -5,11 +5,11 @@
 
 namespace llarp::dht
 {
-  struct LocalServiceAddressLookup : public ServiceAddressLookup
+  struct RelayedServiceAddressLookup : public ServiceAddressLookup
   {
-    PathID_t localPath{};
+    PathID_t pathID{};
 
-    LocalServiceAddressLookup(
+    RelayedServiceAddressLookup(
         const PathID_t& pathid,
         uint64_t txid,
         uint64_t relayOrder,

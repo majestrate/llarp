@@ -378,7 +378,8 @@ namespace llarp::service
 
       // Dispatch Endpoint session lookup and auth handling onto the endpoint actor.
       auto* handler = self->handler;
-      handler->actor().dispatch(
+      auto& handlerActor = handler->actor();
+      handlerActor.dispatch(
           [ctx = std::move(self), key = sharedKey]() mutable -> runtime::Task<void> {
             auto alive = ctx->handlerAlive.lock();
             if (not alive)
@@ -396,13 +397,17 @@ namespace llarp::service
             {
               auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
               msg_ptr->handler = ctx->handler;
-              ctx->handler->actor().dispatch(
-                  [frame_ctx = ctx, m = std::move(msg_ptr), reply_from = from, sharedKey = key]()
-                      -> runtime::Task<void> {
+              auto& ctxHandlerActor = ctx->handler->actor();
+              ctxHandlerActor.dispatch(
+                  [frame_ctx = ctx,
+                   &ctxHandlerActor,
+                   m = std::move(msg_ptr),
+                   reply_from = from,
+                   sharedKey = key]() -> runtime::Task<void> {
                     auto maybe_result = co_await frame_ctx->handler->AsyncProcessAuthMessage(m);
                     if (not maybe_result)
                       co_return;
-                    if (not co_await frame_ctx->handler->actor().schedule())
+                    if (not co_await ctxHandlerActor.schedule())
                       co_return;
                     auto still_alive = frame_ctx->handlerAlive.lock();
                     if (not still_alive)
@@ -499,7 +504,8 @@ namespace llarp::service
       if (auto alive = handlerAlive.lock())
       {
         handler->EnqueueOrderedRecv(frame.T, std::move(ticket), recvPath, frame.F, {});
-        if (co_await handler->actor().schedule())
+        auto& handlerActor = handler->actor();
+        if (co_await handlerActor.schedule())
         {
           if (auto still_alive = handlerAlive.lock())
             handler->ResetConvoTag(frame.T, std::move(recvPath), frame.F);
@@ -623,7 +629,8 @@ namespace llarp::service
           frame.T, std::move(ticket), std::move(recvPath), frame.F, std::move(queued));
     }
 
-    co_await handler->actor().schedule();
+    auto& handlerActor = handler->actor();
+    co_await handlerActor.schedule();
     auto alive = handlerAlive.lock();
     if (not alive)
       co_return std::vector<std::shared_ptr<ProtocolMessage>>{};

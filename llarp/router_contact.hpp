@@ -132,6 +132,10 @@ namespace llarp
     llarp_time_t last_updated = 0s;
     uint64_t version = llarp::constants::proto_version;
     std::optional<RouterVersion> routerVersion;
+
+    /// Hop stats DHT messages are supported by routers advertising this version or higher.
+    static constexpr RouterVersion::Version_t HopStatsMinVersion{{0, 13, 0}};
+
     /// should we serialize the exit info?
     const static bool serializeExit = true;
 
@@ -168,6 +172,9 @@ namespace llarp
 
     bool
     IsPublicRouter() const;
+
+    bool
+    SupportsHopStats() const;
 
     void
     SetNick(std::string_view nick);

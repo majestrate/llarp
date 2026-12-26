@@ -277,7 +277,8 @@ namespace llarp
     if (rc.IsPublicRouter())
     {
       log::debug(logcat, "Adding or updating RC for {} to nodedb and dht.", RouterID(rc.pubkey));
-      _nodedb->actor().dispatch([db = _nodedb, contact = rc] { return db->PutIfNewer(contact); });
+      auto& dbActor = _nodedb->actor();
+      dbActor.dispatch([db = _nodedb, contact = rc] { return db->PutIfNewer(contact); });
       _dht->impl->PutRCNodeAsync(rc);
     }
 

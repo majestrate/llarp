@@ -522,7 +522,8 @@ namespace llarp::path
   TransitHop::HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    if (not co_await owningActor().schedule())
+    auto& actor = owningActor();
+    if (not co_await actor.schedule())
       co_return;
     if (IsEndpoint(r->PublicKey()))
     {
@@ -533,7 +534,7 @@ namespace llarp::path
         {
           log::warning(logcat, "invalid upstream data on endpoint {}", info);
         }
-        if (not co_await owningActor().schedule())
+        if (not co_await actor.schedule())
           co_return;
         m_LastActivity = r->Now();
       }
@@ -558,7 +559,8 @@ namespace llarp::path
   TransitHop::HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    if (not co_await owningActor().schedule())
+    auto& actor = owningActor();
+    if (not co_await actor.schedule())
       co_return;
     std::vector<const ILinkMessage*> batch;
     batch.reserve(msgs.size());
@@ -654,7 +656,8 @@ namespace llarp::path
       {
         if (co_await SendRoutingMessage(reply, r))
         {
-          co_await r->logicActor().schedule();
+          auto& logicActor = r->logicActor();
+          co_await logicActor.schedule();
           ep->Close();
           co_return true;
         }
@@ -777,7 +780,8 @@ namespace llarp::path
   void
   TransitHop::QueueDestroySelf(AbstractRouter* /*r*/)
   {
-    owningActor().dispatch([self = shared_from_this()] { self->SetSelfDestruct(); });
+    auto& actor = owningActor();
+    actor.dispatch([self = shared_from_this()] { self->SetSelfDestruct(); });
   }
 
   bool

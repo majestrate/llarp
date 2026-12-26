@@ -377,12 +377,14 @@ namespace llarp::path
 
     for (auto& hop : hopsToDecay)
     {
-      if (not co_await hop->owningActor().schedule())
+      auto& hopActor = hop->owningActor();
+      if (not co_await hopActor.schedule())
         continue;
       hop->DecayFilters(now);
     }
 
-    co_await m_Router->logicActor().schedule();
+    auto& logicActor = m_Router->logicActor();
+    co_await logicActor.schedule();
   }
 
   routing::MessageHandler_ptr

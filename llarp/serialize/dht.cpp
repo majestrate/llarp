@@ -2,13 +2,16 @@
 
 #include <llarp/constants/proto.hpp>
 #include <llarp/dht/message.hpp>
+#include <llarp/dht/messages/findhopstats.hpp>
 #include <llarp/dht/messages/findintro.hpp>
 #include <llarp/dht/messages/findname.hpp>
 #include <llarp/dht/messages/findrouter.hpp>
+#include <llarp/dht/messages/gothopstats.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
 #include <llarp/dht/messages/gotname.hpp>
 #include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/dht/messages/pubintro.hpp>
+#include <llarp/profiling.hpp>
 #include <llarp/service/intro_set.hpp>
 
 #include <memory>
@@ -73,6 +76,41 @@ namespace llarp::serialize
     out.append_span("K", msg.targetKey);
     out.append("T", msg.txid);
     out.append("V", msg.version);
+  }
+
+  void
+  BEncode::encode(bt_dict_producer& out, const dht::FindHopStatsMessage& msg)
+  {
+    out.append("A", "H");
+    if (msg.targetKey)
+      out.append_span("K", *msg.targetKey);
+    if (msg.peer)
+      out.append_span("P", *msg.peer);
+    out.append("T", msg.txid);
+    out.append("V", llarp::constants::proto_version);
+  }
+
+  void
+  BEncode::encode(bt_dict_producer& out, const dht::GotHopStatsMessage& msg)
+  {
+    out.append("A", "Q");
+    out.append_span("K", msg.answerer);
+    {
+      auto records = out.append_list("R");
+      for (const auto& record : msg.records)
+      {
+        auto nested = records.append_dict();
+        nested.append_span("f", record.from);
+        nested.append("p", record.successCount);
+        nested.append("q", record.timeoutCount);
+        nested.append("s", record.failCount);
+        nested.append_span("t", record.to);
+        nested.append("u", record.lastUpdated.count());
+      }
+    }
+    out.append("T", msg.txid);
+    out.append("V", llarp::constants::proto_version);
+    out.append_span("Z", msg.Z);
   }
 
   void
@@ -198,6 +236,76 @@ namespace llarp::serialize
       msg.txid = in.consume_integer<uint64_t>();
     if (in.skip_until("V"))
       msg.version = in.consume_integer<uint64_t>();
+  }
+
+  void
+  BEncode::decode(bt_dict_consumer& in, dht::FindHopStatsMessage& msg)
+  {
+    if (in.skip_until("A") and in.consume_string() != "H")
+      throw bt_deserialize_invalid{"unexpected find hop stats type"};
+    if (in.skip_until("K"))
+    {
+      RouterID target;
+      load_fixed(target, in.consume_bytespan());
+      msg.targetKey = target;
+    }
+    if (in.skip_until("P"))
+    {
+      RouterID peer;
+      load_fixed(peer, in.consume_bytespan());
+      msg.peer = peer;
+    }
+    if (in.skip_until("T"))
+      msg.txid = in.consume_integer<uint64_t>();
+    if (in.skip_until("V"))
+    {
+      msg.version = in.consume_integer<uint64_t>();
+      if (msg.version != llarp::constants::proto_version)
+        throw bt_deserialize_invalid{"unsupported find hop stats version"};
+    }
+  }
+
+  void
+  BEncode::decode(bt_dict_consumer& in, dht::GotHopStatsMessage& msg)
+  {
+    if (in.skip_until("A") and in.consume_string() != "Q")
+      throw bt_deserialize_invalid{"unexpected got hop stats type"};
+    if (in.skip_until("K"))
+      load_fixed(msg.answerer, in.consume_bytespan());
+    if (in.skip_until("R"))
+    {
+      auto list = in.consume_list_consumer();
+      while (not list.is_finished())
+      {
+        auto nested = list.consume_dict_consumer();
+        HopStatsRecord record;
+        if (nested.skip_until("f"))
+          load_fixed(record.from, nested.consume_bytespan());
+        if (nested.skip_until("p"))
+          record.successCount = nested.consume_integer<uint64_t>();
+        if (nested.skip_until("q"))
+          record.timeoutCount = nested.consume_integer<uint64_t>();
+        if (nested.skip_until("s"))
+          record.failCount = nested.consume_integer<uint64_t>();
+        if (nested.skip_until("t"))
+          load_fixed(record.to, nested.consume_bytespan());
+        if (nested.skip_until("u"))
+          record.lastUpdated = llarp_time_t{nested.consume_integer<uint64_t>()};
+        if (msg.records.size() >= Profiling::HopStatsReplyCap)
+          throw bt_deserialize_invalid{"hop stats reply too large"};
+        msg.records.emplace_back(record);
+      }
+    }
+    if (in.skip_until("T"))
+      msg.txid = in.consume_integer<uint64_t>();
+    if (in.skip_until("V"))
+    {
+      msg.version = in.consume_integer<uint64_t>();
+      if (msg.version != llarp::constants::proto_version)
+        throw bt_deserialize_invalid{"unsupported got hop stats version"};
+    }
+    if (in.skip_until("Z"))
+      load_fixed(msg.Z, in.consume_bytespan());
   }
 
   void
@@ -331,6 +439,10 @@ namespace llarp::serialize
     if (const auto* m = dynamic_cast<const dht::FindIntroMessage*>(&msg))
       encode(out, *m);
     else if (const auto* m = dynamic_cast<const dht::FindRouterMessage*>(&msg))
+      encode(out, *m);
+    else if (const auto* m = dynamic_cast<const dht::FindHopStatsMessage*>(&msg))
+      encode(out, *m);
+    else if (const auto* m = dynamic_cast<const dht::GotHopStatsMessage*>(&msg))
       encode(out, *m);
     else if (const auto* m = dynamic_cast<const dht::GotIntroMessage*>(&msg))
       encode(out, *m);

@@ -47,7 +47,8 @@ namespace llarp::dht
 
       auto closestRCs = co_await dht.GetRouter()->nodedb()->FindManyClosestTo(
           location, IntroSetStorageRedundancy);
-      if (not co_await dht.GetRouter()->logicActor().schedule())
+      auto& logicActor = dht.GetRouter()->logicActor();
+      if (not co_await logicActor.schedule())
         co_return false;
 
       if (closestRCs.size() <= relayOrder)

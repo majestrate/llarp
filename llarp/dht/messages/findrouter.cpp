@@ -49,7 +49,8 @@ namespace llarp::dht
     // check netdb
     const auto now = dht.Now();
     const auto rc = co_await dht.GetRouter()->nodedb()->FindClosestTo(k);
-    if (not co_await dht.GetRouter()->logicActor().schedule())
+    auto& logicActor = dht.GetRouter()->logicActor();
+    if (not co_await logicActor.schedule())
       co_return false;
     if (rc.pubkey == targetKey and not rc.IsExpired(now) and not rc.ExpiresSoon(now))
     {

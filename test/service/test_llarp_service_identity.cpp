@@ -255,4 +255,27 @@ TEST_CASE("Test sign and encrypt introset", "[crypto]")
   auto crypto = CryptoManager::instance();
   CHECK(crypto->derive_subkey(blind_key, root_key, 1));
   CHECK(blind_key == maybe->derivedSigningKey);
+  CHECK(maybe->MaybeDecrypt(root_key).has_value());
+
+  PubKey invalidRoot;
+  CHECK_FALSE(maybe->MaybeDecrypt(invalidRoot).has_value());
+  invalidRoot.data()[0] = 1;
+  CHECK_FALSE(maybe->MaybeDecrypt(invalidRoot).has_value());
+
+  PrivateKey zeroKey;
+  service::EncryptedIntroSet zeroSigned = *maybe;
+  CHECK_FALSE(zeroSigned.Sign(zeroKey));
+
+  service::EncryptedIntroSet zeroSig = *maybe;
+  zeroSig.sig.Zero();
+  CHECK_FALSE(zeroSig.Verify(now));
+
+  service::EncryptedIntroSet zeroPub = *maybe;
+  zeroPub.derivedSigningKey.Zero();
+  CHECK_FALSE(zeroPub.Verify(now));
+
+  service::EncryptedIntroSet smallOrderPub = *maybe;
+  smallOrderPub.derivedSigningKey.Zero();
+  smallOrderPub.derivedSigningKey.data()[0] = 1;
+  CHECK_FALSE(smallOrderPub.Verify(now));
 }

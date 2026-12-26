@@ -131,7 +131,8 @@ namespace llarp
       std::shared_ptr<LR_StatusMessage> msg,
       std::shared_ptr<path::TransitHop> hop)
   {
-    co_await hop->owningActor().schedule();
+    auto& hopActor = hop->owningActor();
+    co_await hopActor.schedule();
     co_await SendMessage(router, nextHop, std::move(msg), std::move(hop));
   }
 

@@ -2,6 +2,7 @@ add_subdirectory(Catch2)
 add_executable(testAll
   # helpers
   check_main.cpp
+  test_router_harness.cpp
   test_util.cpp
   # actual test cases
   config/test_llarp_config_definition.cpp
@@ -12,11 +13,13 @@ add_executable(testAll
   crypto/test_llarp_crypto.cpp
   crypto/test_llarp_key_manager.cpp
   dht/test_llarp_dht_bucket.cpp
+  dht/test_llarp_hopstats.cpp
   dns/test_llarp_dns_dns.cpp
   net/test_llarp_net.cpp
   net/test_sock_addr.cpp
   nodedb/test_nodedb.cpp
   path/test_path.cpp
+  path/test_path_builder.cpp
   runtime/test_llarp_runtime_actor.cpp
   path/test_path_build_failures.cpp
   profiling/test_llarp_profiling.cpp
@@ -24,6 +27,7 @@ add_executable(testAll
   link/test_iwp_messages.cpp
   link/test_link_factory.cpp
   router/test_llarp_router_version.cpp
+  router/test_llarp_rc_caps.cpp
   routing/test_llarp_routing_transfer_traffic.cpp
   routing/test_llarp_routing_obtainexitmessage.cpp
   service/test_llarp_service_address.cpp

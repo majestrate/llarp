@@ -57,7 +57,8 @@ namespace llarp::handlers
       co_return false;
 
     auto job = std::make_shared<dns::QueryJob>(std::move(source), query, to, from);
-    actor().dispatch([this, job = std::move(job), q = query]() mutable {
+    auto& ownActor = actor();
+    ownActor.dispatch([this, job = std::move(job), q = query]() mutable {
       return DispatchHookedDNS(std::move(job), std::move(q));
     });
     co_return true;
@@ -160,7 +161,8 @@ namespace llarp::handlers
           else
             ok = false;
         }
-        if (not co_await m_Endpoint->actor().schedule())
+        auto& epActor = m_Endpoint->actor();
+        if (not co_await epActor.schedule())
           co_return false;
         for (const auto& pkt : parsed)
         {
@@ -214,7 +216,8 @@ namespace llarp::handlers
       m_DNS = dns;
 
       m_PacketRouter->AddUDPHandler(huint16_t{53}, [this, dns](net::IPPacket pkt) {
-        actor().dispatch(
+        auto& ownActor = actor();
+        ownActor.dispatch(
             [ep = shared_from_this(),
              dns_srv = dns,
              p = std::move(pkt)]() mutable -> runtime::Task<void> {
@@ -228,7 +231,8 @@ namespace llarp::handlers
                 if (co_await dns_srv->MaybeHandlePacket(std::move(dns_pkt_src), dst, src, *l4))
                   co_return;
               }
-              co_await ep->Router()->logicActor().schedule();
+              auto& logicActor = ep->Router()->logicActor();
+              co_await logicActor.schedule();
               try
               {
                 ep->HandleGotUserPacket(std::move(p));
@@ -241,8 +245,10 @@ namespace llarp::handlers
       });
     }
     else
-      m_DNS =
-          std::make_shared<dns::Server>(Loop(), Router()->logicActor(), m_DnsConfig, info.index);
+    {
+      auto& logicActor = Router()->logicActor();
+      m_DNS = std::make_shared<dns::Server>(Loop(), logicActor, m_DnsConfig, info.index);
+    }
 
     m_DNS->AddResolver(weak_from_this());
     m_DNS->Start();
@@ -478,7 +484,8 @@ namespace llarp::handlers
   TunEndpoint::Pump(llarp_time_t now)
   {
     auto self = shared_from_this();
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return;
     // flush any packets queued prior to Pump
     FlushNetworkToUserPktQueue();
@@ -486,7 +493,7 @@ namespace llarp::handlers
     co_await Endpoint::Pump(now);
 
     // flush any packets produced during Endpoint::Pump so we don't trigger a second Pump cycle
-    if (actor().on_actor())
+    if (ownActor.on_actor())
       FlushNetworkToUserPktQueue();
   }
 
@@ -528,17 +535,20 @@ namespace llarp::handlers
   TunEndpoint::HandleHookedDNSMessage(dns::Message msg)
   {
     auto self = shared_from_this();
-    co_await actor().schedule();
+    auto& ownActor = actor();
+    co_await ownActor.schedule();
 
-    auto ReplyToSNodeDNSWhenReady = [this](RouterID snode, dns::Message replyMsg, bool isV6)
-        -> runtime::Task<std::optional<dns::Message>> {
+    auto ReplyToSNodeDNSWhenReady = [this, &ownActor](
+                                        RouterID snode,
+                                        dns::Message replyMsg,
+                                        bool isV6) -> runtime::Task<std::optional<dns::Message>> {
       auto [s, tag] = co_await EnsurePathToSNode(snode);
-      co_await actor().schedule();
+      co_await ownActor.schedule();
       PopulateDNSReply(snode, s, replyMsg, isV6);
       co_return replyMsg;
     };
 
-    auto ReplyToLokiDNSWhenReady = [this, timeout = PathAlignmentTimeout()](
+    auto ReplyToLokiDNSWhenReady = [this, &ownActor, timeout = PathAlignmentTimeout()](
                                        service::Address addr,
                                        dns::Message replyMsg,
                                        bool isV6) -> runtime::Task<std::optional<dns::Message>> {
@@ -552,7 +562,7 @@ namespace llarp::handlers
       }
       MarkAddressOutbound(addr);
       auto* ctx = co_await EnsurePathToService(addr, timeout);
-      co_await actor().schedule();
+      co_await ownActor.schedule();
       PopulateDNSReply(addr, ctx, replyMsg, isV6);
       co_return replyMsg;
     };
@@ -606,7 +616,7 @@ namespace llarp::handlers
       if (snode.FromString(qname))
       {
         auto found = co_await m_router->LookupRouter(snode);
-        co_await actor().schedule();
+        co_await ownActor.schedule();
         if (found.empty())
         {
           msg.AddNXReply();
@@ -666,7 +676,7 @@ namespace llarp::handlers
       else if (service::NameIsValid(lnsName))
       {
         auto maybe = co_await LookupNameAsync(lnsName);
-        co_await actor().schedule();
+        co_await ownActor.schedule();
         if (maybe.has_value())
         {
           var::visit([&](auto&& value) { msg.AddMXReply(value.ToString(), 1); }, *maybe);
@@ -798,7 +808,7 @@ namespace llarp::handlers
       else if (service::NameIsValid(lnsName))
       {
         auto maybe = co_await LookupNameAsync(lnsName);
-        co_await actor().schedule();
+        co_await ownActor.schedule();
         if (not maybe.has_value())
         {
           log::warning(logcat, "{} lns name {} not resolved", Name(), lnsName);
@@ -841,7 +851,7 @@ namespace llarp::handlers
         co_return msg;
       }
       auto records = co_await LookupServiceAsync(name, srv_for);
-      co_await actor().schedule();
+      co_await ownActor.schedule();
       if (records.empty())
       {
         msg.AddNXReply();
@@ -951,7 +961,8 @@ namespace llarp::handlers
     m_PendingUserPackets.tryPushBack(std::move(pkt));
     if (not m_UserPacketDrainScheduled.exchange(true, std::memory_order_seq_cst))
     {
-      actor().dispatch([this, router = std::move(pkt_router)]() mutable {
+      auto& ownActor = actor();
+      ownActor.dispatch([this, router = std::move(pkt_router)]() mutable {
         return DrainUserPacketsAsync(std::move(router));
       });
     }
@@ -961,7 +972,8 @@ namespace llarp::handlers
   TunEndpoint::DrainUserPacketsAsync(std::shared_ptr<vpn::PacketRouter> pkt_router)
   {
     auto self = shared_from_this();
-    co_await actor().schedule();
+    auto& ownActor = actor();
+    co_await ownActor.schedule();
     while (true)
     {
       while (auto maybe = m_PendingUserPackets.tryPopFront())
@@ -1169,6 +1181,7 @@ namespace llarp::handlers
   void
   TunEndpoint::HandleGotUserPacket(net::IPPacket pkt)
   {
+    auto& ownActor = actor();
     net::ipv6addr_t dst, src;
     if (pkt.IsV4())
     {
@@ -1210,7 +1223,9 @@ namespace llarp::handlers
         pending_itr->second.packets.pop_front();
       pending_itr->second.packets.emplace_back(std::move(pkt));
       if (started)
-        actor().dispatch([this, addr] { return SendPacketToExitAsync(addr); });
+      {
+        ownActor.dispatch([this, addr] { return SendPacketToExitAsync(addr); });
+      }
       return;
     }
     std::variant<service::Address, RouterID> to;
@@ -1254,7 +1269,9 @@ namespace llarp::handlers
       pending_itr->second.pop_front();
     pending_itr->second.push_back(PendingEnsureSend{std::move(pkt), type, dst});
     if (started)
-      actor().dispatch([this, to] { return EnsureAndSendPacketAsync(to); });
+    {
+      ownActor.dispatch([this, to] { return EnsureAndSendPacketAsync(to); });
+    }
   }
 
   runtime::Task<void>
@@ -1262,7 +1279,8 @@ namespace llarp::handlers
   {
     auto self = shared_from_this();
     auto* ctx = co_await EnsurePathToService(addr, PathAlignmentTimeout());
-    co_await actor().schedule();
+    auto& ownActor = actor();
+    co_await ownActor.schedule();
     auto itr = m_PendingExitSends.find(addr);
     if (itr == m_PendingExitSends.end())
       co_return;
@@ -1288,7 +1306,8 @@ namespace llarp::handlers
   {
     auto self = shared_from_this();
     auto maybe = co_await EnsurePathTo(to, PathAlignmentTimeout());
-    co_await actor().schedule();
+    auto& ownActor = actor();
+    co_await ownActor.schedule();
     auto itr = m_PendingEnsureSends.find(to);
     if (itr == m_PendingEnsureSends.end())
       co_return;
@@ -1445,7 +1464,8 @@ namespace llarp::handlers
     {
       pkt.UpdateIPv6Address(src, dst);
     }
-    if (actor().on_actor() and m_NetIf and m_NetworkToUserPktQueue.empty())
+    auto& ownActor = actor();
+    if (ownActor.on_actor() and m_NetIf and m_NetworkToUserPktQueue.empty())
     {
       m_NetIf->WritePacket(pkt);
       return true;

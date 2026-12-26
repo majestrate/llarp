@@ -75,7 +75,8 @@ namespace llarp::iwp
   runtime::Task<void>
   LinkLayer::RunRecvLoop()
   {
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return;
     std::vector<Session*> touched;
     touched.reserve(8);
@@ -186,18 +187,20 @@ namespace llarp::iwp
   void
   LinkLayer::WakeupPlaintext()
   {
-    if (not actor().running())
+    auto& ownActor = actor();
+    if (not ownActor.running())
       return;
     m_PlaintextDirty.store(true, std::memory_order_seq_cst);
     if (m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
       return;
-    actor().dispatch([this] { return RunScheduledWakeup(); });
+    ownActor.dispatch([this] { return RunScheduledWakeup(); });
   }
 
   runtime::Task<void>
   LinkLayer::RunScheduledWakeup()
   {
-    if (not co_await actor().defer())
+    auto& ownActor = actor();
+    if (not co_await ownActor.defer())
     {
       m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
       co_return;
@@ -205,14 +208,14 @@ namespace llarp::iwp
     while (m_PlaintextDirty.exchange(false, std::memory_order_seq_cst))
     {
       co_await HandleWakeupPlaintext();
-      if (not co_await actor().schedule())
+      if (not co_await ownActor.schedule())
         break;
     }
     m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
-    if (m_PlaintextDirty.load(std::memory_order_seq_cst) and actor().running()
+    if (m_PlaintextDirty.load(std::memory_order_seq_cst) and ownActor.running()
         and not m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
     {
-      actor().dispatch([this] { return RunScheduledWakeup(); });
+      ownActor.dispatch([this] { return RunScheduledWakeup(); });
     }
   }
 
@@ -226,25 +229,27 @@ namespace llarp::iwp
   void
   LinkLayer::TriggerHashing(std::shared_ptr<Session> s)
   {
-    if (actor().on_actor())
+    auto& ownActor = actor();
+    if (ownActor.on_actor())
     {
       m_CollectHash.emplace(std::move(s));
-      if (actor().running() and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
-        actor().dispatch([this] { return FlushHashing(); });
+      if (ownActor.running() and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
+        ownActor.dispatch([this] { return FlushHashing(); });
       return;
     }
-    if (not actor().running())
+    if (not ownActor.running())
       return;
-    actor().dispatch([this, s = std::move(s)]() mutable { return EnqueueHashing(std::move(s)); });
+    ownActor.dispatch([this, s = std::move(s)]() mutable { return EnqueueHashing(std::move(s)); });
   }
 
   runtime::Task<void>
   LinkLayer::EnqueueHashing(std::shared_ptr<Session> s)
   {
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return;
     m_CollectHash.emplace(std::move(s));
-    if (actor().running() and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
+    if (ownActor.running() and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
       co_await FlushHashing();
     log::debug(logcat, "trigger hashing");
   }
@@ -252,7 +257,8 @@ namespace llarp::iwp
   runtime::Task<void>
   LinkLayer::FlushHashing()
   {
-    if (not co_await actor().defer())
+    auto& ownActor = actor();
+    if (not co_await ownActor.defer())
     {
       m_HashingScheduled.store(false, std::memory_order_release);
       co_return;
@@ -263,7 +269,7 @@ namespace llarp::iwp
       for (auto& session : sessions)
       {
         co_await session->TriggerHashGen();
-        if (not co_await actor().schedule())
+        if (not co_await ownActor.schedule())
         {
           m_HashingScheduled.store(false, std::memory_order_release);
           co_return;
@@ -271,17 +277,18 @@ namespace llarp::iwp
       }
     }
     m_HashingScheduled.store(false, std::memory_order_release);
-    if (not m_CollectHash.empty() and actor().running()
+    if (not m_CollectHash.empty() and ownActor.running()
         and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
     {
-      actor().dispatch([this] { return FlushHashing(); });
+      ownActor.dispatch([this] { return FlushHashing(); });
     }
   }
 
   runtime::Task<void>
   LinkLayer::HandleWakeupPlaintext()
   {
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return;
     while (auto maybe = m_PlaintextReady.tryPopFront())
     {
@@ -289,7 +296,7 @@ namespace llarp::iwp
       {
         session->ClearPlaintextQueued();
         co_await session->HandlePlaintext();
-        if (not co_await actor().schedule())
+        if (not co_await ownActor.schedule())
           co_return;
       }
     }

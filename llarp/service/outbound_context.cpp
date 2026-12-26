@@ -235,7 +235,8 @@ namespace llarp::service
   OutboundContext::HandlePathHiddenServiceFrame(
       path::Path_ptr p, const service::ProtocolFrame& frame)
   {
-    m_Endpoint->actor().dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
+    auto& epActor = m_Endpoint->actor();
+    epActor.dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
       return self->HandleHiddenServiceFrame(std::move(p), std::move(frame));
     });
     co_return true;
@@ -245,7 +246,8 @@ namespace llarp::service
   OutboundContext::HandlePathHiddenServiceFrameFast(
       path::Path_ptr p, const service::ProtocolFrame& frame)
   {
-    if (not m_Endpoint->actor().on_actor())
+    auto& epActor = m_Endpoint->actor();
+    if (not epActor.on_actor())
       return false;
     if (HandleStoppedHiddenServiceFrame(p, frame))
       return true;
@@ -253,7 +255,7 @@ namespace llarp::service
     m_GotInboundTraffic = true;
     if (m_AuthWaiter == nullptr and m_Endpoint->TryFastHiddenServiceFrame(p, frame))
       return true;
-    m_Endpoint->actor().dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
+    epActor.dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
       return self->HandleHiddenServiceFrame(std::move(p), std::move(frame));
     });
     return true;
@@ -332,8 +334,10 @@ namespace llarp::service
     // ensure we have a sender put for this convo tag
     m_DataHandler->PutSenderFor(currentConvoTag, currentIntroSet.addressKeys, false);
     // encrypt frame async
-    m_Endpoint->actor().dispatch(
+    auto& epActor = m_Endpoint->actor();
+    epActor.dispatch(
         [self = shared_from_this(),
+         &epActor,
          p = std::move(path),
          keyex = std::move(ex),
          f = std::move(frame)]() mutable -> runtime::Task<void> {
@@ -343,8 +347,7 @@ namespace llarp::service
             self->generatedIntro = false;
             co_return;
           }
-          co_await self->m_Endpoint->Loop()->sleep(
-              self->remoteIntro.latency, self->m_Endpoint->actor());
+          co_await self->m_Endpoint->Loop()->sleep(self->remoteIntro.latency, epActor);
           self->sentIntro = true;
         });
 
@@ -382,7 +385,8 @@ namespace llarp::service
           (IntrosetUpdateInterval / 2) + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
       relayOrder++;
       updatingIntroSet = true;
-      m_Endpoint->actor().dispatch(
+      auto& epActor = m_Endpoint->actor();
+      epActor.dispatch(
           [self = shared_from_this(), lookup = job, p = path]() mutable -> runtime::Task<void> {
             auto res = co_await lookup->Run(std::move(p), self->m_Endpoint->Router());
             if (not res)
@@ -583,12 +587,9 @@ namespace llarp::service
         if (first)
         {
           auto epRef = self.m_Endpoint ? self.m_Endpoint->GetSelf() : nullptr;
+          auto& builderActor = self.BuilderActor();
           self.m_router->loop()->spawn(WaitReadyTimeout(
-              self.m_router->loop(),
-              std::move(epRef),
-              self.BuilderActor(),
-              self.weak_from_this(),
-              delay));
+              self.m_router->loop(), std::move(epRef), builderActor, self.weak_from_this(), delay));
         }
       }
 
@@ -720,7 +721,8 @@ namespace llarp::service
       lastShift = now;
     if (rebuild && !BuildCooldownHit(Now()))
     {
-      BuilderActor().dispatch(
+      auto& builderActor = BuilderActor();
+      builderActor.dispatch(
           [weak = weak_from_this(), r = m_NextIntro.router]() -> runtime::Task<void> {
             if (auto self = weak.lock())
               co_await self->BuildOneAlignedTo(r);
@@ -753,7 +755,8 @@ namespace llarp::service
         ShiftIntroRouter(endpoint);
         if (m_NextIntro.router != endpoint)
         {
-          BuilderActor().dispatch(
+          auto& builderActor = BuilderActor();
+          builderActor.dispatch(
               [weak = weak_from_this(), r = m_NextIntro.router]() -> runtime::Task<void> {
                 if (auto self = weak.lock())
                   co_await self->BuildOneAlignedTo(r);
@@ -789,7 +792,8 @@ namespace llarp::service
   OutboundContext::HandleHiddenServiceFrame(path::Path_ptr p, ProtocolFrame frame)
   {
     auto self = shared_from_this();
-    co_await m_Endpoint->actor().schedule();
+    auto& epActor = m_Endpoint->actor();
+    co_await epActor.schedule();
     if (HandleStoppedHiddenServiceFrame(p, frame))
       co_return;
     m_LastInboundTraffic = m_Endpoint->Now();
@@ -879,11 +883,12 @@ namespace llarp::service
     m_WriteQueues[t].emplace_back(buf.begin(), buf.end());
     if (not m_SendScheduled.exchange(true, std::memory_order_acq_rel))
     {
-      m_Endpoint->actor().dispatch([weak = weak_from_this()]() -> runtime::Task<void> {
+      auto& epActor = m_Endpoint->actor();
+      epActor.dispatch([weak = weak_from_this(), &epActor]() -> runtime::Task<void> {
         auto self = weak.lock();
         if (not self)
           co_return;
-        if (not co_await self->m_Endpoint->actor().defer())
+        if (not co_await epActor.defer())
           co_return;
         self->m_SendScheduled.store(false, std::memory_order_release);
         self->SendPacketsToRemote();

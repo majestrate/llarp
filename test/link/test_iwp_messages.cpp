@@ -459,7 +459,8 @@ namespace
 
       linkLayer->Bind(router.get(), SockAddr{10, 0, 0, 1, huint16_t{1090}});
       session = std::make_shared<iwp::Session>(linkLayer.get(), remoteRC, remoteAI);
-      linkLayer->actor().start("iwp-test-link");
+      auto& linkActor = linkLayer->actor();
+      linkActor.start("iwp-test-link");
     }
   };
 }  // namespace
@@ -556,6 +557,7 @@ namespace llarp::iwp
 TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantly", "[iwp]")
 {
   IWPSessionTestFixture f;
+  auto& linkActor = f.linkLayer->actor();
 
   SECTION("both messages timed out in same Tick")
   {
@@ -565,27 +567,27 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
     ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
     SendAndTrack(
-        f.linkLayer->actor(),
+        linkActor,
         f.session,
         ILinkSession::Message_t(64, byte_t{0x01}),
         [&](ILinkSession::DeliveryStatus st) {
           ++first_calls;
           first_status = st;
-          f.linkLayer->actor().dispatch([s = f.session] { return s->Close(); });
+          linkActor.dispatch([s = f.session] { return s->Close(); });
         });
     SendAndTrack(
-        f.linkLayer->actor(),
+        linkActor,
         f.session,
         ILinkSession::Message_t(64, byte_t{0x02}),
         [&](ILinkSession::DeliveryStatus st) {
           ++second_calls;
           second_status = st;
         });
-    llarp::test::wait_idle(f.linkLayer->actor());
+    llarp::test::wait_idle(linkActor);
 
     const auto future = f.linkLayer->Now() + DeliveryTimeout + 10ms;
-    f.linkLayer->actor().dispatch([s = f.session, future] { return s->Tick(future); });
-    llarp::test::wait_idle(f.linkLayer->actor());
+    linkActor.dispatch([s = f.session, future] { return s->Tick(future); });
+    llarp::test::wait_idle(linkActor);
 
     REQUIRE(first_calls == 1);
     REQUIRE(second_calls == 1);
@@ -604,31 +606,31 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
     ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
     SendAndTrack(
-        f.linkLayer->actor(),
+        linkActor,
         f.session,
         ILinkSession::Message_t(64, byte_t{0x01}),
         [&](ILinkSession::DeliveryStatus st) {
           ++first_calls;
           first_status = st;
-          f.linkLayer->actor().dispatch([s = f.session] { return s->Close(); });
+          linkActor.dispatch([s = f.session] { return s->Close(); });
         });
     SendAndTrack(
-        f.linkLayer->actor(),
+        linkActor,
         f.session,
         ILinkSession::Message_t(64, byte_t{0x02}),
         [&](ILinkSession::DeliveryStatus st) {
           ++second_calls;
           second_status = st;
         });
-    llarp::test::wait_idle(f.linkLayer->actor());
+    llarp::test::wait_idle(linkActor);
 
     const auto now = f.linkLayer->Now();
-    llarp::test::run_fn(f.linkLayer->actor(), [&] {
+    llarp::test::run_fn(linkActor, [&] {
       SessionTestPeer::SetStartedAt(*f.session, 1, now + DeliveryTimeout);
     });
     const auto future = now + DeliveryTimeout + 10ms;
-    f.linkLayer->actor().dispatch([s = f.session, future] { return s->Tick(future); });
-    llarp::test::wait_idle(f.linkLayer->actor());
+    linkActor.dispatch([s = f.session, future] { return s->Tick(future); });
+    llarp::test::wait_idle(linkActor);
 
     REQUIRE(first_calls == 1);
     REQUIRE(second_calls == 1);
@@ -644,6 +646,7 @@ TEST_CASE(
     "IWP Session::HandleACKS handles completion callback calling Close() reentrantly", "[iwp]")
 {
   IWPSessionTestFixture f;
+  auto& linkActor = f.linkLayer->actor();
 
   int first_calls = 0;
   int second_calls = 0;
@@ -651,31 +654,31 @@ TEST_CASE(
   ILinkSession::DeliveryStatus second_status = ILinkSession::DeliveryStatus::eDeliverySuccess;
 
   SendAndTrack(
-      f.linkLayer->actor(),
+      linkActor,
       f.session,
       ILinkSession::Message_t(64, byte_t{0x01}),
       [&](ILinkSession::DeliveryStatus st) {
         ++first_calls;
         first_status = st;
-        f.linkLayer->actor().dispatch([s = f.session] { return s->Close(); });
+        linkActor.dispatch([s = f.session] { return s->Close(); });
       });
   SendAndTrack(
-      f.linkLayer->actor(),
+      linkActor,
       f.session,
       ILinkSession::Message_t(64, byte_t{0x02}),
       [&](ILinkSession::DeliveryStatus st) {
         ++second_calls;
         second_status = st;
       });
-  llarp::test::wait_idle(f.linkLayer->actor());
+  llarp::test::wait_idle(linkActor);
 
   auto ack = CreatePacket(Command::eACKS, 9, 0, 0);
   llarp::write_host_as_big(uint64_t{0}, ack.data() + CommandOverhead + PacketOverhead);
   ack[PacketOverhead + 10] = byte_t{0b0000'0001};
 
-  f.linkLayer->actor().dispatch(
+  linkActor.dispatch(
       [s = f.session, &ack] { return SessionTestPeer::HandleACKS(*s, ack); });
-  llarp::test::wait_idle(f.linkLayer->actor());
+  llarp::test::wait_idle(linkActor);
 
   REQUIRE(first_calls == 1);
   REQUIRE(second_calls == 1);
@@ -691,6 +694,7 @@ TEST_CASE(
     "IWP Session::HandleMACK handles completion callback calling Close() reentrantly", "[iwp]")
 {
   IWPSessionTestFixture f;
+  auto& linkActor = f.linkLayer->actor();
 
   std::array<int, 3> calls{0, 0, 0};
   std::array<ILinkSession::DeliveryStatus, 3> status{
@@ -699,16 +703,16 @@ TEST_CASE(
       ILinkSession::DeliveryStatus::eDeliveryDropped};
 
   SendAndTrack(
-      f.linkLayer->actor(),
+      linkActor,
       f.session,
       ILinkSession::Message_t(64, byte_t{0x01}),
       [&](ILinkSession::DeliveryStatus st) {
         ++calls[0];
         status[0] = st;
-        f.linkLayer->actor().dispatch([s = f.session] { return s->Close(); });
+        linkActor.dispatch([s = f.session] { return s->Close(); });
       });
   SendAndTrack(
-      f.linkLayer->actor(),
+      linkActor,
       f.session,
       ILinkSession::Message_t(64, byte_t{0x02}),
       [&](ILinkSession::DeliveryStatus st) {
@@ -716,14 +720,14 @@ TEST_CASE(
         status[1] = st;
       });
   SendAndTrack(
-      f.linkLayer->actor(),
+      linkActor,
       f.session,
       ILinkSession::Message_t(64, byte_t{0x03}),
       [&](ILinkSession::DeliveryStatus st) {
         ++calls[2];
         status[2] = st;
       });
-  llarp::test::wait_idle(f.linkLayer->actor());
+  llarp::test::wait_idle(linkActor);
 
   auto mack = CreatePacket(Command::eMACK, 1 + (2 * sizeof(uint64_t)), 0, 0);
   mack[PacketOverhead + CommandOverhead] = byte_t{2};
@@ -731,7 +735,7 @@ TEST_CASE(
   llarp::write_host_as_big(uint64_t{0}, ptr);
   llarp::write_host_as_big(uint64_t{1}, ptr + sizeof(uint64_t));
 
-  llarp::test::run_fn(f.linkLayer->actor(), [&] { SessionTestPeer::HandleMACK(*f.session, mack); });
+  llarp::test::run_fn(linkActor, [&] { SessionTestPeer::HandleMACK(*f.session, mack); });
 
   REQUIRE(calls[0] == 1);
   REQUIRE(calls[1] == 1);

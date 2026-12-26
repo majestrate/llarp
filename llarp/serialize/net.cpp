@@ -9,9 +9,13 @@
 #include <llarp/profiling.hpp>
 #include <llarp/router_id.hpp>
 
+#include <algorithm>
+#include <ranges>
 #include <arpa/inet.h>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace llarp::serialize
 {
@@ -149,6 +153,7 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const RouterProfile& profile)
   {
+    out.append("d", profile.lastDecay.count());
     out.append("g", profile.connectGoodCount);
     out.append("p", profile.pathSuccessCount);
     out.append("q", profile.pathTimeoutCount);
@@ -161,6 +166,8 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, RouterProfile& profile)
   {
+    if (in.skip_until("d"))
+      profile.lastDecay = llarp_time_t{in.consume_integer<uint64_t>()};
     if (in.skip_until("g"))
       profile.connectGoodCount = in.consume_integer<uint64_t>();
     if (in.skip_until("p"))
@@ -180,10 +187,33 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const Profiling& profiling)
   {
+    std::vector<std::string> keys;
+    keys.reserve(profiling.m_Profiles.size() + 1);
     for (const auto& [id, profile] : profiling.m_Profiles)
+      keys.emplace_back(id.ToView());
+    keys.emplace_back("pairs");
+    std::ranges::sort(keys);
+    for (const auto& key : keys)
     {
-      auto nested = out.append_dict(id.ToView());
-      encode(nested, profile);
+      if (key == "pairs")
+      {
+        auto pairs = out.append_list("pairs");
+        for (const auto& [pairKey, profile] : profiling.m_Pairs)
+        {
+          auto nested = pairs.append_dict();
+          nested.append("d", profile.lastDecay.count());
+          nested.append_span("f", pairKey.from);
+          nested.append("p", profile.successCount);
+          nested.append("q", profile.timeoutCount);
+          nested.append("s", profile.failCount);
+          nested.append_span("t", pairKey.to);
+          nested.append("u", profile.lastUpdated.count());
+        }
+        continue;
+      }
+      const RouterID id{reinterpret_cast<const byte_t*>(key.data())};
+      auto nested = out.append_dict(key);
+      encode(nested, profiling.m_Profiles.at(id));
     }
   }
 
@@ -191,11 +221,39 @@ namespace llarp::serialize
   BEncode::decode(bt_dict_consumer& in, Profiling& profiling)
   {
     profiling.m_Profiles.clear();
+    profiling.m_Pairs.clear();
     while (in)
     {
-      auto [rid, subdict] = in.next_dict_consumer();
-      if (rid.size() != RouterID::SIZE)
+      const auto key = in.key();
+      if (key == "pairs")
+      {
+        auto list = in.next_list_consumer().second;
+        while (not list.is_finished())
+        {
+          auto nested = list.consume_dict_consumer();
+          PairKey pairKey;
+          PairProfile profile;
+          if (nested.skip_until("d"))
+            profile.lastDecay = llarp_time_t{nested.consume_integer<uint64_t>()};
+          if (nested.skip_until("f"))
+            load_fixed(pairKey.from, nested.consume_bytespan());
+          if (nested.skip_until("p"))
+            profile.successCount = nested.consume_integer<uint64_t>();
+          if (nested.skip_until("q"))
+            profile.timeoutCount = nested.consume_integer<uint64_t>();
+          if (nested.skip_until("s"))
+            profile.failCount = nested.consume_integer<uint64_t>();
+          if (nested.skip_until("t"))
+            load_fixed(pairKey.to, nested.consume_bytespan());
+          if (nested.skip_until("u"))
+            profile.lastUpdated = llarp_time_t{nested.consume_integer<uint64_t>()};
+          profiling.m_Pairs.emplace(pairKey, profile);
+        }
+        continue;
+      }
+      if (key.size() != RouterID::SIZE)
         throw bt_deserialize_invalid{"invalid RouterID"};
+      auto [rid, subdict] = in.next_dict_consumer();
       RouterProfile profile;
       decode(subdict, profile);
       profiling.m_Profiles.emplace(reinterpret_cast<const byte_t*>(rid.data()), profile);

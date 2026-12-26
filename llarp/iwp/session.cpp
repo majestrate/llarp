@@ -86,18 +86,19 @@ namespace llarp::iwp
   Session::HandleLIM(const LinkIntroMessage& msg)
   {
     auto self = shared_from_this();
-    if (not co_await m_Parent->actor().schedule())
+    auto& linkActor = m_Parent->actor();
+    if (not co_await linkActor.schedule())
       co_return false;
     switch (m_LimState)
     {
       case LimState::Inbound:
-        m_Parent->actor().dispatch([self, msg] { return self->HandleInboundLIM(msg); });
+        linkActor.dispatch([self, msg] { return self->HandleInboundLIM(msg); });
         break;
       case LimState::Outbound:
-        m_Parent->actor().dispatch([self, msg] { return self->HandleOutboundLIM(msg); });
+        linkActor.dispatch([self, msg] { return self->HandleOutboundLIM(msg); });
         break;
       case LimState::Reneg:
-        m_Parent->actor().dispatch([self, msg] { return self->HandleRenegLIM(msg); });
+        linkActor.dispatch([self, msg] { return self->HandleRenegLIM(msg); });
         break;
     }
     co_return true;
@@ -168,8 +169,9 @@ namespace llarp::iwp
   Session::HandleOutboundLIM(LinkIntroMessage msg)
   {
     auto self = shared_from_this();
+    auto& linkActor = m_Parent->actor();
     const bool valid = co_await msg.Verify(m_Parent->Worker());
-    if (not co_await m_Parent->actor().schedule())
+    if (not co_await linkActor.schedule())
       co_return;
     if (m_State == State::Closed)
       co_return;
@@ -189,7 +191,7 @@ namespace llarp::iwp
     m_RemoteRC = msg.rc;
     m_LimState = LimState::Reneg;
     const auto st = co_await SendOurLIM();
-    if (not co_await m_Parent->actor().schedule())
+    if (not co_await linkActor.schedule())
       co_return;
     if (m_State == State::Closed)
       co_return;
@@ -931,6 +933,7 @@ namespace llarp::iwp
   Session::GenerateAndSendIntro()
   {
     auto self = shared_from_this();
+    auto& linkActor = m_Parent->actor();
     TunnelNonce N;
     Randomize(N);
     ILinkSession::Packet_t req(INTROSIZE + PacketOverhead);
@@ -956,14 +959,14 @@ namespace llarp::iwp
       log::error(logcat, "failed to transport_dh_client on outbound session to {}", m_RemoteAddr);
       co_return;
     }
-    if (not co_await m_Parent->actor().schedule())
+    if (not co_await linkActor.schedule())
       co_return;
     if (m_State == State::Closed)
       co_return;
     std::ranges::copy(Z, req.data() + PacketOverhead + (INTROSIZE - Signature::SIZE));
     CryptoManager::instance()->randbytes(req.data() + HMACSIZE, TUNNONCESIZE);
     co_await EncryptAndSend(req);
-    if (not co_await m_Parent->actor().schedule())
+    if (not co_await linkActor.schedule())
       co_return;
     m_State = State::Introduction;
     m_SessionKey = derived_key;
@@ -1159,6 +1162,7 @@ namespace llarp::iwp
     auto keepalive = weak_from_this().lock();
     if (m_PlaintextEmpty.test_and_set())
       co_return;
+    auto& linkActor = m_Parent->actor();
     static constexpr size_t MaxPlaintextBatch = 64;
     // Drain all currently buffered decrypted packets from m_PlaintextRecv into the
     // sequence-ordered map so out-of-order completions from parallel decrypt workers never
@@ -1210,14 +1214,14 @@ namespace llarp::iwp
           break;
         case Command::eDATA:
           co_await HandleDATA(result);
-          if (not co_await m_Parent->actor().schedule())
+          if (not co_await linkActor.schedule())
             co_return;
           m_LastRX = m_Parent->Now();
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eACKS:
           co_await HandleACKS(result);
-          if (not co_await m_Parent->actor().schedule())
+          if (not co_await linkActor.schedule())
             co_return;
           m_LastRX = m_Parent->Now();
           m_ConsecutiveTXTimeouts = 0;
@@ -1229,14 +1233,14 @@ namespace llarp::iwp
           break;
         case Command::eNACK:
           co_await HandleNACK(result);
-          if (not co_await m_Parent->actor().schedule())
+          if (not co_await linkActor.schedule())
             co_return;
           m_LastRX = m_Parent->Now();
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eCLOS:
           co_await HandleCLOS(result);
-          if (not co_await m_Parent->actor().schedule())
+          if (not co_await linkActor.schedule())
             co_return;
           m_LastRX = m_Parent->Now();
           m_ConsecutiveTXTimeouts = 0;
@@ -1265,7 +1269,7 @@ namespace llarp::iwp
       {
         auto toDeliver = std::exchange(m_VerifiedDeliverBatch, {});
         auto* link = m_Parent;
-        link->actor().dispatch(
+        linkActor.dispatch(
             [self = shared_from_this(), link, batch = std::move(toDeliver)]() mutable {
               return link->Events().HandleLinkMessages(self, std::move(batch));
             });
@@ -1273,7 +1277,7 @@ namespace llarp::iwp
       if (not m_PendingVerifyBatch.empty())
       {
         auto batch = std::exchange(m_PendingVerifyBatch, {});
-        m_Parent->actor().dispatch([self = shared_from_this(), batch = std::move(batch)]() mutable {
+        linkActor.dispatch([self = shared_from_this(), batch = std::move(batch)]() mutable {
           return self->VerifyManyAsync(std::move(batch));
         });
       }

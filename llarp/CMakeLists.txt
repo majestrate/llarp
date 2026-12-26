@@ -185,14 +185,17 @@ add_library(lokinet-dht
   dht/context.cpp
   dht/dht.cpp
   dht/explorenetworkjob.cpp
-  dht/localtaglookup.cpp
-  dht/localrouterlookup.cpp
-  dht/localserviceaddresslookup.cpp
+  dht/hopstatslookup.cpp
+  dht/relayedtaglookup.cpp
+  dht/relayedrouterlookup.cpp
+  dht/relayedserviceaddresslookup.cpp
   dht/message.cpp
   dht/messages/findintro.cpp
   dht/messages/findrouter.cpp
+  dht/messages/findhopstats.cpp
   dht/messages/gotintro.cpp
   dht/messages/gotrouter.cpp
+  dht/messages/gothopstats.cpp
   dht/messages/pubintro.cpp
   dht/messages/findname.cpp
   dht/messages/gotname.cpp

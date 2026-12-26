@@ -92,6 +92,8 @@ namespace llarp::path
   constexpr PathRole ePathRoleSVC = (1 << 3);
   /// dht message capable
   constexpr PathRole ePathRoleDHT = (1 << 4);
+  /// hidden service intro path
+  constexpr PathRole ePathRoleIntro = (1 << 5);
 
   // forward declare
   struct Path;
@@ -132,7 +134,7 @@ namespace llarp::path
 
     /// count the number of paths that will exist at this timestamp in future
     size_t
-    NumPathsExistingAt(llarp_time_t futureTime) const;
+    NumPathsExistingAt(llarp_time_t futureTime, PathRole roles = ePathRoleAny) const;
 
     virtual void
     HandlePathBuilt(Path_ptr path) = 0;
@@ -188,6 +190,10 @@ namespace llarp::path
     /// get the number of paths in this status
     size_t
     NumInStatus(PathStatus st) const;
+
+    /// get the number of paths in this status that support the given roles
+    size_t
+    NumInStatus(PathStatus st, PathRole roles) const;
 
     /// get the total number of tracked paths in any status
     size_t

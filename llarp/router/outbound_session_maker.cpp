@@ -580,14 +580,16 @@ namespace llarp
 
     if (established or not localRefusal)
     {
-      _profiler->Actor().dispatch([this, router, established]() -> runtime::Task<void> {
+      auto& profilerActor = _profiler->Actor();
+      profilerActor.dispatch([this, router, established]() -> runtime::Task<void> {
         if (established)
           co_await _profiler->MarkConnectSuccess(router);
         else
           co_await _profiler->MarkConnectTimeout(router);
       });
 
-      _reachability.Actor().dispatch([this, router, established, now]() -> runtime::Task<void> {
+      auto& reachabilityActor = _reachability.Actor();
+      reachabilityActor.dispatch([this, router, established, now]() -> runtime::Task<void> {
         if (established)
           co_await _reachability.RecordSuccess(router);
         else

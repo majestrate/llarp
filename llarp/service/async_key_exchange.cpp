@@ -83,7 +83,8 @@ namespace llarp::service
       co_return nullptr;
     }
 
-    if (not co_await self->handler->actor().schedule())
+    auto& handlerActor = self->handler->actor();
+    if (not co_await handlerActor.schedule())
       co_return nullptr;
     // put values
     self->handler->PutSenderFor(self->msg.tag, self->m_remote, false);

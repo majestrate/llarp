@@ -274,7 +274,7 @@ namespace llarp::service
           Name());
       m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
         if (auto k = weak.lock())
-          co_await self->BuildOne();
+          co_await self->BuildOne(self->GetRoles());
       });
       return;
     }
@@ -315,7 +315,7 @@ namespace llarp::service
       {
         m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
           if (auto k = weak.lock())
-            co_await self->ManualRebuild(1);
+            co_await self->ManualRebuild(1, self->GetRoles());
         });
       }
       return;
@@ -517,7 +517,7 @@ namespace llarp::service
     if (m_OrderedSend.HasStalledGap())
       FlushOrderedSend();
 
-    if (NumInStatus(path::ePathEstablished) > 1)
+    if (NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
     {
       for (const auto& item : m_StartupLNSMappings)
       {
@@ -927,13 +927,13 @@ namespace llarp::service
     {
       RegenAndPublishIntroSet();
     }
-    else if (NumInStatus(path::ePathEstablished) < 3)
+    else if (NumInStatus(path::ePathEstablished, path::ePathRoleIntro) < 3)
     {
       if (introSet().HasExpiredIntros(now))
       {
         m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
           if (auto k = weak.lock())
-            co_await self->ManualRebuild(1);
+            co_await self->ManualRebuild(1, self->GetRoles());
         });
       }
     }
@@ -995,7 +995,7 @@ namespace llarp::service
       return false;
 
     // wait for all pending builds to settle before republishing introset.
-    if (NumInStatus(path::ePathBuilding) > 0)
+    if (NumInStatus(path::ePathBuilding, path::ePathRoleIntro) > 0)
       return false;
 
     const auto& lastEventAt = m_state->m_LastPublishAttempt;
@@ -1216,7 +1216,7 @@ namespace llarp::service
   {
     path::Path::UniqueEndpointSet_t paths;
     ForEachPath([&paths](auto path) {
-      if (path and path->IsReady())
+      if (path and path->IsReady() and path->SupportsAllRoles(path::ePathRoleIntro))
         paths.insert(path);
     });
     return paths;
@@ -1361,7 +1361,8 @@ namespace llarp::service
     if (not m_KnownRoutersFilter.Insert(router))
       return;
     auto db = Router()->nodedb();
-    db->actor().dispatch([weak = GetWeak(), self = this, db, router]() -> runtime::Task<void> {
+    auto& dbActor = db->actor();
+    dbActor.dispatch([weak = GetWeak(), self = this, db, router]() -> runtime::Task<void> {
       auto keepalive = weak.lock();
       if (not keepalive)
         co_return;
@@ -1391,7 +1392,8 @@ namespace llarp::service
     routing::DHTMessage msg;
     const auto txid = GenTXID();
     msg.M.emplace_back(std::make_unique<FindRouterMessage>(txid, router));
-    co_await path->owningActor().schedule();
+    auto& pathActor = path->owningActor();
+    co_await pathActor.schedule();
     msg.S = path->NextSeqNo();
     const bool sent = co_await path->SendRoutingMessage(msg, Router());
     co_await m_Actor.schedule();
@@ -1808,15 +1810,15 @@ namespace llarp::service
   void
   Endpoint::HandlePathDied(path::Path_ptr p)
   {
-    m_router->routerProfiling().Actor().dispatch([profiling = &m_router->routerProfiling(), p]() {
-      return profiling->MarkPathTimeout(p.get());
-    });
-    m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
-      if (auto k = weak.lock())
-        co_await self->ManualRebuild(1);
-    });
     path::Builder::HandlePathDied(p);
-    RegenAndPublishIntroSet();
+    if (p and p->SupportsAllRoles(path::ePathRoleIntro))
+    {
+      m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
+        if (auto k = weak.lock())
+          co_await self->ManualRebuild(1, self->GetRoles());
+      });
+      RegenAndPublishIntroSet();
+    }
   }
 
   bool
@@ -2711,7 +2713,8 @@ namespace llarp::service
         const auto overhead = ev.overhead;
         const auto total_size = ev.total_size;
         const auto tag = ev.tag;
-        if (&ev.path->owningActor() == &m_Actor)
+        auto& pathActor = ev.path->owningActor();
+        if (&pathActor == &m_Actor)
         {
           if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r))
           {
@@ -2722,7 +2725,7 @@ namespace llarp::service
         else
         {
           auto path = std::move(ev.path);
-          path->owningActor().dispatch(
+          pathActor.dispatch(
               [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r]() mutable {
                 p->SubmitEncodedUpstream(std::move(payload), nonce, r);
               });
@@ -2906,10 +2909,17 @@ namespace llarp::service
     if (BuildCooldownHit(now))
       return false;
     const auto requiredPaths = std::max(numDesiredPaths, path::min_intro_paths);
-    if (NumInStatus(path::ePathBuilding) >= requiredPaths)
+    if (NumInStatus(path::ePathBuilding, path::ePathRoleIntro) >= requiredPaths)
       return false;
-    return NumPathsExistingAt(now + (path::default_lifetime - path::intro_path_spread))
+    return NumPathsExistingAt(
+               now + (path::default_lifetime - path::intro_path_spread), path::ePathRoleIntro)
         < requiredPaths;
+  }
+
+  path::PathRole
+  Endpoint::GetRoles() const
+  {
+    return path::ePathRoleIntro;
   }
 
   AbstractRouter*
@@ -2996,7 +3006,10 @@ namespace llarp::service
     });
 
     if (m_ExitMap.Empty())
-      m_router->logicActor().dispatch([poker = m_router->routePoker()] { return poker->Down(); });
+    {
+      auto& logicActor = m_router->logicActor();
+      logicActor.dispatch([poker = m_router->routePoker()] { return poker->Down(); });
+    }
   }
 
   void
@@ -3013,7 +3026,10 @@ namespace llarp::service
     });
 
     if (m_ExitMap.Empty())
-      m_router->logicActor().dispatch([poker = m_router->routePoker()] { return poker->Down(); });
+    {
+      auto& logicActor = m_router->logicActor();
+      logicActor.dispatch([poker = m_router->routePoker()] { return poker->Down(); });
+    }
   }
 
   std::optional<AuthInfo>

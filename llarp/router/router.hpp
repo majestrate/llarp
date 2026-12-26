@@ -77,10 +77,14 @@ namespace llarp
     pathBuildLimiter() override;
 
     runtime::Task<void>
-    RecordPathBuildFailure(RouterID relay) override;
+    RecordPathBuildFailure(
+        std::span<const RouterID> hops, std::optional<RouterID> failedAt) override;
 
     runtime::Task<bool>
     IsInvalidRelay(RouterID relay) const override;
+
+    runtime::Task<void>
+    QueryHopStats(RouterID target, std::optional<RouterID> peer = std::nullopt) override;
 
     path::TransitWorker&
     transitWorker() override;

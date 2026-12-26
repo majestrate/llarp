@@ -1,5 +1,6 @@
 #pragma once
 
+#include <llarp/constants/path.hpp>
 #include <llarp/path/pathset.hpp>
 #include <llarp/util/decaying_hashset.hpp>
 
@@ -129,11 +130,23 @@ namespace llarp::path
     runtime::Task<void>
     BuildOneAlignedTo(RouterID endpoint) override;
 
+    /// Build a path ending at endpoint and wait until it is ready or the build times out.
+    runtime::Task<Path_ptr>
+    BuildAndWaitAlignedTo(
+        RouterID endpoint, PathRole roles = ePathRoleDHT, llarp_time_t lifetime = short_lifetime);
+
     runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsAlignedToForBuild(RouterID endpoint, std::set<RouterID> exclude = {});
 
     void
     Build(std::vector<RouterContact> hops, PathRole roles = ePathRoleAny) override;
+
+    /// Start a path build and return the path, or nullptr if the build cannot start.
+    Path_ptr
+    StartBuild(
+        std::vector<RouterContact> hops,
+        PathRole roles = ePathRoleAny,
+        llarp_time_t lifetime = default_lifetime);
 
     runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;

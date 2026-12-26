@@ -33,6 +33,14 @@ namespace llarp::path
 {
   static auto logcat = log::Cat("path");
 
+  static void
+  QueryPairHopStats(AbstractRouter* r, const RouterID& from, const RouterID& to)
+  {
+    auto& logicActor = r->logicActor();
+    logicActor.dispatch([r, from, to] { return r->QueryHopStats(from, to); });
+    logicActor.dispatch([r, from, to] { return r->QueryHopStats(to, from); });
+  }
+
   Path::Path(
       const std::vector<RouterContact>& h,
       std::weak_ptr<PathSet> pathset,
@@ -99,7 +107,13 @@ namespace llarp::path
   bool
   Path::SupportsAnyRoles(PathRole roles) const
   {
-    return roles == ePathRoleAny || (_role | roles) != 0;
+    // Intro paths and legacy role-0 paths can fill any role.
+    if (_role == ePathRoleAny or SupportsAllRoles(ePathRoleIntro))
+      return true;
+    // DHT-only probe paths are not intro, exit, or hidden-service paths.
+    if (roles == ePathRoleAny)
+      return not SupportsAllRoles(ePathRoleDHT);
+    return (_role & roles) != 0;
   }
 
   void
@@ -255,15 +269,17 @@ namespace llarp::path
       ++index;
     }
 
+    auto& actor = owningActor();
     if ((currentStatus & LR_StatusRecord::SUCCESS) == LR_StatusRecord::SUCCESS)
     {
       log::debug(logcat, "LR_Status message processed, path build successful");
       auto self = shared_from_this();
-      if (co_await owningActor().schedule())
+      if (co_await actor.schedule())
         co_await HandlePathConfirmMessage(r);
     }
     else
     {
+      std::optional<size_t> failedIndex;
       if (failedAt)
       {
         log::warning(
@@ -273,11 +289,57 @@ namespace llarp::path
             *failedAt,
             LRStatusCodeToString(currentStatus),
             HopsString());
-        co_await r->routerProfiling().MarkHopFail(*failedAt);
-        co_await r->RecordPathBuildFailure(*failedAt);
+        for (size_t hopIdx = 0; hopIdx < hops.size(); ++hopIdx)
+        {
+          if (hops[hopIdx].rc.pubkey == *failedAt)
+          {
+            failedIndex = hopIdx;
+            break;
+          }
+        }
+        // failedAt is the hop that could not be reached, except first-hop
+        // congestion and decrypt errors, which implicate the reporting hop.
+        if (failedIndex and *failedIndex > 0)
+        {
+          const auto& prev = hops[*failedIndex - 1].rc.pubkey;
+          if (currentStatus & LR_StatusRecord::FAIL_TIMEOUT)
+            co_await r->routerProfiling().MarkPairTimeout(prev, *failedAt);
+          else
+            co_await r->routerProfiling().MarkPairFail(prev, *failedAt);
+        }
+        else if (failedIndex and hops.size() > 1)
+        {
+          co_await r->routerProfiling().MarkPairFail(hops[0].rc.pubkey, hops[1].rc.pubkey);
+        }
+        else
+          co_await r->routerProfiling().MarkHopFail(*failedAt);
       }
       else
-        co_await r->routerProfiling().MarkPathFail(this);
+        co_await r->routerProfiling().MarkPathFail(*this);
+
+      std::vector<RouterID> hopIDs;
+      hopIDs.reserve(hops.size());
+      for (const auto& hop : hops)
+        hopIDs.emplace_back(hop.rc.pubkey);
+      co_await r->RecordPathBuildFailure(hopIDs, failedAt);
+      // Probe paths exist to fetch hop stats; a failed probe must not spawn more queries.
+      if (not SupportsAllRoles(ePathRoleDHT))
+      {
+        if (failedIndex and *failedIndex > 0)
+        {
+          QueryPairHopStats(r, hops[*failedIndex - 1].rc.pubkey, hops[*failedIndex].rc.pubkey);
+        }
+        else if (failedIndex and hops.size() > 1)
+        {
+          QueryPairHopStats(r, hops[0].rc.pubkey, hops[1].rc.pubkey);
+        }
+        else
+        {
+          auto& logicActor = r->logicActor();
+          for (const auto& hop : hops)
+            logicActor.dispatch([r, id = hop.rc.pubkey] { return r->QueryHopStats(id); });
+        }
+      }
       log::debug(logcat, "LR_Status message processed, path build failed");
 
       if (currentStatus & LR_StatusRecord::FAIL_TIMEOUT)
@@ -301,14 +363,6 @@ namespace llarp::path
             logcat,
             "Path build failed due to one or more nodes considered an "
             "invalid destination");
-        if (failedAt)
-        {
-          auto nodedb = r->nodedb();
-          nodedb->actor().dispatch([nodedb, router = *failedAt] {
-            log::info(logcat, "router {} is deregistered so we remove it", router);
-            return nodedb->Remove(router);
-          });
-        }
       }
       else if (currentStatus & LR_StatusRecord::FAIL_CANNOT_CONNECT)
       {
@@ -339,7 +393,7 @@ namespace llarp::path
       if (failedAt)
         edge = *failedAt;
       auto self = shared_from_this();
-      if (co_await owningActor().schedule())
+      if (co_await actor.schedule())
       {
         EnterState(ePathFailed, r->Now());
         if (auto parent = m_PathSet.lock())
@@ -412,7 +466,7 @@ namespace llarp::path
       for (const auto& hop : hops)
         newHops.emplace_back(hop.rc);
       log::info(logcat, "{} rebuilding on {}", Name(), ShortName());
-      parent->Build(newHops);
+      parent->Build(newHops, Role());
     }
   }
 
@@ -450,10 +504,18 @@ namespace llarp::path
         const auto dlt = now - buildStarted;
         if (dlt >= path::build_timeout)
         {
-          log::warning(logcat, "{} waited for {} and no path was built", Name(), ToString(dlt));
-          co_await r->routerProfiling().MarkPathFail(this);
-          if (not co_await owningActor().schedule())
-            co_return;
+          if (m_GotConfirm)
+          {
+            log::warning(
+                logcat,
+                "{} confirmed but latency test did not complete after {}",
+                Name(),
+                ToString(dlt));
+          }
+          else
+          {
+            log::warning(logcat, "{} waited for {} and no path was built", Name(), ToString(dlt));
+          }
           EnterState(ePathExpired, now);
           co_return;
         }
@@ -468,14 +530,16 @@ namespace llarp::path
     // check to see if this path is dead
     if (_status == ePathEstablished)
     {
+      auto& actor = owningActor();
       auto dlt = now - m_LastLatencyTestTime;
       if (dlt > path::latency_interval && m_LastLatencyTestID == 0)
       {
         co_await SendLatencyMessage(r);
         // latency test FEC
-        owningActor().dispatch(
-            [loop = r->loop(), self = shared_from_this(), router = r]() -> runtime::Task<void> {
-              co_await loop->sleep(2s, self->owningActor());
+        actor.dispatch(
+            [loop = r->loop(), self = shared_from_this(), router = r, &actor]()
+                -> runtime::Task<void> {
+              co_await loop->sleep(2s, actor);
               if (self->m_LastLatencyTestID)
                 co_await self->SendLatencyMessage(router);
             });
@@ -485,9 +549,13 @@ namespace llarp::path
       if (dlt >= path::alive_timeout)
       {
         log::warning(logcat, "{} waited for {} and path looks dead", Name(), ToString(dlt));
-        co_await r->routerProfiling().MarkPathFail(this);
-        if (not co_await owningActor().schedule())
-          co_return;
+        // Probe paths must not mark investigated hops timed out.
+        if (not SupportsAllRoles(ePathRoleDHT))
+        {
+          co_await r->routerProfiling().MarkPathTimeout(*this);
+          if (not co_await actor.schedule())
+            co_return;
+        }
         EnterState(ePathTimeout, now);
       }
     }
@@ -688,7 +756,8 @@ namespace llarp::path
   Path::HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    co_await owningActor().schedule();
+    auto& actor = owningActor();
+    co_await actor.schedule();
     if (not m_UpstreamReplayFilter.Insert(Y))
       co_return false;
     TrafficEvent_t pkt{std::move(X), Y};
@@ -701,8 +770,9 @@ namespace llarp::path
   Path::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    if (not r->logicActor().on_actor())
-      co_await r->logicActor().schedule();
+    auto& logicActor = r->logicActor();
+    if (not logicActor.on_actor())
+      co_await logicActor.schedule();
     if (not m_DownstreamReplayFilter.Insert(Y))
       co_return false;
     TrafficEvent_t pkt{std::move(X), Y};
@@ -712,6 +782,12 @@ namespace llarp::path
 
   /// how long we wait for a path to become active again after it times out
   constexpr auto PathReanimationTimeout = 45s;
+
+  bool
+  Path::GotConfirm() const noexcept
+  {
+    return m_GotConfirm;
+  }
 
   bool
   Path::Expired(llarp_time_t now) const
@@ -847,7 +923,8 @@ namespace llarp::path
     if (downstreams.size() == 1)
     {
       auto& [path, msgs] = *downstreams.begin();
-      path->owningActor().dispatch([p = path, batch = std::move(msgs), router]() mutable {
+      auto& pathActor = path->owningActor();
+      pathActor.dispatch([p = path, batch = std::move(msgs), router]() mutable {
         p->EnqueueDownstreamChunk(std::move(batch), router);
       });
     }
@@ -878,10 +955,10 @@ namespace llarp::path
             chunk.reserve(end - b.idx);
             for (; b.idx < end; ++b.idx)
               chunk.emplace_back(std::move(b.msgs[b.idx]));
-            b.path->owningActor().dispatch(
-                [p = b.path, batch = std::move(chunk), router]() mutable {
-                  p->EnqueueDownstreamChunk(std::move(batch), router);
-                });
+            auto& pathActor = b.path->owningActor();
+            pathActor.dispatch([p = b.path, batch = std::move(chunk), router]() mutable {
+              p->EnqueueDownstreamChunk(std::move(batch), router);
+            });
             return b.idx < b.msgs.size();
           });
     }
@@ -890,14 +967,14 @@ namespace llarp::path
   void
   Path::EnqueueDownstreamChunk(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r)
   {
-    if (msgs.empty() or not owningActor().running())
+    auto& actor = owningActor();
+    if (msgs.empty() or not actor.running())
       return;
     m_PendingDownstreamChunks.emplace_back(std::move(msgs));
     if (m_DrainingDownstream)
       return;
     m_DrainingDownstream = true;
-    owningActor().dispatch(
-        [self = shared_from_this(), r]() { return self->DrainDownstreamChunks(r); });
+    actor.dispatch([self = shared_from_this(), r]() { return self->DrainDownstreamChunks(r); });
   }
 
   runtime::Task<void>
@@ -913,7 +990,8 @@ namespace llarp::path
       }
     } guard{m_DrainingDownstream};
 
-    if (not co_await owningActor().schedule())
+    auto& actor = owningActor();
+    if (not co_await actor.schedule())
       co_return;
 
     while (not m_PendingDownstreamChunks.empty())
@@ -921,23 +999,23 @@ namespace llarp::path
       auto chunk = std::move(m_PendingDownstreamChunks.front());
       m_PendingDownstreamChunks.pop_front();
       co_await HandleAllDownstream(std::move(chunk), r);
-      if (not owningActor().running())
+      if (not actor.running())
         break;
-      if (not co_await owningActor().schedule())
+      if (not co_await actor.schedule())
         break;
-      if (not m_PendingDownstreamChunks.empty() and owningActor().running())
+      if (not m_PendingDownstreamChunks.empty() and actor.running())
       {
         try
         {
           // Yield to the back of owningActor()'s mailbox between chunks so sibling paths
           // sharing the same actor get fair round-robin turns while this path preserves
           // strict per-path packet order.
-          if (not co_await owningActor().defer())
+          if (not co_await actor.defer())
             break;
         }
         catch (const std::exception&)
         {
-          if (not owningActor().running())
+          if (not actor.running())
             break;
         }
       }
@@ -948,7 +1026,8 @@ namespace llarp::path
   Path::HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    if (not co_await owningActor().schedule())
+    auto& actor = owningActor();
+    if (not co_await actor.schedule())
       co_return;
     bool handled_any = false;
     for (const auto& msg : msgs)
@@ -962,7 +1041,7 @@ namespace llarp::path
       }
       else
         DumpBuffer(buf);
-      if (not co_await owningActor().schedule())
+      if (not co_await actor.schedule())
         co_return;
     }
     if (handled_any)
@@ -1090,12 +1169,14 @@ namespace llarp::path
     {
       // finish initializing introduction
       intro.expiresAt = buildStarted + hops[0].lifetime;
-
-      co_await r->routerProfiling().MarkPathSuccess(this);
+      m_GotConfirm = true;
+      auto& actor = owningActor();
+      if (not co_await actor.schedule())
+        co_return false;
 
       // persist session with upstream router until the path is done
       co_await r->PersistSessionUntil(Upstream(), intro.expiresAt);
-      if (not co_await owningActor().schedule())
+      if (not co_await actor.schedule())
         co_return false;
       MarkActive(now);
       co_await SendLatencyMessage(r);
@@ -1119,7 +1200,8 @@ namespace llarp::path
       if (_status != ePathIgnore)
         MarkActive(parent->Now());
       auto self = shared_from_this();
-      if (owningActor().on_actor())
+      auto& actor = owningActor();
+      if (actor.on_actor())
         co_return parent->HandlePathHiddenServiceFrameFast(std::move(self), frame);
       co_return co_await parent->HandlePathHiddenServiceFrame(std::move(self), frame);
     }
@@ -1161,6 +1243,13 @@ namespace llarp::path
         if (auto parent = m_PathSet.lock())
           parent->HandlePathBuilt(shared_from_this());
       }
+      else if (not SupportsAllRoles(ePathRoleDHT))
+      {
+        co_await r->routerProfiling().MarkPathHealthy(*this);
+        auto& actor = owningActor();
+        if (not co_await actor.schedule())
+          co_return false;
+      }
     }
     co_return true;
   }
@@ -1174,7 +1263,8 @@ namespace llarp::path
     routing::DHTMessage reply;
     if (not co_await msg.HandleMessage(r->dht(), reply.M))
       co_return false;
-    if (not co_await r->logicActor().schedule())
+    auto& logicActor = r->logicActor();
+    if (not co_await logicActor.schedule())
       co_return false;
     if (reply.M.size())
       co_return co_await SendRoutingMessage(reply, r);
@@ -1205,12 +1295,13 @@ namespace llarp::path
   Path::ObtainExit(routing::ObtainExitMessage msg, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    co_await owningActor().schedule();
+    auto& actor = owningActor();
+    co_await actor.schedule();
     log::info(logcat, "{} sending exit request to {}", Name(), Endpoint());
     m_ExitObtainTX = msg.T;
     if (not co_await SendRoutingMessage(msg, r))
       co_return std::nullopt;
-    co_await owningActor().schedule();
+    co_await actor.schedule();
     if (_status == ePathFailed || _status == ePathExpired)
       co_return std::nullopt;
 

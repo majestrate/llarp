@@ -10,8 +10,6 @@
 namespace llarp::service
 {
   /// holds all the hidden service endpoints we own
-  /// this should be refactored (removed entirely...?) now that lokinet
-  ///       only supports one endpoint per instance
   struct Context
   {
     explicit Context(AbstractRouter* r);

@@ -32,9 +32,11 @@ namespace llarp
 
 namespace llarp::dht
 {
+  struct FindHopStatsMessage;
   struct FindIntroMessage;
   struct FindNameMessage;
   struct FindRouterMessage;
+  struct GotHopStatsMessage;
   struct GotIntroMessage;
   struct GotNameMessage;
   struct GotRouterMessage;
@@ -256,6 +258,16 @@ namespace llarp::serialize
     encode(bt_dict_producer& out, const dht::FindRouterMessage& msg);
     static void
     decode(bt_dict_consumer& in, dht::FindRouterMessage& msg);
+
+    static void
+    encode(bt_dict_producer& out, const dht::FindHopStatsMessage& msg);
+    static void
+    decode(bt_dict_consumer& in, dht::FindHopStatsMessage& msg);
+
+    static void
+    encode(bt_dict_producer& out, const dht::GotHopStatsMessage& msg);
+    static void
+    decode(bt_dict_consumer& in, dht::GotHopStatsMessage& msg);
 
     static void
     encode(bt_dict_producer& out, const dht::GotIntroMessage& msg);
