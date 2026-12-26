@@ -210,6 +210,15 @@ namespace llarp
     defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);
   };
 
+  struct SystemConfig
+  {
+    std::string m_user;
+    std::string m_group;
+
+    void
+    defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params);
+  };
+
   struct Config
   {
     explicit Config(std::optional<fs::path> datadir = std::nullopt);
@@ -229,6 +238,7 @@ namespace llarp
     ApiConfig api;
     BootstrapConfig bootstrap;
     LoggingConfig logging;
+    SystemConfig system;
 
     // Initialize config definition
     void

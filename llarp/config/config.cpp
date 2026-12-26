@@ -1306,6 +1306,28 @@ namespace llarp
   }
 
   void
+  SystemConfig::defineConfigOptions(ConfigDefinition& conf, const ConfigGenParameters& params)
+  {
+    (void)params;
+
+    conf.defineOption<std::string>(
+        "system",
+        "user",
+        AssignmentAcceptor(m_user),
+        Comment{
+            "Drop privileges to this user after the daemon has created network interfaces.",
+        });
+
+    conf.defineOption<std::string>(
+        "system",
+        "group",
+        AssignmentAcceptor(m_group),
+        Comment{
+            "Drop privileges to this group after the daemon has created network interfaces.",
+        });
+  }
+
+  void
   PeerSelectionConfig::defineConfigOptions(
       ConfigDefinition& conf, const ConfigGenParameters& params)
   {
@@ -1523,6 +1545,7 @@ namespace llarp
     api.defineConfigOptions(conf, params);
     bootstrap.defineConfigOptions(conf, params);
     logging.defineConfigOptions(conf, params);
+    system.defineConfigOptions(conf, params);
   }
 
   void
@@ -1530,8 +1553,6 @@ namespace llarp
   {
     // These config sections don't exist anymore:
 
-    conf.defineOption<std::string>("system", "user", Deprecated);
-    conf.defineOption<std::string>("system", "group", Deprecated);
     conf.defineOption<std::string>("system", "pidfile", Deprecated);
     conf.defineOption<std::string>("netdb", "dir", Deprecated);
     conf.defineOption<std::string>("metrics", "json-metrics-path", Deprecated);

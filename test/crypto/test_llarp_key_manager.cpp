@@ -123,6 +123,17 @@ TEST_CASE_METHOD(KeyManagerTest, "Initialize makes keyfiles")
   REQUIRE(fs::exists(our_identity_filename));
 }
 
+TEST_CASE_METHOD(KeyManagerTest, "Initialize rejects key paths outside data-dir")
+{
+  llarp::Config conf{fs::current_path()};
+  conf.Load();
+  conf.router.m_identityKeyFile = "../escaped-identity.key";
+
+  KeyManager keyManager;
+  REQUIRE_FALSE(keyManager.initialize(conf, true, true));
+  REQUIRE_FALSE(fs::exists("../escaped-identity.key"));
+}
+
 TEST_CASE_METHOD(KeyManagerTest, "Initialize respects gen flag")
 {
   llarp::Config conf{fs::current_path()};

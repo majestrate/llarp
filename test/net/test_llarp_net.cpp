@@ -121,6 +121,21 @@ TEST_CASE("Bogon")
     REQUIRE_FALSE(IsBogon(llarp::net::ipaddr_ipv4_bits(141, 55, 12, 99)));
     REQUIRE_FALSE(IsBogon(llarp::net::ipaddr_ipv4_bits(79, 12, 3, 4)));
   }
+
+  SECTION("Bogon_IPv6_link_local")
+  {
+    llarp::huint128_t linkLocal{};
+    REQUIRE(linkLocal.FromString("fe80::1"));
+    REQUIRE(llarp::net::Platform::Default_ptr()->IsBogonIP(llarp::net::ToNet(linkLocal)));
+
+    llarp::huint128_t linkLocalEnd{};
+    REQUIRE(linkLocalEnd.FromString("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"));
+    REQUIRE(llarp::net::Platform::Default_ptr()->IsBogonIP(llarp::net::ToNet(linkLocalEnd)));
+
+    llarp::huint128_t afterLinkLocal{};
+    REQUIRE(afterLinkLocal.FromString("fec0::1"));
+    REQUIRE_FALSE(llarp::net::Platform::Default_ptr()->IsBogonIP(llarp::net::ToNet(afterLinkLocal)));
+  }
 }
 
 TEST_CASE("uint128_t")

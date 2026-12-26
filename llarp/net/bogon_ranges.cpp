@@ -2,7 +2,7 @@
 
 namespace llarp
 {
-  const std::array<IPRange, 6> bogonRanges_v6 = {
+  const std::array<IPRange, 7> bogonRanges_v6 = {
       // zero
       IPRange{net::ToNet(huint128_t{0}), net::netmask_ipv6_bits(128)},
       // loopback
@@ -15,14 +15,18 @@ namespace llarp
       IPRange{
           net::ToNet(huint128_t{uint128_t{0xff00'0000'0000'0000UL, 0UL}}),
           net::netmask_ipv6_bits(8)},
-      // local
+      // unique local
       IPRange{
           net::ToNet(huint128_t{uint128_t{0xfc00'0000'0000'0000UL, 0UL}}),
           net::netmask_ipv6_bits(8)},
-      // local
+      // reserved
       IPRange{
           net::ToNet(huint128_t{uint128_t{0xf800'0000'0000'0000UL, 0UL}}),
-          net::netmask_ipv6_bits(8)}};
+          net::netmask_ipv6_bits(8)},
+      // link-local
+      IPRange{
+          net::ToNet(huint128_t{uint128_t{0xfe80'0000'0000'0000UL, 0UL}}),
+          net::netmask_ipv6_bits(10)}};
 
   const std::array<IPRange, 15> bogonRanges_v4 = {
       IPRange::FromIPv4(0, 0, 0, 0, 8),

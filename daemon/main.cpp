@@ -284,6 +284,7 @@ namespace
 
       ctx = std::make_shared<llarp::Context>();
       ctx->Configure(std::move(conf));
+      // Privilege drop happens in Context::Run after TUN/interfaces are created.
 
       signal(SIGINT, handle_signal);
       signal(SIGTERM, handle_signal);

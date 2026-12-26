@@ -22,6 +22,7 @@ add_library(lokinet-util
   path/path_types.cpp
   util/buffer.cpp
   util/fd.cpp
+  util/drop_privileges.cpp
   util/file.cpp
   util/geoip.cpp
   util/logging.cpp

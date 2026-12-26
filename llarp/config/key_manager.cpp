@@ -1,6 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/config/key_manager.hpp>
 
+#include <optional>
 #include <system_error>
 #include <llarp/util/logging.hpp>
 #include <llarp/config/config.hpp>
@@ -30,27 +31,49 @@ namespace llarp
 
     const fs::path root = config.router.m_dataDir;
 
-    // utility function to assign a path, using the specified config parameter if present and
-    // falling back to root / defaultName if not
-    auto deriveFile = [&](const std::string& defaultName, const std::string& option) {
-      if (option.empty())
-      {
-        return root / defaultName;
-      }
-      else
-      {
-        fs::path file(option);
-        if (not file.is_absolute())
-          file = root / file;
-
-        return file;
-      }
+    auto isInsideRoot = [&](const fs::path& file) {
+      std::error_code ec;
+      const auto canonRoot = fs::weakly_canonical(fs::absolute(root, ec), ec);
+      if (ec)
+        return false;
+      const auto canonFile = fs::weakly_canonical(fs::absolute(file, ec), ec);
+      if (ec)
+        return false;
+      const auto rel = canonFile.lexically_relative(canonRoot);
+      if (rel.empty())
+        return false;
+      const auto first = *rel.begin();
+      return first != fs::path{".."};
     };
 
-    m_rcPath = deriveFile(our_rc_filename, config.router.m_routerContactFile);
-    m_idKeyPath = deriveFile(our_identity_filename, config.router.m_identityKeyFile);
-    m_encKeyPath = deriveFile(our_enc_key_filename, config.router.m_encryptionKeyFile);
-    m_transportKeyPath = deriveFile(our_transport_key_filename, config.router.m_transportKeyFile);
+    // utility function to assign a path, using the specified config parameter if present and
+    // falling back to root / defaultName if not. Paths must stay inside data-dir.
+    auto deriveFile = [&](const std::string& defaultName,
+                          const std::string& option) -> std::optional<fs::path> {
+      fs::path file = option.empty() ? fs::path{defaultName} : fs::path{option};
+      if (not file.is_absolute())
+        file = root / file;
+      file = file.lexically_normal();
+      if (not isInsideRoot(file))
+      {
+        log::error(logcat, "key path {} escapes data-dir {}", file, root);
+        return std::nullopt;
+      }
+      return file;
+    };
+
+    auto rcPath = deriveFile(our_rc_filename, config.router.m_routerContactFile);
+    auto idKeyPath = deriveFile(our_identity_filename, config.router.m_identityKeyFile);
+    auto encKeyPath = deriveFile(our_enc_key_filename, config.router.m_encryptionKeyFile);
+    auto transportKeyPath =
+        deriveFile(our_transport_key_filename, config.router.m_transportKeyFile);
+    if (not rcPath or not idKeyPath or not encKeyPath or not transportKeyPath)
+      return false;
+
+    m_rcPath = std::move(*rcPath);
+    m_idKeyPath = std::move(*idKeyPath);
+    m_encKeyPath = std::move(*encKeyPath);
+    m_transportKeyPath = std::move(*transportKeyPath);
 
     RouterContact rc;
     bool exists = rc.Read(m_rcPath);

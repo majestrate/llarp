@@ -11,6 +11,7 @@
 #include <llarp/nodedb.hpp>
 #include <llarp/router/router.hpp>
 #include <llarp/service/context.hpp>
+#include <llarp/util/drop_privileges.hpp>
 #include <llarp/util/logging.hpp>
 
 #include <llarp/util/service_manager.hpp>
@@ -115,6 +116,13 @@ namespace llarp
     {
       Close();
       return 2;
+    }
+
+    if (config and not DropPrivileges(config->system.m_user, config->system.m_group))
+    {
+      llarp::log::error(logcat, "failed to drop privileges");
+      Close();
+      return 3;
     }
 
     // run net io thread
