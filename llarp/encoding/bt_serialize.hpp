@@ -66,6 +66,25 @@ namespace llarp
 
 namespace llarp::detail
 {
+  inline constexpr size_t MaxBtNesting = 32;
+  inline thread_local size_t bt_nesting = 0;
+
+  struct BtNestingGuard
+  {
+    BtNestingGuard()
+    {
+      if (bt_nesting >= MaxBtNesting)
+        throw bt_deserialize_invalid{"bencode nesting too deep"};
+      ++bt_nesting;
+    }
+    ~BtNestingGuard()
+    {
+      --bt_nesting;
+    }
+    BtNestingGuard(const BtNestingGuard&) = delete;
+    BtNestingGuard&
+    operator=(const BtNestingGuard&) = delete;
+  };
 
   /// Reads digits into an unsigned 64-bit int.
   uint64_t
@@ -318,6 +337,7 @@ namespace llarp::detail
         throw bt_deserialize_invalid_type(
             "Deserialization failed: expected 'd', found '"s + s[0] + "'"s);
       s.remove_prefix(1);
+      BtNestingGuard nest;
       dict.clear();
       bt_deserialize<std::string> key_deserializer;
       bt_deserialize<second_type> val_deserializer;
@@ -400,6 +420,7 @@ namespace llarp::detail
         throw bt_deserialize_invalid_type(
             "Deserialization failed: expected 'l', found '"s + s[0] + "'"s);
       s.remove_prefix(1);
+      BtNestingGuard nest;
       list.clear();
       bt_deserialize<value_type> deserializer;
       while (!s.empty() && s[0] != 'e')
@@ -868,10 +889,30 @@ namespace llarp
   class bt_list_consumer
   {
    protected:
+    static constexpr size_t MaxNestingDepth = 32;
     std::string_view data;            // Remaining data; this gets prefix-removed as we go
     const char* start = data.data();  // Pointer to the start of the initial data, so that we can
                                       // get the entire data when needed (e.g. for signatures)
+    size_t nesting_ = 0;
     bt_list_consumer() = default;
+
+    struct NestingGuard
+    {
+      size_t& nesting;
+      explicit NestingGuard(size_t& nesting_) : nesting{nesting_}
+      {
+        if (nesting >= MaxNestingDepth)
+          throw bt_deserialize_invalid{"bencode nesting too deep"};
+        ++nesting;
+      }
+      ~NestingGuard()
+      {
+        --nesting;
+      }
+      NestingGuard(const NestingGuard&) = delete;
+      NestingGuard&
+      operator=(const NestingGuard&) = delete;
+    };
 
     struct load_tag
     {};
@@ -1012,6 +1053,7 @@ namespace llarp
       std::basic_string_view<Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
       if (data.size() < 2 || !is_list())
         throw bt_deserialize_invalid_type{"next bt value is not a list"};
+      NestingGuard nest{nesting_};
       data.remove_prefix(1);  // Descend into the sublist, consume the "l"
       while (!is_finished())
       {
@@ -1037,6 +1079,7 @@ namespace llarp
       std::basic_string_view<Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
       if (data.size() < 2 || !is_dict())
         throw bt_deserialize_invalid_type{"next bt value is not a dict"};
+      NestingGuard nest{nesting_};
       data.remove_prefix(1);  // Descent into the dict, consumer the "d"
       while (!is_finished())
       {
