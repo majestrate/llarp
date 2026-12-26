@@ -406,11 +406,12 @@ namespace llarp::sodium
     std::array<byte_t, 64> buf;
     std::ranges::copy(h, buf.begin());
     std::ranges::copy(std::span{a.signingHash(), 32}, buf.begin() + 32);
-    return -1
-        != crypto_generichash_blake2b(
-            out_key.signingHash(), 32, buf.data(), buf.size(), nullptr, 0);
-
-    return true;
+    const bool ok =
+        crypto_generichash_blake2b(out_key.signingHash(), 32, buf.data(), buf.size(), nullptr, 0)
+        != -1;
+    sodium_memzero(buf.data(), buf.size());
+    sodium_memzero(h.data(), h.size());
+    return ok;
   }
 
   bool

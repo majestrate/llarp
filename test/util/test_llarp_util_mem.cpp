@@ -4,6 +4,7 @@
 
 #include <catch2/catch.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <list>
@@ -96,4 +97,12 @@ TEST_CASE("ConstTimeEq compares fixed-size contiguous containers accurately", "[
     b[3] ^= 1ULL << 63U;
     REQUIRE_FALSE(llarp::ConstTimeEq(a, b));
   }
+}
+
+TEST_CASE("Zero wipes a buffer", "[mem]")
+{
+  std::array<byte_t, 16> buf{};
+  buf.fill(0x5a);
+  llarp::Zero(buf.data(), buf.size());
+  CHECK(std::ranges::all_of(buf, [](byte_t b) { return b == 0; }));
 }
