@@ -23,19 +23,19 @@ namespace llarp
   bool
   bt_list_consumer::is_finished() const
   {
-    return data.front() == 'e';
+    return not data.empty() and data.front() == 'e';
   }
 
   bool
   bt_list_consumer::is_string() const
   {
-    return data.front() >= '0' && data.front() <= '9';
+    return not data.empty() and data.front() >= '0' && data.front() <= '9';
   }
 
   bool
   bt_list_consumer::is_integer() const
   {
-    return data.front() == 'i';
+    return not data.empty() and data.front() == 'i';
   }
 
   bool
@@ -53,13 +53,13 @@ namespace llarp
   bool
   bt_list_consumer::is_list() const
   {
-    return data.front() == 'l';
+    return not data.empty() and data.front() == 'l';
   }
 
   bool
   bt_list_consumer::is_dict() const
   {
-    return data.front() == 'd';
+    return not data.empty() and data.front() == 'd';
   }
 
   std::span<const byte_t>
@@ -167,7 +167,7 @@ namespace llarp
   bool
   bt_dict_consumer::is_finished()
   {
-    return !consume_key() && data.front() == 'e';
+    return !consume_key() && not data.empty() && data.front() == 'e';
   }
 
   bt_dict_consumer::

@@ -9,6 +9,7 @@ add_executable(testAll
   config/test_llarp_config_output.cpp
   config/test_llarp_config_values.cpp
   crypto/test_llarp_crypto_types.cpp
+  encoding/test_bt_serialize.cpp
   crypto/test_llarp_crypto.cpp
   crypto/test_llarp_key_manager.cpp
   dht/test_llarp_dht_bucket.cpp
