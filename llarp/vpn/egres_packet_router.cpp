@@ -61,7 +61,7 @@ namespace llarp::vpn
   void
   EgresPacketRouter::HandleIPPacketFrom(AddressVariant_t from, net::IPPacket pkt)
   {
-    const auto proto = pkt.Header()->protocol;
+    const auto proto = pkt.protocol();
     if (const auto itr = m_IPProtoHandler.find(proto); itr != m_IPProtoHandler.end())
     {
       itr->second->HandleIPPacketFrom(std::move(from), std::move(pkt));

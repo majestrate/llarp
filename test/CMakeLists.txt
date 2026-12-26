@@ -47,6 +47,7 @@ add_executable(testAll
   util/test_llarp_util_replay_filter.cpp
   util/test_llarp_util_rotating_bloom_filter.cpp
   util/test_llarp_util_str.cpp
+  vpn/test_packet_router.cpp
   test_llarp_encrypted_frame.cpp
   test_llarp_router_contact.cpp)
 
