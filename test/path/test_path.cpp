@@ -3,6 +3,7 @@
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/transit_hop.hpp>
 #include <llarp/runtime/actor.hpp>
+#include <actor_test_util.hpp>
 #include <catch2/catch.hpp>
 
 #include <atomic>
@@ -31,6 +32,25 @@ MakePath(std::vector< char > hops)
     pathHops.push_back(MakeHop(hop));
   return std::make_shared< Path_t >(
       pathHops, std::weak_ptr<llarp::path::PathSet>{}, 0, "test", actor);
+}
+
+TEST_CASE("HandleLRSM ignores paths that are not building", "[path]")
+{
+  llarp::runtime::Actor actor;
+  actor.start("test-lrsm");
+  std::vector<RC_t> hops{MakeHop('a'), MakeHop('b'), MakeHop('c'), MakeHop('d')};
+  auto path = std::make_shared<Path_t>(
+      hops, std::weak_ptr<llarp::path::PathSet>{}, 0, "test", actor);
+  llarp::test::run_fn(actor, [&] {
+    path->EnterState(llarp::path::ePathBuilding, 1s);
+    path->EnterState(llarp::path::ePathEstablished, 2s);
+  });
+
+  std::array<llarp::EncryptedFrame, 8> frames{};
+  const auto accepted = llarp::test::run_on(actor, path->HandleLRSM(0, frames, nullptr));
+  REQUIRE_FALSE(accepted);
+  REQUIRE(path->Status() == llarp::path::ePathEstablished);
+  actor.stop();
 }
 
 TEST_CASE("UniqueEndpointSet_t has unique endpoints", "[path]")

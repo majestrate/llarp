@@ -204,6 +204,15 @@ namespace llarp::path
   runtime::Task<bool>
   Path::HandleLRSM(uint64_t status, std::array<EncryptedFrame, 8>& frames, AbstractRouter* r)
   {
+    auto self = shared_from_this();
+    if (not co_await owningActor().schedule())
+      co_return false;
+    if (_status != ePathBuilding)
+    {
+      log::warning(logcat, "ignoring LRSM for {} because path is not building", Name());
+      co_return false;
+    }
+
     uint64_t currentStatus = status;
 
     size_t index = 0;
