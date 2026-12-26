@@ -81,12 +81,31 @@ namespace llarp::serialize
   }
 
   void
+  BEncode::encode(bt_list_producer& out, const service::Capability& capability)
+  {
+    out.append(CapabilityToString(capability));
+  }
+
+  void
+  BEncode::decode(bt_list_consumer& in, service::Capability& capability)
+  {
+    capability = service::StringToCapability(in.consume_string());
+  }
+
+  void
   BEncode::encode(bt_dict_producer& out, const service::IntroSet& intro)
   {
     {
       auto nested = out.append_dict("a");
       encode(nested, intro.addressKeys);
     }
+    if (not intro.capabilities.empty())
+    {
+      auto list = out.append_list("c");
+      for (const auto& capability : intro.capabilities)
+        encode(list, capability);
+    }
+
     if (intro.exitTrafficPolicy)
     {
       auto nested = out.append_dict("e");
@@ -126,6 +145,7 @@ namespace llarp::serialize
   BEncode::decode(bt_dict_consumer& in, service::IntroSet& intro)
   {
     intro.exitTrafficPolicy = std::nullopt;
+    intro.capabilities.clear();
     intro.intros.clear();
     intro.supportedProtocols.clear();
     intro.ownedRanges.clear();
@@ -134,6 +154,12 @@ namespace llarp::serialize
     {
       auto nested = in.consume_dict_consumer();
       decode(nested, intro.addressKeys);
+    }
+    if (in.skip_until("c"))
+    {
+      auto list = in.consume_list_consumer();
+      while (not list.is_finished())
+        decode(list, intro.capabilities.emplace_back());
     }
     if (in.skip_until("e"))
     {

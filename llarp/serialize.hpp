@@ -86,6 +86,7 @@ namespace llarp::service
   struct ProtocolFrame;
   struct ProtocolMessage;
   struct ServiceInfo;
+  enum class Capability : uint8_t;
 }  // namespace llarp::service
 
 namespace llarp::serialize
@@ -371,6 +372,11 @@ namespace llarp::serialize
     encode(bt_dict_producer& out, const service::Identity& ident);
     static void
     decode(bt_dict_consumer& in, service::Identity& ident);
+
+    static void
+    encode(bt_list_producer& out, const service::Capability& capability);
+    static void
+    decode(bt_list_consumer& in, service::Capability& capability);
 
     static void
     encode(bt_dict_producer& out, const service::IntroSet& intro);
