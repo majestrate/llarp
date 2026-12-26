@@ -1605,6 +1605,13 @@ namespace llarp::service
   Endpoint::HandleDataMessage(
       path::Path_ptr p, const PathID_t from, std::shared_ptr<ProtocolMessage> msg)
   {
+    ServiceInfo sessionSender{};
+    if (GetSenderFor(msg->tag, sessionSender) and not sessionSender.Addr().IsZero()
+        and msg->sender != sessionSender)
+    {
+      log::warning(logcat, "dropping message whose sender does not match session T={}", msg->tag);
+      return false;
+    }
     PutSenderFor(msg->tag, msg->sender, true);
     Introduction intro = msg->introReply;
     if (HasInboundConvo(msg->sender.Addr()))

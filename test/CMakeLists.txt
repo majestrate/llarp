@@ -35,6 +35,7 @@ add_executable(testAll
   service/test_llarp_service_identity.cpp
   service/test_llarp_service_lookup.cpp
   service/test_llarp_service_name.cpp
+  service/test_llarp_service_protocol.cpp
   util/thread/test_llarp_util_queue_manager.cpp
   util/thread/test_llarp_util_queue.cpp
   util/test_llarp_util_bits.cpp

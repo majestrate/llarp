@@ -3,6 +3,7 @@
 #include <llarp/util/logging.hpp>
 #include <algorithm>
 #include <llarp/path/path.hpp>
+#include <span>
 #include <llarp/routing/handler.hpp>
 #include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
@@ -30,6 +31,14 @@ namespace llarp::service
   {
     payload.resize(buf.size());
     memcpy(payload.data(), buf.data(), buf.size());
+  }
+
+  bool
+  ProtocolMessage::MessagesFromSender(
+      std::span<const ProtocolMessage> msgs, const ServiceInfo& sender)
+  {
+    return std::ranges::all_of(
+        msgs, [&](const ProtocolMessage& msg) { return msg.sender == sender; });
   }
 
   void
@@ -312,17 +321,11 @@ namespace llarp::service
           auto& msg = self->msgs.emplace_back();
           serialize::Decode(read, msg);
         }
-        else if (buf[0] == 'l')
-        {
-          bt_list_consumer list{read};
-          while (not list.is_finished())
-          {
-            auto nested = list.consume_dict_consumer();
-            serialize::BEncode::decode(nested, self->msgs.emplace_back());
-          }
-        }
         else
+        {
+          log::error(logcat, "intro frame payload must be a single protocol message");
           return;
+        }
       }
       catch (const std::exception&)
       {
@@ -341,6 +344,11 @@ namespace llarp::service
             "intro frame has invalid signature Z={} from {}",
             self->frame.Z,
             sender.Addr().ToString());
+        return;
+      }
+      if (not ProtocolMessage::MessagesFromSender(self->msgs, sender))
+      {
+        log::error(logcat, "intro frame inner sender does not match verified signer");
         return;
       }
       // KEX (pure crypto on worker thread)
@@ -386,10 +394,13 @@ namespace llarp::service
               co_return;
             if (ctx->msgs.empty())
               co_return;
-            if (ctx->handler->HasConvoTag(ctx->msgs[0].tag))
+            for (const auto& intro_msg : ctx->msgs)
             {
-              log::error(logcat, "dropping duplicate convo tag T={}", ctx->msgs[0].tag);
-              co_return;
+              if (ctx->handler->HasConvoTag(intro_msg.tag))
+              {
+                log::error(logcat, "dropping duplicate convo tag T={}", intro_msg.tag);
+                co_return;
+              }
             }
 
             const PathID_t from = ctx->frame.F;
@@ -480,6 +491,11 @@ namespace llarp::service
       else if (not frame.DecryptPayloadInto(shared, rawMsgs))
       {
         log::error(logcat, "failed to decrypt message from {}", si.Addr());
+        ok = false;
+      }
+      else if (not ProtocolMessage::MessagesFromSender(rawMsgs, si))
+      {
+        log::error(logcat, "inner sender does not match session identity {}", si.Addr());
         ok = false;
       }
 
@@ -597,6 +613,11 @@ namespace llarp::service
     else if (not frame.DecryptPayloadInto(shared, rawMsgs))
     {
       log::error(logcat, "failed to decrypt message from {}", si.Addr());
+      ok = false;
+    }
+    else if (not ProtocolMessage::MessagesFromSender(rawMsgs, si))
+    {
+      log::error(logcat, "inner sender does not match session identity {}", si.Addr());
       ok = false;
     }
 

@@ -13,6 +13,7 @@
 #include <llarp/util/thread/ordered_completion_queue.hpp>
 
 #include <deque>
+#include <span>
 #include <vector>
 
 namespace llarp::path
@@ -50,6 +51,10 @@ namespace llarp::service
 
     static void
     ProcessAsync(path::Path_ptr p, PathID_t from, std::shared_ptr<ProtocolMessage> self);
+
+    /// True when every message claims `sender` as its origin.
+    static bool
+    MessagesFromSender(std::span<const ProtocolMessage> msgs, const ServiceInfo& sender);
 
     bool
     operator>(const ProtocolMessage& other) const
