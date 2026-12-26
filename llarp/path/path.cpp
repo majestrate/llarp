@@ -1023,11 +1023,15 @@ namespace llarp::path
     // make nonce
     Randomize(nonce);
     buf = llarp::span_consumed(buf_storage, buf);
-    // pad smaller messages
-    if (buf.size() < pad_size)
+    // pad to nearest pad_size bytes, matching transit hops
+    auto dlt = buf.size() % pad_size;
+    if (dlt)
     {
-      CryptoManager::instance()->randbytes(buf_storage.data() + buf.size(), pad_size - buf.size());
-      buf = buf_storage.first(pad_size);
+      dlt = pad_size - dlt;
+      if (buf.size() + dlt > buf_storage.size())
+        return false;
+      CryptoManager::instance()->randbytes(buf_storage.data() + buf.size(), dlt);
+      buf = buf_storage.first(buf.size() + dlt);
     }
     payload.assign(buf.begin(), buf.end());
     return true;
@@ -1137,11 +1141,11 @@ namespace llarp::path
   constexpr auto MaxLatencySamples = 8;
 
   runtime::Task<bool>
-  Path::HandlePathLatencyMessage(const routing::PathLatencyMessage&, AbstractRouter* r)
+  Path::HandlePathLatencyMessage(const routing::PathLatencyMessage& msg, AbstractRouter* r)
   {
     const auto now = r->Now();
     MarkActive(now);
-    if (m_LastLatencyTestID)
+    if (m_LastLatencyTestID and msg.L == m_LastLatencyTestID)
     {
       m_LatencySamples.emplace_back(now - m_LastLatencyTestTime);
 

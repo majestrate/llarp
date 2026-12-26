@@ -11,6 +11,7 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/util/mem.h>
 #include <queue>
 #include <utility>
 
@@ -969,7 +970,7 @@ namespace llarp::iwp
     log::trace(logcat, "sent intro to {}", m_RemoteAddr);
   }
 
-  void
+  bool
   Session::HandleCreateSessionRequest(Packet_t pkt)
   {
     if (not DecryptMessageInPlace(pkt))
@@ -979,7 +980,7 @@ namespace llarp::iwp
           "{} failed to decrypt session request from {}",
           m_Parent->PrintableName(),
           m_RemoteAddr);
-      return;
+      return false;
     }
     if (pkt.size() < token.size() + PacketOverhead)
     {
@@ -990,26 +991,27 @@ namespace llarp::iwp
           pkt.size(),
           token.size() + PacketOverhead,
           m_RemoteAddr);
-      return;
+      return false;
     }
     const auto begin = pkt.data() + PacketOverhead;
-    if (not std::ranges::equal(std::span{begin, token.size()}, token))
+    if (not llarp_eq(begin, token.data(), token.size()))
     {
       log::error(logcat, "{} token mismatch from {}", m_Parent->PrintableName(), m_RemoteAddr);
-      return;
+      return false;
     }
     m_LastRX = m_Parent->Now();
     m_State = State::LinkIntro;
     m_Parent->actor().dispatch([self = shared_from_this()] { return self->SendOurLIMDetached(); });
+    return true;
   }
 
-  runtime::Task<void>
+  runtime::Task<bool>
   Session::HandleGotIntro(Packet_t pkt)
   {
     if (pkt.size() < (INTROSIZE + PacketOverhead))
     {
       log::warning(logcat, "{} intro too small from {}", m_Parent->PrintableName(), m_RemoteAddr);
-      co_return;
+      co_return false;
     }
     byte_t* ptr = pkt.data() + PacketOverhead;
     TunnelNonce N;
@@ -1026,7 +1028,7 @@ namespace llarp::iwp
     if (!CryptoManager::instance()->verify(m_ExpectedIdent, verifybuf, Z))
     {
       log::error(logcat, "{} intro verify failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
-      co_return;
+      co_return false;
     }
     const PubKey pk = m_Parent->TransportSecretKey().toPublic();
     log::debug(
@@ -1039,7 +1041,7 @@ namespace llarp::iwp
             m_SessionKey, m_RemoteOnionKey, m_Parent->TransportSecretKey(), N))
     {
       log::error(logcat, "failed to transport_dh_server on inbound intro from {}", m_RemoteAddr);
-      co_return;
+      co_return false;
     }
     Packet_t reply(token.size() + PacketOverhead);
     // random nonce
@@ -1049,12 +1051,13 @@ namespace llarp::iwp
     m_LastRX = m_Parent->Now();
     co_await EncryptAndSend(reply);
     if (not co_await m_Parent->actor().schedule())
-      co_return;
+      co_return false;
     log::debug(logcat, "sent intro ack to {}", m_RemoteAddr);
     m_State = State::Introduction;
+    co_return true;
   }
 
-  runtime::Task<void>
+  runtime::Task<bool>
   Session::HandleGotIntroAck(Packet_t pkt)
   {
     if (pkt.size() < (token.size() + PacketOverhead))
@@ -1066,14 +1069,14 @@ namespace llarp::iwp
           pkt.size(),
           token.size() + PacketOverhead,
           m_RemoteAddr);
-      co_return;
+      co_return false;
     }
     Packet_t reply(token.size() + PacketOverhead);
     if (not DecryptMessageInPlace(pkt))
     {
       log::error(
           logcat, "{} intro ack decrypt failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
-      co_return;
+      co_return false;
     }
     m_LastRX = m_Parent->Now();
     std::ranges::copy(std::span{pkt.data() + PacketOverhead, token.size()}, token.data());
@@ -1082,15 +1085,18 @@ namespace llarp::iwp
     CryptoManager::instance()->randbytes(reply.data() + HMACSIZE, TUNNONCESIZE);
     co_await EncryptAndSend(reply);
     if (not co_await m_Parent->actor().schedule())
-      co_return;
+      co_return false;
     log::debug(logcat, "sent session request to {}", m_RemoteAddr);
     m_State = State::LinkIntro;
+    co_return true;
   }
 
   bool
   Session::DecryptMessageInPlace(Packet_t& pkt)
   {
-    if (pkt.size() <= PacketOverhead)
+    // Command packets need version+command after the 64-byte envelope.
+    // Handshake packets are larger than that minimum.
+    if (pkt.size() < PacketOverhead + CommandOverhead)
     {
       log::error(logcat, "packet too small from {}", m_RemoteAddr);
       return false;
@@ -1105,7 +1111,7 @@ namespace llarp::iwp
     }
     ShortHash expected{};
     std::ranges::copy(buf.first(expected.size()), expected.begin());
-    if (H != expected)
+    if (not llarp_eq(H.data(), expected.data(), H.size()))
     {
       log::debug(
           logcat,
@@ -1554,6 +1560,12 @@ namespace llarp::iwp
     return m_State == State::Ready || m_State == State::LinkIntro;
   }
 
+  bool
+  Session::IsReady() const
+  {
+    return m_State == State::Ready;
+  }
+
   runtime::Task<bool>
   Session::Recv_LL(ILinkSession::Packet_t data)
   {
@@ -1575,7 +1587,8 @@ namespace llarp::iwp
           // enter introduction phase
           if (DecryptMessageInPlace(data))
           {
-            co_await HandleGotIntro(std::move(data));
+            if (not co_await HandleGotIntro(std::move(data)))
+              co_return false;
           }
           else
           {
@@ -1588,13 +1601,15 @@ namespace llarp::iwp
         if (m_Inbound)
         {
           // we are replying to an intro ack
-          HandleCreateSessionRequest(std::move(data));
+          if (not HandleCreateSessionRequest(std::move(data)))
+            co_return false;
         }
         else
         {
           // we got an intro ack
           // send a session request
-          co_await HandleGotIntroAck(std::move(data));
+          if (not co_await HandleGotIntroAck(std::move(data)))
+            co_return false;
         }
         break;
       case State::LinkIntro:

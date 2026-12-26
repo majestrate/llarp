@@ -99,6 +99,13 @@ namespace llarp
     virtual bool
     IsEstablished() const = 0;
 
+    /// return true if the session identity is bound and ready for link messages
+    virtual bool
+    IsReady() const
+    {
+      return IsEstablished();
+    }
+
     /// return true if this session has timed out
     virtual bool
     TimedOut(llarp_time_t now) const = 0;

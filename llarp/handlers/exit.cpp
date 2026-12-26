@@ -795,10 +795,15 @@ namespace llarp::handlers
       pk = itr->second;
     else
       return nullptr;
-    if (auto itr = m_ActiveExits.find(pk); itr != m_ActiveExits.end())
+    for (auto [itr, end] = m_ActiveExits.equal_range(pk); itr != end; ++itr)
     {
-      if (itr->second->PubKey() == pk)
+      if (itr->second->PubKey() != pk)
+        continue;
+      if (auto current = itr->second->GetCurrentPath(); current and current->RXID() == path)
+      {
         endpoint = itr->second.get();
+        break;
+      }
     }
     return endpoint;
   }

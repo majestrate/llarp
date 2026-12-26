@@ -173,6 +173,8 @@ namespace llarp::path
     if (dlt)
     {
       dlt = pad_size - dlt;
+      if (buf.size() + dlt > buf_storage.size())
+        return runtime::make_ready_task(false);
       CryptoManager::instance()->randbytes(buf_storage.data() + buf.size(), dlt);
       buf = buf_storage.first(buf.size() + dlt);
     }

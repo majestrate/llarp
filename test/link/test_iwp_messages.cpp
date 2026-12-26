@@ -544,6 +544,12 @@ namespace llarp::iwp
     {
       s.m_TXMsgs.at(txid).m_StartedAt = started;
     }
+
+    static bool
+    Decrypt(Session& s, ILinkSession::Packet_t& pkt)
+    {
+      return s.DecryptMessageInPlace(pkt);
+    }
   };
 }  // namespace llarp::iwp
 
@@ -737,4 +743,11 @@ TEST_CASE(
   REQUIRE(f.session->TimedOut(f.linkLayer->Now()));
   REQUIRE(f.session->GetSessionStats().totalAckedTX == 2);
   REQUIRE(f.session->GetSessionStats().totalDroppedTX == 1);
+}
+
+TEST_CASE("IWP decrypt rejects short packets", "[iwp]")
+{
+  IWPSessionTestFixture f;
+  ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead - 1, byte_t{0});
+  REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, pkt));
 }

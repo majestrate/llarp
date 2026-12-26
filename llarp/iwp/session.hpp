@@ -24,6 +24,7 @@ namespace llarp::iwp
   /// creates a packet with plaintext size + wire overhead + random pad
   ILinkSession::Packet_t
   CreatePacket(Command cmd, size_t plainsize, size_t min_pad = 16, size_t pad_variance = 16);
+
   /// Time how long we try delivery for
   static constexpr std::chrono::milliseconds DeliveryTimeout = 2500ms;
   /// Time how long we wait to receive a message
@@ -140,6 +141,9 @@ namespace llarp::iwp
 
     bool
     IsEstablished() const override;
+
+    bool
+    IsReady() const override;
 
     bool
     TimedOut(llarp_time_t now) const override;
@@ -329,13 +333,13 @@ namespace llarp::iwp
     void
     HandleGeneratedHash(const OutboundMessage&);
 
-    runtime::Task<void>
+    runtime::Task<bool>
     HandleGotIntro(Packet_t pkt);
 
-    runtime::Task<void>
+    runtime::Task<bool>
     HandleGotIntroAck(Packet_t pkt);
 
-    void
+    bool
     HandleCreateSessionRequest(Packet_t pkt);
 
     void

@@ -1123,7 +1123,8 @@ namespace llarp::service
     const bool valid = rc.Verify(llarp::time_now_ms());
     if (auto self = weak.lock())
     {
-      co_await Router()->nodedb()->PutIfNewer(rc);
+      if (valid)
+        co_await Router()->nodedb()->PutIfNewer(rc);
       co_await HandleVerifyGotRouter(std::move(msg), rc.pubkey, valid);
     }
   }

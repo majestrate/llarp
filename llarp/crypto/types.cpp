@@ -191,6 +191,8 @@ namespace llarp
     {
       // is raw buffer
       std::ranges::copy(std::span{tmp.data(), sz}, begin());
+      if (const auto ec = util::EnsurePrivateFile(fname))
+        log::warning(logcat, "failed to tighten permissions on {}: {}", fname, ec.message());
       return true;
     }
 
@@ -203,6 +205,8 @@ namespace llarp
     {
       return false;
     }
+    if (const auto ec = util::EnsurePrivateFile(fname))
+      log::warning(logcat, "failed to tighten permissions on {}: {}", fname, ec.message());
     return true;
   }
 
@@ -303,7 +307,11 @@ namespace llarp
     {
       serialize::Encode(buf, *this);
       const auto written = llarp::span_consumed(storage, buf);
+      if (util::EnsurePrivateFile(fname))
+        return false;
       util::dump_file(fname, written.data(), written.size());
+      if (util::EnsurePrivateFile(fname))
+        return false;
     }
     catch (const std::exception&)
     {

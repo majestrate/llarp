@@ -211,9 +211,8 @@ namespace llarp::path
     auto own = MapGet<util::Lock>(
         m_OurPaths,
         id,
-        [](const Path_ptr) -> bool {
-          // TODO: is this right?
-          return true;
+        [remote](const Path_ptr& path) -> bool {
+          return path and not path->hops.empty() and path->Upstream() == remote;
         },
         [](Path_ptr p) -> HopHandler_ptr { return p; });
     if (own)
