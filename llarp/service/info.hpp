@@ -37,7 +37,7 @@ namespace llarp::service
     const PubKey&
     EncryptionPublicKey() const
     {
-      if (::sodium_is_zero(m_CachedAddr.data(), m_CachedAddr.size()))
+      if (m_CachedAddr.IsZero())
       {
         AlignedBuffer<32> cached{};
         CalculateAddress(cached);
@@ -47,7 +47,7 @@ namespace llarp::service
     }
 
     bool
-    Update(const byte_t* sign, const byte_t* enc, const std::optional<VanityNonce>& nonce = {});
+    Update(const PubKey& sign, const PubKey& enc, const std::optional<VanityNonce>& nonce = {});
 
     bool
     operator==(const ServiceInfo& other) const

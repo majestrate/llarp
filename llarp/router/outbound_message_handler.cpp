@@ -138,7 +138,8 @@ namespace llarp
   OutboundMessageHandler::QueueEncodedMessagesNoWait(
       RouterID remote, std::vector<MessageQueueEntry> entries)
   {
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return false;
 
     LinkLayer_ptr link;
@@ -151,7 +152,7 @@ namespace llarp
     else
     {
       const auto lookup = co_await _router->linkManager().LookupSession(remote);
-      if (not co_await actor().schedule())
+      if (not co_await ownActor.schedule())
         co_return false;
       link = lookup.link;
       is_client = lookup.is_client;
@@ -198,7 +199,7 @@ namespace llarp
 
     if (shouldCreateSession)
     {
-      actor().dispatch([this, remote] { return QueueSessionCreation(remote); });
+      ownActor.dispatch([this, remote] { return QueueSessionCreation(remote); });
     }
     co_return true;
   }
@@ -206,7 +207,8 @@ namespace llarp
   runtime::Task<SendStatus>
   OutboundMessageHandler::QueueEncodedMessage(MessageQueueEntry ent)
   {
-    co_await actor().schedule();
+    auto& ownActor = actor();
+    co_await ownActor.schedule();
     const auto remote = ent.router;
     LinkLayer_ptr link;
     std::optional<bool> is_client;
@@ -218,7 +220,7 @@ namespace llarp
     else
     {
       const auto lookup = co_await _router->linkManager().LookupSession(remote);
-      co_await actor().schedule();
+      co_await ownActor.schedule();
       link = lookup.link;
       is_client = lookup.is_client;
       if (link)
@@ -280,7 +282,8 @@ namespace llarp
 
         if (shouldCreateSession)
         {
-          self.actor().dispatch([&s = self, dst] { return s.QueueSessionCreation(dst); });
+          auto& selfActor = self.actor();
+          selfActor.dispatch([&s = self, dst] { return s.QueueSessionCreation(dst); });
         }
       }
 
@@ -298,18 +301,20 @@ namespace llarp
   void
   OutboundMessageHandler::TriggerPump()
   {
-    if (not actor().running())
+    auto& ownActor = actor();
+    if (not ownActor.running())
       return;
     m_PumpDirty.store(true, std::memory_order_seq_cst);
     if (m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
       return;
-    actor().dispatch([this] { return RunScheduledPump(); });
+    ownActor.dispatch([this] { return RunScheduledPump(); });
   }
 
   runtime::Task<void>
   OutboundMessageHandler::RunScheduledPump()
   {
-    if (not co_await actor().defer())
+    auto& ownActor = actor();
+    if (not co_await ownActor.defer())
     {
       m_PumpScheduled.store(false, std::memory_order_seq_cst);
       co_return;
@@ -317,14 +322,14 @@ namespace llarp
     while (m_PumpDirty.exchange(false, std::memory_order_seq_cst))
     {
       co_await Pump();
-      if (not co_await actor().schedule())
+      if (not co_await ownActor.schedule())
         break;
     }
     m_PumpScheduled.store(false, std::memory_order_seq_cst);
-    if (m_PumpDirty.load(std::memory_order_seq_cst) and actor().running()
+    if (m_PumpDirty.load(std::memory_order_seq_cst) and ownActor.running()
         and not m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
     {
-      actor().dispatch([this] { return RunScheduledPump(); });
+      ownActor.dispatch([this] { return RunScheduledPump(); });
     }
   }
 
@@ -332,7 +337,8 @@ namespace llarp
   OutboundMessageHandler::RefreshSessionCache(RouterID remote)
   {
     const auto lookup = co_await _router->linkManager().LookupSession(remote);
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return;
     m_RefreshingSessions.erase(remote);
     if (lookup.link)
@@ -350,7 +356,8 @@ namespace llarp
   runtime::Task<void>
   OutboundMessageHandler::Pump()
   {
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return;
     m_Killer.TryAccess([this]() {
       recentlyRemovedPaths.Decay();
@@ -366,7 +373,8 @@ namespace llarp
   runtime::Task<void>
   OutboundMessageHandler::RemovePath(PathID_t pathid)
   {
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return;
     m_Killer.TryAccess([this, pathid]() {
       /* add the path id to a list of recently removed paths to act as a filter
@@ -404,7 +412,8 @@ namespace llarp
   void
   OutboundMessageHandler::InvalidateSessionCache(const RouterID& remote)
   {
-    actor().dispatch([this, remote] { m_SessionCache.erase(remote); });
+    auto& ownActor = actor();
+    ownActor.dispatch([this, remote] { m_SessionCache.erase(remote); });
   }
 
   void
@@ -481,7 +490,8 @@ namespace llarp
   OutboundMessageHandler::QueueSessionCreation(RouterID remote)
   {
     const auto result = co_await _router->linkManager().GetSessionMaker()->CreateSessionTo(remote);
-    if (not co_await actor().schedule())
+    auto& ownActor = actor();
+    if (not co_await ownActor.schedule())
       co_return;
     FinalizeSessionRequest(remote, ToSendStatus(result));
   }
@@ -549,7 +559,8 @@ namespace llarp
     {
       try
       {
-        if (co_await actor().schedule())
+        auto& ownActor = actor();
+        if (co_await ownActor.schedule())
         {
           if (invalidateCache)
             m_SessionCache.erase(remote);
@@ -665,6 +676,7 @@ namespace llarp
   OutboundMessageHandler::SendRoundRobin()
   {
     m_queueStats.numTicks++;
+    auto& ownActor = actor();
 
     struct PeerBatch
     {
@@ -676,7 +688,8 @@ namespace llarp
     auto dispatchEntry = [&](MessageQueueEntry entry) {
       if (entry.waiter)
       {
-        actor().dispatch([this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
+        ownActor.dispatch(
+            [this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
         return;
       }
       m_queueStats.sent++;
@@ -796,7 +809,7 @@ namespace llarp
         m_SessionCache.erase(remote);
         if (m_RefreshingSessions.insert(remote).second)
         {
-          actor().dispatch([this, remote] { return RefreshSessionCache(remote); });
+          ownActor.dispatch([this, remote] { return RefreshSessionCache(remote); });
         }
         backpressuredPeers.insert(remote);
         return false;
@@ -879,11 +892,11 @@ namespace llarp
     {
       const size_t count = batch.items.size();
       m_PendingDispatched[remote] += count;
-      actor().dispatch([this,
-                        remote,
-                        count,
-                        link = std::move(batch.link),
-                        items = std::move(batch.items)]() mutable {
+      ownActor.dispatch([this,
+                         remote,
+                         count,
+                         link = std::move(batch.link),
+                         items = std::move(batch.items)]() mutable {
         return SendBatchNoWait(remote, std::move(link), std::move(items), count);
       });
     }
@@ -909,6 +922,7 @@ namespace llarp
       pendingSessionMessageQueues.erase(itr);
     }
 
+    auto& ownActor = actor();
     std::vector<ILinkLayer::OutboundMessageItem> noWaitBatch;
     while (!movedMessages.empty())
     {
@@ -919,7 +933,7 @@ namespace llarp
       {
         if (entry.waiter)
         {
-          actor().dispatch(
+          ownActor.dispatch(
               [this, ent = std::move(entry)]() mutable { return Send(std::move(ent)); });
         }
         else
@@ -938,7 +952,7 @@ namespace llarp
     }
     if (not noWaitBatch.empty())
     {
-      actor().dispatch([this, router, items = std::move(noWaitBatch)]() mutable {
+      ownActor.dispatch([this, router, items = std::move(noWaitBatch)]() mutable {
         return SendBatchNoWait(router, nullptr, std::move(items));
       });
     }

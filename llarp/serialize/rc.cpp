@@ -26,7 +26,7 @@ namespace llarp::serialize
 
     out.append("c", addr.rank);
     out.append("d", addr.dialect);
-    out.append_span("e", addr.pubkey);
+    out.append("e", addr.pubkey);
     out.append("i", std::string_view{ipstr});
     out.append("p", addr.port);
     out.append("v", llarp::constants::proto_version);
@@ -153,13 +153,13 @@ namespace llarp::serialize
               rc.netID.data(), static_cast<size_t>(std::distance(rc.netID.begin(), term))});
     }
 
-    out.append_span("k", rc.pubkey);
+    out.append("k", rc.pubkey);
 
     const auto nick = rc.Nick();
     if (not nick.empty())
       out.append("n", nick);
 
-    out.append_span("p", rc.enckey);
+    out.append("p", rc.enckey);
 
     if (rc.routerVersion)
     {
@@ -184,7 +184,7 @@ namespace llarp::serialize
       out.append_list("x");
 
     if (rc.version == 0)
-      out.append_span("z", rc.signature);
+      out.append("z", rc.signature);
   }
 
   void
@@ -265,11 +265,13 @@ namespace llarp::serialize
 
     Signature sig{};
     load_fixed(sig, in.consume_bytespan());
-    auto signed_dict = std::string{in.consume_dict_data()};
+    const auto signed_dict_span = in.consume_dict_data();
+    std::string signed_dict{
+        reinterpret_cast<const char*>(signed_dict_span.data()), signed_dict_span.size()};
     if (not in.is_finished())
       throw bt_deserialize_invalid{"router contact list too long"};
 
-    bt_dict_consumer inner{std::string_view{signed_dict}};
+    bt_dict_consumer inner{to_const_span(signed_dict)};
     decode(inner, rc);
     rc.signature = sig;
     rc.signed_bt_dict = std::move(signed_dict);

@@ -3,14 +3,14 @@
 namespace llarp
 {
   std::string
-  to_base32z(std::string_view s)
+  to_base32z(std::span<const byte_t> s)
   {
-    return to_base32z<>(s);
+    return to_base32z(s.begin(), s.end());
   }
 
   std::string
-  from_base32z(std::string_view s)
+  from_base32z(std::span<const byte_t> s)
   {
-    return from_base32z<>(s);
+    return from_base32z(s.begin(), s.end());
   }
 }  // namespace llarp

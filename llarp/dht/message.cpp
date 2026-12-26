@@ -2,8 +2,10 @@
 #include <llarp/dht/context.hpp>
 
 #include <memory>
+#include <llarp/dht/messages/findhopstats.hpp>
 #include <llarp/dht/messages/findintro.hpp>
 #include <llarp/dht/messages/findrouter.hpp>
+#include <llarp/dht/messages/gothopstats.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
 #include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/dht/messages/pubintro.hpp>
@@ -62,6 +64,14 @@ namespace llarp::dht
           else
             msg = std::make_unique<GotIntroMessage>(from);
           serialize::BEncode::decode(in, static_cast<GotIntroMessage&>(*msg));
+          break;
+        case 'H':
+          msg = std::make_unique<FindHopStatsMessage>(from);
+          serialize::BEncode::decode(in, static_cast<FindHopStatsMessage&>(*msg));
+          break;
+        case 'Q':
+          msg = std::make_unique<GotHopStatsMessage>(from);
+          serialize::BEncode::decode(in, static_cast<GotHopStatsMessage&>(*msg));
           break;
         default:
           log::warning(logcat, "unknown dht message type: {}", type.front());

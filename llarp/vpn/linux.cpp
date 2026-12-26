@@ -405,7 +405,7 @@ namespace llarp::vpn
       if (parts[1].find_first_not_of('0') == std::string::npos and parts[0] != ifname)
       {
         const auto& ip = parts[2];
-        if ((ip.size() == sizeof(uint32_t) * 2) and llarp::is_hex(ip))
+        if ((ip.size() == sizeof(uint32_t) * 2) and llarp::is_hex(llarp::to_const_span(ip)))
         {
           huint32_t x{};
           llarp::from_hex(ip.begin(), ip.end(), reinterpret_cast<char*>(&x.h));

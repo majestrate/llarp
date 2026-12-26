@@ -52,7 +52,8 @@ namespace llarp::service
     auto* r = m_Endpoint->Router();
     auto rttRMS = 0ms;
     size_t num{};
-    runtime::Actor* current_actor = &m_Endpoint->actor();
+    auto& epActor = m_Endpoint->actor();
+    runtime::Actor* current_actor = &epActor;
     std::vector<size_t> sent_indices;
     sent_indices.reserve(items.size());
     for (size_t i = 0; i < items.size(); ++i)
@@ -69,9 +70,9 @@ namespace llarp::service
       if (co_await path->SendRoutingMessage(*msg, r))
         sent_indices.push_back(i);
     }
-    if (current_actor != &m_Endpoint->actor())
+    if (current_actor != &epActor)
     {
-      if (not co_await m_Endpoint->actor().schedule())
+      if (not co_await epActor.schedule())
         co_return;
     }
     for (size_t i : sent_indices)
@@ -98,10 +99,11 @@ namespace llarp::service
     if (batch.empty())
       return;
 
-    m_Endpoint->actor().dispatch([this,
-                                  selfRef = SelfRef(),
-                                  epRef = m_Endpoint->GetSelf(),
-                                  items = std::move(batch)]() mutable {
+    auto& epActor = m_Endpoint->actor();
+    epActor.dispatch([this,
+                      selfRef = SelfRef(),
+                      epRef = m_Endpoint->GetSelf(),
+                      items = std::move(batch)]() mutable {
       return FlushBatch(std::move(selfRef), std::move(epRef), std::move(items));
     });
   }
@@ -196,12 +198,13 @@ namespace llarp::service
   void
   SendContext::TriggerOrderedSendFlush(std::shared_ptr<void> selfRef)
   {
-    if (not m_Endpoint->actor().running())
+    auto& epActor = m_Endpoint->actor();
+    if (not epActor.running())
     {
       m_OrderedSend.CancelScheduledFlush();
       return;
     }
-    m_Endpoint->actor().dispatch(
+    epActor.dispatch(
         [this, self_ref = std::move(selfRef), ep = m_Endpoint->GetSelf()]() -> runtime::Task<void> {
           (void)self_ref;
           (void)ep;
@@ -214,10 +217,11 @@ namespace llarp::service
   SendContext::FlushOrderedSend()
   {
     auto* r = m_Endpoint->Router();
+    auto& epActor = m_Endpoint->actor();
     auto rttRMS = 0ms;
     size_t num{};
-    const auto deadline =
-        m_OrderedSend.Drain([this, r, &rttRMS, &num](std::vector<EncodedSendEvent>&& batch) {
+    const auto deadline = m_OrderedSend.Drain(
+        [this, r, &epActor, &rttRMS, &num](std::vector<EncodedSendEvent>&& batch) {
           for (auto& ev : batch)
           {
             if (not ev.path or not ev.path->IsReady())
@@ -226,7 +230,8 @@ namespace llarp::service
             const auto total_size = ev.total_size;
             const auto tag = ev.tag;
             const auto rtt = (ev.path->intro.latency + remoteIntro.latency) * 2;
-            if (&ev.path->owningActor() == &m_Endpoint->actor())
+            auto& pathActor = ev.path->owningActor();
+            if (&pathActor == &epActor)
             {
               if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r))
               {
@@ -240,7 +245,7 @@ namespace llarp::service
             else
             {
               auto path = std::move(ev.path);
-              path->owningActor().dispatch(
+              pathActor.dispatch(
                   [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r]() mutable {
                     p->SubmitEncodedUpstream(std::move(payload), nonce, r);
                   });
@@ -255,7 +260,7 @@ namespace llarp::service
     if (num > 0)
       estimatedRTT =
           std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
-    if (deadline and not m_OrderedSendRetryArmed and m_Endpoint->actor().running())
+    if (deadline and not m_OrderedSendRetryArmed and epActor.running())
     {
       if (auto loop = m_Endpoint->Loop())
       {
@@ -281,9 +286,10 @@ namespace llarp::service
   {
     (void)selfRef;
     (void)epRef;
+    auto& epActor = m_Endpoint->actor();
     if (auto loop = m_Endpoint->Loop())
-      co_await loop->sleep(delay, m_Endpoint->actor());
-    if (not co_await m_Endpoint->actor().schedule())
+      co_await loop->sleep(delay, epActor);
+    if (not co_await epActor.schedule())
       co_return;
     m_OrderedSendRetryArmed = false;
     FlushOrderedSend();

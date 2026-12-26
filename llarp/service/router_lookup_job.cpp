@@ -30,7 +30,8 @@ namespace llarp::service
   {
     if (result.empty() and nodedb)
     {
-      nodedb->actor().dispatch([db = nodedb, r = router] {
+      auto& dbActor = nodedb->actor();
+      dbActor.dispatch([db = nodedb, r = router] {
         log::info(logcat, "could not find {}, remove it from nodedb", r);
         return db->Remove(r);
       });

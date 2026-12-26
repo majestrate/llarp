@@ -31,11 +31,11 @@ namespace llarp::dht
     SendReply() override;
   };
 
-  struct LocalPublishServiceJob : public PublishServiceJob
+  struct RelayedPublishServiceJob : public PublishServiceJob
   {
-    PathID_t localPath;
+    PathID_t pathID;
     uint64_t txid;
-    LocalPublishServiceJob(
+    RelayedPublishServiceJob(
         const TXOwner& peer,
         const PathID_t& fromID,
         uint64_t txid,

@@ -74,6 +74,10 @@ namespace llarp
     runtime::Task<void>
     ConnectToRandomRouters(int numDesired) override;
 
+    /// attempt a session with every known public relay we are not already connected to
+    runtime::Task<void>
+    ConnectToAllRelays();
+
     runtime::Task<bool>
     ShouldConnectTo(RouterID router) const override;
 

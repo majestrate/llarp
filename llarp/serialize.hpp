@@ -32,9 +32,11 @@ namespace llarp
 
 namespace llarp::dht
 {
+  struct FindHopStatsMessage;
   struct FindIntroMessage;
   struct FindNameMessage;
   struct FindRouterMessage;
+  struct GotHopStatsMessage;
   struct GotIntroMessage;
   struct GotNameMessage;
   struct GotRouterMessage;
@@ -84,6 +86,7 @@ namespace llarp::service
   struct ProtocolFrame;
   struct ProtocolMessage;
   struct ServiceInfo;
+  enum class Capability : uint8_t;
 }  // namespace llarp::service
 
 namespace llarp::serialize
@@ -258,6 +261,16 @@ namespace llarp::serialize
     decode(bt_dict_consumer& in, dht::FindRouterMessage& msg);
 
     static void
+    encode(bt_dict_producer& out, const dht::FindHopStatsMessage& msg);
+    static void
+    decode(bt_dict_consumer& in, dht::FindHopStatsMessage& msg);
+
+    static void
+    encode(bt_dict_producer& out, const dht::GotHopStatsMessage& msg);
+    static void
+    decode(bt_dict_consumer& in, dht::GotHopStatsMessage& msg);
+
+    static void
     encode(bt_dict_producer& out, const dht::GotIntroMessage& msg);
     static void
     decode(bt_dict_consumer& in, dht::GotIntroMessage& msg);
@@ -359,6 +372,11 @@ namespace llarp::serialize
     encode(bt_dict_producer& out, const service::Identity& ident);
     static void
     decode(bt_dict_consumer& in, service::Identity& ident);
+
+    static void
+    encode(bt_list_producer& out, const service::Capability& capability);
+    static void
+    decode(bt_list_consumer& in, service::Capability& capability);
 
     static void
     encode(bt_dict_producer& out, const service::IntroSet& intro);

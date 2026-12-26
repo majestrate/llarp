@@ -90,7 +90,8 @@ namespace llarp
     if (not IsEnabled())
       return;
 
-    m_Router->loop()->spawn(RunLoop(m_Router->loop(), m_Router->logicActor(), weak_from_this()));
+    auto& logicActor = m_Router->logicActor();
+    m_Router->loop()->spawn(RunLoop(m_Router->loop(), logicActor, weak_from_this()));
   }
 
   void
@@ -217,7 +218,8 @@ namespace llarp
   RoutePoker::Up()
   {
     auto self = shared_from_this();
-    co_await m_Router->logicActor().schedule();
+    auto& logicActor = m_Router->logicActor();
+    co_await logicActor.schedule();
     bool was_up = m_up;
     m_up = true;
     if (not was_up)
@@ -235,7 +237,7 @@ namespace llarp
         log::info(logcat, "RoutePoker coming up; poking routes");
 
         auto peers = co_await m_Router->GetPeers(false);
-        co_await m_Router->logicActor().schedule();
+        co_await logicActor.schedule();
         if (not m_up)
           co_return;
 
@@ -263,12 +265,13 @@ namespace llarp
   RoutePoker::Down()
   {
     auto self = shared_from_this();
-    co_await m_Router->logicActor().schedule();
+    auto& logicActor = m_Router->logicActor();
+    co_await logicActor.schedule();
     const bool was_up = m_up;
     m_up = false;
 
     auto peers = co_await m_Router->GetPeers(false);
-    co_await m_Router->logicActor().schedule();
+    co_await logicActor.schedule();
 
     // unpoke routes for first hops
     for (const auto& peer : peers)

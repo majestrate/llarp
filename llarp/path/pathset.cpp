@@ -137,13 +137,14 @@ namespace llarp::path
   }
 
   size_t
-  PathSet::NumPathsExistingAt(llarp_time_t futureTime) const
+  PathSet::NumPathsExistingAt(llarp_time_t futureTime, PathRole roles) const
   {
     size_t num = 0;
     Lock_t l(m_PathsMutex);
     for (const auto& item : m_Paths)
     {
-      if (item.second->IsReady() && !item.second->Expired(futureTime))
+      if (item.second->IsReady() && !item.second->Expired(futureTime)
+          && item.second->SupportsAnyRoles(roles))
         ++num;
     }
     return num;
@@ -273,7 +274,8 @@ namespace llarp::path
     {
       if (auto itr = m_PathCache.find(id); itr != m_PathCache.end())
       {
-        if (auto cached = itr->second.lock(); cached and cached->IsReady())
+        if (auto cached = itr->second.lock();
+            cached and cached->IsReady() and cached->SupportsAnyRoles(roles))
           return cached;
       }
     }
@@ -384,6 +386,21 @@ namespace llarp::path
   }
 
   size_t
+  PathSet::NumInStatus(PathStatus st, PathRole roles) const
+  {
+    Lock_t l(m_PathsMutex);
+    size_t count = 0;
+    auto itr = m_Paths.begin();
+    while (itr != m_Paths.end())
+    {
+      if (itr->second->Status() == st and itr->second->SupportsAnyRoles(roles))
+        ++count;
+      ++itr;
+    }
+    return count;
+  }
+
+  size_t
   PathSet::NumPaths() const
   {
     Lock_t l(m_PathsMutex);
@@ -426,7 +443,8 @@ namespace llarp::path
     auto itr = m_Paths.begin();
     while (itr != m_Paths.end())
     {
-      if (itr->second->IsReady() and filter(itr->second->intro))
+      if (itr->second->IsReady() and itr->second->SupportsAllRoles(ePathRoleIntro)
+          and filter(itr->second->intro))
       {
         intros.insert(itr->second->intro);
       }
@@ -493,7 +511,8 @@ namespace llarp::path
     auto itr = m_Paths.begin();
     while (itr != m_Paths.end())
     {
-      if (itr->second->IsReady() && itr->second->intro.expiresAt > intro.expiresAt)
+      if (itr->second->IsReady() && itr->second->SupportsAllRoles(ePathRoleIntro)
+          && itr->second->intro.expiresAt > intro.expiresAt)
       {
         intro = itr->second->intro;
         found = true;

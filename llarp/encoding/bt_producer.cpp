@@ -6,7 +6,8 @@ namespace llarp
       : data{parent}, out{parent->out}, from{parent->next}
   {
     parent->has_child = true;
-    buffer_append(std::string_view{&prefix, 1});
+    const auto b = static_cast<byte_t>(prefix);
+    buffer_append({&b, 1});
     append_intermediate_ends();
     for (; parent; parent = parent->parent())
       parent->next++;
@@ -42,12 +43,12 @@ namespace llarp
   }
 
   void
-  bt_list_producer::buffer_append(std::string_view d)
+  bt_list_producer::buffer_append(std::span<const byte_t> d)
   {
     if (auto* s = std::get_if<std::string>(&out))
     {
       s->resize(next);  // Truncate any trailing e's
-      s->append(d);
+      s->append(reinterpret_cast<const char*>(d.data()), d.size());
     }
     else
     {
@@ -56,7 +57,7 @@ namespace llarp
       size_t avail = std::distance(bs->init + next, bs->end);
       if (d.size() > avail)
         throw std::length_error{"Cannot write bt_producer: buffer size exceeded"};
-      std::copy(d.begin(), d.end(), bs->init + next);
+      std::ranges::transform(d, bs->init + next, [](byte_t b) { return static_cast<char>(b); });
     }
     for (auto* p = this; p; p = p->parent())
       p->next += d.size();
@@ -94,9 +95,13 @@ namespace llarp
   }
 
   bt_list_producer::bt_list_producer(char* begin, char* end, char prefix)
-      : data{buf_span{begin, end}}, out{*std::get_if<output>(&data)}, from{0}, next{0}
+      : data{buf_span{.init = begin, .end = end}}
+      , out{*std::get_if<output>(&data)}
+      , from{0}
+      , next{0}
   {
-    buffer_append(std::string_view{&prefix, 1});
+    const auto b = static_cast<byte_t>(prefix);
+    buffer_append({&b, 1});
     append_intermediate_ends();
   }
 
@@ -105,7 +110,8 @@ namespace llarp
   {
     if (reserve > 0)
       std::get_if<std::string>(&out)->reserve(reserve);
-    buffer_append(std::string_view{&prefix, 1});
+    const auto b = static_cast<byte_t>(prefix);
+    buffer_append({&b, 1});
     append_intermediate_ends();
   }
 
@@ -126,12 +132,13 @@ namespace llarp
   }
 
   void
-  bt_list_producer::append_impl(std::string_view s)
+  bt_list_producer::append_impl(std::span<const byte_t> s)
   {
-    char buf[21];  // length + ':'
-    auto* ptr = write_integer(s.size(), buf);
+    std::array<char, 21> buf{};  // length + ':'
+    auto* ptr = write_integer(s.size(), buf.data());
     *ptr++ = ':';
-    buffer_append({buf, static_cast<size_t>(ptr - buf)});
+    buffer_append(
+        {reinterpret_cast<const byte_t*>(buf.data()), static_cast<size_t>(ptr - buf.data())});
     buffer_append(s);
   }
 

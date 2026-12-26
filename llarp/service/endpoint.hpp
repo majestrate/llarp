@@ -317,6 +317,9 @@ namespace llarp::service
     bool
     ShouldBuildMore(llarp_time_t now) const override;
 
+    path::PathRole
+    GetRoles() const override;
+
     virtual llarp_time_t
     PathAlignmentTimeout() const;
 

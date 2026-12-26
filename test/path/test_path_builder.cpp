@@ -1,0 +1,444 @@
+#include <actor_test_util.hpp>
+#include <llarp_test.hpp>
+#include <test_router_harness.hpp>
+
+#include <llarp/messages/relay_commit.hpp>
+#include <llarp/path/pathbuilder.hpp>
+
+#include <catch2/catch.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace
+{
+  struct TestBuilder final : public llarp::path::Builder,
+                             public std::enable_shared_from_this<TestBuilder>
+  {
+    TestBuilder(
+        llarp::AbstractRouter* router, size_t numPaths, size_t hops, llarp::runtime::Actor& actor)
+        : llarp::path::Builder{router, numPaths, hops, actor}
+    {}
+
+    bool
+    ShouldBundleRC() const override
+    {
+      return false;
+    }
+
+    llarp::path::PathSet_ptr
+    GetSelf() override
+    {
+      return shared_from_this();
+    }
+
+    std::weak_ptr<llarp::path::PathSet>
+    GetWeak() override
+    {
+      return weak_from_this();
+    }
+
+    std::string
+    Name() const override
+    {
+      return "test-builder";
+    }
+
+    void
+    BlacklistSNode(const llarp::RouterID) override
+    {}
+
+    void
+    SendPacketToRemote(std::span<const byte_t>, llarp::service::ProtocolType) override
+    {}
+  };
+
+  llarp::path::Path_ptr
+  MakeReadyPath(
+      const std::vector<llarp::RouterContact>& hops,
+      const std::shared_ptr<TestBuilder>& builder,
+      llarp::path::PathRole roles,
+      llarp::runtime::Actor& actor,
+      llarp_time_t now,
+      llarp_time_t expiryOffset)
+  {
+    auto path = std::make_shared<llarp::path::Path>(hops, builder, roles, "test-path", actor);
+    path->buildStarted = now;
+    path->intro.router = llarp::RouterID{hops.back().pubkey};
+    path->intro.pathID = path->hops.back().rxID;
+    path->intro.latency = 10ms;
+    path->intro.expiresAt = now + expiryOffset;
+    path->EnterState(llarp::path::ePathEstablished, now);
+    builder->AddPath(path);
+    return path;
+  }
+}  // namespace
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "BuildAndWaitAlignedTo succeeds when path establishes",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder");
+
+  const auto firstHop = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC();
+  router.AddPeer(firstHop.rc);
+  router.AddRC(firstHop.rc);
+  router.AddRC(target.rc);
+
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  std::atomic<bool> sawLRCM{false};
+  llarp::RouterID sentTo{};
+  router.onSend = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+    sentTo = remote;
+    if (dynamic_cast<const llarp::LR_CommitMessage*>(&msg) != nullptr)
+    {
+      sawLRCM.store(true);
+      builder->ForEachPath([&](const llarp::path::Path_ptr& p) {
+        if (p->Endpoint() == target.id() and p->Status() == llarp::path::ePathBuilding)
+        {
+          p->intro.latency = 15ms;
+          p->EnterState(llarp::path::ePathEstablished, router.Now());
+        }
+      });
+    }
+    return llarp::SendStatus::Success;
+  };
+
+  auto path = llarp::test::run_on(
+      builderActor,
+      builder->BuildAndWaitAlignedTo(
+          target.id(), llarp::path::ePathRoleDHT, llarp::path::short_lifetime));
+
+  REQUIRE(sawLRCM.load());
+  REQUIRE(sentTo == firstHop.id());
+  REQUIRE(path != nullptr);
+  REQUIRE(path->IsReady());
+  REQUIRE(path->Endpoint() == target.id());
+  REQUIRE(path->SupportsAllRoles(llarp::path::ePathRoleDHT));
+  REQUIRE(not path->SupportsAllRoles(llarp::path::ePathRoleIntro));
+  REQUIRE(path->hops.size() == 2);
+  REQUIRE(path->hops[0].lifetime == llarp::path::short_lifetime);
+  REQUIRE(path->hops[1].lifetime == llarp::path::short_lifetime);
+
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "BuildAndWaitAlignedTo returns nullptr when LRCM send fails",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder");
+
+  const auto firstHop = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC();
+  router.AddPeer(firstHop.rc);
+  router.AddRC(firstHop.rc);
+  router.AddRC(target.rc);
+
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  std::atomic<int> sendCalls{0};
+  router.onSend = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+    ++sendCalls;
+    return llarp::SendStatus::NoLink;
+  };
+
+  auto path = llarp::test::run_on(
+      builderActor,
+      builder->BuildAndWaitAlignedTo(
+          target.id(), llarp::path::ePathRoleDHT, llarp::path::short_lifetime));
+
+  REQUIRE(sendCalls.load() == 1);
+  REQUIRE(path == nullptr);
+
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "BuildAndWaitAlignedTo returns nullptr promptly when keygen fails",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder");
+
+  const auto firstHop = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC(
+      llarp::RouterVersion{{0, 13, 0}, llarp::constants::proto_version}, false);
+  router.AddPeer(firstHop.rc);
+  router.AddRC(firstHop.rc);
+  router.AddRC(target.rc);
+
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  std::atomic<int> sendCalls{0};
+  router.onSend = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+    ++sendCalls;
+    return llarp::SendStatus::Success;
+  };
+
+  auto path = llarp::test::run_on(
+      builderActor,
+      builder->BuildAndWaitAlignedTo(
+          target.id(), llarp::path::ePathRoleDHT, llarp::path::short_lifetime));
+
+  REQUIRE(sendCalls.load() == 0);
+  REQUIRE(path == nullptr);
+
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "BuildAndWaitAlignedTo returns nullptr after build timeout",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder");
+
+  const auto firstHop = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC();
+  router.AddPeer(firstHop.rc);
+  router.AddRC(firstHop.rc);
+  router.AddRC(target.rc);
+
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  std::atomic<bool> sent{false};
+  router.onSend = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+    sent.store(true);
+    return llarp::SendStatus::Success;
+  };
+
+  const auto startTime = router.Now();
+  router.fakeLoop->onSleep = [&](llarp_time_t delay) {
+    if (sent.load())
+      router.fakeLoop->nowMs.fetch_add(delay.count());
+    else
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+  };
+
+  auto path = llarp::test::run_on(
+      builderActor,
+      builder->BuildAndWaitAlignedTo(
+          target.id(), llarp::path::ePathRoleDHT, llarp::path::short_lifetime));
+
+  REQUIRE(sent.load());
+  REQUIRE(path == nullptr);
+  REQUIRE(router.Now() >= startTime + llarp::path::build_timeout + 5s);
+
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "BuildAndWaitAlignedTo returns nullptr when endpoint RC or first hop is missing",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder");
+
+  const auto firstHop = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC();
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  // No peers at all
+  router.AddRC(target.rc);
+  REQUIRE(
+      llarp::test::run_on(builderActor, builder->BuildAndWaitAlignedTo(target.id())) == nullptr);
+
+  // First hop exists, but target RC is missing from nodedb
+  const auto missing = llarp::test::MakeKeyedRC();
+  router.AddPeer(firstHop.rc);
+  REQUIRE(
+      llarp::test::run_on(builderActor, builder->BuildAndWaitAlignedTo(missing.id())) == nullptr);
+
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "StartBuild enforces edge limiter for DHT paths and only sets lastBuild on success",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder");
+
+  const auto firstHop = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC();
+  const std::vector<llarp::RouterContact> hops{firstHop.rc, target.rc};
+
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+  REQUIRE(builder->lastBuild == 0s);
+
+  // Pre-limit the edge router: StartBuild must fail and leave lastBuild untouched
+  REQUIRE(router.pathBuildLimiter().Attempt(firstHop.id()));
+  auto limited = llarp::test::run_fn(builderActor, [&] {
+    return builder->StartBuild(hops, llarp::path::ePathRoleDHT, llarp::path::short_lifetime);
+  });
+  REQUIRE(limited == nullptr);
+  REQUIRE(builder->lastBuild == 0s);
+
+  // Use a fresh edge router: StartBuild succeeds and updates lastBuild to Now()
+  const auto freshEdge = llarp::test::MakeKeyedRC();
+  const std::vector<llarp::RouterContact> freshHops{freshEdge.rc, target.rc};
+  const auto t1 = router.Now();
+  auto built = llarp::test::run_fn(builderActor, [&] {
+    return builder->StartBuild(freshHops, llarp::path::ePathRoleDHT, llarp::path::short_lifetime);
+  });
+  REQUIRE(built != nullptr);
+  REQUIRE(builder->lastBuild == t1);
+
+  // Immediate second DHT build over the same edge is rate-limited and must not bump lastBuild
+  router.fakeLoop->nowMs.fetch_add(500);
+  auto second = llarp::test::run_fn(builderActor, [&] {
+    return builder->StartBuild(freshHops, llarp::path::ePathRoleDHT, llarp::path::short_lifetime);
+  });
+  REQUIRE(second == nullptr);
+  REQUIRE(builder->lastBuild == t1);
+
+  auto& workerActor = router.workerActor();
+  llarp::test::wait_idle(workerActor);
+  llarp::test::wait_idle(builderActor);
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "DHT probe paths do not mutate builder backoff, profiling, or trigger hop-stats queries",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder");
+
+  const auto hopA = llarp::test::MakeKeyedRC();
+  const auto hopB = llarp::test::MakeKeyedRC();
+  const std::vector<llarp::RouterContact> hops{hopA.rc, hopB.rc};
+
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  std::vector<std::pair<llarp::RouterID, std::optional<llarp::RouterID>>> queries;
+  router.onQueryHopStats = [&](const llarp::RouterID& target,
+                               const std::optional<llarp::RouterID>& peer) {
+    queries.emplace_back(target, peer);
+  };
+
+  auto dhtPath = std::make_shared<llarp::path::Path>(
+      hops, builder, llarp::path::ePathRoleDHT, "dht-probe", builderActor);
+  auto introPath = std::make_shared<llarp::path::Path>(
+      hops, builder, llarp::path::ePathRoleIntro, "intro-path", builderActor);
+
+  // Elevated build interval before testing HandlePathBuilt
+  auto& logicActor = router.logicActor();
+  builder->buildIntervalLimit = 2s;
+  llarp::test::run_fn(builderActor, [&] { builder->HandlePathBuilt(dhtPath); });
+  llarp::test::wait_idle(logicActor);
+  REQUIRE(builder->buildIntervalLimit == 2s);
+  REQUIRE(llarp::test::run_on(logicActor, router.routerProfiling().GetHopStats()).empty());
+
+  // Non-DHT path resets build interval and records success in profiling
+  llarp::test::run_fn(builderActor, [&] { builder->HandlePathBuilt(introPath); });
+  llarp::test::wait_idle(logicActor);
+  REQUIRE(builder->buildIntervalLimit == llarp::path::PATH_BUILD_RATE);
+  const auto statsAfterBuilt =
+      llarp::test::run_on(logicActor, router.routerProfiling().GetHopStats());
+  REQUIRE(statsAfterBuilt.size() == 1);
+  REQUIRE(statsAfterBuilt.front().from == hopA.id());
+  REQUIRE(statsAfterBuilt.front().to == hopB.id());
+  REQUIRE(statsAfterBuilt.front().successCount == 1);
+
+  // HandlePathBuildFailedAt: DHT path does not back off, intro path does
+  const auto beforeFail = builder->buildIntervalLimit;
+  llarp::test::run_fn(builderActor, [&] { builder->HandlePathBuildFailedAt(dhtPath, hopB.id()); });
+  REQUIRE(builder->buildIntervalLimit == beforeFail);
+
+  llarp::test::run_fn(
+      builderActor, [&] { builder->HandlePathBuildFailedAt(introPath, hopB.id()); });
+  REQUIRE(builder->buildIntervalLimit == beforeFail + llarp::path::PATH_BUILD_RATE);
+
+  // HandlePathBuildTimeout: DHT path does not back off, mark timeout, or query hop stats
+  const auto beforeTimeout = builder->buildIntervalLimit;
+  llarp::test::run_fn(builderActor, [&] { builder->HandlePathBuildTimeout(dhtPath); });
+  llarp::test::wait_idle(logicActor);
+  REQUIRE(builder->buildIntervalLimit == beforeTimeout);
+  REQUIRE(queries.empty());
+  const auto statsAfterDhtTimeout =
+      llarp::test::run_on(logicActor, router.routerProfiling().GetHopStats());
+  REQUIRE(statsAfterDhtTimeout.size() == 1);
+  REQUIRE(statsAfterDhtTimeout.front().timeoutCount == 0);
+
+  // Intro path timeout backs off, marks timeout, and dispatches hop-stats queries for the pair
+  llarp::test::run_fn(builderActor, [&] { builder->HandlePathBuildTimeout(introPath); });
+  llarp::test::wait_idle(logicActor);
+  REQUIRE(builder->buildIntervalLimit == beforeTimeout + llarp::path::PATH_BUILD_RATE);
+  const auto statsAfterIntroTimeout =
+      llarp::test::run_on(logicActor, router.routerProfiling().GetHopStats());
+  REQUIRE(statsAfterIntroTimeout.size() == 1);
+  REQUIRE(statsAfterIntroTimeout.front().timeoutCount == 1);
+  REQUIRE(queries.size() == 2);
+  REQUIRE(queries[0].first == hopA.id());
+  REQUIRE(queries[0].second == hopB.id());
+  REQUIRE(queries[1].first == hopB.id());
+  REQUIRE(queries[1].second == hopA.id());
+
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "PathSet intro selection excludes ePathRoleDHT probe paths",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder");
+
+  const auto hopA = llarp::test::MakeKeyedRC();
+  const auto hopB = llarp::test::MakeKeyedRC();
+  const auto hopC = llarp::test::MakeKeyedRC();
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  const auto now = router.Now();
+  auto introPath = MakeReadyPath(
+      {hopA.rc, hopB.rc}, builder, llarp::path::ePathRoleIntro, builderActor, now, 60s);
+  auto dhtPath = MakeReadyPath(
+      {hopA.rc, hopC.rc}, builder, llarp::path::ePathRoleDHT, builderActor, now, 120s);
+
+  const auto intros =
+      builder->GetCurrentIntroductionsWithFilter([](const llarp::service::Introduction&) {
+        return true;
+      });
+  REQUIRE(intros.has_value());
+  REQUIRE(intros->size() == 1);
+  REQUIRE(intros->begin()->router == hopB.id());
+  REQUIRE(intros->begin()->pathID == introPath->intro.pathID);
+
+  llarp::service::Introduction newest{};
+  REQUIRE(builder->GetNewestIntro(newest));
+  REQUIRE(newest.router == hopB.id());
+  REQUIRE(newest.pathID == introPath->intro.pathID);
+
+  // Role-filtered lookup separates DHT and intro paths
+  REQUIRE(builder->GetPathByRouter(hopC.id(), llarp::path::ePathRoleDHT) == dhtPath);
+  REQUIRE(builder->GetPathByRouter(hopC.id(), llarp::path::ePathRoleIntro) == nullptr);
+  REQUIRE(builder->GetPathByRouter(hopB.id(), llarp::path::ePathRoleIntro) == introPath);
+
+  builderActor.stop();
+}

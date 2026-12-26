@@ -39,7 +39,7 @@ endif()
 
 
 project(llarp
-    VERSION 0.12.1
+    VERSION 0.13.0
     DESCRIPTION "llarp - IP packet onion router"
     LANGUAGES ${LANGS})
 

@@ -72,7 +72,7 @@ TEST_CASE("SockAddr fromString", "[SockAddr]")
 TEST_CASE("SockAddr from sockaddr_in", "[SockAddr]")
 {
   sockaddr_in sin4;
-  llarp::Zero(&sin4, sizeof(sockaddr_in));
+  llarp::Zero(std::span<byte_t>{reinterpret_cast<byte_t*>(&sin4), sizeof(sin4)});
   sin4.sin_family = AF_INET;
   sin4.sin_addr.s_addr = inet_addr("127.0.0.1");
   sin4.sin_port = htons(1234);
@@ -85,7 +85,7 @@ TEST_CASE("SockAddr from sockaddr_in", "[SockAddr]")
 TEST_CASE("SockAddr from sockaddr_in6", "[SockAddr]")
 {
   sockaddr_in6 sin6;
-  llarp::Zero(&sin6, sizeof(sockaddr_in6));
+  llarp::Zero(std::span<byte_t>{reinterpret_cast<byte_t*>(&sin6), sizeof(sin6)});
   sin6.sin6_family = AF_INET6;
   inet_pton(AF_INET6, "::ffff:127.0.0.1", &sin6.sin6_addr);
 

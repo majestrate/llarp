@@ -49,28 +49,27 @@ namespace llarp::dht
     co_return;
   }
 
-  LocalPublishServiceJob::LocalPublishServiceJob(
+  RelayedPublishServiceJob::RelayedPublishServiceJob(
       const TXOwner& peer,
       const PathID_t& fromID,
       uint64_t _txid,
       const service::EncryptedIntroSet& introset,
       AbstractContext* ctx,
       uint64_t relayOrder)
-      : PublishServiceJob(peer, introset, ctx, relayOrder), localPath(fromID), txid(_txid)
+      : PublishServiceJob(peer, introset, ctx, relayOrder), pathID(fromID), txid(_txid)
   {}
 
   runtime::Task<void>
-  LocalPublishServiceJob::SendReply()
+  RelayedPublishServiceJob::SendReply()
   {
-    auto path =
-        parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
+    auto path = parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), pathID);
     if (!path)
     {
       log::warning(
           logcat,
-          "did not send reply for relayed dht request, no such local path "
+          "did not send reply for relayed dht request, no such path "
           "for pathid={}",
-          localPath.ToHex());
+          pathID.ToHex());
       co_return;
     }
     routing::DHTMessage msg;
@@ -81,7 +80,7 @@ namespace llarp::dht
           logcat,
           "failed to send routing message when informing result of dht "
           "request, pathid={}",
-          localPath.ToHex());
+          pathID.ToHex());
     }
   }
 }  // namespace llarp::dht

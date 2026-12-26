@@ -128,7 +128,9 @@ TEST_CASE("uint128_t")
     SECTION("layout")
     {
         llarp::uint128_t i{0x0011223f44556677ULL, 0x8899aabbc3ddeeffULL};
-        REQUIRE(llarp::to_hex(std::string_view{reinterpret_cast<const char*>(&i), sizeof(i)}) ==
+        REQUIRE(
+            llarp::to_hex(std::span<const byte_t>{reinterpret_cast<const byte_t*>(&i), sizeof(i)})
+            ==
 #ifdef __BIG_ENDIAN__
                 "0011223f445566778899aabbc3ddeeff"
 #else

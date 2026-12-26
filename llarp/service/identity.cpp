@@ -26,7 +26,7 @@ namespace llarp::service
     auto crypto = CryptoManager::instance();
     crypto->identity_keygen(signkey);
     crypto->encryption_keygen(enckey);
-    pub.Update(seckey_topublic(signkey), seckey_topublic(enckey));
+    pub.Update(signkey.toPublic(), enckey.toPublic());
     crypto->pqe_keygen(pq);
     if (not crypto->derive_subkey_private(derivedSignKey, signkey, 1))
     {
@@ -140,7 +140,7 @@ namespace llarp::service
     if (not IsZero(vanity))
       van = vanity;
     // update pubkeys
-    pub.Update(seckey_topublic(signkey), seckey_topublic(enckey), van);
+    pub.Update(signkey.toPublic(), enckey.toPublic(), van);
     if (not crypto->derive_subkey_private(derivedSignKey, signkey, 1))
     {
       throw std::runtime_error("failed to derive subkey");

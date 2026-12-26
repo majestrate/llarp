@@ -12,6 +12,7 @@
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/node.hpp>
+#include <llarp/service/endpoint.hpp>
 #include <llarp/iwp/iwp.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/net/net.hpp>
@@ -321,7 +322,8 @@ namespace llarp
   runtime::Task<bool>
   Router::SignLinkBuffer(Signature& sig, std::span<const byte_t> buf)
   {
-    co_await workerActor().schedule();
+    auto& worker = workerActor();
+    co_await worker.schedule();
     co_return Sign(sig, buf);
   }
 
@@ -404,10 +406,12 @@ namespace llarp
     if (IsServiceNode())
       return;
     linkManager().ForEachOutboundLink([](const auto& link) {
-      link->actor().dispatch([link] { return link->CloseAllSessions(); });
+      auto& linkActor = link->actor();
+      linkActor.dispatch([link] { return link->CloseAllSessions(); });
     });
     linkManager().ForEachInboundLink([](const auto& link) {
-      link->actor().dispatch([link] { return link->CloseAllSessions(); });
+      auto& linkActor = link->actor();
+      linkActor.dispatch([link] { return link->CloseAllSessions(); });
     });
   }
 
@@ -418,7 +422,8 @@ namespace llarp
       return;
     // close our outbound sessions on link layer
     linkManager().ForEachOutboundLink([](const auto& link) {
-      link->actor().dispatch([link] { return link->CloseAllAuthedSessions(); });
+      auto& linkActor = link->actor();
+      linkActor.dispatch([link] { return link->CloseAllAuthedSessions(); });
     });
     // thaw endpoints
     hiddenServiceContext().ForEachService([](const auto& name, const auto& ep) -> bool {
@@ -597,7 +602,10 @@ namespace llarp
       return false;
     }
     if (m_isServiceNode)
-      _nodedb->actor().dispatch([db = _nodedb, rc = _rc] { return db->Put(rc); });
+    {
+      auto& dbActor = _nodedb->actor();
+      dbActor.dispatch([db = _nodedb, rc = _rc] { return db->Put(rc); });
+    }
     _loop->spawn(WriteRCAsync(_rc, our_rc_file.string()));
     return true;
   }
@@ -692,21 +700,29 @@ namespace llarp
   }
 
   runtime::Task<void>
-  Router::RecordPathBuildFailure(RouterID relay)
+  Router::RecordPathBuildFailure(std::span<const RouterID> hops, std::optional<RouterID> failedAt)
   {
     if (IsServiceNode())
       co_return;
-    if (not co_await m_PathBuildFailures.RecordFailure(relay, Now()))
+
+    const auto invalid = co_await m_PathBuildFailures.RecordFailure(hops, failedAt, Now());
+    if (not co_await m_LogicActor.schedule())
       co_return;
 
-    log::warning(
-        logcat,
-        "removing relay {} as invalid after {} path build failures in {}",
-        relay,
-        path::PathBuildFailureTracker::FailThreshold,
-        ToString(path::PathBuildFailureTracker::Window));
     auto db = nodedb();
-    db->actor().dispatch([db, relay] { return db->Remove(relay); });
+    for (const auto& relay : invalid)
+    {
+      if (IsBootstrapNode(relay))
+        continue;
+      log::warning(
+          logcat,
+          "removing relay {} as invalid after {} relays failed to build over it in {}",
+          relay,
+          path::PathBuildFailureTracker::DistinctRelayThreshold,
+          ToString(path::PathBuildFailureTracker::Window));
+      auto& dbActor = db->actor();
+      dbActor.dispatch([db, relay] { return db->Remove(relay); });
+    }
   }
 
   runtime::Task<bool>
@@ -715,6 +731,17 @@ namespace llarp
     if (IsServiceNode())
       co_return false;
     co_return co_await m_PathBuildFailures.IsInvalid(relay, Now());
+  }
+
+  runtime::Task<void>
+  Router::QueryHopStats(RouterID target, std::optional<RouterID> peer)
+  {
+    auto records = co_await dht()->impl->LookupHopStats(target, std::move(peer));
+    if (records.empty())
+      co_return;
+    const bool applied = co_await routerProfiling().ApplyRemoteHopStats(target, std::move(records));
+    if (not applied)
+      log::debug(logcat, "ignored hop stats reply from {}", target);
   }
 
   bool
@@ -845,10 +872,12 @@ namespace llarp
     {
       // propagate RC by renegotiating sessions
       _linkManager.ForEachInboundLink([](const auto& link) {
-        link->actor().dispatch([link] { return link->RenegotiateAllSessions(); });
+        auto& linkActor = link->actor();
+        linkActor.dispatch([link] { return link->RenegotiateAllSessions(); });
       });
       _linkManager.ForEachOutboundLink([](const auto& link) {
-        link->actor().dispatch([link] { return link->RenegotiateAllSessions(); });
+        auto& linkActor = link->actor();
+        linkActor.dispatch([link] { return link->RenegotiateAllSessions(); });
       });
     }
     if (IsServiceNode())
@@ -1309,9 +1338,14 @@ namespace llarp
       connectToNum = strictConnect;
     }
 
-    // if we need more sessions to routers and we are not a service node kicked from the network or
-    // we are a client we shall connect out to others
-    if (connected < connectToNum and (LooksFunded() or not isSvcNode))
+    // Relays attempt a full mesh with every known relay. Clients keep a small
+    // set of random router connections.
+    if (isSvcNode)
+    {
+      if (LooksFunded() and not decom)
+        co_await _outboundSessionMaker.ConnectToAllRelays();
+    }
+    else if (connected < connectToNum)
     {
       size_t dlt = connectToNum - connected;
       log::debug(logcat, "connecting to {} random routers to keep alive", dlt);
@@ -1328,7 +1362,7 @@ namespace llarp
       co_return;
 
     // save profiles
-    if (routerProfiling().ShouldSave(now) and m_Config->network.m_saveProfiles)
+    if (m_Config->network.m_saveProfiles and routerProfiling().BeginSave(now))
     {
       _loop->spawn(SaveProfilesAsync(_profilesFile));
     }
@@ -1556,8 +1590,8 @@ namespace llarp
       log::info(logcat, "initalized service node: {}", us);
       // init gossiper here
       _rcGossiper.Init(&_linkManager, us, this);
-      // relays do not use profiling
-      routerProfiling().Disable();
+      // relays record pair stats so clients can query hop health
+      routerProfiling().Enable();
     }
     else
     {

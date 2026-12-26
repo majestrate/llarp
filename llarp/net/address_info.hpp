@@ -3,8 +3,6 @@
 #include <llarp/constants/proto.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/net/net_int.hpp>
-#include <llarp/util/mem.h>
-
 #include <string>
 #include <vector>
 

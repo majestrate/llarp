@@ -7,11 +7,11 @@
 
 namespace llarp::dht
 {
-  struct LocalRouterLookup : public RecursiveRouterLookup
+  struct RelayedRouterLookup : public RecursiveRouterLookup
   {
-    PathID_t localPath{};
+    PathID_t pathID{};
 
-    LocalRouterLookup(
+    RelayedRouterLookup(
         const PathID_t& path, uint64_t txid, const RouterID& target, AbstractContext* ctx);
 
     runtime::Task<void>

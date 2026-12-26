@@ -90,7 +90,7 @@ namespace llarp
   {
     addrs.clear();
     signature.Zero();
-    Zero(nickname.data(), nickname.size());
+    Zero(nickname);
     enckey.Zero();
     pubkey.Zero();
     routerVersion = std::nullopt;
@@ -108,6 +108,15 @@ namespace llarp
   }
 
   bool
+  RouterContact::SupportsHopStats() const
+  {
+    if (not routerVersion)
+      return false;
+    const RouterVersion minVersion{HopStatsMinVersion, constants::proto_version};
+    return not(*routerVersion < minVersion);
+  }
+
+  bool
   RouterContact::HasNick() const
   {
     return nickname[0] != 0;
@@ -116,7 +125,7 @@ namespace llarp
   void
   RouterContact::SetNick(std::string_view nick)
   {
-    Zero(nickname.data(), nickname.size());
+    Zero(nickname);
     std::ranges::copy(nick.substr(0, std::min(nick.size(), nickname.size())), nickname.begin());
   }
 
@@ -179,7 +188,7 @@ namespace llarp
       bt_dict_producer out{reinterpret_cast<char*>(tmp.data()), tmp.size()};
       serialize::BEncode::encode(out, *this);
       auto view = out.view();
-      signed_bt_dict = std::string{view};
+      signed_bt_dict = std::string{view.data(), view.size()};
       buf = std::span<byte_t>{tmp.data(), view.size()};
     }
     catch (const std::exception&)

@@ -2,6 +2,7 @@
 
 #include <llarp/crypto/constants.hpp>
 #include <algorithm>
+#include <span>
 #include <llarp/router_id.hpp>
 #include <llarp/util/aligned.hpp>
 #include <llarp/util/types.hpp>
@@ -29,7 +30,7 @@ namespace llarp
     ~MemWipe()
     {
       if (m_ref)
-        ::sodium_memzero(m_ref, sz);
+        llarp::Zero(std::span<byte_t>{static_cast<byte_t*>(m_ref), sz});
     }
 
     bool
@@ -159,18 +160,18 @@ namespace llarp
     inline void
     Zero()
     {
-      llarp::Zero(data(), size());
+      llarp::Zero(*this);
     }
     inline bool
     IsZero() const
     {
-      return ::sodium_is_zero(data(), size());
+      return llarp::IsZero(*this);
     }
 
    public:
     ~WipeArray()
     {
-      ::sodium_memzero(data(), size());
+      llarp::Zero(*this);
     }
   };
 
@@ -969,6 +970,9 @@ namespace llarp
 
   template <>
   constexpr inline bool is_aligned_buffer<PQPubKey> = true;
+
+  template <>
+  constexpr inline bool is_aligned_buffer<PQKeyPair> = true;
 
   template <>
   constexpr inline bool is_aligned_buffer<PubKey> = true;

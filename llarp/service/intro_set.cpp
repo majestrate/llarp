@@ -31,6 +31,8 @@ namespace llarp::service
   std::optional<IntroSet>
   EncryptedIntroSet::MaybeDecrypt(const PubKey& root) const
   {
+    if (not root.IsValidIdentity())
+      return std::nullopt;
     SharedSecret k(root);
     IntroSet i;
     // xchacha20 writes, so the stored ciphertext is copied before decryption.
@@ -44,7 +46,7 @@ namespace llarp::service
     }
     catch (const std::exception&)
     {
-      return {};
+      return std::nullopt;
     }
     return i;
   }
@@ -58,8 +60,12 @@ namespace llarp::service
   bool
   EncryptedIntroSet::Sign(const PrivateKey& k)
   {
+    if (k.IsZero())
+      return false;
     signedAt = llarp::time_now_ms();
     if (not k.toPublic(derivedSigningKey))
+      return false;
+    if (not derivedSigningKey.IsValidIdentity())
       return false;
     sig.Zero();
     std::array<byte_t, MAX_INTROSET_SIZE + 128> tmp;
@@ -83,12 +89,14 @@ namespace llarp::service
   bool
   EncryptedIntroSet::Verify(llarp_time_t now) const
   {
+    if (sig.IsZero() or not derivedSigningKey.IsValidIdentity())
+      return false;
     if (IsExpired(now))
       return false;
     std::array<byte_t, MAX_INTROSET_SIZE + 128> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
-    EncryptedIntroSet copy(*this);
+    EncryptedIntroSet copy = *this;
     copy.sig.Zero();
     try
     {

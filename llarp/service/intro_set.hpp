@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <functional>
 #include <iostream>
+#include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace llarp::service
@@ -23,10 +25,45 @@ namespace llarp::service
   // 10 seconds clock skew permitted for introset expiration
   constexpr llarp_time_t MAX_INTROSET_TIME_DELTA = 10s;
 
+  enum class Capability : uint8_t
+  {
+    eCapPoly1305 = 1,
+    eCapPolySNTRUP761 = 2,
+    eCapPolyOSPFv3 = 3,
+  };
+
+  constexpr std::string_view
+  CapabilityToString(Capability capability)
+  {
+    switch (capability)
+    {
+      case Capability::eCapPoly1305:
+        return "poly1305";
+      case Capability::eCapPolySNTRUP761:
+        return "sntrup761";
+      case Capability::eCapPolyOSPFv3:
+        return "ospfv3";
+    }
+    throw std::invalid_argument{"invalid capability"};
+  }
+
+  constexpr Capability
+  StringToCapability(std::string_view str)
+  {
+    if (str == "poly1305")
+      return Capability::eCapPoly1305;
+    if (str == "sntrup761")
+      return Capability::eCapPolySNTRUP761;
+    if (str == "ospfv3")
+      return Capability::eCapPolyOSPFv3;
+    throw std::invalid_argument{"invalid capability string"};
+  }
+
   struct IntroSet
   {
     ServiceInfo addressKeys;
     std::vector<Introduction> intros;
+    std::vector<Capability> capabilities;
     PQPubKey sntrupKey;
     Tag topic;
     std::vector<llarp::dns::SRVTuple> SRVs;

@@ -88,7 +88,8 @@ namespace llarp::exit
     obtain.T = llarp::randint();
     PopulateRequest(obtain);
     auto self_ptr = shared_from_this();
-    p->owningActor().dispatch(
+    auto& pathActor = p->owningActor();
+    pathActor.dispatch(
         [path = std::move(p),
          req = std::move(obtain),
          self = std::move(self_ptr)]() mutable -> runtime::Task<void> {
@@ -105,7 +106,8 @@ namespace llarp::exit
             log::error(logcat, "failed to send exit request");
             co_return;
           }
-          if (not co_await self->BuilderActor().schedule())
+          auto& builderActor = self->BuilderActor();
+          if (not co_await builderActor.schedule())
             co_return;
           self->HandleGotExit(path, *backoff);
         });
@@ -165,7 +167,8 @@ namespace llarp::exit
         if (msg.Sign(m_ExitIdentity))
         {
           auto sendTask = p->SendExitClose(msg, m_router);
-          p->owningActor().dispatch(
+          auto& pathActor = p->owningActor();
+          pathActor.dispatch(
               [path = p,
                sendTask = std::move(sendTask),
                clearRoles = roles]() mutable -> runtime::Task<void> {
@@ -195,7 +198,8 @@ namespace llarp::exit
         if (msg.Sign(m_ExitIdentity))
         {
           auto sendTask = p->SendExitClose(msg, m_router);
-          p->owningActor().dispatch(
+          auto& pathActor = p->owningActor();
+          pathActor.dispatch(
               [path = p, sendTask = std::move(sendTask)]() mutable -> runtime::Task<void> {
                 if (not co_await std::move(sendTask))
                   log::warning(logcat, "{} failed to send exit close message", path->Name());
@@ -300,7 +304,8 @@ namespace llarp::exit
   {
     auto self = shared_from_this();
     auto results = co_await m_router->LookupRouter(m_ExitRouter);
-    co_await m_router->logicActor().schedule();
+    auto& logicActor = m_router->logicActor();
+    co_await logicActor.schedule();
     if (not results.empty())
       m_router->TryConnectAsync(results[0], 5);
   }
@@ -346,28 +351,30 @@ namespace llarp::exit
       m_Upstream.clear();
       if (numHops == 1)
       {
-        m_router->logicActor().dispatch(
-            [weak = weak_from_this(),
-             r = m_router,
-             exitRouter = m_ExitRouter]() -> runtime::Task<void> {
+        auto& logicActor = m_router->logicActor();
+        logicActor.dispatch(
+            [weak = weak_from_this(), r = m_router, &logicActor, exitRouter = m_ExitRouter]()
+                -> runtime::Task<void> {
               auto self = weak.lock();
               if (not self)
                 co_return;
               if (const auto maybe = co_await r->nodedb()->Get(exitRouter); maybe.has_value())
               {
-                if (not co_await r->logicActor().schedule())
+                if (not co_await logicActor.schedule())
                   co_return;
                 r->TryConnectAsync(*maybe, 5);
                 co_return;
               }
-              if (not co_await self->BuilderActor().schedule())
+              auto& builderActor = self->BuilderActor();
+              if (not co_await builderActor.schedule())
                 co_return;
               co_await self->LookupAndConnectExit();
             });
       }
       else if (UrgentBuild(now))
       {
-        BuilderActor().dispatch(
+        auto& builderActor = BuilderActor();
+        builderActor.dispatch(
             [weak = weak_from_this(), exitRouter = m_ExitRouter]() -> runtime::Task<void> {
               if (auto self = weak.lock())
                 co_await self->BuildOneAlignedTo(exitRouter);
@@ -389,7 +396,8 @@ namespace llarp::exit
       packets.push_back(std::move(const_cast<net::IPPacket&>(m_Downstream.top().second)));
       m_Downstream.pop();
     }
-    BuilderActor().dispatch(
+    auto& builderActor = BuilderActor();
+    builderActor.dispatch(
         [sink = m_PacketSink, pkts = std::move(packets)]() mutable -> runtime::Task<void> {
           std::vector<std::span<const byte_t>> spans;
           spans.reserve(pkts.size());

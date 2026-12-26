@@ -1,7 +1,6 @@
 #pragma once
 #include <llarp/util/aligned.hpp>
 #include <llarp/util/buffer.hpp>
-#include <llarp/util/mem.h>
 
 #include <sodium/utils.h>
 
@@ -15,19 +14,35 @@
 
 namespace llarp
 {
-  void
-  Zero(void* ptr, size_t sz);
+  namespace
+  {
+    template <typename T>
+    concept has_data_and_size = requires(T& value, const T& cvalue) {
+      { value.data() } -> std::convertible_to<uint8_t*>;
+      { cvalue.data() } -> std::convertible_to<const uint8_t*>;
+      { value.size() } -> std::convertible_to<size_t>;
+      { cvalue.size() } -> std::convertible_to<size_t>;
+    };
+  }  // namespace
 
   template <typename T>
-    requires is_aligned_buffer<T>
+    requires has_data_and_size<T>
   void
   Zero(T& t)
   {
-    Zero(t.data(), t.size());
+    ::sodium_memzero(t.data(), t.size());
   }
 
   template <typename T>
-    requires is_aligned_buffer<T>
+    requires has_data_and_size<T>
+  void
+  Zero(T&& t)
+  {
+    ::sodium_memzero(t.data(), t.size());
+  }
+
+  template <typename T>
+    requires has_data_and_size<T>
   bool
   IsZero(const T& t)
   {

@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_set>
 #include <vector>
 
@@ -357,14 +358,18 @@ namespace llarp
     virtual path::BuildLimiter&
     pathBuildLimiter() = 0;
 
-    /// Record a path build failure attributed to this relay. Clients drop a
-    /// relay as invalid after repeated failures in a short window.
+    /// Record a failed path build. Clients drop a relay as invalid only after
+    /// an elevated number of distinct relays fail to build over it.
     virtual runtime::Task<void>
-    RecordPathBuildFailure(RouterID relay) = 0;
+    RecordPathBuildFailure(std::span<const RouterID> hops, std::optional<RouterID> failedAt) = 0;
 
     /// Return true if a client currently treats this relay as invalid.
     virtual runtime::Task<bool>
     IsInvalidRelay(RouterID relay) const = 0;
+
+    /// Ask a relay that advertises hop stats for its pair records.
+    virtual runtime::Task<void>
+    QueryHopStats(RouterID target, std::optional<RouterID> peer = std::nullopt) = 0;
 
     /// return true if we have at least 1 session to this router in either
     /// direction

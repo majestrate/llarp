@@ -3,63 +3,68 @@
 namespace llarp
 {
   bt_value
-  bt_get(std::string_view s)
+  bt_get(std::span<const byte_t> s)
   {
     return bt_deserialize<bt_value>(s);
   }
 
-  bt_list_consumer::bt_list_consumer(std::string_view data, load_tag) : data{data}
+  bt_list_consumer::bt_list_consumer(std::span<const byte_t> data, load_tag) : data{data}
   {}
 
-  bt_list_consumer::bt_list_consumer(std::string_view data_) : bt_list_consumer{data_, load_tag{}}
+  bt_list_consumer::bt_list_consumer(std::span<const byte_t> data_)
+      : bt_list_consumer{data_, load_tag{}}
   {
     if (data.empty())
-      throw std::runtime_error{"Cannot create a bt_list_consumer with an empty string_view"};
-    if (data[0] != 'l')
+      throw std::runtime_error{"Cannot create a bt_list_consumer with an empty span"};
+    if (static_cast<char>(data[0]) != 'l')
       throw std::runtime_error{"Cannot create a bt_list_consumer with non-list data"};
-    data.remove_prefix(1);
+    data = data.subspan(1);
   }
 
   bool
   bt_list_consumer::is_finished() const
   {
-    return data.front() == 'e';
+    return static_cast<char>(data.front()) == 'e';
   }
 
   bool
   bt_list_consumer::is_string() const
   {
-    return data.front() >= '0' && data.front() <= '9';
+    const auto c = static_cast<char>(data.front());
+    return c >= '0' && c <= '9';
   }
 
   bool
   bt_list_consumer::is_integer() const
   {
-    return data.front() == 'i';
+    return static_cast<char>(data.front()) == 'i';
   }
 
   bool
   bt_list_consumer::is_negative_integer() const
   {
-    return is_integer() && data.size() >= 2 && data[1] == '-';
+    return is_integer() && data.size() >= 2 && static_cast<char>(data[1]) == '-';
   }
 
   bool
   bt_list_consumer::is_unsigned_integer() const
   {
-    return is_integer() && data.size() >= 2 && data[1] >= '0' && data[1] <= '9';
+    if (!is_integer() || data.size() < 2)
+      return false;
+    const auto c = static_cast<char>(data[1]);
+    return c >= '0' && c <= '9';
   }
 
   bool
   bt_list_consumer::is_list() const
   {
-    return data.front() == 'l';
+    return static_cast<char>(data.front()) == 'l';
   }
 
   bool
   bt_list_consumer::is_dict() const
   {
-    return data.front() == 'd';
+    return static_cast<char>(data.front()) == 'd';
   }
 
   std::span<const byte_t>
@@ -68,11 +73,10 @@ namespace llarp
     if (data.empty())
       throw bt_deserialize_invalid{"expected a string, but reached end of data"};
     if (!is_string())
-      throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
-    std::span<const byte_t> next{reinterpret_cast<const byte_t*>(data.data()), data.size()};
+      throw bt_deserialize_invalid_type{
+          "expected a string, but found "s + static_cast<char>(data.front())};
     std::span<const byte_t> result;
-    detail::bt_deserialize<std::span<const byte_t>>{}(next, result);
-    data = {reinterpret_cast<const char*>(next.data()), next.size()};
+    detail::bt_deserialize<std::span<const byte_t>>{}(data, result);
     return result;
   }
 
@@ -99,9 +103,9 @@ namespace llarp
   {
     while (not is_finished())
       skip_value();
-    if (data.empty() or data.front() != 'e')
+    if (data.empty() or static_cast<char>(data.front()) != 'e')
       throw bt_deserialize_invalid{"missing list terminator"};
-    data.remove_prefix(1);
+    data = data.subspan(1);
   }
 
   void
@@ -138,11 +142,11 @@ namespace llarp
       return true;
     if (data.empty())
       throw bt_deserialize_invalid_type{"expected a key or dict end, found end of string"};
-    if (data[0] == 'e')
+    if (static_cast<char>(data[0]) == 'e')
       return false;
     const auto key_bytes = bt_list_consumer::consume_bytespan();
     key_ = {reinterpret_cast<const char*>(key_bytes.data()), key_bytes.size()};
-    if (data.empty() || data[0] == 'e')
+    if (data.empty() || static_cast<char>(data[0]) == 'e')
       throw bt_deserialize_invalid{"dict key isn't followed by a value"};
     return true;
   }
@@ -155,19 +159,20 @@ namespace llarp
     return k;
   }
 
-  bt_dict_consumer::bt_dict_consumer(std::string_view data_) : bt_list_consumer{data_, load_tag{}}
+  bt_dict_consumer::bt_dict_consumer(std::span<const byte_t> data_)
+      : bt_list_consumer{data_, load_tag{}}
   {
     if (data.empty())
-      throw std::runtime_error{"Cannot create a bt_dict_consumer with an empty string_view"};
-    if (data.size() < 2 || data[0] != 'd')
+      throw std::runtime_error{"Cannot create a bt_dict_consumer with an empty span"};
+    if (data.size() < 2 || static_cast<char>(data[0]) != 'd')
       throw std::runtime_error{"Cannot create a bt_dict_consumer with non-dict data"};
-    data.remove_prefix(1);
+    data = data.subspan(1);
   }
 
   bool
   bt_dict_consumer::is_finished()
   {
-    return !consume_key() && data.front() == 'e';
+    return !consume_key() && static_cast<char>(data.front()) == 'e';
   }
 
   bt_dict_consumer::
@@ -179,37 +184,43 @@ namespace llarp
   bool
   bt_dict_consumer::is_string()
   {
-    return consume_key() && data.front() >= '0' && data.front() <= '9';
+    if (!consume_key())
+      return false;
+    const auto c = static_cast<char>(data.front());
+    return c >= '0' && c <= '9';
   }
 
   bool
   bt_dict_consumer::is_integer()
   {
-    return consume_key() && data.front() == 'i';
+    return consume_key() && static_cast<char>(data.front()) == 'i';
   }
 
   bool
   bt_dict_consumer::is_negative_integer()
   {
-    return is_integer() && data.size() >= 2 && data[1] == '-';
+    return is_integer() && data.size() >= 2 && static_cast<char>(data[1]) == '-';
   }
 
   bool
   bt_dict_consumer::is_unsigned_integer()
   {
-    return is_integer() && data.size() >= 2 && data[1] >= '0' && data[1] <= '9';
+    if (!is_integer() || data.size() < 2)
+      return false;
+    const auto c = static_cast<char>(data[1]);
+    return c >= '0' && c <= '9';
   }
 
   bool
   bt_dict_consumer::is_list()
   {
-    return consume_key() && data.front() == 'l';
+    return consume_key() && static_cast<char>(data.front()) == 'l';
   }
 
   bool
   bt_dict_consumer::is_dict()
   {
-    return consume_key() && data.front() == 'd';
+    return consume_key() && static_cast<char>(data.front()) == 'd';
   }
 
   std::string_view
@@ -224,7 +235,8 @@ namespace llarp
   bt_dict_consumer::next_span()
   {
     if (!is_string())
-      throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
+      throw bt_deserialize_invalid_type{
+          "expected a string, but found "s + static_cast<char>(data.front())};
     std::pair<std::string_view, std::span<const byte_t>> ret;
     ret.second = bt_list_consumer::consume_bytespan();
     ret.first = flush_key();
@@ -293,9 +305,9 @@ namespace llarp
       flush_key();
       skip_value();
     }
-    if (data.empty() or data.front() != 'e')
+    if (data.empty() or static_cast<char>(data.front()) != 'e')
       throw bt_deserialize_invalid{"missing dict terminator"};
-    data.remove_prefix(1);
+    data = data.subspan(1);
   }
 
   void
@@ -318,13 +330,13 @@ namespace llarp::detail
   using namespace std::literals;
 
   uint64_t
-  extract_unsigned(std::string_view&& s)
+  extract_unsigned(std::span<const byte_t>&& s)
   {
     return extract_unsigned(s);
   }
 
   void
-  bt_need_more(const std::string_view& s)
+  bt_need_more(std::span<const byte_t> s)
   {
     if (s.empty())
       throw bt_deserialize_invalid{"Unexpected end of string while deserializing"};
@@ -332,15 +344,15 @@ namespace llarp::detail
 
   /// Reads digits into an unsigned 64-bit int.
   uint64_t
-  extract_unsigned(std::string_view& s)
+  extract_unsigned(std::span<const byte_t>& s)
   {
     uint64_t uval = 0;
     bool once = false;
-    while (!s.empty() && (s[0] >= '0' && s[0] <= '9'))
+    while (!s.empty() && (static_cast<char>(s[0]) >= '0' && static_cast<char>(s[0]) <= '9'))
     {
       once = true;
-      uint64_t bigger = uval * 10 + (s[0] - '0');
-      s.remove_prefix(1);
+      uint64_t bigger = uval * 10 + (static_cast<char>(s[0]) - '0');
+      s = s.subspan(1);
       if (bigger < uval)  // overflow
         throw bt_deserialize_invalid(
             "Integer deserialization failed: value is too large for a 64-bit int");
@@ -356,7 +368,7 @@ namespace llarp::detail
   {
     os << val.size();
     os.put(':');
-    os.write(reinterpret_cast<const char*>(val.data()), val.size());
+    os.write(reinterpret_cast<const char*>(val.data()), static_cast<std::streamsize>(val.size()));
   }
 
   void
@@ -365,24 +377,22 @@ namespace llarp::detail
   {
     if (s.size() < 2)
       throw bt_deserialize_invalid{"Deserialize failed: given data is not an bt-encoded string"};
-    if (s[0] < '0' || s[0] > '9')
+    if (static_cast<char>(s[0]) < '0' || static_cast<char>(s[0]) > '9')
       throw bt_deserialize_invalid_type{
           "Expected 0-9 but found '"s + static_cast<char>(s[0]) + "'"};
-    std::string_view sv{reinterpret_cast<const char*>(s.data()), s.size()};
-    const auto before = sv.size();
-    auto len = static_cast<size_t>(extract_unsigned(sv));
-    if (sv.empty() || sv[0] != ':')
+    auto next = s;
+    auto len = static_cast<size_t>(extract_unsigned(next));
+    if (next.empty() || static_cast<char>(next[0]) != ':')
       throw bt_deserialize_invalid{"Did not find expected ':' during string deserialization"};
-    sv.remove_prefix(1);
+    next = next.subspan(1);
 
-    if (len > sv.size())
+    if (len > next.size())
       throw bt_deserialize_invalid{
           "String deserialization failed: encoded string length is longer than the "
           "serialized data"};
 
-    const auto offset = before - sv.size();
-    val = s.subspan(offset, len);
-    s = s.subspan(offset + len);
+    val = next.subspan(0, len);
+    s = next.subspan(len);
   }
 
   void
@@ -393,12 +403,10 @@ namespace llarp::detail
   }
 
   void
-  bt_deserialize<std::string>::operator()(std::string_view& s, std::string& val)
+  bt_deserialize<std::string>::operator()(std::span<const byte_t>& s, std::string& val)
   {
-    std::span<const byte_t> next{reinterpret_cast<const byte_t*>(s.data()), s.size()};
     std::span<const byte_t> bytes;
-    bt_deserialize<std::span<const byte_t>>{}(next, bytes);
-    s = {reinterpret_cast<const char*>(next.data()), next.size()};
+    bt_deserialize<std::span<const byte_t>>{}(s, bytes);
     val = {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
   }
 
@@ -413,28 +421,28 @@ namespace llarp::detail
   static_assert(
       std::numeric_limits<int64_t>::min() + std::numeric_limits<int64_t>::max() == -1
           && static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + uint64_t{1}
-              == (uint64_t{1} << 63),
+              == (uint64_t{1} << 63u),
       "Non 2s-complement architecture not supported!");
 
   std::pair<some64, bool>
-  bt_deserialize_integer(std::string_view& s)
+  bt_deserialize_integer(std::span<const byte_t>& s)
   {
     // Smallest possible encoded integer is 3 chars: "i0e"
     if (s.size() < 3)
       throw bt_deserialize_invalid(
           "Deserialization failed: end of string found where integer expected");
-    if (s[0] != 'i')
+    if (static_cast<char>(s[0]) != 'i')
       throw bt_deserialize_invalid_type(
-          "Deserialization failed: expected 'i', found '"s + s[0] + '\'');
-    s.remove_prefix(1);
+          "Deserialization failed: expected 'i', found '"s + static_cast<char>(s[0]) + '\'');
+    s = s.subspan(1);
     std::pair<some64, bool> result;
     auto& [val, negative] = result;
-    if (s[0] == '-')
+    if (static_cast<char>(s[0]) == '-')
     {
       negative = true;
-      s.remove_prefix(1);
+      s = s.subspan(1);
       val.u64 = extract_unsigned(s);
-      if (val.u64 > (uint64_t{1} << 63))
+      if (val.u64 > (uint64_t{1} << 63u))
         throw bt_deserialize_invalid(
             "Deserialization of integer failed: negative integer value is too large "
             "for a 64-bit signed int");
@@ -449,22 +457,23 @@ namespace llarp::detail
       throw bt_deserialize_invalid(
           "Integer deserialization failed: encountered end of string before integer was "
           "finished");
-    if (s[0] != 'e')
+    if (static_cast<char>(s[0]) != 'e')
       throw bt_deserialize_invalid(
-          "Integer deserialization failed: expected digit or 'e', found '"s + s[0] + '\'');
-    s.remove_prefix(1);
+          "Integer deserialization failed: expected digit or 'e', found '"s
+          + static_cast<char>(s[0]) + '\'');
+    s = s.subspan(1);
 
     return result;
   }
 
   void
-  bt_deserialize<bt_value, void>::operator()(std::string_view& s, bt_value& val)
+  bt_deserialize<bt_value>::operator()(std::span<const byte_t>& s, bt_value& val)
   {
     if (s.size() < 2)
       throw bt_deserialize_invalid(
           "Deserialization failed: end of string found where bt-encoded value expected");
 
-    switch (s[0])
+    switch (static_cast<char>(s[0]))
     {
       case 'd':
       {
@@ -507,7 +516,7 @@ namespace llarp::detail
       }
       default:
         throw bt_deserialize_invalid(
-            "Deserialize failed: encountered invalid value '"s + s[0]
+            "Deserialize failed: encountered invalid value '"s + static_cast<char>(s[0])
             + "'; expected one of [0-9idl]");
     }
   }

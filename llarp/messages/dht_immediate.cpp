@@ -18,10 +18,11 @@ namespace llarp
     DHTImmediateMessage reply;
     reply.session = session;
     bool result = true;
+    auto& logicActor = router->logicActor();
     for (auto& msg : msgs)
     {
       result &= co_await msg->HandleMessage(router->dht(), reply.msgs);
-      if (not co_await router->logicActor().schedule())
+      if (not co_await logicActor.schedule())
         co_return false;
     }
     if (reply.msgs.size())

@@ -121,10 +121,10 @@ namespace llarp::handlers
         if (not m_Router->PathToRouterAllowed(*rid))
           return false;
 
-        m_Router->logicActor().dispatch(
-            [this, r = *rid, pkt = llarp::span_copy(payload), type]() mutable {
-              return SendPacketToSNodeAsync(r, std::move(pkt), type);
-            });
+        auto& logicActor = m_Router->logicActor();
+        logicActor.dispatch([this, r = *rid, pkt = llarp::span_copy(payload), type]() mutable {
+          return SendPacketToSNodeAsync(r, std::move(pkt), type);
+        });
       }
       return true;
     }
@@ -228,7 +228,8 @@ namespace llarp::handlers
       co_return false;
 
     auto job = std::make_shared<dns::QueryJob>(std::move(source), query, to, from);
-    m_Router->logicActor().dispatch([this, job = std::move(job), q = query]() mutable {
+    auto& logicActor = m_Router->logicActor();
+    logicActor.dispatch([this, job = std::move(job), q = query]() mutable {
       return DispatchHookedDNS(std::move(job), std::move(q));
     });
     co_return true;
@@ -567,9 +568,10 @@ namespace llarp::handlers
 
     if (m_ShouldInitTun)
     {
+      auto& logicActor = m_Router->logicActor();
       m_NetIf = GetRouter()->GetVPNPlatform()->CreateInterface(std::move(info), m_Router);
       m_Resolver = std::make_shared<dns::Server>(
-          m_Router->loop(), m_Router->logicActor(), m_DNSConf, if_nametoindex(m_ifname.c_str()));
+          m_Router->loop(), logicActor, m_DNSConf, if_nametoindex(m_ifname.c_str()));
       m_Resolver->Start();
     }
     else
@@ -582,16 +584,17 @@ namespace llarp::handlers
       return false;
     }
     auto loop = GetRouter()->loop();
+    auto& logicActor = GetRouter()->logicActor();
     loop->spawn(RunPacketLoop(
         loop,
         loop->add_network_interface(m_NetIf),
-        GetRouter()->logicActor(),
+        logicActor,
         *this,
         std::weak_ptr<bool>{m_Alive}));
 
     auto ticker = loop->make_ticker();
-    loop->spawn(RunFlushLoop(
-        loop, std::move(ticker), GetRouter()->logicActor(), *this, std::weak_ptr<bool>{m_Alive}));
+    loop->spawn(
+        RunFlushLoop(loop, std::move(ticker), logicActor, *this, std::weak_ptr<bool>{m_Alive}));
     return true;
   }
 

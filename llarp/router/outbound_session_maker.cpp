@@ -13,6 +13,7 @@
 
 #include <set>
 #include <utility>
+#include <vector>
 
 namespace llarp
 {
@@ -312,6 +313,50 @@ namespace llarp
         numDesired);
   }
 
+  runtime::Task<void>
+  OutboundSessionMaker::ConnectToAllRelays()
+  {
+    if (not co_await m_Actor.schedule())
+      co_return;
+
+    std::vector<RouterContact> candidates;
+    co_await _nodedb->VisitAll([&candidates, self = us](const RouterContact& rc) {
+      if (RouterID{rc.pubkey} == self)
+        return;
+      if (not rc.IsPublicRouter())
+        return;
+      if (not rc.pubkey.IsValidIdentity())
+        return;
+      candidates.push_back(rc);
+    });
+    if (not co_await m_Actor.schedule())
+      co_return;
+
+    size_t started = 0;
+    for (const auto& rc : candidates)
+    {
+      const RouterID router{rc.pubkey};
+      if (not _rcLookup->SessionIsAllowed(router))
+        continue;
+      if (co_await _linkManager->HasSessionTo(router))
+        continue;
+      if (not co_await m_Actor.schedule())
+        co_return;
+      if (co_await HavePendingSessionTo(router))
+        continue;
+      if (not co_await m_Actor.schedule())
+        co_return;
+
+      MakeSessionTo(router);
+      ++started;
+    }
+
+    if (started > 0)
+    {
+      log::info(logcat, "attempting full mesh: connecting to {} known relays", started);
+    }
+  }
+
   OutboundSessionMaker::OutboundSessionMaker(runtime::Actor& actor)
       : m_Actor{actor}, _reachability{actor}
   {}
@@ -535,14 +580,16 @@ namespace llarp
 
     if (established or not localRefusal)
     {
-      _profiler->Actor().dispatch([this, router, established]() -> runtime::Task<void> {
+      auto& profilerActor = _profiler->Actor();
+      profilerActor.dispatch([this, router, established]() -> runtime::Task<void> {
         if (established)
           co_await _profiler->MarkConnectSuccess(router);
         else
           co_await _profiler->MarkConnectTimeout(router);
       });
 
-      _reachability.Actor().dispatch([this, router, established, now]() -> runtime::Task<void> {
+      auto& reachabilityActor = _reachability.Actor();
+      reachabilityActor.dispatch([this, router, established, now]() -> runtime::Task<void> {
         if (established)
           co_await _reachability.RecordSuccess(router);
         else

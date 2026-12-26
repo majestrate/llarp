@@ -3,11 +3,11 @@
 
 namespace llarp::dht
 {
-  struct LocalTagLookup : public TagLookup
+  struct RelayedTagLookup : public TagLookup
   {
-    PathID_t localPath{};
+    PathID_t pathID{};
 
-    LocalTagLookup(
+    RelayedTagLookup(
         const PathID_t& path, uint64_t txid, const service::Tag& target, AbstractContext* ctx);
 
     runtime::Task<void>

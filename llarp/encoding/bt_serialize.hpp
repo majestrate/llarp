@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include <llarp/encoding/bt_value.hpp>
+#include <llarp/encoding/byte_type.hpp>
 #include <llarp/encoding/variant.hpp>
 #include <llarp/util/types.hpp>
 
@@ -69,30 +71,30 @@ namespace llarp::detail
 
   /// Reads digits into an unsigned 64-bit int.
   uint64_t
-  extract_unsigned(std::string_view& s);
+  extract_unsigned(std::span<const byte_t>& s);
   // (Provide non-constant lvalue and rvalue ref functions so that we only accept explicit
-  // string_views but not implicitly converted ones)
+  // spans but not implicitly converted ones)
   uint64_t
-  extract_unsigned(std::string_view&& s);
+  extract_unsigned(std::span<const byte_t>&& s);
 
   // Fallback base case; we only get here if none of the partial specializations below work
-  template <typename T, typename SFINAE = void>
+  template <typename T>
   struct bt_serialize
   {
     static_assert(
         !std::is_same_v<T, T>, "Cannot serialize T: unsupported type for bt serialization");
   };
 
-  template <typename T, typename SFINAE = void>
+  template <typename T>
   struct bt_deserialize
   {
     static_assert(
         !std::is_same_v<T, T>, "Cannot deserialize T: unsupported type for bt deserialization");
   };
 
-  /// Checks that we aren't at the end of a string view and throws if we are.
+  /// Checks that we aren't at the end of a span and throws if we are.
   void
-  bt_need_more(const std::string_view& s);
+  bt_need_more(std::span<const byte_t> s);
 
   union some64
   {
@@ -100,16 +102,16 @@ namespace llarp::detail
     uint64_t u64;
   };
 
-  /// Deserializes a signed or unsigned 64-bit integer from a string.  Sets the second bool to
+  /// Deserializes a signed or unsigned 64-bit integer from a byte span.  Sets the second bool to
   /// true iff the value read was negative, false if positive; in either case the unsigned value
   /// is return in .first.  Throws an exception if the read value doesn't fit in a int64_t (if
-  /// negative) or a uint64_t (if positive).  Removes consumed characters from the string_view.
+  /// negative) or a uint64_t (if positive).  Removes consumed bytes from the span.
   std::pair<some64, bool>
-  bt_deserialize_integer(std::string_view& s);
+  bt_deserialize_integer(std::span<const byte_t>& s);
 
   /// Integer specializations
-  template <typename T>
-  struct bt_serialize<T, std::enable_if_t<std::is_integral_v<T>>>
+  template <std::integral T>
+  struct bt_serialize<T>
   {
     static_assert(
         sizeof(T) <= sizeof(uint64_t),
@@ -125,14 +127,14 @@ namespace llarp::detail
     }
   };
 
-  template <typename T>
-  struct bt_deserialize<T, std::enable_if_t<std::is_integral_v<T>>>
+  template <std::integral T>
+  struct bt_deserialize<T>
   {
     void
-    operator()(std::string_view& s, T& val)
+    operator()(std::span<const byte_t>& s, T& val)
     {
-      constexpr uint64_t umax = static_cast<uint64_t>(std::numeric_limits<T>::max());
-      constexpr int64_t smin = static_cast<int64_t>(std::numeric_limits<T>::min());
+      constexpr auto umax = static_cast<uint64_t>(std::numeric_limits<T>::max());
+      constexpr auto smin = static_cast<int64_t>(std::numeric_limits<T>::min());
 
       auto [v, neg] = bt_deserialize_integer(s);
 
@@ -181,6 +183,17 @@ namespace llarp::detail
     operator()(std::ostream& os, std::span<const byte_t> val);
   };
 
+  template <byte_like Char, std::size_t Extent>
+  struct bt_serialize<std::span<Char, Extent>>
+  {
+    void
+    operator()(std::ostream& os, std::span<Char, Extent> val)
+    {
+      bt_serialize<std::span<const byte_t>>{}(
+          os, {reinterpret_cast<const byte_t*>(val.data()), val.size()});
+    }
+  };
+
   template <>
   struct bt_deserialize<std::span<const byte_t>>
   {
@@ -188,7 +201,30 @@ namespace llarp::detail
     operator()(std::span<const byte_t>& s, std::span<const byte_t>& val);
   };
 
+  template <byte_like Char>
+    requires(!std::same_as<Char, byte_t>)
+  struct bt_deserialize<std::span<const Char>>
+  {
+    void
+    operator()(std::span<const byte_t>& s, std::span<const Char>& val)
+    {
+      std::span<const byte_t> bytes;
+      bt_deserialize<std::span<const byte_t>>{}(s, bytes);
+      val = {reinterpret_cast<const Char*>(bytes.data()), bytes.size()};
+    }
+  };
+
   /// String specialization
+  template <>
+  struct bt_serialize<std::string_view>
+  {
+    void
+    operator()(std::ostream& os, std::string_view val)
+    {
+      bt_serialize<std::span<const byte_t>>{}(
+          os, {reinterpret_cast<const byte_t*>(val.data()), val.size()});
+    }
+  };
   template <>
   struct bt_serialize<std::string>
   {
@@ -199,7 +235,7 @@ namespace llarp::detail
   struct bt_deserialize<std::string>
   {
     void
-    operator()(std::string_view& s, std::string& val);
+    operator()(std::span<const byte_t>& s, std::string& val);
   };
 
   /// char * and string literals -- we allow serialization for convenience, but not
@@ -211,7 +247,7 @@ namespace llarp::detail
     operator()(std::ostream& os, const char* str);
   };
   template <size_t N>
-  struct bt_serialize<char[N]>
+  struct bt_serialize<char[N]>  // NOLINT(modernize-avoid-c-arrays)
   {
     void
     operator()(std::ostream& os, const char* str)
@@ -220,56 +256,23 @@ namespace llarp::detail
     }
   };
 
-  /// Partial dict validity; we don't check the second type for serializability, that will be
-  /// handled via the base case static_assert if invalid.
-  template <typename T, typename = void>
-  struct is_bt_input_dict_container_impl : std::false_type
-  {};
-  template <typename T>
-  struct is_bt_input_dict_container_impl<
-      T,
-      std::enable_if_t<
-          std::is_same_v<std::string, std::remove_cv_t<typename T::value_type::first_type>>
-              || std::
-                  is_same_v<std::string_view, std::remove_cv_t<typename T::value_type::first_type>>,
-          std::void_t<
-              typename T::const_iterator /* is const iterable */,
-              typename T::value_type::second_type /* has a second type */>>> : std::true_type
-  {};
-
   /// Determines whether the type looks like something we can insert into (using
   /// `v.insert(v.end(), x)`)
-  template <typename T, typename = void>
-  struct is_bt_insertable_impl : std::false_type
-  {};
   template <typename T>
-  struct is_bt_insertable_impl<
-      T,
-      std::void_t<decltype(std::declval<T>().insert(
-          std::declval<T>().end(), std::declval<typename T::value_type>()))>> : std::true_type
-  {};
-  template <typename T>
-  constexpr bool is_bt_insertable = is_bt_insertable_impl<T>::value;
+  concept is_bt_insertable =
+      requires(T& v, typename T::value_type&& x) { v.insert(v.end(), std::move(x)); };
 
   /// Determines whether the given type looks like a compatible map (i.e. has std::string keys)
   /// that we can insert into.
-  template <typename T, typename = void>
-  struct is_bt_output_dict_container_impl : std::false_type
-  {};
   template <typename T>
-  struct is_bt_output_dict_container_impl<
-      T,
-      std::enable_if_t<
-          std::is_same_v<std::string, std::remove_cv_t<typename T::value_type::first_type>>
-              && is_bt_insertable<T>,
-          std::void_t<typename T::value_type::second_type /* has a second type */>>>
-      : std::true_type
-  {};
+  concept is_bt_output_dict_container = is_bt_insertable<T> && requires {
+    typename T::value_type::first_type;
+    typename T::value_type::second_type;
+    requires std::same_as<std::string, std::remove_cv_t<typename T::value_type::first_type>>;
+  };
 
   template <typename T>
-  constexpr bool is_bt_output_dict_container = is_bt_output_dict_container_impl<T>::value;
-  template <typename T>
-  constexpr bool is_bt_input_dict_container = is_bt_output_dict_container_impl<T>::value;
+  concept is_bt_input_dict_container = is_bt_output_dict_container<T>;
 
   // Sanity checks:
   static_assert(is_bt_input_dict_container<bt_dict>);
@@ -278,8 +281,8 @@ namespace llarp::detail
   /// Specialization for a dict-like container (such as an unordered_map).  We accept anything for
   /// a dict that is const iterable over something that looks like a pair with std::string for
   /// first value type.  The value (i.e. second element of the pair) also must be serializable.
-  template <typename T>
-  struct bt_serialize<T, std::enable_if_t<is_bt_input_dict_container<T>>>
+  template <is_bt_input_dict_container T>
+  struct bt_serialize<T>
   {
     using second_type = typename T::value_type::second_type;
     using ref_pair = std::reference_wrapper<const typename T::value_type>;
@@ -303,26 +306,26 @@ namespace llarp::detail
     }
   };
 
-  template <typename T>
-  struct bt_deserialize<T, std::enable_if_t<is_bt_output_dict_container<T>>>
+  template <is_bt_output_dict_container T>
+  struct bt_deserialize<T>
   {
     using second_type = typename T::value_type::second_type;
     void
-    operator()(std::string_view& s, T& dict)
+    operator()(std::span<const byte_t>& s, T& dict)
     {
       // Smallest dict is 2 bytes "de", for an empty dict.
       if (s.size() < 2)
         throw bt_deserialize_invalid(
             "Deserialization failed: end of string found where dict expected");
-      if (s[0] != 'd')
+      if (static_cast<char>(s[0]) != 'd')
         throw bt_deserialize_invalid_type(
-            "Deserialization failed: expected 'd', found '"s + s[0] + "'"s);
-      s.remove_prefix(1);
+            "Deserialization failed: expected 'd', found '"s + static_cast<char>(s[0]) + "'"s);
+      s = s.subspan(1);
       dict.clear();
       bt_deserialize<std::string> key_deserializer;
       bt_deserialize<second_type> val_deserializer;
 
-      while (!s.empty() && s[0] != 'e')
+      while (!s.empty() && static_cast<char>(s[0]) != 'e')
       {
         std::string key;
         second_type val;
@@ -334,47 +337,31 @@ namespace llarp::detail
         throw bt_deserialize_invalid(
             "Deserialization failed: encountered end of string before dict was "
             "finished");
-      s.remove_prefix(1);  // Consume the 'e'
+      s = s.subspan(1);  // Consume the 'e'
     }
   };
 
   /// Accept anything that looks iterable; value serialization validity isn't checked here (it
   /// fails via the base case static assert).
-  template <typename T, typename = void>
-  struct is_bt_input_list_container_impl : std::false_type
-  {};
   template <typename T>
-  struct is_bt_input_list_container_impl<
-      T,
-      std::enable_if_t<
-          !std::is_same_v<T, std::string> && !std::is_same_v<T, std::string_view>
-              && !is_bt_input_dict_container<T>,
-          std::void_t<typename T::const_iterator, typename T::value_type>>> : std::true_type
-  {};
-
-  template <typename T, typename = void>
-  struct is_bt_output_list_container_impl : std::false_type
-  {};
-  template <typename T>
-  struct is_bt_output_list_container_impl<
-      T,
-      std::enable_if_t<
-          !std::is_same_v<T, std::string> && !is_bt_output_dict_container<T>
-          && is_bt_insertable<T>>> : std::true_type
-  {};
+  concept is_bt_input_list_container =
+      !std::same_as<T, std::string> && !std::same_as<T, std::string_view> && !is_byte_span<T>
+      && !is_bt_input_dict_container<T> && requires {
+           typename T::const_iterator;
+           typename T::value_type;
+         };
 
   template <typename T>
-  constexpr bool is_bt_output_list_container = is_bt_output_list_container_impl<T>::value;
-  template <typename T>
-  constexpr bool is_bt_input_list_container = is_bt_input_list_container_impl<T>::value;
+  concept is_bt_output_list_container =
+      !std::same_as<T, std::string> && !is_bt_output_dict_container<T> && is_bt_insertable<T>;
 
   // Sanity checks:
   static_assert(is_bt_input_list_container<bt_list>);
   static_assert(is_bt_output_list_container<bt_list>);
 
   /// List specialization
-  template <typename T>
-  struct bt_serialize<T, std::enable_if_t<is_bt_input_list_container<T>>>
+  template <is_bt_input_list_container T>
+  struct bt_serialize<T>
   {
     void
     operator()(std::ostream& os, const T& list)
@@ -385,24 +372,24 @@ namespace llarp::detail
       os << 'e';
     }
   };
-  template <typename T>
-  struct bt_deserialize<T, std::enable_if_t<is_bt_output_list_container<T>>>
+  template <is_bt_output_list_container T>
+  struct bt_deserialize<T>
   {
     using value_type = typename T::value_type;
     void
-    operator()(std::string_view& s, T& list)
+    operator()(std::span<const byte_t>& s, T& list)
     {
       // Smallest list is 2 bytes "le", for an empty list.
       if (s.size() < 2)
         throw bt_deserialize_invalid(
             "Deserialization failed: end of string found where list expected");
-      if (s[0] != 'l')
+      if (static_cast<char>(s[0]) != 'l')
         throw bt_deserialize_invalid_type(
-            "Deserialization failed: expected 'l', found '"s + s[0] + "'"s);
-      s.remove_prefix(1);
+            "Deserialization failed: expected 'l', found '"s + static_cast<char>(s[0]) + "'"s);
+      s = s.subspan(1);
       list.clear();
       bt_deserialize<value_type> deserializer;
-      while (!s.empty() && s[0] != 'e')
+      while (!s.empty() && static_cast<char>(s[0]) != 'e')
       {
         value_type v;
         deserializer(s, v);
@@ -412,7 +399,7 @@ namespace llarp::detail
         throw bt_deserialize_invalid(
             "Deserialization failed: encountered end of string before list was "
             "finished");
-      s.remove_prefix(1);  // Consume the 'e'
+      s = s.subspan(1);  // Consume the 'e'
     }
   };
 
@@ -445,30 +432,31 @@ namespace llarp::detail
    private:
     template <size_t... Is>
     void
-    operator()(std::string_view& s, Tuple<T...>& elems, std::index_sequence<Is...>)
+    operator()(std::span<const byte_t>& s, Tuple<T...>& elems, std::index_sequence<Is...>)
     {
       // Smallest list is 2 bytes "le", for an empty list.
       if (s.size() < 2)
         throw bt_deserialize_invalid(
             "Deserialization failed: end of string found where tuple expected");
-      if (s[0] != 'l')
+      if (static_cast<char>(s[0]) != 'l')
         throw bt_deserialize_invalid_type(
-            "Deserialization of tuple failed: expected 'l', found '"s + s[0] + "'"s);
-      s.remove_prefix(1);
+            "Deserialization of tuple failed: expected 'l', found '"s + static_cast<char>(s[0])
+            + "'"s);
+      s = s.subspan(1);
       (bt_deserialize<T>{}(s, std::get<Is>(elems)), ...);
       if (s.empty())
         throw bt_deserialize_invalid(
             "Deserialization failed: encountered end of string before tuple was "
             "finished");
-      if (s[0] != 'e')
+      if (static_cast<char>(s[0]) != 'e')
         throw bt_deserialize_invalid(
             "Deserialization failed: expected end of tuple but found something else");
-      s.remove_prefix(1);  // Consume the 'e'
+      s = s.subspan(1);  // Consume the 'e'
     }
 
    public:
     void
-    operator()(std::string_view& s, Tuple<T...>& elems)
+    operator()(std::span<const byte_t>& s, Tuple<T...>& elems)
     {
       operator()(s, elems, std::index_sequence_for<T...>{});
     }
@@ -487,23 +475,27 @@ namespace llarp::detail
   {};
 
   template <typename T>
-  inline constexpr bool is_bt_tuple = false;
+  inline constexpr bool is_bt_tuple_v = false;
   template <typename... T>
-  inline constexpr bool is_bt_tuple<std::tuple<T...>> = true;
+  inline constexpr bool is_bt_tuple_v<std::tuple<T...>> = true;
   template <typename S, typename T>
-  inline constexpr bool is_bt_tuple<std::pair<S, T>> = true;
+  inline constexpr bool is_bt_tuple_v<std::pair<S, T>> = true;
 
   template <typename T>
-  constexpr bool is_bt_deserializable = std::is_same_v<T, std::string> || std::is_integral_v<T>
+  concept is_bt_tuple = is_bt_tuple_v<T>;
+
+  template <typename T>
+  concept is_bt_deserializable =
+      std::same_as<T, std::string> || std::integral<T> || is_const_byte_span<T>
       || is_bt_output_dict_container<T> || is_bt_output_list_container<T> || is_bt_tuple<T>;
 
   // General template and base case; this base will only actually be invoked when Ts... is empty,
   // which means we reached the end without finding any variant type capable of holding the value.
-  template <typename SFINAE, typename Variant, typename... Ts>
+  template <typename Variant, typename... Ts>
   struct bt_deserialize_try_variant_impl
   {
     void
-    operator()(std::string_view&, Variant&)
+    operator()(std::span<const byte_t>&, Variant&)
     {
       throw bt_deserialize_invalid(
           "Deserialization failed: could not deserialize value into any variant type");
@@ -512,27 +504,24 @@ namespace llarp::detail
 
   template <typename... Ts, typename Variant>
   void
-  bt_deserialize_try_variant(std::string_view& s, Variant& variant)
+  bt_deserialize_try_variant(std::span<const byte_t>& s, Variant& variant)
   {
-    bt_deserialize_try_variant_impl<void, Variant, Ts...>{}(s, variant);
+    bt_deserialize_try_variant_impl<Variant, Ts...>{}(s, variant);
   }
 
-  template <typename Variant, typename T, typename... Ts>
-  struct bt_deserialize_try_variant_impl<
-      std::enable_if_t<is_bt_deserializable<T>>,
-      Variant,
-      T,
-      Ts...>
+  template <typename Variant, is_bt_deserializable T, typename... Ts>
+  struct bt_deserialize_try_variant_impl<Variant, T, Ts...>
   {
     void
-    operator()(std::string_view& s, Variant& variant)
+    operator()(std::span<const byte_t>& s, Variant& variant)
     {
-      if (is_bt_output_list_container<T>       ? s[0] == 'l'
-              : is_bt_tuple<T>                 ? s[0] == 'l'
-              : is_bt_output_dict_container<T> ? s[0] == 'd'
-              : std::is_integral_v<T>          ? s[0] == 'i'
-              : std::is_same_v<T, std::string> ? s[0] >= '0' && s[0] <= '9'
-                                               : false)
+      const auto first = static_cast<char>(s[0]);
+      if (is_bt_output_list_container<T>                              ? first == 'l'
+              : is_bt_tuple<T>                                        ? first == 'l'
+              : is_bt_output_dict_container<T>                        ? first == 'd'
+              : std::integral<T>                                      ? first == 'i'
+              : std::same_as<T, std::string> || is_const_byte_span<T> ? first >= '0' && first <= '9'
+                                                                      : false)
       {
         T val;
         bt_deserialize<T>{}(s, val);
@@ -546,14 +535,11 @@ namespace llarp::detail
   };
 
   template <typename Variant, typename T, typename... Ts>
-  struct bt_deserialize_try_variant_impl<
-      std::enable_if_t<!is_bt_deserializable<T>>,
-      Variant,
-      T,
-      Ts...>
+    requires(!is_bt_deserializable<T>)
+  struct bt_deserialize_try_variant_impl<Variant, T, Ts...>
   {
     void
-    operator()(std::string_view& s, Variant& variant)
+    operator()(std::span<const byte_t>& s, Variant& variant)
     {
       // Unsupported deserialization type, skip it
       bt_deserialize_try_variant<Ts...>(s, variant);
@@ -562,14 +548,14 @@ namespace llarp::detail
 
   // Serialization of a variant; all variant types must be bt-serializable.
   template <typename... Ts>
-  struct bt_serialize<std::variant<Ts...>, std::void_t<bt_serialize<Ts>...>>
+  struct bt_serialize<std::variant<Ts...>>
   {
     void
     operator()(std::ostream& os, const std::variant<Ts...>& val)
     {
       var::visit(
           [&os](const auto& val) {
-            using T = std::remove_cv_t<std::remove_reference_t<decltype(val)>>;
+            using T = std::remove_cvref_t<decltype(val)>;
             bt_serialize<T>{}(os, val);
           },
           val);
@@ -578,10 +564,11 @@ namespace llarp::detail
 
   // Deserialization to a variant; at least one variant type must be bt-deserializble.
   template <typename... Ts>
-  struct bt_deserialize<std::variant<Ts...>, std::enable_if_t<(is_bt_deserializable<Ts> || ...)>>
+    requires(is_bt_deserializable<Ts> || ...)
+  struct bt_deserialize<std::variant<Ts...>>
   {
     void
-    operator()(std::string_view& s, std::variant<Ts...>& val)
+    operator()(std::span<const byte_t>& s, std::variant<Ts...>& val)
     {
       bt_deserialize_try_variant<Ts...>(s, val);
     }
@@ -595,7 +582,7 @@ namespace llarp::detail
   struct bt_deserialize<bt_value>
   {
     void
-    operator()(std::string_view& s, bt_value& val);
+    operator()(std::span<const byte_t>& s, bt_value& val);
   };
 
   template <typename T>
@@ -684,9 +671,10 @@ namespace llarp
   /// Note that this method can set a value even if in fails, in particular when the value was
   /// parsed successfully but the parsed string still has remaining content.
   ///
-  template <typename T, std::enable_if_t<!std::is_const_v<T>, int> = 0>
+  template <typename T>
+    requires(!std::is_const_v<T>)
   void
-  bt_deserialize(std::string_view s, T& val)
+  bt_deserialize(std::span<const byte_t> s, T& val)
   {
     detail::bt_deserialize<T>{}(s, val);
     if (!s.empty())
@@ -695,18 +683,34 @@ namespace llarp
           + std::to_string(s.size())};
   }
 
-  /// Deserializes the given string_view into a `T`, which is returned.
+  template <typename T, detail::byte_like Char, std::size_t Extent>
+    requires(!std::is_const_v<T> && !std::same_as<std::span<Char, Extent>, std::span<const byte_t>>)
+  void
+  bt_deserialize(std::span<Char, Extent> s, T& val)
+  {
+    bt_deserialize(to_const_span(s), val);
+  }
+
+  /// Deserializes the given byte span into a `T`, which is returned.
   ///
   ///     std::string encoded = "li1ei2ei3ee"; // bt-encoded list of ints: [1,2,3]
-  ///     auto mylist = bt_deserialize<std::list<int>>(encoded);
+  ///     auto mylist = bt_deserialize<std::list<int>>(to_const_span(encoded));
   ///
   template <typename T>
   T
-  bt_deserialize(std::string_view s)
+  bt_deserialize(std::span<const byte_t> s)
   {
     T val;
     bt_deserialize(s, val);
     return val;
+  }
+
+  template <typename T, detail::byte_like Char, std::size_t Extent>
+    requires(!std::same_as<std::span<Char, Extent>, std::span<const byte_t>>)
+  T
+  bt_deserialize(std::span<Char, Extent> s)
+  {
+    return bt_deserialize<T>(to_const_span(s));
   }
 
   /// Deserializes the given value into a generic `bt_value` type (wrapped std::variant) which is
@@ -715,12 +719,20 @@ namespace llarp
   /// Example:
   ///
   ///     std::string encoded = "i42e";
-  ///     auto val = bt_get(encoded);
+  ///     auto val = bt_get(to_const_span(encoded));
   ///     int v = get_int<int>(val); // fails unless the encoded value was actually an integer that
   ///                                // fits into an `int`
   ///
   bt_value
-  bt_get(std::string_view s);
+  bt_get(std::span<const byte_t> s);
+
+  template <detail::byte_like Char, std::size_t Extent>
+    requires(!std::same_as<std::span<Char, Extent>, std::span<const byte_t>>)
+  bt_value
+  bt_get(std::span<Char, Extent> s)
+  {
+    return bt_get(to_const_span(s));
+  }
 
   /// Helper functions to extract a value of some integral type from a bt_value which contains
   /// either a int64_t or uint64_t.  Does range checking, throwing std::overflow_error if the stored
@@ -731,7 +743,7 @@ namespace llarp
   ///     std::string encoded = "i123456789e";
   ///     auto val = bt_get(encoded);
   ///     auto v = get_int<uint32_t>(val); // throws if the decoded value doesn't fit in a uint32_t
-  template <typename IntType, std::enable_if_t<std::is_integral_v<IntType>, int> = 0>
+  template <std::integral IntType>
   IntType
   get_int(const bt_value& v)
   {
@@ -844,6 +856,11 @@ namespace llarp::detail
       const auto bytes = c.consume_bytespan();
       return T{reinterpret_cast<const typename T::value_type*>(bytes.data()), bytes.size()};
     }
+    else if constexpr (detail::is_const_byte_span<T>)
+    {
+      const auto bytes = c.consume_bytespan();
+      return T{reinterpret_cast<const typename T::element_type*>(bytes.data()), bytes.size()};
+    }
     else if constexpr (std::is_same_v<T, bt_dict>)
       return c.consume_dict();
     else if constexpr (std::is_same_v<T, bt_list>)
@@ -868,21 +885,20 @@ namespace llarp
   class bt_list_consumer
   {
    protected:
-    std::string_view data;            // Remaining data; this gets prefix-removed as we go
-    const char* start = data.data();  // Pointer to the start of the initial data, so that we can
-                                      // get the entire data when needed (e.g. for signatures)
+    std::span<const byte_t> data;       // Remaining data; this gets prefix-removed as we go
+    const byte_t* start = data.data();  // Pointer to the start of the initial data, so that we can
+                                        // get the entire data when needed (e.g. for signatures)
     bt_list_consumer() = default;
 
     struct load_tag
     {};
-    bt_list_consumer(std::string_view data, load_tag);
+    bt_list_consumer(std::span<const byte_t> data, load_tag);
 
    public:
-    bt_list_consumer(std::string_view data_);
-    template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
-    bt_list_consumer(std::span<Char> data)
-        : bt_list_consumer{
-              std::string_view{reinterpret_cast<const char*>(data.data()), data.size()}}
+    bt_list_consumer(std::span<const byte_t> data_);
+    template <detail::byte_like Char, std::size_t Extent>
+      requires(!std::same_as<std::span<Char, Extent>, std::span<const byte_t>>)
+    bt_list_consumer(std::span<Char, Extent> data_) : bt_list_consumer{to_const_span(data_)}
     {}
 
     /// Copy constructor.  Making a copy copies the current position so can be used for multipass
@@ -925,7 +941,7 @@ namespace llarp
 
     /// Attempt to parse the next value as a string (and advance just past it).  Throws if the next
     /// value is not a string.
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
+    template <detail::byte_like Char = char>
     std::basic_string<Char>
     consume_string()
     {
@@ -939,13 +955,13 @@ namespace llarp
 
     /// Attempts to parse the next value as an integer (and advance just past it).  Throws if the
     /// next value is not an integer.
-    template <typename IntType>
+    template <std::integral IntType>
     IntType
     consume_integer()
     {
       if (!is_integer())
         throw bt_deserialize_invalid_type{"next value is not an integer"};
-      std::string_view next{data};
+      auto next = data;
       IntType ret;
       detail::bt_deserialize<IntType>{}(next, ret);
       data = next;
@@ -972,7 +988,7 @@ namespace llarp
     {
       if (!is_list())
         throw bt_deserialize_invalid_type{"next bt value is not a list"};
-      std::string_view n{data};
+      auto n = data;
       detail::bt_deserialize<T>{}(n, list);
       data = n;
     }
@@ -996,23 +1012,23 @@ namespace llarp
     {
       if (!is_dict())
         throw bt_deserialize_invalid_type{"next bt value is not a dict"};
-      std::string_view n{data};
+      auto n = data;
       detail::bt_deserialize<T>{}(n, dict);
       data = n;
     }
 
-    /// Attempts to parse the next value as a list and returns the string_view that contains the
-    /// entire thing.  This is recursive into both lists and dicts and likely to be quite
-    /// inefficient for large, nested structures (unless the values only need to be skipped but
-    /// aren't separately needed).  This, however, does not require dynamic memory allocation.
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    std::basic_string_view<Char>
+    /// Attempts to parse the next value as a list and returns a const span containing the entire
+    /// thing.  This is recursive into both lists and dicts and likely to be quite inefficient for
+    /// large, nested structures (unless the values only need to be skipped but aren't separately
+    /// needed).  This, however, does not require dynamic memory allocation.
+    template <detail::byte_like Char = byte_t>
+    std::span<const Char>
     consume_list_data()
     {
-      std::basic_string_view<Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
+      std::span<const Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
       if (data.size() < 2 || !is_list())
         throw bt_deserialize_invalid_type{"next bt value is not a list"};
-      data.remove_prefix(1);  // Descend into the sublist, consume the "l"
+      data = data.subspan(1);  // Descend into the sublist, consume the "l"
       while (!is_finished())
       {
         skip_value();
@@ -1021,23 +1037,22 @@ namespace llarp
               "bt list consumption failed: hit the end of string before the list was "
               "done"};
       }
-      data.remove_prefix(1);  // Back out from the sublist, consume the "e"
-      orig.remove_suffix(data.size());
-      return orig;
+      data = data.subspan(1);  // Back out from the sublist, consume the "e"
+      return orig.subspan(0, orig.size() - data.size());
     }
 
-    /// Attempts to parse the next value as a dict and returns the string_view that contains the
-    /// entire thing.  This is recursive into both lists and dicts and likely to be quite
-    /// inefficient for large, nested structures (unless the values only need to be skipped but
-    /// aren't separately needed).  This, however, does not require dynamic memory allocation.
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    std::basic_string_view<Char>
+    /// Attempts to parse the next value as a dict and returns a const span containing the entire
+    /// thing.  This is recursive into both lists and dicts and likely to be quite inefficient for
+    /// large, nested structures (unless the values only need to be skipped but aren't separately
+    /// needed).  This, however, does not require dynamic memory allocation.
+    template <detail::byte_like Char = byte_t>
+    std::span<const Char>
     consume_dict_data()
     {
-      std::basic_string_view<Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
+      std::span<const Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
       if (data.size() < 2 || !is_dict())
         throw bt_deserialize_invalid_type{"next bt value is not a dict"};
-      data.remove_prefix(1);  // Descent into the dict, consumer the "d"
+      data = data.subspan(1);  // Descent into the dict, consumer the "d"
       while (!is_finished())
       {
         consume_bytespan();  // Key is always a string
@@ -1048,9 +1063,8 @@ namespace llarp
               "bt dict consumption failed: hit the end of string before the dict was "
               "done"};
       }
-      data.remove_prefix(1);  // Back out of the dict, consume the "e"
-      orig.remove_suffix(data.size());
-      return orig;
+      data = data.subspan(1);  // Back out of the dict, consume the "e"
+      return orig.subspan(0, orig.size() - data.size());
     }
 
     /// Shortcut for wrapping `consume_list_data()` in a new list consumer
@@ -1084,8 +1098,7 @@ namespace llarp
           std::is_void_v<decltype(verify(Span{}, Span{}))>,
           "consume_signature verify function must not return a value");
 
-      Span message{
-          reinterpret_cast<const byte_t*>(start), static_cast<size_t>(data.data() - start)};
+      Span message{start, static_cast<size_t>(data.data() - start)};
       verify(std::move(message), consume_bytespan());
     }
 
@@ -1133,11 +1146,10 @@ namespace llarp
     flush_key();
 
    public:
-    bt_dict_consumer(std::string_view data_);
-    template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
-    bt_dict_consumer(std::span<Char> data)
-        : bt_dict_consumer{
-              std::string_view{reinterpret_cast<const char*>(data.data()), data.size()}}
+    bt_dict_consumer(std::span<const byte_t> data_);
+    template <detail::byte_like Char, std::size_t Extent>
+      requires(!std::same_as<std::span<Char, Extent>, std::span<const byte_t>>)
+    bt_dict_consumer(std::span<Char, Extent> data_) : bt_dict_consumer{to_const_span(data_)}
     {}
 
     /// Copy constructor.  Making a copy copies the current position so can be used for multipass
@@ -1178,12 +1190,13 @@ namespace llarp
 
     /// Attempt to parse the next value as a string->string pair (and advance just past it).  Throws
     /// if the next value is not a string.
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
+    template <detail::byte_like Char = char>
     std::pair<std::string_view, std::basic_string_view<Char>>
     next_string()
     {
       if (!is_string())
-        throw bt_deserialize_invalid_type{"expected a string, but found "s + data.front()};
+        throw bt_deserialize_invalid_type{
+            "expected a string, but found "s + static_cast<char>(data.front())};
       std::pair<std::string_view, std::basic_string_view<Char>> ret;
       const auto bytes = bt_list_consumer::consume_bytespan();
       ret.second = {reinterpret_cast<const Char*>(bytes.data()), bytes.size()};
@@ -1258,12 +1271,12 @@ namespace llarp
       return flush_key();
     }
 
-    /// Attempts to parse the next value as a string->list pair and returns the string_view that
-    /// contains the entire thing.  This is recursive into both lists and dicts and likely to be
-    /// quite inefficient for large, nested structures (unless the values only need to be skipped
-    /// but aren't separately needed).  This, however, does not require dynamic memory allocation.
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    std::pair<std::string_view, std::basic_string_view<Char>>
+    /// Attempts to parse the next value as a string->list pair and returns a const span containing
+    /// the entire thing.  This is recursive into both lists and dicts and likely to be quite
+    /// inefficient for large, nested structures (unless the values only need to be skipped but
+    /// aren't separately needed).  This, however, does not require dynamic memory allocation.
+    template <detail::byte_like Char = byte_t>
+    std::pair<std::string_view, std::span<const Char>>
     next_list_data()
     {
       if (data.size() < 2 || !is_list())
@@ -1275,12 +1288,12 @@ namespace llarp
     std::pair<std::string_view, bt_list_consumer>
     next_list_consumer();
 
-    /// Attempts to parse the next value as a string->dict pair and returns the string_view that
-    /// contains the entire thing.  This is recursive into both lists and dicts and likely to be
-    /// quite inefficient for large, nested structures (unless the values only need to be skipped
-    /// but aren't separately needed).  This, however, does not require dynamic memory allocation.
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    std::pair<std::string_view, std::basic_string_view<Char>>
+    /// Attempts to parse the next value as a string->dict pair and returns a const span containing
+    /// the entire thing.  This is recursive into both lists and dicts and likely to be quite
+    /// inefficient for large, nested structures (unless the values only need to be skipped but
+    /// aren't separately needed).  This, however, does not require dynamic memory allocation.
+    template <detail::byte_like Char = byte_t>
+    std::pair<std::string_view, std::span<const Char>>
     next_dict_data()
     {
       if (data.size() < 2 || !is_dict())
@@ -1322,13 +1335,13 @@ namespace llarp
       // LMN is some base-10 integer, but `data.data()` currently points at the *end* of that
       // value.  So first we can back up over the key value itself, the `:`, and the last digit
       // (`N`):
-      const char* msgend = data.data() - k.size() - 2;
+      const byte_t* msgend = data.data() - k.size() - 2;
 
       // But in case this is a long key, we might need to back up over more digits (L, M):
       for (size_t x = k.size(); x >= 10; x /= 10)
         msgend--;
 
-      msg = {reinterpret_cast<const byte_t*>(start), static_cast<size_t>(msgend - start)};
+      msg = {start, static_cast<size_t>(msgend - start)};
       sig = consume_bytespan();
 
       return ret;
@@ -1376,7 +1389,7 @@ namespace llarp
 
     std::span<const byte_t>
     consume_bytespan();
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
+    template <detail::byte_like Char = char>
     auto
     consume_string()
     {
@@ -1419,14 +1432,14 @@ namespace llarp
       next_dict(dict);
     }
 
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    std::basic_string_view<Char>
+    template <detail::byte_like Char = byte_t>
+    std::span<const Char>
     consume_list_data()
     {
       return next_list_data<Char>().second;
     }
-    template <typename Char = char, typename = std::enable_if_t<sizeof(Char) == 1>>
-    std::basic_string_view<Char>
+    template <detail::byte_like Char = byte_t>
+    std::span<const Char>
     consume_dict_data()
     {
       return next_dict_data<Char>().second;
@@ -1539,7 +1552,7 @@ namespace llarp
 namespace llarp::detail
 {
   std::pair<some64, bool>
-  bt_deserialize_integer(std::string_view& s);
+  bt_deserialize_integer(std::span<const byte_t>& s);
 
   template struct bt_deserialize<int64_t>;
   template struct bt_deserialize<uint64_t>;

@@ -1,5 +1,5 @@
 #include <llarp/util/alloc.h>
-#include <llarp/dht/localtaglookup.hpp>
+#include <llarp/dht/relayedtaglookup.hpp>
 
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
@@ -11,23 +11,22 @@ namespace llarp::dht
 {
   static auto logcat = log::Cat("dht");
 
-  LocalTagLookup::LocalTagLookup(
+  RelayedTagLookup::RelayedTagLookup(
       const PathID_t& path, uint64_t txid, const service::Tag& _target, AbstractContext* ctx)
-      : TagLookup(TXOwner{ctx->OurKey(), txid}, _target, ctx, 0), localPath(path)
+      : TagLookup(TXOwner{ctx->OurKey(), txid}, _target, ctx, 0), pathID(path)
   {}
 
   runtime::Task<void>
-  LocalTagLookup::SendReply()
+  RelayedTagLookup::SendReply()
   {
-    auto path =
-        parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), localPath);
+    auto path = parent->GetRouter()->pathContext().GetByUpstream(parent->OurKey().Router(), pathID);
     if (!path)
     {
       log::warning(
           logcat,
-          "did not send reply for relayed dht request, no such local path "
+          "did not send reply for relayed dht request, no such path "
           "for pathid={}",
-          localPath.ToHex());
+          pathID.ToHex());
       co_return;
     }
     routing::DHTMessage msg;
@@ -38,7 +37,7 @@ namespace llarp::dht
           logcat,
           "failed to send routing message when informing result of dht "
           "request, pathid={}",
-          localPath.ToHex());
+          pathID.ToHex());
     }
   }
 }  // namespace llarp::dht

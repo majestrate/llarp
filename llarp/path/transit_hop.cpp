@@ -18,6 +18,7 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/fair_queue.hpp>
 #include <llarp/util/logging.hpp>
+#include <llarp/util/mem.hpp>
 #include <llarp/encoding/endian.hpp>
 #include <sodium/crypto_shorthash_siphash24.h>
 #include <sodium/utils.h>
@@ -47,7 +48,7 @@ namespace llarp::path
 
       std::array<unsigned char, crypto_shorthash_siphashx24_BYTES> out{};
       crypto_shorthash_siphashx24(out.data(), msg.data(), msg.size(), pathKey.data());
-      ::sodium_memzero(msg.data() + TUNNONCESIZE, HalfKey);
+      llarp::Zero(std::span<byte_t>{msg.data() + TUNNONCESIZE, HalfKey});
 
       uint64_t h1 = 0;
       uint64_t h2 = 0;
@@ -522,7 +523,8 @@ namespace llarp::path
   TransitHop::HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    if (not co_await owningActor().schedule())
+    auto& actor = owningActor();
+    if (not co_await actor.schedule())
       co_return;
     if (IsEndpoint(r->PublicKey()))
     {
@@ -533,7 +535,7 @@ namespace llarp::path
         {
           log::warning(logcat, "invalid upstream data on endpoint {}", info);
         }
-        if (not co_await owningActor().schedule())
+        if (not co_await actor.schedule())
           co_return;
         m_LastActivity = r->Now();
       }
@@ -558,7 +560,8 @@ namespace llarp::path
   TransitHop::HandleAllDownstream(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    if (not co_await owningActor().schedule())
+    auto& actor = owningActor();
+    if (not co_await actor.schedule())
       co_return;
     std::vector<const ILinkMessage*> batch;
     batch.reserve(msgs.size());
@@ -654,7 +657,8 @@ namespace llarp::path
       {
         if (co_await SendRoutingMessage(reply, r))
         {
-          co_await r->logicActor().schedule();
+          auto& logicActor = r->logicActor();
+          co_await logicActor.schedule();
           ep->Close();
           co_return true;
         }
@@ -777,7 +781,8 @@ namespace llarp::path
   void
   TransitHop::QueueDestroySelf(AbstractRouter* /*r*/)
   {
-    owningActor().dispatch([self = shared_from_this()] { self->SetSelfDestruct(); });
+    auto& actor = owningActor();
+    actor.dispatch([self = shared_from_this()] { self->SetSelfDestruct(); });
   }
 
   bool

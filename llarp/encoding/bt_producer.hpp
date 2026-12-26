@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <charconv>
+#include <concepts>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -16,6 +17,7 @@
 #include <llarp/encoding/bt_serialize.hpp>
 #endif
 
+#include <llarp/encoding/byte_type.hpp>
 #include <llarp/encoding/variant.hpp>
 
 namespace llarp
@@ -69,43 +71,30 @@ namespace llarp
 namespace llarp::detail
 {
 
-  template <typename T>
-  constexpr bool is_span = false;
-  template <typename T, std::size_t Extent>
-  constexpr bool is_span<std::span<T, Extent>> = true;
-
-  template <typename T>
-  constexpr bool is_string_view_compatible = std::is_convertible_v<T, std::string_view>
-      || std::is_constructible_v<std::span<const unsigned char>, const T&>
-      || std::is_constructible_v<std::span<const std::byte>, const T&>;
-
-  template <typename Char, typename = std::enable_if_t<sizeof(Char) == 1>>
-  std::string_view
-  to_sv(std::span<const Char> x)
-  {
-    return {reinterpret_cast<const char*>(x.data()), x.size()};
-  }
-
   template <typename Class, typename SignFunc>
   auto
   append_signature_helper(Class& self, SignFunc sign)
   {
-    using Char = std::conditional_t<
-        std::is_invocable_v<SignFunc, std::string_view&&>,
-        char,
-        std::conditional_t<
-            std::is_invocable_v<SignFunc, std::span<const unsigned char>&&>,
-            unsigned char,
-            std::conditional_t<
-                std::is_invocable_v<SignFunc, std::span<const std::byte>&&>,
-                std::byte,
-                void>>>;
-    static_assert(
-        !std::is_void_v<Char>,
-        "append_signature signing function must take a string_view (or unsigned "
-        "char/std::byte variants)");
+    auto invoke = [&]() {
+      if constexpr (std::is_invocable_v<SignFunc, std::span<const char>&&>)
+        return sign(self.template view_for_signing<char>());
+      else if constexpr (std::is_invocable_v<SignFunc, std::span<const unsigned char>&&>)
+        return sign(self.template view_for_signing<unsigned char>());
+      else if constexpr (std::is_invocable_v<SignFunc, std::span<const std::byte>&&>)
+        return sign(self.template view_for_signing<std::byte>());
+      else if constexpr (std::is_invocable_v<SignFunc, std::string_view&&>)
+      {
+        const auto v = self.template view_for_signing<char>();
+        return sign(std::string_view{v.data(), v.size()});
+      }
+      else
+        static_assert(
+            !std::is_same_v<SignFunc, SignFunc>,
+            "append_signature signing function must take a std::span<const char/unsigned "
+            "char/std::byte> or std::string_view");
+    };
 
-    auto result = sign(self.template view_for_signing<Char>());
+    auto result = invoke();
     if constexpr (
         std::is_same_v<decltype(result), char*> || std::is_same_v<decltype(result), const char*>)
       return std::string_view{result};
@@ -178,7 +167,12 @@ namespace llarp
 
     // Does the actual appending to the buffer, and throwing if we'd overrun.
     void
-    buffer_append(std::string_view d);
+    buffer_append(std::span<const byte_t> d);
+    void
+    buffer_append(std::string_view d)
+    {
+      buffer_append(to_const_span(d));
+    }
 
     // Appends the 'e's into the buffer to close off open sublists/dicts *without* advancing the
     // buffer position; we do this after each append so that the buffer always contains valid
@@ -209,7 +203,7 @@ namespace llarp
 
     // Serializes an integer value and appends it to the output buffer.  Does not call
     // append_intermediate_ends().
-    template <typename IntType, std::enable_if_t<std::is_integral_v<IntType>, int> = 0>
+    template <std::integral IntType>
     void
     append_impl(IntType val)
     {
@@ -217,22 +211,24 @@ namespace llarp
         buffer_append(val ? "i1e"sv : "i0e"sv);
       else
       {
-        char buf[22];  // 'i' + base10 representation + 'e'
+        std::array<char, 22> buf{};  // 'i' + base10 representation + 'e'
         buf[0] = 'i';
-        auto* ptr = write_integer(val, buf + 1);
+        auto* ptr = write_integer(val, buf.data() + 1);
         *ptr++ = 'e';
-        buffer_append({buf, static_cast<size_t>(ptr - buf)});
+        buffer_append(
+            {reinterpret_cast<const byte_t*>(buf.data()), static_cast<size_t>(ptr - buf.data())});
       }
     }
 
-    // Appends a string value, but does not call append_intermediate_ends()
+    // Appends a byte span value, but does not call append_intermediate_ends()
     void
-    append_impl(std::string_view s);
-    template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
+    append_impl(std::span<const byte_t> s);
+    template <const_span_compatible T>
+      requires(!std::same_as<std::remove_cvref_t<T>, std::span<const byte_t>>)
     void
-    append_impl(std::span<const Char> s)
+    append_impl(const T& s)
     {
-      append_impl(detail::to_sv(s));
+      append_impl(to_const_span(s));
     }
 
    public:
@@ -259,12 +255,12 @@ namespace llarp
 
     ~bt_list_producer();
 
-    /// Returns a string_view into the currently serialized data buffer.  Note that the returned
+    /// Returns a const span into the currently serialized data buffer.  Note that the returned
     /// view includes the `e` list end serialization markers which will be overwritten if the list
-    /// (or an active sublist/subdict) is appended to.  Can optionally return a basic_string_view of
-    /// a char-like type other than char for convenience.
-    template <typename Char = char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
-    std::basic_string_view<Char>
+    /// (or an active sublist/subdict) is appended to.  Can optionally return a span of a
+    /// single-byte type other than char for convenience.
+    template <detail::byte_like Char = char>
+    std::span<const Char>
     view() const
     {
       const char* x;
@@ -273,7 +269,7 @@ namespace llarp
       else
         x = var::get<buf_span>(out).init;
 
-      return std::basic_string_view<Char>{reinterpret_cast<const Char*>(x) + from, next - from + 1};
+      return std::span<const Char>{reinterpret_cast<const Char*>(x) + from, next - from + 1};
     }
 
     /// Extracts the string, when not using buffer mode.  This is only usable on the root
@@ -301,13 +297,12 @@ namespace llarp
     /// thus includes all values added to the list so far.  Typically this doesn't need to be used
     /// directly but rather can use `append_signature` to generate an append a signature over a
     /// list's prior elements.
-    template <typename Char = char>
-    std::basic_string_view<Char>
+    template <detail::byte_like Char = char>
+    std::span<const Char>
     view_for_signing() const
     {
       auto v = view<Char>();
-      v.remove_suffix(1);
-      return v;
+      return v.subspan(0, v.size() - 1);
     }
 
     /// Returns the end position in the buffer.  (This is primarily useful for external buffer
@@ -316,11 +311,7 @@ namespace llarp
     end() const;
 
     /// Appends an element containing binary string data
-    template <
-        typename T,
-        std::enable_if_t<
-            !detail::is_span<std::remove_cv_t<T>> && detail::is_string_view_compatible<T>,
-            int> = 0>
+    template <const_span_compatible T>
     void
     append(const T& data)
     {
@@ -330,21 +321,7 @@ namespace llarp
       append_intermediate_ends();
     }
 
-    template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
-    void
-    append(std::span<const Char> data)
-    {
-      if (has_child)
-        throw std::logic_error{"Cannot append to list when a sublist is active"};
-      append_impl(data);
-      append_intermediate_ends();
-    }
-
-    template <
-        typename T,
-        std::enable_if_t<
-            !detail::is_span<std::remove_cv_t<T>> && detail::is_string_view_compatible<T>,
-            int> = 0>
+    template <const_span_compatible T>
     bt_list_producer&
     operator+=(const T& data)
     {
@@ -352,16 +329,8 @@ namespace llarp
       return *this;
     }
 
-    template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
-    bt_list_producer&
-    operator+=(std::span<const Char> data)
-    {
-      append(data);
-      return *this;
-    }
-
     /// Appends an integer (including bools)
-    template <typename IntType, std::enable_if_t<std::is_integral_v<IntType>, int> = 0>
+    template <std::integral IntType>
     void
     append(IntType i)
     {
@@ -371,7 +340,7 @@ namespace llarp
       append_intermediate_ends();
     }
 
-    template <typename IntType, std::enable_if_t<std::is_integral_v<IntType>, int> = 0>
+    template <std::integral IntType>
     bt_list_producer&
     operator+=(IntType i)
     {
@@ -449,7 +418,8 @@ namespace llarp
     append_signature(SignFunc&& sign)
     {
       auto result = detail::append_signature_helper(*this, std::forward<SignFunc>(sign));
-      append(std::string_view{reinterpret_cast<const char*>(result.data()), result.size()});
+      append(
+          std::span<const byte_t>{reinterpret_cast<const byte_t*>(result.data()), result.size()});
     }
 
     /// Appends an already bt-encoded string as-is to the list.  This is useful for signed
@@ -462,15 +432,16 @@ namespace llarp
     /// Caveat emptor: this can *absolutely* be a foot-shotgun.  The rest of this class is
     /// designed such that if it *does* give you an output bt-encoded string, it *will* be
     /// valid bt-encoding.  This method violates that property.
-    template <typename T, std::enable_if_t<detail::is_string_view_compatible<T>, int> = 0>
+    template <const_span_compatible T>
     void
-    append_encoded(T encoded)
+    append_encoded(const T& encoded)
     {
+      const auto span = to_const_span(encoded);
 #ifndef NDEBUG
       // on debug build, throw if `encoded` is invalid bt-encoded data
-      (void)bt_deserialize<bt_value>(encoded);
+      (void)bt_deserialize<bt_value>(span);
 #endif
-      buffer_append(encoded);
+      buffer_append(span);
       append_intermediate_ends();
     }
   };
@@ -518,11 +489,11 @@ namespace llarp
     /// be passed a non-zero value to reserve an initial size in the std::string.
     explicit bt_dict_producer(size_t reserve = 0);
 
-    /// Returns a string_view (or basic_string_view<Char>) into the currently serialized data
-    /// buffer.  Note that the returned view includes the `e` dict end serialization markers which
-    /// will be overwritten if the dict (or an active sublist/subdict) is appended to.
-    template <typename Char = char>
-    std::basic_string_view<Char>
+    /// Returns a const span into the currently serialized data buffer.  Note that the returned
+    /// view includes the `e` dict end serialization markers which will be overwritten if the dict
+    /// (or an active sublist/subdict) is appended to.
+    template <detail::byte_like Char = char>
+    std::span<const Char>
     view() const
     {
       return bt_list_producer::view<Char>();
@@ -553,8 +524,8 @@ namespace llarp
     /// keys and values added to the dict so far.  Typically this doesn't need to be used directly
     /// but rather can use `append_signature` to generate an append a signature over a dict's prior
     /// fields.
-    template <typename Char = char>
-    std::basic_string_view<Char>
+    template <detail::byte_like Char = char>
+    std::span<const Char>
     view_for_signing() const
     {
       return bt_list_producer::view_for_signing<Char>();
@@ -566,12 +537,8 @@ namespace llarp
 
     /// Appends a key-value pair with a string or integer value.  The key must be > the last key
     /// added, but this is only enforced (with an assertion) in debug builds.
-    template <
-        typename T,
-        std::enable_if_t<
-            !detail::is_span<std::remove_cv_t<T>>
-                && (detail::is_string_view_compatible<T> || std::is_integral_v<T>),
-            int> = 0>
+    template <typename T>
+      requires(const_span_compatible<T> || std::integral<T>)
     void
     append(std::string_view key, const T& value)
     {
@@ -581,28 +548,6 @@ namespace llarp
       append_impl(key);
       append_impl(value);
       append_intermediate_ends();
-    }
-
-    /// Appends a key-value pair with a binary string value.
-    template <typename Char, std::enable_if_t<sizeof(Char) == 1, int> = 0>
-    void
-    append(std::string_view key, std::span<const Char> value)
-    {
-      if (has_child)
-        throw std::logic_error{"Cannot append to list when a sublist is active"};
-      check_incrementing_key(key);
-      append_impl(key);
-      append_impl(value);
-      append_intermediate_ends();
-    }
-
-    /// Constructs a span from `value` and appends it as a binary string under `key`.
-    template <typename T>
-    void
-    append_span(std::string_view key, const T& value)
-    {
-      using Char_t = std::remove_cv_t<std::remove_reference_t<decltype(*std::data(value))>>;
-      append(key, std::span<const Char_t>{value});
     }
 
     /// Appends a key-value pair with an optional value, *if* the optional is set.  If the value is
@@ -616,16 +561,15 @@ namespace llarp
     }
 
     /// Appends pairs from the range [from, to) to the dict.  Elements must have a .first
-    /// convertible to a string_view, and a .second that is either string view convertible or an
+    /// convertible to a string_view, and a .second that is either span-compatible or an
     /// integer.  This does *not* append the elements as a subdict: for that you should use
     /// something like: `l.append_dict().append(key, from, to);`
     ///
     /// Also note that the range *must* be sorted by keys, which means either using an ordered
     /// container (e.g. std::map) or a manually ordered container (such as a vector or list of
     /// pairs).  unordered_map, however, is not acceptable.
-    template <
-        typename ForwardIt,
-        std::enable_if_t<!detail::is_string_view_compatible<ForwardIt>, int> = 0>
+    template <typename ForwardIt>
+      requires(!const_span_compatible<ForwardIt>)
     void
     append(ForwardIt from, ForwardIt to)
     {
@@ -633,8 +577,8 @@ namespace llarp
         throw std::logic_error{"Cannot append to list when a sublist is active"};
       using KeyType = std::remove_cv_t<std::decay_t<decltype(from->first)>>;
       using ValType = std::decay_t<decltype(from->second)>;
-      static_assert(detail::is_string_view_compatible<decltype(from->first)>);
-      static_assert(detail::is_string_view_compatible<ValType> || std::is_integral_v<ValType>);
+      static_assert(const_span_compatible<decltype(from->first)>);
+      static_assert(const_span_compatible<ValType> || std::is_integral_v<ValType>);
       using BadUnorderedMap = std::unordered_map<KeyType, ValType>;
       static_assert(
           !(  // Disallow unordered_map iterators because they are not going to be ordered.
@@ -705,7 +649,9 @@ namespace llarp
     append_signature(std::string_view key, SignFunc&& sign)
     {
       auto result = detail::append_signature_helper(*this, std::forward<SignFunc>(sign));
-      append(key, std::string_view{reinterpret_cast<const char*>(result.data()), result.size()});
+      append(
+          key,
+          std::span<const byte_t>{reinterpret_cast<const byte_t*>(result.data()), result.size()});
     }
 
     /// Appends an already bt-encoded string as-is to the dict.  This is useful for signed
@@ -718,9 +664,9 @@ namespace llarp
     /// Caveat emptor: this can *absolutely* be a foot-shotgun.  The rest of this class is
     /// designed such that if it *does* give you an output bt-encoded string, it *will* be
     /// valid bt-encoding.  This method violates that property.
-    template <typename T, std::enable_if_t<detail::is_string_view_compatible<T>, int> = 0>
+    template <const_span_compatible T>
     void
-    append_encoded(std::string_view key, T encoded)
+    append_encoded(std::string_view key, const T& encoded)
     {
       check_incrementing_key(key);
       append_impl(key);

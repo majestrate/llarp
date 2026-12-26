@@ -20,23 +20,23 @@ namespace llarp::detail
     // Store the 0-31 decoded value of every possible char; all the chars that aren't valid are
     // set to 0.  (If you don't trust your data, check it with is_base32z first, which uses
     // these 0's to detect invalid characters -- which is why we want a full 256 element array).
-    char from_b32z_lut[256];
+    std::array<char, 256> from_b32z_lut{};
     // Store the encoded character of every 0-31 (5 bit) value.
-    char to_b32z_lut[32];
+    std::array<char, 32> to_b32z_lut;
 
     // constexpr constructor that fills out the above (and should do it at compile time for any
     // half decent compiler).
     constexpr b32z_table() noexcept
-        : from_b32z_lut{}, to_b32z_lut{'y', 'b', 'n', 'd', 'r', 'f', 'g', '8', 'e', 'j', 'k',
-                                       'm', 'c', 'p', 'q', 'x', 'o', 't', '1', 'u', 'w', 'i',
-                                       's', 'z', 'a', '3', '4', '5', 'h', '7', '6', '9'}
+        : to_b32z_lut{{'y', 'b', 'n', 'd', 'r', 'f', 'g', '8', 'e', 'j', 'k',
+                       'm', 'c', 'p', 'q', 'x', 'o', 't', '1', 'u', 'w', 'i',
+                       's', 'z', 'a', '3', '4', '5', 'h', '7', '6', '9'}}
     {
       for (unsigned char c = 0; c < 32; c++)
       {
         unsigned char x = to_b32z_lut[c];
-        from_b32z_lut[x] = c;
+        from_b32z_lut[x] = static_cast<char>(c);
         if (x >= 'a' && x <= 'z')
-          from_b32z_lut[x - 'a' + 'A'] = c;
+          from_b32z_lut[x - 'a' + 'A'] = static_cast<char>(c);
       }
     }
     // Convert a b32z encoded character into a 0-31 value
@@ -58,7 +58,7 @@ namespace llarp::detail
   // constexpr tables.
   static_assert(
       b32z_lut.from_b32z('w') == 20 && b32z_lut.from_b32z('T') == 17 && b32z_lut.to_b32z(5) == 'f',
-      "");
+      "bad b32z lookup table");
 
 }  // namespace llarp::detail
 
@@ -89,9 +89,9 @@ namespace llarp
     static_assert(
         sizeof(decltype(*_it)) == 1, "base32z_encoder requires chars/bytes input iterator");
     // Number of bits held in r; will always be >= 5 until we are at the end.
-    int bits{_it != _end ? 8 : 0};
+    unsigned int bits{_it != _end ? 8u : 0u};
     // Holds bits of data we've already read, which might belong to current or next chars
-    uint_fast16_t r{bits ? static_cast<unsigned char>(*_it) : (unsigned char)0};
+    uint_fast16_t r{bits ? static_cast<unsigned char>(*_it) : static_cast<unsigned char>(0)};
 
    public:
     using iterator_category = std::input_iterator_tag;
@@ -122,25 +122,25 @@ namespace llarp
     base32z_encoder&
     operator++()
     {
-      assert(bits >= 5);
+      assert(bits >= 5u);
       // Discard the most significant 5 bits
-      bits -= 5;
-      r &= (1 << bits) - 1;
+      bits -= 5u;
+      r &= (1u << bits) - 1u;
       // If we end up with less than 5 significant bits then try to pull another 8 bits:
-      if (bits < 5 && _it != _end)
+      if (bits < 5u && _it != _end)
       {
         if (++_it != _end)
         {
-          r = (r << 8) | static_cast<unsigned char>(*_it);
-          bits += 8;
+          r = (r << 8u) | static_cast<unsigned char>(*_it);
+          bits += 8u;
         }
-        else if (bits > 0)
+        else if (bits > 0u)
         {
           // No more input bytes, so shift `r` to put the bits we have into the most
           // significant bit position for the final character.  E.g. if we have "11" we want
           // the last character to be encoded "11000".
-          r <<= (5 - bits);
-          bits = 5;
+          r <<= (5u - bits);
+          bits = 5u;
         }
       }
       return *this;
@@ -157,7 +157,7 @@ namespace llarp
     operator*()
     {
       // Right-shift off the excess bits we aren't accessing yet
-      return detail::b32z_lut.to_b32z(r >> (bits - 5));
+      return detail::b32z_lut.to_b32z(static_cast<unsigned char>(r >> (bits - 5u)));
     }
   };
 
@@ -191,16 +191,17 @@ namespace llarp
     return base32z;
   }
 
-  /// Creates a base32z string from an iterable, std::string-like object
-  template <typename CharT>
+  /// Creates a base32z string from a const span of bytes
   std::string
-  to_base32z(std::basic_string_view<CharT> s)
+  to_base32z(std::span<const byte_t> s);
+  template <detail::byte_like CharT, std::size_t Extent>
+    requires(!std::same_as<std::span<CharT, Extent>, std::span<const byte_t>>)
+  std::string
+  to_base32z(std::span<CharT, Extent> s)
   {
     return to_base32z(s.begin(), s.end());
   }
-  std::string
-  to_base32z(std::string_view s);
-  template <typename CharT>
+  template <detail::byte_like CharT>
   std::string
   to_base32z(const std::basic_string<CharT>& s)
   {
@@ -246,17 +247,12 @@ namespace llarp
     return true;
   }
 
-  /// Returns true if all elements in the string-like value are base32z characters
-  template <typename CharT>
+  /// Returns true if all elements in the span are base32z characters
+  template <detail::byte_like CharT, std::size_t Extent>
   constexpr bool
-  is_base32z(std::basic_string_view<CharT> s)
+  is_base32z(std::span<CharT, Extent> s)
   {
     return is_base32z(s.begin(), s.end());
-  }
-  constexpr bool
-  is_base32z(std::string_view s)
-  {
-    return is_base32z<>(s);
   }
 
   /// Iterable object for on-the-fly base32z decoding.  Used internally, but also particularly
@@ -276,7 +272,7 @@ namespace llarp
     static_assert(
         sizeof(decltype(*_it)) == 1, "base32z_decoder requires chars/bytes input iterator");
     uint_fast16_t in = 0;
-    int bits = 0;  // number of bits loaded into `in`; will be in [8, 12] until we hit the end
+    unsigned int bits = 0;  // number of bits loaded into `in`; will be in [8, 12] until the end
    public:
     using iterator_category = std::input_iterator_tag;
     using difference_type = std::ptrdiff_t;
@@ -310,8 +306,8 @@ namespace llarp
     operator++()
     {
       // Discard 8 most significant bits
-      bits -= 8;
-      in &= (1 << bits) - 1;
+      bits -= 8u;
+      in &= (1u << bits) - 1u;
       if (++_it != _end)
         load_byte();
       return *this;
@@ -327,15 +323,17 @@ namespace llarp
     char
     operator*()
     {
-      return in >> (bits - 8);
+      return static_cast<char>(in >> (bits - 8u));
     }
 
    private:
     void
     load_in()
     {
-      in = in << 5 | detail::b32z_lut.from_b32z(static_cast<unsigned char>(*_it));
-      bits += 5;
+      in = (in << 5u)
+          | static_cast<unsigned char>(
+               detail::b32z_lut.from_b32z(static_cast<unsigned char>(*_it)));
+      bits += 5u;
     }
 
     void
@@ -394,17 +392,18 @@ namespace llarp
     return bytes;
   }
 
-  /// Converts base32z digits from a std::string-like object into a std::string of bytes.  Undefined
+  /// Converts base32z digits from a byte span into a std::string of bytes.  Undefined
   /// behaviour if any characters are not valid (case-insensitive) base32z characters.
-  template <typename CharT>
   std::string
-  from_base32z(std::basic_string_view<CharT> s)
+  from_base32z(std::span<const byte_t> s);
+  template <detail::byte_like CharT, std::size_t Extent>
+    requires(!std::same_as<std::span<CharT, Extent>, std::span<const byte_t>>)
+  std::string
+  from_base32z(std::span<CharT, Extent> s)
   {
     return from_base32z(s.begin(), s.end());
   }
-  std::string
-  from_base32z(std::string_view s);
-  template <typename CharT>
+  template <detail::byte_like CharT>
   std::string
   from_base32z(const std::basic_string<CharT>& s)
   {
@@ -416,7 +415,7 @@ namespace llarp
     inline std::string
     operator""_b32z(const char* x, size_t n)
     {
-      std::string_view in{x, n};
+      std::span<const char> in{x, n};
       if (!is_base32z(in))
         throw std::invalid_argument{"base32z literal is not base32z"};
       return from_base32z(in);

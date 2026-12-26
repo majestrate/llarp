@@ -16,20 +16,20 @@ namespace llarp::detail
   /// Compile-time generated lookup tables hex conversion
   struct hex_table
   {
-    char from_hex_lut[256];
-    char to_hex_lut[16];
-    constexpr hex_table() noexcept : from_hex_lut{}, to_hex_lut{}
+    std::array<char, 256> from_hex_lut{};
+    std::array<char, 16> to_hex_lut{};
+    constexpr hex_table() noexcept
     {
-      for (unsigned char c = 0; c < 10; c++)
+      for (size_t c = 0; c < 10; c++)
       {
-        from_hex_lut[(unsigned char)('0' + c)] = static_cast<char>(0 + c);
-        to_hex_lut[(unsigned char)(0 + c)] = static_cast<char>('0' + c);
+        from_hex_lut[size_t{'0'} + c] = static_cast<char>(c);
+        to_hex_lut[c] = static_cast<char>('0' + c);
       }
-      for (unsigned char c = 0; c < 6; c++)
+      for (size_t c = 0; c < 6; c++)
       {
-        from_hex_lut[(unsigned char)('a' + c)] = static_cast<char>(10 + c);
-        from_hex_lut[(unsigned char)('A' + c)] = static_cast<char>(10 + c);
-        to_hex_lut[(unsigned char)(10 + c)] = static_cast<char>('a' + c);
+        from_hex_lut[size_t{'a'} + c] = static_cast<char>(10 + c);
+        from_hex_lut[size_t{'A'} + c] = static_cast<char>(10 + c);
+        to_hex_lut[10 + c] = static_cast<char>('a' + c);
       }
     }
     constexpr char
@@ -48,7 +48,7 @@ namespace llarp::detail
   // This main point of this static assert is to force the compiler to compile-time build the
   // constexpr tables.
   static_assert(
-      hex_lut.from_hex('a') == 10 && hex_lut.from_hex('F') == 15 && hex_lut.to_hex(13) == 'd', "");
+      hex_lut.from_hex('a') == 10 && hex_lut.from_hex('F') == 15 && hex_lut.to_hex(13) == 'd');
 
 }  // namespace llarp::detail
 
@@ -124,7 +124,9 @@ namespace llarp
     char
     operator*()
     {
-      return detail::hex_lut.to_hex(second_half ? c & 0x0f : (c = static_cast<uint8_t>(*_it)) >> 4);
+      return detail::hex_lut.to_hex(
+          second_half ? static_cast<unsigned char>(c & 0x0fu)
+                      : static_cast<unsigned char>((c = static_cast<uint8_t>(*_it)) >> 4u));
     }
   };
 
@@ -158,16 +160,17 @@ namespace llarp
     return hex;
   }
 
-  /// Creates a hex string from an iterable, std::string-like object
-  template <typename CharT>
+  /// Creates a hex string from a const span of bytes
   std::string
-  to_hex(std::basic_string_view<CharT> s)
+  to_hex(std::span<const byte_t> s);
+  template <detail::byte_like CharT, std::size_t Extent>
+    requires(!std::same_as<std::span<CharT, Extent>, std::span<const byte_t>>)
+  std::string
+  to_hex(std::span<CharT, Extent> s)
   {
     return to_hex(s.begin(), s.end());
   }
-  std::string
-  to_hex(std::string_view s);
-  template <typename CharT>
+  template <detail::byte_like CharT>
   std::string
   to_hex(const std::basic_string<CharT>& s)
   {
@@ -214,15 +217,10 @@ namespace llarp
     return true;
   }
 
-  /// Returns true if all elements in the string-like value are hex characters
-  template <typename CharT>
+  /// Returns true if all elements in the span are hex characters
+  template <detail::byte_like CharT, std::size_t Extent>
   constexpr bool
-  is_hex(std::basic_string_view<CharT> s)
-  {
-    return is_hex(s.begin(), s.end());
-  }
-  constexpr bool
-  is_hex(std::string_view s)
+  is_hex(std::span<CharT, Extent> s)
   {
     return is_hex(s.begin(), s.end());
   }
@@ -238,7 +236,9 @@ namespace llarp
   constexpr char
   from_hex_pair(unsigned char a, unsigned char b) noexcept
   {
-    return static_cast<char>((from_hex_digit(a) << 4) | from_hex_digit(b));
+    return static_cast<char>(
+        (static_cast<unsigned int>(static_cast<unsigned char>(from_hex_digit(a))) << 4u)
+        | static_cast<unsigned int>(static_cast<unsigned char>(from_hex_digit(b))));
   }
 
   /// Iterable object for on-the-fly hex decoding.  Used internally but also particularly useful
@@ -347,18 +347,19 @@ namespace llarp
     return bytes;
   }
 
-  /// Converts hex digits from a std::string-like object into a std::string of bytes.  Undefined
+  /// Converts hex digits from a byte span into a std::string of bytes.  Undefined
   /// behaviour if any characters are not in [0-9a-fA-F] or if the input sequence length is not
   /// even.
-  template <typename CharT>
   std::string
-  from_hex(std::basic_string_view<CharT> s)
+  from_hex(std::span<const byte_t> s);
+  template <detail::byte_like CharT, std::size_t Extent>
+    requires(!std::same_as<std::span<CharT, Extent>, std::span<const byte_t>>)
+  std::string
+  from_hex(std::span<CharT, Extent> s)
   {
     return from_hex(s.begin(), s.end());
   }
-  std::string
-  from_hex(std::string_view s);
-  template <typename CharT>
+  template <detail::byte_like CharT>
   std::string
   from_hex(const std::basic_string<CharT>& s)
   {
@@ -370,7 +371,7 @@ namespace llarp
     inline std::string
     operator""_hex(const char* x, size_t n)
     {
-      std::string_view in{x, n};
+      std::span<const char> in{x, n};
       if (!is_hex(in))
         throw std::invalid_argument{"hex literal is not hex"};
       return from_hex(in);

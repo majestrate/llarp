@@ -12,9 +12,12 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/i_rc_lookup_handler.hpp>
 #include <llarp/util/buffer.hpp>
+#include <llarp/util/time.hpp>
 #include <llarp/link/link_manager.hpp>
+#include <llarp/ev/ev.hpp>
 
 #include <functional>
+#include <optional>
 
 namespace llarp
 {
@@ -72,7 +75,7 @@ namespace llarp
         record.nextRC = std::make_unique<RouterContact>(path->hops[idx].rc);
       }
       // build record
-      record.lifetime = path::default_lifetime;
+      record.lifetime = hop.lifetime;
       record.version = llarp::constants::proto_version;
       record.txid = hop.txID;
       record.rxid = hop.rxID;
@@ -128,7 +131,8 @@ namespace llarp
         co_return false;
       while (GenerateNextKey())
         continue;
-      if (not co_await path->owningActor().schedule())
+      auto& pathActor = path->owningActor();
+      if (not co_await pathActor.schedule())
         co_return false;
       co_return idx == path->hops.size();
     }
@@ -141,11 +145,26 @@ namespace llarp
       EventLoop_ptr loop,
       runtime::Actor& worker)
   {
+    const auto failBuild = [&ctx]() -> runtime::Task<void> {
+      if (not ctx->path)
+        co_return;
+      auto& pathActor = ctx->path->owningActor();
+      if (not co_await pathActor.schedule())
+        co_return;
+      ctx->path->EnterState(path::ePathFailed, ctx->router->Now());
+    };
+
     if (not co_await ctx->AsyncGenerateKeys(std::move(path), std::move(loop), worker))
+    {
+      co_await failBuild();
       co_return;
+    }
 
     if (ctx->pathset->IsStopped())
+    {
+      co_await failBuild();
       co_return;
+    }
 
     ctx->router->pathContext().AddOwnPath(ctx->pathset, ctx->path);
     ctx->pathset->PathBuildStarted(ctx->path);
@@ -157,9 +176,7 @@ namespace llarp
     const auto status = co_await ctx->router->SendToOrQueue(remote, ctx->LRCM);
     if (status != SendStatus::Success)
     {
-      if (not co_await ctx->path->owningActor().schedule())
-        co_return;
-      ctx->path->EnterState(path::ePathFailed, ctx->router->Now());
+      co_await failBuild();
     }
   }
 }  // namespace llarp
@@ -206,23 +223,24 @@ namespace llarp::path
   runtime::Task<void>
   Builder::Tick(llarp_time_t now)
   {
+    auto& actor = BuilderActor();
     co_await PathSet::Tick(now);
-    if (not co_await BuilderActor().schedule())
+    if (not co_await actor.schedule())
       co_return;
     now = llarp::time_now_ms();
     m_router->pathBuildLimiter().Decay(now);
 
     co_await ExpirePaths(now, m_router);
-    if (not co_await BuilderActor().schedule())
+    if (not co_await actor.schedule())
       co_return;
     if (ShouldBuildMore(now))
     {
-      co_await BuildOne();
-      if (not co_await BuilderActor().schedule())
+      co_await BuildOne(GetRoles());
+      if (not co_await actor.schedule())
         co_return;
     }
     co_await TickPaths(m_router);
-    if (not co_await BuilderActor().schedule())
+    if (not co_await actor.schedule())
       co_return;
     if (m_BuildStats.attempts > 50)
     {
@@ -238,9 +256,10 @@ namespace llarp::path
   Builder::SelectFirstHop(std::set<RouterID> exclude, bool& coolingDown) const
   {
     coolingDown = false;
+    auto& actor = BuilderActor();
 
     auto peers = co_await m_router->GetPeers(true);
-    if (not co_await BuilderActor().schedule())
+    if (not co_await actor.schedule())
       co_return std::nullopt;
 
     for (const auto& peer : peers)
@@ -257,18 +276,18 @@ namespace llarp::path
 
         if (co_await m_router->routerProfiling().IsBadForPath(rc.pubkey))
         {
-          if (not co_await BuilderActor().schedule())
+          if (not co_await actor.schedule())
             co_return std::nullopt;
           continue;
         }
 
         if (co_await m_router->IsInvalidRelay(rc.pubkey))
         {
-          if (not co_await BuilderActor().schedule())
+          if (not co_await actor.schedule())
             co_return std::nullopt;
           continue;
         }
-        if (not co_await BuilderActor().schedule())
+        if (not co_await actor.schedule())
           co_return std::nullopt;
 
         // Clients keep few edges by default, so the per-edge limiter can cover
@@ -358,8 +377,9 @@ namespace llarp::path
   Builder::BuildOne(PathRole roles)
   {
     auto self = GetSelf();
+    auto& actor = BuilderActor();
     const auto maybe = co_await GetHopsForBuild();
-    if (not co_await BuilderActor().schedule())
+    if (not co_await actor.schedule())
       co_return;
     if (maybe)
       Build(*maybe, roles);
@@ -401,15 +421,21 @@ namespace llarp::path
     else
       co_return std::nullopt;
 
+    auto& actor = BuilderActor();
     if (co_await m_router->IsInvalidRelay(endpointRC.pubkey))
       co_return std::nullopt;
-    if (not co_await BuilderActor().schedule())
+    if (not co_await actor.schedule())
       co_return std::nullopt;
 
     for (size_t idx = hops.size(); idx < numHops; ++idx)
     {
       if (idx + 1 == numHops)
       {
+        if (co_await m_router->routerProfiling().IsBadForPathAfter(
+                hops.back().pubkey, endpointRC.pubkey))
+          co_return std::nullopt;
+        if (not co_await actor.schedule())
+          co_return std::nullopt;
         hops.emplace_back(endpointRC);
       }
       else
@@ -423,7 +449,7 @@ namespace llarp::path
           hopsSet.insert(endpointRC);
           hopsSet.insert(hops.begin(), hops.end());
 
-          if (co_await r->routerProfiling().IsBadForPath(rc.pubkey, 1))
+          if (co_await r->routerProfiling().IsBadForPathAfter(hops.back().pubkey, rc.pubkey))
             co_return false;
           if (co_await r->IsInvalidRelay(rc.pubkey))
             co_return false;
@@ -454,14 +480,46 @@ namespace llarp::path
   Builder::BuildOneAlignedTo(RouterID remote)
   {
     auto self = GetSelf();
+    auto& actor = BuilderActor();
     const auto maybe = co_await GetHopsAlignedToForBuild(remote);
-    if (not co_await BuilderActor().schedule())
+    if (not co_await actor.schedule())
       co_return;
     if (maybe.has_value())
     {
       log::info(log_path, "{} building path to {}", Name(), remote);
-      Build(*maybe);
+      Build(*maybe, GetRoles());
     }
+  }
+
+  runtime::Task<Path_ptr>
+  Builder::BuildAndWaitAlignedTo(RouterID endpoint, PathRole roles, llarp_time_t lifetime)
+  {
+    auto self = GetSelf();
+    auto& actor = BuilderActor();
+    if (not co_await actor.schedule())
+      co_return nullptr;
+    const auto maybe = co_await GetHopsAlignedToForBuild(endpoint);
+    if (not co_await actor.schedule())
+      co_return nullptr;
+    if (not maybe)
+      co_return nullptr;
+
+    log::info(
+        log_path, "{} building path to {} with lifetime {}", Name(), endpoint, ToString(lifetime));
+    auto path = StartBuild(*maybe, roles, lifetime);
+    if (not path)
+      co_return nullptr;
+
+    const auto deadline = Now() + build_timeout + 5s;
+    while (path->Status() == ePathBuilding)
+    {
+      if (Now() >= deadline)
+        co_return nullptr;
+      co_await m_router->loop()->sleep(100ms, actor);
+    }
+    if (path->IsReady() and path->Endpoint() == endpoint)
+      co_return path;
+    co_return nullptr;
   }
 
   llarp_time_t
@@ -473,15 +531,21 @@ namespace llarp::path
   void
   Builder::Build(std::vector<RouterContact> hops, PathRole roles)
   {
+    StartBuild(std::move(hops), roles, default_lifetime);
+  }
+
+  Path_ptr
+  Builder::StartBuild(std::vector<RouterContact> hops, PathRole roles, llarp_time_t lifetime)
+  {
     if (IsStopped())
-      return;
-    lastBuild = Now();
+      return nullptr;
     const RouterID edge{hops[0].pubkey};
     if (not m_router->pathBuildLimiter().Attempt(edge))
     {
       log::warning(log_path, "{} building too fast to edge router {}", Name(), edge);
-      return;
+      return nullptr;
     }
+    lastBuild = Now();
     // async generate keys
     auto ctx = std::make_shared<AsyncPathKeyExchangeContext>();
     ctx->router = m_router;
@@ -489,25 +553,33 @@ namespace llarp::path
     ctx->pathset = self;
     std::string path_shortName = "[path " + m_router->ShortName() + "-";
     path_shortName = path_shortName + std::to_string(m_router->NextPathBuildNumber()) + "]";
-    auto path = std::make_shared<path::Path>(
-        hops, GetWeak(), roles, std::move(path_shortName), BuilderActor());
+    auto& actor = BuilderActor();
+    auto& worker = m_router->workerActor();
+    auto path =
+        std::make_shared<path::Path>(hops, GetWeak(), roles, std::move(path_shortName), actor);
+    for (auto& hop : path->hops)
+      hop.lifetime = lifetime;
     log::info(log_path, "{} build {}: {}", Name(), path->ShortName(), path->HopsString());
 
-    BuilderActor().dispatch([ctx = std::move(ctx),
-                             path = std::move(path),
-                             loop = m_router->loop(),
-                             &worker = m_router->workerActor()]() mutable {
+    actor.dispatch([ctx = std::move(ctx), path, loop = m_router->loop(), &worker]() mutable {
       return BuildPathAsync(std::move(ctx), std::move(path), std::move(loop), worker);
     });
+    return path;
   }
 
   void
   Builder::HandlePathBuilt(Path_ptr p)
   {
-    buildIntervalLimit = PATH_BUILD_RATE;
-    m_router->routerProfiling().Actor().dispatch([profiling = &m_router->routerProfiling(), p]() {
-      return profiling->MarkPathSuccess(p.get());
-    });
+    // Probe paths used to fetch hop stats must not rehabilitate hops under investigation
+    // or clear intro-path build backoff.
+    if (not p->SupportsAllRoles(ePathRoleDHT))
+    {
+      buildIntervalLimit = PATH_BUILD_RATE;
+      auto& profilingActor = m_router->routerProfiling().Actor();
+      profilingActor.dispatch([profiling = &m_router->routerProfiling(), p]() {
+        return profiling->MarkPathSuccess(*p);
+      });
+    }
 
     log::info(log_path, "{} built latency={}", p->Name(), ToString(p->intro.latency));
     m_BuildStats.success++;
@@ -517,7 +589,8 @@ namespace llarp::path
   Builder::HandlePathBuildFailedAt(Path_ptr p, RouterID edge)
   {
     PathSet::HandlePathBuildFailedAt(p, edge);
-    DoPathBuildBackoff();
+    if (not p->SupportsAllRoles(ePathRoleDHT))
+      DoPathBuildBackoff();
   }
 
   void
@@ -535,51 +608,96 @@ namespace llarp::path
     auto self = GetSelf();
     if (not router.IsValidIdentity())
       co_return;
+    auto& logicActor = m_router->logicActor();
     log::info(log_path, "looking up {} because of path build timeout", router);
     auto outcome = co_await m_router->rcLookupHandler().GetRC(router, true);
-    if (not co_await m_router->logicActor().schedule())
+    if (not co_await logicActor.schedule())
       co_return;
     if (outcome.result == RCRequestResult::Success && outcome.rc)
     {
       log::info(log_path, "refreshed rc for {}", router);
       co_await m_router->nodedb()->PutIfNewer(*outcome.rc);
-      co_return;
+      if (not co_await logicActor.schedule())
+        co_return;
     }
 
-    // Relays keep the nodedb from the service node list; clients purge dead hops.
+    // Relays keep the nodedb from the service node list. Clients drop a hop
+    // only after path builds fail over an elevated number of relays.
     if (m_router->IsServiceNode() or m_router->IsBootstrapNode(router))
       co_return;
 
     const bool unusable = outcome.result == RCRequestResult::InvalidRouter
         or outcome.result == RCRequestResult::BadRC;
-    if (not unusable and not co_await m_router->routerProfiling().ShouldPurge(router))
-      co_return;
+    if (not unusable)
+    {
+      if (not co_await m_router->routerProfiling().ShouldPurge(router))
+        co_return;
+      if (not co_await logicActor.schedule())
+        co_return;
+      // Profiling can mark a hop unusable, but clients still drop the RC only
+      // after path builds fail over an elevated number of distinct relays.
+      if (not co_await m_router->IsInvalidRelay(router))
+        co_return;
+      if (not co_await logicActor.schedule())
+        co_return;
+    }
 
     log::warning(log_path, "removing router {} because of path build timeout", router);
-    co_await m_router->linkManager().DeregisterPeer(router);
-    if (not co_await m_router->logicActor().schedule())
-      co_return;
     co_await m_router->nodedb()->Remove(router);
-    if (not co_await m_router->logicActor().schedule())
-      co_return;
-    co_await m_router->routerProfiling().ClearProfile(router);
   }
 
   void
   Builder::HandlePathBuildTimeout(Path_ptr p)
   {
-    m_router->routerProfiling().Actor().dispatch([profiling = &m_router->routerProfiling(), p]() {
-      return profiling->MarkPathTimeout(p.get());
-    });
     PathSet::HandlePathBuildTimeout(p);
-    DoPathBuildBackoff();
+    if (not p->SupportsAllRoles(ePathRoleDHT))
+      DoPathBuildBackoff();
+    std::vector<RouterID> hopIDs;
+    hopIDs.reserve(p->hops.size());
     for (const auto& hop : p->hops)
-    {
-      const RouterID router{hop.rc.pubkey};
-      // look up router and see if it's still on the network
-      m_router->logicActor().dispatch(
-          [self = GetSelf(), this, router] { return RefreshTimedOutRouter(router); });
-    }
+      hopIDs.emplace_back(hop.rc.pubkey);
+
+    auto& logicActor = m_router->logicActor();
+    logicActor.dispatch(
+        [self = GetSelf(), this, &logicActor, p, hopIDs = std::move(hopIDs)]()
+            -> runtime::Task<void> {
+          // A confirmed build that never finished latency is not a hop timeout.
+          if (not p->GotConfirm())
+          {
+            // Probe paths must not mark investigated hops timed out.
+            if (not p->SupportsAllRoles(ePathRoleDHT))
+            {
+              co_await m_router->routerProfiling().MarkPathTimeout(*p);
+              if (not co_await logicActor.schedule())
+                co_return;
+            }
+            if (not co_await logicActor.schedule())
+              co_return;
+            co_await m_router->RecordPathBuildFailure(hopIDs, std::nullopt);
+            // Probe paths exist to fetch hop stats; a timed-out probe must not spawn more queries.
+            if (not p->SupportsAllRoles(ePathRoleDHT))
+            {
+              for (size_t idx = 0; idx < hopIDs.size(); ++idx)
+              {
+                const auto router = hopIDs[idx];
+                std::optional<RouterID> peer;
+                if (idx + 1 < hopIDs.size())
+                  peer = hopIDs[idx + 1];
+                else if (idx > 0)
+                  peer = hopIDs[idx - 1];
+                logicActor.dispatch(
+                    [router, peer, r = m_router] { return r->QueryHopStats(router, peer); });
+              }
+            }
+          }
+          if (not co_await logicActor.schedule())
+            co_return;
+          for (const auto& router : hopIDs)
+          {
+            // look up router and see if it's still on the network
+            logicActor.dispatch([self, this, router] { return RefreshTimedOutRouter(router); });
+          }
+        });
   }
 
   runtime::Task<void>

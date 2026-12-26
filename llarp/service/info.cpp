@@ -20,7 +20,7 @@ namespace llarp::service
 
   bool
   ServiceInfo::Update(
-      const byte_t* sign, const byte_t* enc, const std::optional<VanityNonce>& nonce)
+      const PubKey& sign, const PubKey& enc, const std::optional<VanityNonce>& nonce)
   {
     signkey = sign;
     enckey = enc;

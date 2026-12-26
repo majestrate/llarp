@@ -7,10 +7,16 @@ namespace llarp::path
   {}
 
   void
-  PathBuildFailureTracker::PruneFailures(std::deque<llarp_time_t>& times, llarp_time_t now)
+  PathBuildFailureTracker::PrunePeers(
+      std::unordered_map<RouterID, llarp_time_t>& peers, llarp_time_t now)
   {
-    while (not times.empty() and now >= times.front() and (now - times.front()) >= Window)
-      times.pop_front();
+    for (auto itr = peers.begin(); itr != peers.end();)
+    {
+      if (now >= itr->second and (now - itr->second) >= Window)
+        itr = peers.erase(itr);
+      else
+        ++itr;
+    }
   }
 
   void
@@ -24,14 +30,35 @@ namespace llarp::path
         ++itr;
     }
 
-    for (auto itr = m_Failures.begin(); itr != m_Failures.end();)
+    for (auto itr = m_FailedOver.begin(); itr != m_FailedOver.end();)
     {
-      PruneFailures(itr->second, now);
+      PrunePeers(itr->second, now);
       if (itr->second.empty())
-        itr = m_Failures.erase(itr);
+        itr = m_FailedOver.erase(itr);
       else
         ++itr;
     }
+  }
+
+  bool
+  PathBuildFailureTracker::NoteFailedBuildOver(
+      const RouterID& relay, const RouterID& peer, llarp_time_t now)
+  {
+    if (relay == peer)
+      return false;
+    if (m_Invalid.count(relay) != 0)
+      return false;
+
+    auto& peers = m_FailedOver[relay];
+    PrunePeers(peers, now);
+    peers[peer] = now;
+
+    if (peers.size() < DistinctRelayThreshold)
+      return false;
+
+    m_Invalid[relay] = now;
+    m_FailedOver.erase(relay);
+    return true;
   }
 
   runtime::Task<void>
@@ -42,27 +69,45 @@ namespace llarp::path
     DecayNow(now);
   }
 
-  runtime::Task<bool>
-  PathBuildFailureTracker::RecordFailure(const RouterID& relay, llarp_time_t now)
+  runtime::Task<std::vector<RouterID>>
+  PathBuildFailureTracker::RecordFailure(
+      std::span<const RouterID> hops, std::optional<RouterID> failedAt, llarp_time_t now)
   {
     if (not co_await m_Actor.schedule())
-      co_return false;
+      co_return std::vector<RouterID>{};
 
     DecayNow(now);
 
-    if (m_Invalid.count(relay) != 0)
-      co_return false;
+    std::vector<RouterID> becameInvalid;
+    auto note = [&](const RouterID& relay, const RouterID& peer) {
+      if (NoteFailedBuildOver(relay, peer, now))
+        becameInvalid.push_back(relay);
+    };
 
-    auto& times = m_Failures[relay];
-    PruneFailures(times, now);
-    times.push_back(now);
+    if (hops.size() < 2)
+      co_return becameInvalid;
 
-    if (times.size() < FailThreshold)
-      co_return false;
+    if (failedAt)
+    {
+      std::optional<size_t> failedIndex;
+      for (size_t idx = 0; idx < hops.size(); ++idx)
+      {
+        if (hops[idx] == *failedAt)
+        {
+          failedIndex = idx;
+          break;
+        }
+      }
 
-    m_Invalid[relay] = now;
-    m_Failures.erase(relay);
-    co_return true;
+      if (failedIndex and *failedIndex > 0)
+      {
+        const auto& previous = hops[*failedIndex - 1];
+        // The previous hop failed to build over the implicated relay.
+        note(*failedAt, previous);
+      }
+    }
+
+    co_return becameInvalid;
   }
 
   runtime::Task<bool>

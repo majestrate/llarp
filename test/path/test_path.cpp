@@ -33,6 +33,26 @@ MakePath(std::vector< char > hops)
       pathHops, std::weak_ptr<llarp::path::PathSet>{}, 0, "test", actor);
 }
 
+TEST_CASE("DHT-only paths are not selected as any-role paths", "[path]")
+{
+  llarp::runtime::Actor actor;
+  std::vector<RC_t> hops{MakeHop('a'), MakeHop('b')};
+  auto intro = std::make_shared<Path_t>(
+      hops, std::weak_ptr<llarp::path::PathSet>{}, llarp::path::ePathRoleIntro, "intro", actor);
+  auto probe = std::make_shared<Path_t>(
+      hops, std::weak_ptr<llarp::path::PathSet>{}, llarp::path::ePathRoleDHT, "probe", actor);
+
+  REQUIRE(intro->SupportsAllRoles(llarp::path::ePathRoleIntro));
+  REQUIRE(intro->SupportsAnyRoles(llarp::path::ePathRoleAny));
+  REQUIRE(intro->SupportsAnyRoles(llarp::path::ePathRoleDHT));
+  REQUIRE(not probe->SupportsAllRoles(llarp::path::ePathRoleIntro));
+  REQUIRE(not probe->SupportsAnyRoles(llarp::path::ePathRoleAny));
+  REQUIRE(probe->SupportsAnyRoles(llarp::path::ePathRoleDHT));
+  REQUIRE(probe->SupportsAllRoles(llarp::path::ePathRoleDHT));
+  REQUIRE(not intro->SupportsAllRoles(llarp::path::ePathRoleDHT));
+  REQUIRE(not probe->SupportsAnyRoles(llarp::path::ePathRoleExit));
+}
+
 TEST_CASE("UniqueEndpointSet_t has unique endpoints", "[path]")
 {
   Set_t set;

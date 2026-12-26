@@ -269,7 +269,7 @@ namespace llarp::sodium
     crypto_core_ed25519_scalar_mul(mulres, hram, privkey.data());
     crypto_core_ed25519_scalar_add(sig.data() + 32, mulres, nonce);
 
-    sodium_memzero(nonce, sizeof nonce);
+    llarp::Zero(std::span<byte_t>{nonce, sizeof nonce});
 
     return true;
   }
@@ -499,7 +499,7 @@ namespace llarp::sodium
     {
       ret = ptr == pwhash;
     }
-    sodium_memzero(data, sizeof(data));
+    llarp::Zero(std::span<byte_t>{reinterpret_cast<byte_t*>(&data), sizeof(data)});
 #endif
     return ret;
   }

@@ -4,9 +4,48 @@
 #include <llarp/util/file.hpp>
 #include <llarp/util/logging.hpp>
 
+#include <algorithm>
+#include <ranges>
+#include <tuple>
+#include <utility>
+
 namespace llarp
 {
   static auto logcat = log::Cat("profiling");
+
+  PairKey::PairKey(RouterID from_, RouterID to_) : from{std::move(from_)}, to{std::move(to_)}
+  {}
+
+  bool
+  PairKey::operator<(const PairKey& other) const
+  {
+    return std::tie(from, to) < std::tie(other.from, other.to);
+  }
+
+  RemotePairKey::RemotePairKey(RouterID answerer_, RouterID from_, RouterID to_)
+      : answerer{std::move(answerer_)}, from{std::move(from_)}, to{std::move(to_)}
+  {}
+
+  bool
+  RemotePairKey::operator<(const RemotePairKey& other) const
+  {
+    return std::tie(answerer, from, to) < std::tie(other.answerer, other.from, other.to);
+  }
+
+  HopStatsRecord::HopStatsRecord(
+      RouterID from_,
+      RouterID to_,
+      uint64_t success,
+      uint64_t fails,
+      uint64_t timeouts,
+      llarp_time_t updated)
+      : from{std::move(from_)}
+      , to{std::move(to_)}
+      , successCount{success}
+      , failCount{fails}
+      , timeoutCount{timeouts}
+      , lastUpdated{updated}
+  {}
 
   void
   RouterProfile::Decay(llarp_time_t now)
@@ -65,6 +104,47 @@ namespace llarp
     return checkIsGood(pathFailCount, pathSuccessCount, chances);
   }
 
+  bool
+  PairProfile::Empty() const
+  {
+    return successCount == 0 and failCount == 0 and timeoutCount == 0;
+  }
+
+  void
+  PairProfile::Decay(llarp_time_t now)
+  {
+    successCount /= 2;
+    failCount /= 2;
+    timeoutCount /= 2;
+    lastDecay = now;
+  }
+
+  void
+  PairProfile::Tick(llarp_time_t now)
+  {
+    static constexpr auto updateInterval = 30s;
+    if (lastDecay < now && now - lastDecay > updateInterval)
+      Decay(now);
+  }
+
+  uint64_t
+  PairProfile::Samples() const
+  {
+    return successCount + failCount + timeoutCount;
+  }
+
+  bool
+  PairProfile::IsGood(uint64_t chances) const
+  {
+    if (timeoutCount > chances and successCount <= timeoutCount)
+      return false;
+    if (failCount > 0 and (failCount + successCount) >= chances)
+      return successCount > failCount;
+    if (successCount == 0)
+      return failCount < chances;
+    return true;
+  }
+
   Profiling::Profiling(runtime::Actor& actor) : m_Actor{actor}, m_DisableProfiling(true)
   {}
 
@@ -105,6 +185,188 @@ namespace llarp
     co_return not itr->second.IsGoodForConnect(chances);
   }
 
+  bool
+  Profiling::EveryoneFailsOver(const RouterID& r) const
+  {
+    auto peers = FailedOverBy(r);
+    const auto remote = RemoteFailedOverBy(r);
+    peers.insert(remote.begin(), remote.end());
+    return peers.size() >= DistinctFailOverThreshold;
+  }
+
+  bool
+  Profiling::IsPeerExhausting(const RouterID& r) const
+  {
+    const auto localSuccess = SuccessPeers(r);
+    const auto localFailed = FailedPeers(r);
+    const auto exhausting = [](const std::set<RouterID>& success,
+                               const std::set<RouterID>& failed) {
+      return not success.empty() and success.size() <= SmallSuccessSet
+          and failed.size() >= DistinctFailOverThreshold;
+    };
+    if (exhausting(localSuccess, localFailed))
+      return true;
+    // A self-report can corroborate exhaustion only after we have local pair data.
+    if (localSuccess.empty() and localFailed.empty())
+      return false;
+    return exhausting(RemoteSuccessPeers(r, r), RemoteFailedPeers(r, r));
+  }
+
+  std::set<RouterID>
+  Profiling::SuccessPeers(const RouterID& r) const
+  {
+    std::set<RouterID> peers;
+    for (const auto& [key, profile] : m_Pairs)
+    {
+      if (key.from == r and profile.successCount > 0)
+        peers.insert(key.to);
+    }
+    return peers;
+  }
+
+  std::set<RouterID>
+  Profiling::FailedPeers(const RouterID& r) const
+  {
+    std::set<RouterID> peers;
+    for (const auto& [key, profile] : m_Pairs)
+    {
+      if (key.from == r and (profile.failCount > 0 or profile.timeoutCount > 0))
+        peers.insert(key.to);
+    }
+    return peers;
+  }
+
+  std::set<RouterID>
+  Profiling::FailedOverBy(const RouterID& r) const
+  {
+    std::set<RouterID> peers;
+    for (const auto& [key, profile] : m_Pairs)
+    {
+      if (key.to == r and (profile.failCount > 0 or profile.timeoutCount > 0))
+        peers.insert(key.from);
+    }
+    return peers;
+  }
+
+  const PairProfile*
+  Profiling::FindPair(const RouterID& from, const RouterID& to) const
+  {
+    auto itr = m_Pairs.find(PairKey{from, to});
+    if (itr == m_Pairs.end())
+      return nullptr;
+    return &itr->second;
+  }
+
+  const PairProfile*
+  Profiling::FindRemotePair(const RouterID& from, const RouterID& to) const
+  {
+    if (const auto* reportedByFrom = FindRemotePairFrom(from, from, to))
+      return reportedByFrom;
+    if (const auto* reportedByTo = FindRemotePairFrom(to, from, to))
+      return reportedByTo;
+    return nullptr;
+  }
+
+  const PairProfile*
+  Profiling::FindRemotePairFrom(
+      const RouterID& answerer, const RouterID& from, const RouterID& to) const
+  {
+    auto itr = m_RemotePairs.find(RemotePairKey{answerer, from, to});
+    if (itr == m_RemotePairs.end())
+      return nullptr;
+    return &itr->second;
+  }
+
+  std::set<RouterID>
+  Profiling::RemoteFailedOverBy(const RouterID& r) const
+  {
+    std::set<RouterID> peers;
+    for (const auto& [key, profile] : m_RemotePairs)
+    {
+      if (key.answerer == r)
+        continue;
+      if (key.to == r and (profile.failCount > 0 or profile.timeoutCount > 0))
+        peers.insert(key.from);
+    }
+    return peers;
+  }
+
+  std::set<RouterID>
+  Profiling::RemoteSuccessPeers(const RouterID& answerer, const RouterID& r) const
+  {
+    std::set<RouterID> peers;
+    for (const auto& [key, profile] : m_RemotePairs)
+    {
+      if (key.answerer == answerer and key.from == r and profile.successCount > 0)
+        peers.insert(key.to);
+    }
+    return peers;
+  }
+
+  std::set<RouterID>
+  Profiling::RemoteFailedPeers(const RouterID& answerer, const RouterID& r) const
+  {
+    std::set<RouterID> peers;
+    for (const auto& [key, profile] : m_RemotePairs)
+    {
+      if (key.answerer == answerer and key.from == r
+          and (profile.failCount > 0 or profile.timeoutCount > 0))
+        peers.insert(key.to);
+    }
+    return peers;
+  }
+
+  bool
+  Profiling::HasFreshRemoteStats(const RouterID& target) const
+  {
+    const auto now = llarp::time_now_ms();
+    for (const auto& [key, profile] : m_RemotePairs)
+    {
+      if (key.answerer != target)
+        continue;
+      if (now < profile.lastUpdated or (now - profile.lastUpdated) < RemoteStatsTTL)
+        return true;
+    }
+    return false;
+  }
+
+  bool
+  Profiling::LocalHistoryThin(
+      const RouterID& target, std::optional<RouterID> peer, uint64_t chances) const
+  {
+    if (peer)
+    {
+      const auto* outbound = FindPair(target, *peer);
+      const auto* inbound = FindPair(*peer, target);
+      const auto outboundSamples = outbound ? outbound->Samples() : 0;
+      const auto inboundSamples = inbound ? inbound->Samples() : 0;
+      return outboundSamples < chances or inboundSamples < chances;
+    }
+    bool sawPair = false;
+    for (const auto& [key, profile] : m_Pairs)
+    {
+      if (key.from != target and key.to != target)
+        continue;
+      sawPair = true;
+      if (profile.Samples() < chances)
+        return true;
+    }
+    return not sawPair;
+  }
+
+  bool
+  Profiling::PairIsBad(const PairKey& key, uint64_t chances) const
+  {
+    if (const auto* local = FindPair(key.from, key.to))
+    {
+      if (local->Samples() >= chances)
+        return not local->IsGood(chances);
+    }
+    if (const auto* remote = FindRemotePair(key.from, key.to))
+      return remote->Samples() >= chances and not remote->IsGood(chances);
+    return false;
+  }
+
   runtime::Task<bool>
   Profiling::IsBadForPath(const RouterID& r, uint64_t chances)
   {
@@ -112,10 +374,57 @@ namespace llarp
       co_return false;
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return false;
+    if (EveryoneFailsOver(r))
+      co_return true;
+    if (static_cast<const Profiling*>(this)->IsPeerExhausting(r))
+      co_return false;
     auto itr = m_Profiles.find(r);
     if (itr == m_Profiles.end())
       co_return false;
     co_return not itr->second.IsGoodForPath(chances);
+  }
+
+  runtime::Task<bool>
+  Profiling::IsBadForPathAfter(const RouterID& prev, const RouterID& next, uint64_t chances)
+  {
+    if (m_DisableProfiling.load())
+      co_return false;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+    if (EveryoneFailsOver(next))
+      co_return true;
+    if (PairIsBad(PairKey{prev, next}, chances))
+      co_return true;
+    if (static_cast<const Profiling*>(this)->IsPeerExhausting(prev))
+    {
+      auto success = SuccessPeers(prev);
+      if (success.empty())
+        success = RemoteSuccessPeers(prev, prev);
+      if (success.count(next) == 0)
+      {
+        if (const auto* local = FindPair(prev, next))
+        {
+          if (local->failCount > 0 or local->timeoutCount > 0)
+            co_return true;
+        }
+        if (const auto* remote = FindRemotePair(prev, next))
+        {
+          if (remote->failCount > 0 or remote->timeoutCount > 0)
+            co_return true;
+        }
+      }
+    }
+    co_return false;
+  }
+
+  runtime::Task<bool>
+  Profiling::IsPeerExhausting(const RouterID& r)
+  {
+    if (m_DisableProfiling.load())
+      co_return false;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+    co_return static_cast<const Profiling&>(*this).IsPeerExhausting(r);
   }
 
   runtime::Task<bool>
@@ -138,11 +447,43 @@ namespace llarp
       co_return false;
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return false;
+    if (static_cast<const Profiling*>(this)->IsPeerExhausting(r))
+    {
+      auto itr = m_Profiles.find(r);
+      co_return itr != m_Profiles.end() and not itr->second.IsGoodForConnect(profiling_chances);
+    }
+    if (EveryoneFailsOver(r))
+      co_return true;
     auto itr = m_Profiles.find(r);
     if (itr == m_Profiles.end())
       co_return false;
     co_return not itr->second.IsGoodForPath(profiling_chances)
         or not itr->second.IsGoodForConnect(profiling_chances);
+  }
+
+  void
+  Profiling::DecayPairs(llarp_time_t now)
+  {
+    for (auto itr = m_Pairs.begin(); itr != m_Pairs.end();)
+    {
+      itr->second.Tick(now);
+      if (itr->second.Empty())
+        itr = m_Pairs.erase(itr);
+      else
+        ++itr;
+    }
+  }
+
+  void
+  Profiling::ExpireRemoteStats(llarp_time_t now)
+  {
+    for (auto itr = m_RemotePairs.begin(); itr != m_RemotePairs.end();)
+    {
+      if (now >= itr->second.lastUpdated and (now - itr->second.lastUpdated) >= RemoteStatsTTL)
+        itr = m_RemotePairs.erase(itr);
+      else
+        ++itr;
+    }
   }
 
   runtime::Task<void>
@@ -164,6 +505,8 @@ namespace llarp
       else
         ++itr;
     }
+    DecayPairs(now);
+    ExpireRemoteStats(now);
   }
 
   runtime::Task<size_t>
@@ -174,6 +517,32 @@ namespace llarp
     co_return m_Profiles.size();
   }
 
+  runtime::Task<size_t>
+  Profiling::NumPairs()
+  {
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return 0;
+    co_return m_Pairs.size();
+  }
+
+  RouterProfile&
+  Profiling::ProfileFor(const RouterID& r)
+  {
+    auto& profile = m_Profiles[r];
+    if (profile.lastDecay == 0s)
+      profile.lastDecay = llarp::time_now_ms();
+    return profile;
+  }
+
+  PairProfile&
+  Profiling::PairFor(const RouterID& from, const RouterID& to)
+  {
+    auto& profile = m_Pairs[PairKey{from, to}];
+    if (profile.lastDecay == 0s)
+      profile.lastDecay = llarp::time_now_ms();
+    return profile;
+  }
+
   runtime::Task<void>
   Profiling::MarkConnectTimeout(const RouterID& r)
   {
@@ -181,7 +550,7 @@ namespace llarp
       co_return;
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return;
-    auto& profile = m_Profiles[r];
+    auto& profile = ProfileFor(r);
     profile.connectTimeoutCount += 1;
     profile.lastUpdated = llarp::time_now_ms();
   }
@@ -189,9 +558,11 @@ namespace llarp
   runtime::Task<void>
   Profiling::MarkConnectSuccess(const RouterID& r)
   {
+    if (m_DisableProfiling.load())
+      co_return;
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return;
-    auto& profile = m_Profiles[r];
+    auto& profile = ProfileFor(r);
     profile.connectGoodCount += 1;
     profile.lastUpdated = llarp::time_now_ms();
   }
@@ -202,6 +573,20 @@ namespace llarp
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return;
     m_Profiles.erase(r);
+    for (auto itr = m_Pairs.begin(); itr != m_Pairs.end();)
+    {
+      if (itr->first.from == r or itr->first.to == r)
+        itr = m_Pairs.erase(itr);
+      else
+        ++itr;
+    }
+    for (auto itr = m_RemotePairs.begin(); itr != m_RemotePairs.end();)
+    {
+      if (itr->first.answerer == r or itr->first.from == r or itr->first.to == r)
+        itr = m_RemotePairs.erase(itr);
+      else
+        ++itr;
+    }
   }
 
   runtime::Task<void>
@@ -211,71 +596,234 @@ namespace llarp
       co_return;
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return;
-    auto& profile = m_Profiles[r];
+    auto& profile = ProfileFor(r);
     profile.pathFailCount += 1;
     profile.lastUpdated = llarp::time_now_ms();
   }
 
   runtime::Task<void>
-  Profiling::MarkPathFail(path::Path* p)
+  Profiling::MarkPairSuccess(const RouterID& from, const RouterID& to)
+  {
+    if (m_DisableProfiling.load())
+      co_return;
+    if (from == to)
+      co_return;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+    auto& profile = PairFor(from, to);
+    profile.failCount /= 2;
+    if (profile.timeoutCount > 0)
+      profile.timeoutCount -= 1;
+    profile.successCount += 1;
+    profile.lastUpdated = llarp::time_now_ms();
+  }
+
+  runtime::Task<void>
+  Profiling::MarkPairFail(const RouterID& from, const RouterID& to)
+  {
+    if (m_DisableProfiling.load())
+      co_return;
+    if (from == to)
+      co_return;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+    auto& profile = PairFor(from, to);
+    profile.failCount += 1;
+    profile.lastUpdated = llarp::time_now_ms();
+  }
+
+  runtime::Task<void>
+  Profiling::MarkPairTimeout(const RouterID& from, const RouterID& to)
+  {
+    if (m_DisableProfiling.load())
+      co_return;
+    if (from == to)
+      co_return;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+    auto& profile = PairFor(from, to);
+    profile.timeoutCount += 1;
+    profile.lastUpdated = llarp::time_now_ms();
+  }
+
+  runtime::Task<void>
+  Profiling::MarkPathFail(path::Path& p)
   {
     if (m_DisableProfiling.load())
       co_return;
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return;
-    bool first = true;
-    for (const auto& hop : p->hops)
+    const auto now = llarp::time_now_ms();
+    for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
     {
-      // don't mark first hop as failure because we are connected to it directly
-      if (first)
-        first = false;
-      else
-      {
-        auto& profile = m_Profiles[hop.rc.pubkey];
-        profile.pathFailCount += 1;
-        profile.lastUpdated = llarp::time_now_ms();
-      }
+      auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
+      profile.failCount += 1;
+      profile.lastUpdated = now;
+    }
+    for (size_t idx = 1; idx < p.hops.size(); ++idx)
+    {
+      auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
+      profile.pathFailCount += 1;
+      profile.lastUpdated = now;
     }
   }
 
   runtime::Task<void>
-  Profiling::MarkPathTimeout(path::Path* p)
+  Profiling::MarkPathTimeout(path::Path& p)
   {
     if (m_DisableProfiling.load())
       co_return;
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return;
-    for (const auto& hop : p->hops)
+    const auto now = llarp::time_now_ms();
+    for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
     {
-      auto& profile = m_Profiles[hop.rc.pubkey];
+      auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
+      profile.timeoutCount += 1;
+      profile.lastUpdated = now;
+    }
+    for (size_t idx = 1; idx < p.hops.size(); ++idx)
+    {
+      auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
       profile.pathTimeoutCount += 1;
-      profile.lastUpdated = llarp::time_now_ms();
+      profile.lastUpdated = now;
     }
   }
 
   runtime::Task<void>
-  Profiling::MarkPathSuccess(path::Path* p)
+  Profiling::MarkPathSuccess(path::Path& p)
   {
+    if (m_DisableProfiling.load())
+      co_return;
     if (m_Actor.running() and not co_await m_Actor.schedule())
       co_return;
-    const auto sz = p->hops.size();
-    for (const auto& hop : p->hops)
+    const auto now = llarp::time_now_ms();
+    for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
     {
-      auto& profile = m_Profiles[hop.rc.pubkey];
-      // redeem previous fails by halfing the fail count and setting timeout to zero
-      profile.pathFailCount /= 2;
-      profile.pathTimeoutCount = 0;
-      // mark success at hop
-      profile.pathSuccessCount += sz;
-      profile.lastUpdated = llarp::time_now_ms();
+      auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
+      profile.failCount /= 2;
+      if (profile.timeoutCount > 0)
+        profile.timeoutCount -= 1;
+      profile.successCount += 1;
+      profile.lastUpdated = now;
     }
+    bool first = true;
+    for (const auto& hop : p.hops)
+    {
+      if (first)
+      {
+        first = false;
+        continue;
+      }
+      auto& profile = ProfileFor(hop.rc.pubkey);
+      profile.pathFailCount /= 2;
+      profile.pathTimeoutCount = profile.pathTimeoutCount > 0 ? profile.pathTimeoutCount - 1 : 0;
+      profile.pathSuccessCount += 1;
+      profile.lastUpdated = now;
+    }
+  }
+
+  runtime::Task<void>
+  Profiling::MarkPathHealthy(path::Path& p)
+  {
+    if (m_DisableProfiling.load())
+      co_return;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return;
+    const auto now = llarp::time_now_ms();
+    for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
+    {
+      auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
+      profile.successCount += 1;
+      profile.lastUpdated = now;
+    }
+    for (size_t idx = 1; idx < p.hops.size(); ++idx)
+    {
+      auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
+      profile.pathSuccessCount += 1;
+      profile.lastUpdated = now;
+    }
+  }
+
+  runtime::Task<std::vector<HopStatsRecord>>
+  Profiling::GetHopStats(std::optional<RouterID> peer)
+  {
+    if (m_DisableProfiling.load())
+      co_return std::vector<HopStatsRecord>{};
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return std::vector<HopStatsRecord>{};
+
+    std::vector<std::pair<llarp_time_t, HopStatsRecord>> ranked;
+    ranked.reserve(m_Pairs.size());
+    for (const auto& [key, profile] : m_Pairs)
+    {
+      if (peer and key.from != *peer and key.to != *peer)
+        continue;
+      ranked.emplace_back(
+          profile.lastUpdated,
+          HopStatsRecord{
+              key.from,
+              key.to,
+              profile.successCount,
+              profile.failCount,
+              profile.timeoutCount,
+              profile.lastUpdated});
+    }
+    std::ranges::sort(
+        ranked, [](const auto& left, const auto& right) { return left.first > right.first; });
+    if (ranked.size() > HopStatsReplyCap)
+      ranked.resize(HopStatsReplyCap);
+    std::vector<HopStatsRecord> out;
+    out.reserve(ranked.size());
+    for (auto& item : ranked)
+      out.emplace_back(std::move(item.second));
+    co_return out;
+  }
+
+  runtime::Task<bool>
+  Profiling::ApplyRemoteHopStats(const RouterID& from, std::vector<HopStatsRecord> records)
+  {
+    if (m_DisableProfiling.load())
+      co_return false;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+    ExpireRemoteStats(llarp::time_now_ms());
+    const auto now = llarp::time_now_ms();
+    for (const auto& record : records)
+    {
+      auto& profile = m_RemotePairs[RemotePairKey{from, record.from, record.to}];
+      profile.successCount = record.successCount;
+      profile.failCount = record.failCount;
+      profile.timeoutCount = record.timeoutCount;
+      profile.lastUpdated = now;
+      profile.lastDecay = now;
+    }
+    co_return true;
+  }
+
+  runtime::Task<bool>
+  Profiling::ShouldQueryHopStats(const RouterID& target, std::optional<RouterID> peer)
+  {
+    if (m_DisableProfiling.load())
+      co_return false;
+    if (m_Actor.running() and not co_await m_Actor.schedule())
+      co_return false;
+    ExpireRemoteStats(llarp::time_now_ms());
+    if (HasFreshRemoteStats(target))
+      co_return false;
+    if (LocalHistoryThin(target, peer, profiling_chances))
+      co_return true;
+    if (FailedOverBy(target).size() + 1 >= DistinctFailOverThreshold)
+      co_return true;
+    co_return static_cast<const Profiling*>(this)->IsPeerExhausting(target);
   }
 
   std::optional<std::vector<byte_t>>
   Profiling::EncodeNow() const
   {
     std::vector<byte_t> buf;
-    buf.resize((m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8)) + 8);
+    buf.resize(
+        (m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8)) + (m_Pairs.size() * 128) + 16);
     auto storage = std::span<byte_t>{buf};
     auto out = storage;
     try
@@ -337,7 +885,18 @@ namespace llarp
       log::warning(logcat, "failed to load router profiles from {}: {}", fname, e.what());
       return false;
     }
-    m_LastSave = llarp::time_now_ms();
+    const auto now = llarp::time_now_ms();
+    for (auto& [id, profile] : m_Profiles)
+    {
+      if (profile.lastDecay == 0s)
+        profile.lastDecay = now;
+    }
+    for (auto& [key, profile] : m_Pairs)
+    {
+      if (profile.lastDecay == 0s)
+        profile.lastDecay = now;
+    }
+    m_LastSave = now;
     return true;
   }
 
@@ -358,8 +917,12 @@ namespace llarp
   Profiling::MarkSaved()
   {
     if (m_Actor.running() and not co_await m_Actor.schedule())
+    {
+      m_SaveInFlight.store(false);
       co_return;
+    }
     m_LastSave = llarp::time_now_ms();
+    m_SaveInFlight.store(false);
   }
 
   runtime::Task<bool>
@@ -367,11 +930,20 @@ namespace llarp
   {
     const auto encoded = co_await EncodeForSave();
     if (not encoded)
+    {
+      m_SaveInFlight.store(false);
       co_return false;
+    }
     if (encoded->empty())
+    {
+      m_SaveInFlight.store(false);
       co_return true;
+    }
     if (not co_await diskActor.schedule())
+    {
+      m_SaveInFlight.store(false);
       co_return false;
+    }
     try
     {
       util::dump_file(fpath, encoded->data(), encoded->size());
@@ -379,6 +951,7 @@ namespace llarp
     catch (const std::exception& e)
     {
       log::warning(logcat, "Failed to save profiling data to {}: {}", fpath, e.what());
+      m_SaveInFlight.store(false);
       co_return false;
     }
     co_await MarkSaved();
@@ -416,14 +989,36 @@ namespace llarp
       log::warning(logcat, "failed to load router profiles from {}: {}", fname, e.what());
       co_return false;
     }
-    m_LastSave = llarp::time_now_ms();
+    const auto now = llarp::time_now_ms();
+    for (auto& [id, profile] : m_Profiles)
+    {
+      if (profile.lastDecay == 0s)
+        profile.lastDecay = now;
+    }
+    for (auto& [key, profile] : m_Pairs)
+    {
+      if (profile.lastDecay == 0s)
+        profile.lastDecay = now;
+    }
+    m_LastSave = now;
     co_return true;
   }
 
   bool
   Profiling::ShouldSave(llarp_time_t now) const
   {
+    if (m_SaveInFlight.load())
+      return false;
     auto dlt = now - m_LastSave;
     return dlt > 1min;
+  }
+
+  bool
+  Profiling::BeginSave(llarp_time_t now)
+  {
+    if (not ShouldSave(now))
+      return false;
+    bool expected = false;
+    return m_SaveInFlight.compare_exchange_strong(expected, true);
   }
 }  // namespace llarp

@@ -53,13 +53,13 @@ namespace llarp::service
   void
   Address::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   Address::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 
   RouterID
@@ -117,7 +117,8 @@ namespace llarp::service
     // - must end in a 1-bit value: 'o' or 'y' (i.e. 10000 or 00000)
     // - must have 51 preceeding base32z chars
     // - thus we get 51*5+1 = 256 bits = 32 bytes of output
-    if (str.size() != 52 || !llarp::is_base32z(str) || !(str.back() == 'o' || str.back() == 'y'))
+    if (str.size() != 52 || !llarp::is_base32z(llarp::to_const_span(str))
+        || !(str.back() == 'o' || str.back() == 'y'))
       return false;
 
     llarp::from_base32z(str.begin(), str.end(), begin());

@@ -20,9 +20,9 @@ namespace llarp
   void
   SockAddr::init()
   {
-    llarp::Zero(&m_addr, sizeof(m_addr));
+    llarp::Zero(std::span<byte_t>{reinterpret_cast<byte_t*>(&m_addr), sizeof(m_addr)});
     m_addr.sin6_family = AF_INET6;
-    llarp::Zero(&m_addr4, sizeof(m_addr4));
+    llarp::Zero(std::span<byte_t>{reinterpret_cast<byte_t*>(&m_addr4), sizeof(m_addr4)});
     m_addr4.sin_family = AF_INET;
   }
 
@@ -344,7 +344,7 @@ namespace llarp
   SockAddr::setIPv4(nuint32_t ip)
   {
     uint8_t* ip6 = m_addr.sin6_addr.s6_addr;
-    llarp::Zero(ip6, sizeof(m_addr.sin6_addr.s6_addr));
+    llarp::Zero(std::span<byte_t>{ip6, sizeof(m_addr.sin6_addr.s6_addr)});
 
     applyIPv4MapBytes();
 
@@ -363,7 +363,7 @@ namespace llarp
   SockAddr::setIPv4(uint8_t a, uint8_t b, uint8_t c, uint8_t d)
   {
     uint8_t* ip6 = m_addr.sin6_addr.s6_addr;
-    llarp::Zero(ip6, sizeof(m_addr.sin6_addr.s6_addr));
+    llarp::Zero(std::span<byte_t>{ip6, sizeof(m_addr.sin6_addr.s6_addr)});
 
     applyIPv4MapBytes();
 
