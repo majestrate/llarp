@@ -7,6 +7,7 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/file.hpp>
 #include <llarp/util/fs.hpp>
+#include "llarp/util/mem.hpp"
 
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_sign_ed25519.h>
@@ -76,13 +77,13 @@ namespace llarp
   void
   PubKey::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   PubKey::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 
   bool
@@ -120,7 +121,7 @@ namespace llarp
 
   SecretKey::~SecretKey()
   {
-    ::sodium_memzero(data(), size());
+    llarp::Zero(*this);
   }
 
   std::string_view
@@ -151,13 +152,13 @@ namespace llarp
   void
   SecretKey::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   SecretKey::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 
   std::string_view
@@ -250,7 +251,7 @@ namespace llarp
 
   PrivateKey::~PrivateKey()
   {
-    ::sodium_memzero(data(), size());
+    llarp::Zero(*this);
   }
 
   std::string_view
@@ -281,13 +282,13 @@ namespace llarp
   void
   PrivateKey::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   PrivateKey::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 
   std::string_view
@@ -346,7 +347,7 @@ namespace llarp
 
   IdentitySecret::~IdentitySecret()
   {
-    ::sodium_memzero(data(), size());
+    llarp::Zero(*this);
   }
 
   std::string_view
@@ -407,13 +408,13 @@ namespace llarp
   void
   Signature::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   Signature::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 
   bool
@@ -456,7 +457,7 @@ namespace llarp
 
   PQKeyPair::~PQKeyPair()
   {
-    ::sodium_memzero(data(), size());
+    llarp::Zero(*this);
   }
 
   std::string_view
@@ -487,12 +488,12 @@ namespace llarp
   void
   PQKeyPair::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   PQKeyPair::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 }  // namespace llarp

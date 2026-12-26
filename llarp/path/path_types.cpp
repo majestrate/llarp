@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/path/path_types.hpp>
+#include <llarp/util/mem.hpp>
 
 namespace llarp
 {
@@ -36,12 +37,12 @@ namespace llarp
   void
   PathID_t::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   PathID_t::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 }  // namespace llarp

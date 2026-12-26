@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/dht/key.hpp>
+#include <llarp/util/mem.hpp>
 
 namespace llarp::dht
 {
@@ -36,13 +37,13 @@ namespace llarp::dht
   void
   Key_t::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   Key_t::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 
   std::string

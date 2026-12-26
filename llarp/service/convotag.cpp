@@ -38,13 +38,13 @@ namespace llarp::service
   void
   ConvoTag::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   ConvoTag::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 
   sockaddr_in6

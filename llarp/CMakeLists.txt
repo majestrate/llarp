@@ -28,7 +28,6 @@ add_library(lokinet-util
   util/logging/buffer.cpp
   util/ioctl.cpp
   util/codel.cpp
-  util/mem.cpp
   util/non_blocking.cpp
   util/replay_filter.cpp
   util/rotating_bloom_filter.cpp

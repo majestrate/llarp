@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/tag.hpp>
+#include <llarp/util/mem.hpp>
 
 namespace llarp::service
 {
@@ -50,13 +51,13 @@ namespace llarp::service
   void
   Tag::Zero()
   {
-    llarp::Zero(data(), size());
+    llarp::Zero(*this);
   }
 
   bool
   Tag::IsZero() const
   {
-    return ::sodium_is_zero(data(), size());
+    return llarp::IsZero(*this);
   }
 
   std::string

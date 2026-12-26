@@ -7,7 +7,6 @@
 #include <llarp/runtime/task.hpp>
 #include <llarp/util/buffer.hpp>
 #include <utility>
-#include <llarp/util/mem.h>
 
 namespace llarp
 {

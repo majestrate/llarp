@@ -31,10 +31,6 @@ namespace llarp::service
 
 namespace llarp
 {
-
-  void
-  Zero(void*, size_t);
-
   /// Assigns a value from a bare pointer to a fixzed size container.
   template <typename Container_t>
   struct AssignPtr

@@ -18,6 +18,7 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/fair_queue.hpp>
 #include <llarp/util/logging.hpp>
+#include <llarp/util/mem.hpp>
 #include <llarp/encoding/endian.hpp>
 #include <sodium/crypto_shorthash_siphash24.h>
 #include <sodium/utils.h>
@@ -47,7 +48,7 @@ namespace llarp::path
 
       std::array<unsigned char, crypto_shorthash_siphashx24_BYTES> out{};
       crypto_shorthash_siphashx24(out.data(), msg.data(), msg.size(), pathKey.data());
-      ::sodium_memzero(msg.data() + TUNNONCESIZE, HalfKey);
+      llarp::Zero(std::span<byte_t>{msg.data() + TUNNONCESIZE, HalfKey});
 
       uint64_t h1 = 0;
       uint64_t h2 = 0;

@@ -90,7 +90,7 @@ namespace llarp
   {
     addrs.clear();
     signature.Zero();
-    Zero(nickname.data(), nickname.size());
+    Zero(nickname);
     enckey.Zero();
     pubkey.Zero();
     routerVersion = std::nullopt;
@@ -125,7 +125,7 @@ namespace llarp
   void
   RouterContact::SetNick(std::string_view nick)
   {
-    Zero(nickname.data(), nickname.size());
+    Zero(nickname);
     std::ranges::copy(nick.substr(0, std::min(nick.size(), nickname.size())), nickname.begin());
   }
 

@@ -5,7 +5,6 @@
 #include <arpa/inet.h>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/net/net.hpp>
-#include <llarp/util/mem.h>
 #include <netinet/in.h>
 
 #include <cstring>

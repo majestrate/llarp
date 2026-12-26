@@ -33,7 +33,7 @@ namespace llarp
     void
     Clear()
     {
-      Zero(_buf.data(), _buf.size());
+      Zero(_buf);
       _sz = 0;
     }
 
@@ -45,7 +45,7 @@ namespace llarp
         if (buf)
           memcpy(_buf.data(), buf, sz);
         else
-          llarp::Zero(_buf.data(), _buf.size());
+          llarp::Zero(_buf);
       }
       else
         _sz = 0;
