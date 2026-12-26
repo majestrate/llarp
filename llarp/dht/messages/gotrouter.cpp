@@ -31,6 +31,11 @@ namespace llarp::dht
     if (dht.pendingExploreLookups().HasPendingLookupFrom(owner))
     {
       log::debug(logcat, "got {} results in GRM for explore", nearKeys.size());
+      if (nearKeys.size() > MaxNearKeys)
+      {
+        log::warning(logcat, "rejecting explore GRM with {} near keys", nearKeys.size());
+        co_return false;
+      }
       if (nearKeys.empty())
         dht.pendingExploreLookups().NotFound(owner, closerTarget);
       else

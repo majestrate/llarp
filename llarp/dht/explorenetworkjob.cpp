@@ -3,6 +3,7 @@
 
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/messages/findrouter.hpp>
+#include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/router/abstractrouter.hpp>
 
 #include <llarp/nodedb.hpp>
@@ -26,16 +27,20 @@ namespace llarp::dht
     auto* router = parent->GetRouter();
     if (not router)
       co_return;
+    size_t lookups = 0;
     for (const auto& pk : valuesFound)
     {
       // lookup router
       if (not pk.IsValidIdentity())
         continue;
+      if (lookups >= GotRouterMessage::MaxNearKeys)
+        break;
       if (co_await router->nodedb()->Has(pk))
         continue;
       if (not co_await router->logicActor().schedule())
         co_return;
       auto task = parent->LookupRouter(pk);
+      ++lookups;
       router->logicActor().dispatch(
           [r = router, task = std::move(task), id = pk]() mutable -> runtime::Task<void> {
             if (auto res = co_await std::move(task))
@@ -53,9 +58,8 @@ namespace llarp::dht
   {}
 
   bool
-  ExploreNetworkJob::Validate(const RouterID&) const
+  ExploreNetworkJob::Validate(const RouterID& id) const
   {
-    // TODO: check with lokid
-    return true;
+    return id.IsValidIdentity();
   }
 }  // namespace llarp::dht

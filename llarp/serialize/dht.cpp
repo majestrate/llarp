@@ -241,6 +241,8 @@ namespace llarp::serialize
       auto list = in.consume_list_consumer();
       while (not list.is_finished())
       {
+        if (msg.nearKeys.size() >= dht::GotRouterMessage::MaxNearKeys)
+          throw bt_deserialize_invalid{"too many explore near keys"};
         RouterID id;
         load_fixed(id, list.consume_bytespan());
         msg.nearKeys.emplace_back(id);

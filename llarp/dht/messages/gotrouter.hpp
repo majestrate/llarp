@@ -10,6 +10,9 @@ namespace llarp::dht
 {
   struct GotRouterMessage final : public IMessage
   {
+    /// Explore replies advertise at most this many closer peers.
+    static constexpr size_t MaxNearKeys = 4;
+
     GotRouterMessage(const Key_t& from, bool tunneled);
     GotRouterMessage(
         const Key_t& from, uint64_t id, const std::vector<RouterContact>& results, bool tunneled);
