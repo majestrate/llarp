@@ -1489,6 +1489,26 @@ namespace llarp::uv
   void
   run_worker_thread(void*);
 
+  /// Queue `h` without resuming it on the wrong thread. Returns true if the
+  /// coroutine stays suspended (queued or destroyed on shutdown). Returns false
+  /// only when the caller is already on the target thread and the queue is full.
+  bool
+  suspend_on_queue(
+      llarp::thread::Queue<std::coroutine_handle<>>& queue,
+      std::coroutine_handle<> h,
+      bool on_target_thread)
+  {
+    if (queue.tryPushBack(h) == thread::QueueReturn::Success)
+      return true;
+    if (on_target_thread)
+      return false;
+    if (queue.pushBack(h) == thread::QueueReturn::Success)
+      return true;
+    if (h)
+      h.destroy();
+    return true;
+  }
+
   void
   Loop::FlushLogic()
   {
@@ -1873,21 +1893,12 @@ namespace llarp::uv
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        if (not self.m_EventLoopThreadID.has_value())
-        {
-          if (self.m_LogicCalls.tryPushBack(std::move(h)) != thread::QueueReturn::Success)
-            return false;
-          self.m_WakeUp->send();
-          return true;
-        }
-
         if (self.inEventLoop() and self.m_LogicCalls.full())
-        {
           self.FlushLogic();
-        }
-        if (self.m_LogicCalls.tryPushBack(std::move(h)) != thread::QueueReturn::Success)
+        if (not suspend_on_queue(self.m_LogicCalls, h, self.inEventLoop()))
           return false;
-        self.m_WakeUp->send();
+        if (self.m_WakeUp)
+          self.m_WakeUp->send();
         return true;
       }
 
@@ -2110,7 +2121,7 @@ namespace llarp::uv
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self.m_WorkCalls.tryPushBack(std::move(h)) == thread::QueueReturn::Success;
+        return suspend_on_queue(self.m_WorkCalls, h, false);
       }
 
       void
@@ -2151,7 +2162,7 @@ namespace llarp::uv
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self.m_DiskCalls.tryPushBack(std::move(h)) == thread::QueueReturn::Success;
+        return suspend_on_queue(self.m_DiskCalls, h, false);
       }
 
       void

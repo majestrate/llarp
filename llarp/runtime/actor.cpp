@@ -60,10 +60,16 @@ namespace llarp::runtime
     return actor.on_actor();
   }
 
-  void
-  Actor::ScheduleAwaiter::await_suspend(std::coroutine_handle<> handle) const
+  bool
+  Actor::ScheduleAwaiter::await_suspend(std::coroutine_handle<> handle) const noexcept
   {
-    actor.try_post(std::move(handle));
+    if (actor.try_post(handle))
+      return true;
+    if (actor.on_actor())
+      return false;
+    if (handle)
+      handle.destroy();
+    return true;
   }
 
   bool
@@ -85,10 +91,16 @@ namespace llarp::runtime
     return false;
   }
 
-  void
-  Actor::DeferAwaiter::await_suspend(std::coroutine_handle<> handle) const
+  bool
+  Actor::DeferAwaiter::await_suspend(std::coroutine_handle<> handle) const noexcept
   {
-    actor.try_post(std::move(handle));
+    if (actor.try_post(handle))
+      return true;
+    if (actor.on_actor())
+      return false;
+    if (handle)
+      handle.destroy();
+    return true;
   }
 
   bool
@@ -206,19 +218,24 @@ namespace llarp::runtime
         fmt::format("cannot schedule on actor that is not running ({})", name_copy())};
   }
 
-  void
+  bool
   Actor::try_post(std::coroutine_handle<> handle)
   {
     if (not handle)
-      throw std::invalid_argument{
-          fmt::format("cannot post empty coroutine to actor ({})", name_copy())};
-    throw_if_not_running();
-    if (m_Queue.tryPushBack(std::move(handle)) != thread::QueueReturn::Success)
-    {
-      const auto name = name_copy();
-      log::error(logcat, "actor {} failed to queue coroutine", name);
-      throw std::runtime_error{fmt::format("actor {} failed to queue coroutine", name)};
-    }
+      return false;
+    if (not running())
+      return false;
+    if (m_Queue.tryPushBack(handle) == thread::QueueReturn::Success)
+      return true;
+    // Blocking the actor thread on a full mailbox deadlocks; callers on the
+    // actor may resume inline. Off-actor waiters block until space or disable.
+    if (on_actor())
+      return false;
+    if (m_Queue.pushBack(handle) == thread::QueueReturn::Success)
+      return true;
+    const auto name = name_copy();
+    log::error(logcat, "actor {} failed to queue coroutine", name);
+    return false;
   }
 
   void
@@ -241,17 +258,13 @@ namespace llarp::runtime
     }
     m_ActiveTasks->fetch_add(1, std::memory_order_relaxed);
     h.promise().owner_active = m_ActiveTasks;
-    try
-    {
-      try_post(h);
-    }
-    catch (...)
+    if (not try_post(h))
     {
       m_ActiveTasks->fetch_sub(1, std::memory_order_release);
       h.promise().owner_active.reset();
       h.destroy();
       if (throw_on_failure)
-        throw;
+        throw std::runtime_error{fmt::format("actor {} failed to queue coroutine", name_copy())};
     }
   }
 

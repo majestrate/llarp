@@ -27,6 +27,26 @@ namespace llarp::io_uring
 {
   auto cat = llarp::log::Cat("io_uring");
 
+  /// Queue `h` without resuming it on the wrong thread. Returns true if the
+  /// coroutine stays suspended (queued or destroyed on shutdown). Returns false
+  /// only when the caller is already on the target thread and the queue is full.
+  bool
+  suspend_on_queue(
+      llarp::thread::Queue<std::coroutine_handle<>>& queue,
+      std::coroutine_handle<> h,
+      bool on_target_thread)
+  {
+    if (queue.tryPushBack(h) == thread::QueueReturn::Success)
+      return true;
+    if (on_target_thread)
+      return false;
+    if (queue.pushBack(h) == thread::QueueReturn::Success)
+      return true;
+    if (h)
+      h.destroy();
+    return true;
+  }
+
   class Resource : public std::enable_shared_from_this<Resource>
   {
    protected:
@@ -1407,7 +1427,7 @@ namespace llarp::io_uring
       await_suspend(std::coroutine_handle<> h) const
       {
         log::debug(cat, "queue work");
-        return self->m_WorkCalls->tryPushBack(std::move(h)) == thread::QueueReturn::Success;
+        return suspend_on_queue(*self->m_WorkCalls, h, false);
       }
 
       void
@@ -1433,7 +1453,7 @@ namespace llarp::io_uring
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        return self->m_DiskCalls->tryPushBack(std::move(h)) == thread::QueueReturn::Success;
+        return suspend_on_queue(*self->m_DiskCalls, h, false);
       }
 
       void
@@ -1470,7 +1490,7 @@ namespace llarp::io_uring
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        if (self->m_LogicCalls->tryPushBack(std::move(h)) != thread::QueueReturn::Success)
+        if (not suspend_on_queue(*self->m_LogicCalls, h, self->inEventLoop()))
           return false;
         if (self->m_LogicWaker)
           self->m_LogicWaker->Trigger();

@@ -508,14 +508,8 @@ namespace llarp
     {
       if (m_Actor.running())
       {
-        try
-        {
-          m_Actor.try_post(w->handle);
-        }
-        catch (const std::runtime_error& e)
-        {
-          log::debug(logcat, "link actor stopped before waking recv waiter: {}", e.what());
-        }
+        if (not m_Actor.try_post(w->handle))
+          log::debug(logcat, "link actor stopped before waking recv waiter");
       }
     }
   }
@@ -673,14 +667,8 @@ namespace llarp
     {
       if (m_Actor.running())
       {
-        try
-        {
-          m_Actor.try_post(w->handle);
-        }
-        catch (const std::runtime_error& e)
-        {
-          log::debug(logcat, "link actor stopped before waking recv waiter: {}", e.what());
-        }
+        if (not m_Actor.try_post(w->handle))
+          log::debug(logcat, "link actor stopped before waking recv waiter");
       }
     }
     m_Actor.dispatch([this] { return CloseAllSessions(); });

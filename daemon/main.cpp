@@ -2,6 +2,7 @@
 #include <llarp/config/config.hpp>  // for ensure_config
 #include <llarp/constants/version.hpp>
 #include <llarp.hpp>
+#include <llarp/ev/ev.hpp>
 #include <llarp/util/exceptions.hpp>
 #include <llarp/util/fs.hpp>
 #include <llarp/util/str.hpp>
@@ -10,6 +11,7 @@
 
 #include <csignal>
 
+#include <chrono>
 #include <string>
 #include <iostream>
 #include <thread>
@@ -51,26 +53,33 @@ namespace
   static auto deadlock_cat = llarp::log::Cat("deadlock");
   std::shared_ptr<llarp::Context> ctx;
   std::promise<int> exit_code;
+  volatile std::sig_atomic_t pending_signal = 0;
 
   llarp::runtime::Task<void>
-  handle_signal_async(int sig)
+  watch_signals()
   {
     auto context = ctx;
-    if (not context)
+    if (not context or not context->loop)
       co_return;
-    co_await context->loop->schedule();
-    context->HandleSignal(sig);
+    auto repeater = context->loop->make_repeater();
+    repeater->start(100ms);
+    while (co_await repeater->Wait())
+    {
+      const int sig = pending_signal;
+      if (sig == 0)
+        continue;
+      pending_signal = 0;
+      co_await context->loop->schedule();
+      llarp::log::info(logcat, "Handling signal {}", sig);
+      context->HandleSignal(sig);
+    }
   }
 
   // operational function definitions
   void
   handle_signal(int sig)
   {
-    llarp::log::info(logcat, "Handling signal {}", sig);
-    if (ctx)
-      ctx->loop->spawn(handle_signal_async(sig));
-    else
-      std::cerr << "Received signal " << sig << ", but have no context yet. Ignoring!" << std::endl;
+    pending_signal = sig;
   }
 
   int
@@ -294,6 +303,8 @@ namespace
       try
       {
         ctx->Setup(opts);
+        if (ctx->loop)
+          ctx->loop->spawn(watch_signals());
       }
       catch (llarp::util::bind_socket_error& ex)
       {

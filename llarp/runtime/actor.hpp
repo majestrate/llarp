@@ -64,9 +64,9 @@ namespace llarp::runtime
     bool
     on_actor() const noexcept;
 
-    /// Queue a suspended coroutine onto this actor. Throws if the actor is not
-    /// running or the mailbox rejects the handle.
-    void
+    /// Queue a suspended coroutine onto this actor. Returns false if the actor
+    /// is not running or the mailbox rejects the handle.
+    bool
     try_post(std::coroutine_handle<> handle);
 
     struct ScheduleAwaiter
@@ -76,8 +76,8 @@ namespace llarp::runtime
       bool
       await_ready() const;
 
-      void
-      await_suspend(std::coroutine_handle<> handle) const;
+      bool
+      await_suspend(std::coroutine_handle<> handle) const noexcept;
 
       bool
       await_resume() const noexcept;
@@ -96,8 +96,8 @@ namespace llarp::runtime
       bool
       await_ready() const;
 
-      void
-      await_suspend(std::coroutine_handle<> handle) const;
+      bool
+      await_suspend(std::coroutine_handle<> handle) const noexcept;
 
       bool
       await_resume() const noexcept;
