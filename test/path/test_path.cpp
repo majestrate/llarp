@@ -132,15 +132,20 @@ TEST_CASE(
 
     llarp::TunnelNonce n1{};
     n1.fill(0x55);
+    llarp::TunnelNonce n1_unused_tail = n1;
+    n1_unused_tail.data()[NONCESIZE] ^= 0xff;
     llarp::TunnelNonce n2{};
     n2.fill(0x66);
 
     const std::vector<byte_t> payload(64, byte_t{0x77});
 
-    // Upstream: first n1 on hopA, duplicate n1 on hopA (dropped), same n1 on hopB & hopC
-    // (allowed due to distinct pathKeys), sentinel n2 on hopA (allowed).
+    // Upstream: first n1 on hopA, duplicate n1 on hopA (dropped), n1 with only
+    // unused trailing nonce bytes flipped (dropped: same XChaCha20 keystream),
+    // same n1 on hopB & hopC (allowed due to distinct pathKeys), sentinel n2
+    // on hopA (allowed).
     worker.SubmitUpstream(hopA, {payload, n1});
     worker.SubmitUpstream(hopA, {payload, n1});
+    worker.SubmitUpstream(hopA, {payload, n1_unused_tail});
     worker.SubmitUpstream(hopB, {payload, n1});
     worker.SubmitUpstream(hopC, {payload, n1});
     worker.SubmitUpstream(hopA, {payload, n2});
@@ -148,6 +153,7 @@ TEST_CASE(
     REQUIRE(WaitForCount(hopA->upstream_count, 2));
     REQUIRE(WaitForCount(hopB->upstream_count, 1));
     REQUIRE(WaitForCount(hopC->upstream_count, 1));
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
     REQUIRE(hopA->upstream_count.load() == 2);
     REQUIRE(hopB->upstream_count.load() == 1);
     REQUIRE(hopC->upstream_count.load() == 1);
@@ -156,6 +162,7 @@ TEST_CASE(
     // same n1 on hopB & hopC are allowed, sentinel n2 on hopA is allowed.
     worker.SubmitDownstream(hopA, {payload, n1});
     worker.SubmitDownstream(hopA, {payload, n1});
+    worker.SubmitDownstream(hopA, {payload, n1_unused_tail});
     worker.SubmitDownstream(hopB, {payload, n1});
     worker.SubmitDownstream(hopC, {payload, n1});
     worker.SubmitDownstream(hopA, {payload, n2});
@@ -163,6 +170,7 @@ TEST_CASE(
     REQUIRE(WaitForCount(hopA->downstream_count, 2));
     REQUIRE(WaitForCount(hopB->downstream_count, 1));
     REQUIRE(WaitForCount(hopC->downstream_count, 1));
+    std::this_thread::sleep_for(std::chrono::milliseconds{50});
     REQUIRE(hopA->downstream_count.load() == 2);
     REQUIRE(hopB->downstream_count.load() == 1);
     REQUIRE(hopC->downstream_count.load() == 1);

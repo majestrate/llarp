@@ -41,7 +41,9 @@ namespace llarp::path
 
       constexpr size_t HalfKey = crypto_shorthash_siphashx24_KEYBYTES;
       std::array<unsigned char, TUNNONCESIZE + HalfKey + PathID_t::SIZE> msg{};
-      std::memcpy(msg.data(), nonce.data(), TUNNONCESIZE);
+      // Hash only the XChaCha20 nonce prefix; trailing TunnelNonce bytes are
+      // unused by encryption and must not create a distinct replay identity.
+      std::memcpy(msg.data(), nonce.data(), NONCESIZE);
       std::memcpy(msg.data() + TUNNONCESIZE, pathKey.data() + HalfKey, HalfKey);
       std::memcpy(msg.data() + TUNNONCESIZE + HalfKey, pathID.data(), PathID_t::SIZE);
 

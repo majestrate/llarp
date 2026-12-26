@@ -840,6 +840,17 @@ namespace llarp
   using SymmNonce = AlignedBuffer<NONCESIZE>;
   using SymmKey = AlignedBuffer<32>;
 
+  /// XChaCha20 consumes only the first NONCESIZE bytes of a TunnelNonce.
+  /// Replay filters must key on those bytes so unused trailing bytes cannot
+  /// mint a fresh nonce that still produces the same keystream.
+  inline TunnelNonce
+  CanonicalTunnelNonce(const TunnelNonce& nonce) noexcept
+  {
+    TunnelNonce canonical{};
+    std::copy_n(nonce.begin(), NONCESIZE, canonical.begin());
+    return canonical;
+  }
+
   using PQCipherBlock = AlignedBuffer<PQ_CIPHERTEXTSIZE + 1>;
   using PQPubKey = AlignedBuffer<PQ_PUBKEYSIZE>;
 

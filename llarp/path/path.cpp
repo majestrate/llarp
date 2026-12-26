@@ -689,7 +689,7 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     co_await owningActor().schedule();
-    if (not m_UpstreamReplayFilter.Insert(Y))
+    if (not m_UpstreamReplayFilter.Insert(CanonicalTunnelNonce(Y)))
       co_return false;
     TrafficEvent_t pkt{std::move(X), Y};
     r->pathWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
@@ -703,7 +703,7 @@ namespace llarp::path
     auto self = shared_from_this();
     if (not r->logicActor().on_actor())
       co_await r->logicActor().schedule();
-    if (not m_DownstreamReplayFilter.Insert(Y))
+    if (not m_DownstreamReplayFilter.Insert(CanonicalTunnelNonce(Y)))
       co_return false;
     TrafficEvent_t pkt{std::move(X), Y};
     r->pathWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
@@ -1042,7 +1042,7 @@ namespace llarp::path
   {
     if (not IsReady())
       return false;
-    if (not m_UpstreamReplayFilter.Insert(nonce))
+    if (not m_UpstreamReplayFilter.Insert(CanonicalTunnelNonce(nonce)))
       return false;
     r->pathWorker().SubmitUpstream(weak_from_this(), TrafficEvent_t{std::move(payload), nonce});
     return true;
