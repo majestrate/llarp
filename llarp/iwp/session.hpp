@@ -308,6 +308,9 @@ namespace llarp::iwp
     void
     QueueEncryptBulkMessage(CryptoQueue_t pkts);
 
+    CryptoQueue_t
+    TakeBulkCryptoQueue();
+
     CryptoQueue_t m_EncryptPriorityNext;
     CryptoQueue_t m_EncryptNext;
     std::vector<CryptoQueue_t> m_EncryptBulkMsgs;

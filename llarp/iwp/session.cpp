@@ -776,6 +776,36 @@ namespace llarp::iwp
     m_Parent->TriggerPump();
   }
 
+  Session::CryptoQueue_t
+  Session::TakeBulkCryptoQueue()
+  {
+    CryptoQueue_t toEncrypt;
+    auto bulkMsgs = std::exchange(m_EncryptBulkMsgs, {});
+    if (m_EncryptNext.empty() and bulkMsgs.size() == 1)
+    {
+      toEncrypt = std::move(bulkMsgs[0]);
+      return toEncrypt;
+    }
+
+    size_t total = m_EncryptNext.size();
+    for (const auto& group : bulkMsgs)
+      total += group.size();
+    toEncrypt.reserve(total);
+    for (auto& pkt : m_EncryptNext)
+      toEncrypt.emplace_back(std::move(pkt));
+    m_EncryptNext.clear();
+    // Emit each bulk message's fragments contiguously in TXID order so a shorter follow-up
+    // message never overtakes an earlier multi-fragment message on the wire. Inter-flow fairness
+    // is already enforced at message granularity upstream by byte-fair DRR, while priority
+    // frames bypass bulk traffic via m_EncryptPriorityNext.
+    for (auto& group : bulkMsgs)
+    {
+      for (auto& pkt : group)
+        toEncrypt.emplace_back(std::move(pkt));
+    }
+    return toEncrypt;
+  }
+
   void
   Session::FlushCryptoQueues()
   {
@@ -789,36 +819,7 @@ namespace llarp::iwp
 
     if (not m_EncryptNext.empty() or not m_EncryptBulkMsgs.empty())
     {
-      CryptoQueue_t toEncrypt;
-      auto bulkMsgs = std::exchange(m_EncryptBulkMsgs, {});
-      if (m_EncryptNext.empty() and bulkMsgs.size() == 1)
-      {
-        toEncrypt = std::move(bulkMsgs[0]);
-      }
-      else
-      {
-        size_t total = m_EncryptNext.size();
-        size_t maxFrags = 0;
-        for (const auto& group : bulkMsgs)
-        {
-          total += group.size();
-          maxFrags = std::max(maxFrags, group.size());
-        }
-        toEncrypt.reserve(total);
-        for (auto& pkt : m_EncryptNext)
-          toEncrypt.emplace_back(std::move(pkt));
-        m_EncryptNext.clear();
-        // Interleave fragments round-robin across queued bulk messages so multi-fragment jumbo
-        // frames cannot burst back-to-back ahead of sibling flows' XMITs.
-        for (size_t fragIdx = 0; fragIdx < maxFrags; ++fragIdx)
-        {
-          for (auto& group : bulkMsgs)
-          {
-            if (fragIdx < group.size())
-              toEncrypt.emplace_back(std::move(group[fragIdx]));
-          }
-        }
-      }
+      auto toEncrypt = TakeBulkCryptoQueue();
       if (worker and not toEncrypt.empty())
         worker->Encrypt(weak_from_this(), m_SessionKey, std::move(toEncrypt));
     }

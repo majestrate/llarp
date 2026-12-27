@@ -571,6 +571,12 @@ namespace llarp::iwp
       return s.m_EncryptBulkMsgs.at(idx).size();
     }
 
+    static std::vector<ILinkSession::Packet_t>
+    TakeBulkCryptoQueue(Session& s)
+    {
+      return s.TakeBulkCryptoQueue();
+    }
+
     static bool
     IsBackpressured(const Session& s)
     {
@@ -841,5 +847,37 @@ TEST_CASE(
     });
     REQUIRE(f.session->SendQueueBacklog() == MaxSendQueueSize + 1);
     REQUIRE(f.session->GetSessionStats().totalDroppedTX == 1);
+  }
+
+  SECTION("bulk TX flushes fragments contiguously in TXID order without shorter messages overtaking")
+  {
+    std::vector<ILinkSession::Packet_t> wire;
+    llarp::test::run_fn(linkActor, [&] {
+      auto bulk0 = ILinkSession::Message_t(FragmentSize * 2 + 64, byte_t{0x10});
+      auto bulk1 = ILinkSession::Message_t(512, byte_t{0x20});
+      auto bulk2 = ILinkSession::Message_t(FragmentSize + 128, byte_t{0x30});
+      REQUIRE(f.session->QueueMessageBuffer(bulk0, 0));
+      REQUIRE(f.session->QueueMessageBuffer(bulk1, 0));
+      REQUIRE(f.session->QueueMessageBuffer(bulk2, 0));
+      wire = SessionTestPeer::TakeBulkCryptoQueue(*f.session);
+    });
+
+    auto pktMsgID = [](const ILinkSession::Packet_t& pkt) {
+      return llarp::load_big_to_host<uint64_t>(
+          pkt.data() + CommandOverhead + sizeof(uint16_t) + PacketOverhead);
+    };
+    REQUIRE(wire.size() == 6);
+    REQUIRE(wire[0][PacketOverhead + 1] == Command::eXMIT);
+    REQUIRE(pktMsgID(wire[0]) == 0);
+    REQUIRE(wire[1][PacketOverhead + 1] == Command::eDATA);
+    REQUIRE(pktMsgID(wire[1]) == 0);
+    REQUIRE(wire[2][PacketOverhead + 1] == Command::eDATA);
+    REQUIRE(pktMsgID(wire[2]) == 0);
+    REQUIRE(wire[3][PacketOverhead + 1] == Command::eXMIT);
+    REQUIRE(pktMsgID(wire[3]) == 1);
+    REQUIRE(wire[4][PacketOverhead + 1] == Command::eXMIT);
+    REQUIRE(pktMsgID(wire[4]) == 2);
+    REQUIRE(wire[5][PacketOverhead + 1] == Command::eDATA);
+    REQUIRE(pktMsgID(wire[5]) == 2);
   }
 }
