@@ -168,6 +168,15 @@ namespace llarp::exit
 
       buf = pkt.steal();
 
+      size_t queued = 0;
+      for (const auto& [_, q] : m_DownstreamQueues)
+        queued += q.size();
+      if (queued >= MaxDownstreamQueue)
+      {
+        log::warning(logcat, "dropping exit downstream packet: queue full");
+        return false;
+      }
+
       const uint8_t queue_idx = buf.size() / llarp::routing::ExitPadSize;
       if (m_DownstreamQueues.find(queue_idx) == m_DownstreamQueues.end())
         m_DownstreamQueues.emplace(queue_idx, InboundTrafficQueue_t{});

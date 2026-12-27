@@ -772,6 +772,11 @@ namespace llarp::handlers
   void
   ExitEndpoint::OnInetPacket(net::IPPacket pkt)
   {
+    if (m_InetToNetwork.size() >= MaxInetToNetworkQueue)
+    {
+      log::warning(logcat, "{} dropping inet packet: inbound exit queue full", Name());
+      return;
+    }
     m_InetToNetwork.emplace(std::move(pkt));
   }
 

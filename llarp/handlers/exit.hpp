@@ -235,6 +235,7 @@ namespace llarp::handlers
 
     /// internet to llarp packet queue
     PacketQueue_t m_InetToNetwork;
+    static constexpr size_t MaxInetToNetworkQueue = 1024;
     DnsConfig m_DNSConf;
     std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
     bool m_ShouldInitTun;

@@ -101,6 +101,7 @@ namespace llarp::exit
     using TieredQueue = std::map<uint8_t, InboundTrafficQueue_t>;
     // maps number of fragments the message will fit in to the queue for it
     TieredQueue m_DownstreamQueues;
+    static constexpr size_t MaxDownstreamQueue = 256;
 
     struct UpstreamBuffer
     {
