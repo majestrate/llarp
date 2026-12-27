@@ -587,8 +587,8 @@ namespace llarp::path
   {
     auto& queue = *m_UpstreamShards[shard_idx];
     auto process = [this](auto& item) -> bool {
-      auto& ev = item.second;
-      auto path = item.first.lock();
+      auto& ev = item.ev;
+      auto path = item.path.lock();
       if (not path)
         return false;
 
@@ -603,7 +603,8 @@ namespace llarp::path
       msg.X = buf;
       msg.Y = ev.second;
       msg.pathid = path->TXID();
-      return m_UpstreamGather.tryPushBack(std::make_pair(std::move(item.first), std::move(msg)))
+      msg.priority = item.priority;
+      return m_UpstreamGather.tryPushBack(std::make_pair(std::move(item.path), std::move(msg)))
           == thread::QueueReturn::Success;
     };
 
@@ -625,7 +626,8 @@ namespace llarp::path
   }
 
   void
-  PathWorker::SubmitUpstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev)
+  PathWorker::SubmitUpstream(
+      std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev, uint16_t priority)
   {
     m_UpstreamInFlight.fetch_add(1, std::memory_order_seq_cst);
     const size_t num_shards = m_NumUpstreamShards.load(std::memory_order_seq_cst);
@@ -634,7 +636,8 @@ namespace llarp::path
       if (auto locked = path.lock())
       {
         auto& queue = *m_UpstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
-        queue.tryPushBack(std::make_pair(std::move(path), std::move(ev)));
+        queue.tryPushBack(
+            UpstreamItem{.path = std::move(path), .ev = std::move(ev), .priority = priority});
       }
     }
     m_UpstreamInFlight.fetch_sub(1, std::memory_order_release);
@@ -714,11 +717,11 @@ namespace llarp::path
 
     m_UpstreamShards.reserve(upstream_threads);
     for (size_t i = 0; i < upstream_threads; ++i)
-      m_UpstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_size));
+      m_UpstreamShards.emplace_back(std::make_unique<UpstreamSubmitQueue_t>(queue_size));
 
     m_DownstreamShards.reserve(downstream_threads);
     for (size_t i = 0; i < downstream_threads; ++i)
-      m_DownstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_size));
+      m_DownstreamShards.emplace_back(std::make_unique<DownstreamSubmitQueue_t>(queue_size));
 
     m_NumUpstreamShards.store(m_UpstreamShards.size(), std::memory_order_release);
     m_NumDownstreamShards.store(m_DownstreamShards.size(), std::memory_order_release);
@@ -1117,13 +1120,15 @@ namespace llarp::path
   }
 
   bool
-  Path::SubmitEncodedUpstream(std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r)
+  Path::SubmitEncodedUpstream(
+      std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r, uint16_t priority)
   {
     if (not IsReady())
       return false;
     if (not m_UpstreamReplayFilter.Insert(nonce))
       return false;
-    r->pathWorker().SubmitUpstream(weak_from_this(), TrafficEvent_t{std::move(payload), nonce});
+    r->pathWorker().SubmitUpstream(
+        weak_from_this(), TrafficEvent_t{std::move(payload), nonce}, priority);
     return true;
   }
 

@@ -30,7 +30,8 @@ namespace llarp::service
   ProtocolMessage::PutBuffer(std::span<const byte_t> buf)
   {
     payload.resize(buf.size());
-    memcpy(payload.data(), buf.data(), buf.size());
+    if (not buf.empty())
+      memcpy(payload.data(), buf.data(), buf.size());
   }
 
   bool
@@ -48,7 +49,10 @@ namespace llarp::service
     if (self == nullptr or self->handler == nullptr)
     {
       log::error(
-          logcat, "invalid message path={} handler={}", self != nullptr, self->handler != nullptr);
+          logcat,
+          "invalid message self={} handler={}",
+          self != nullptr,
+          self != nullptr and self->handler != nullptr);
       return;
     }
     if (!self->handler->HandleDataMessage(path, from, self))

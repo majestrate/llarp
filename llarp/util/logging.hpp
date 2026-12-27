@@ -2,6 +2,7 @@
 
 // Header for making actual log statements such as llarp::log::info and so on work.
 
+#include <atomic>
 #include <string>
 #include <string_view>
 #include <fmt/format.h>
@@ -31,7 +32,7 @@ namespace llarp::log
 
   class CategoryLogger
   {
-    Level m_MinLevel;
+    std::atomic<Level> m_MinLevel;
     std::string m_Name;
 
    public:

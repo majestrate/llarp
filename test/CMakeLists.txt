@@ -25,12 +25,14 @@ add_executable(testAll
   path/test_path_build_failures.cpp
   profiling/test_llarp_profiling.cpp
   router/test_connect_reachability_tracker.cpp
+  router/test_outbound_message_handler_fairness.cpp
   link/test_iwp_messages.cpp
   link/test_link_factory.cpp
   router/test_llarp_router_version.cpp
   router/test_llarp_rc_caps.cpp
   routing/test_llarp_routing_transfer_traffic.cpp
   routing/test_llarp_routing_obtainexitmessage.cpp
+  service/test_intro_diversity.cpp
   service/test_llarp_service_address.cpp
   service/test_llarp_service_identity.cpp
   service/test_llarp_service_lookup.cpp
@@ -42,6 +44,7 @@ add_executable(testAll
   util/test_llarp_util_decaying_hashset.cpp
   util/test_llarp_util_codel.cpp
   util/test_llarp_util_fair_queue.cpp
+  util/test_llarp_util_fairness_metrics.cpp
   util/test_llarp_util_log_level.cpp
   util/test_llarp_util_mem.cpp
   util/test_llarp_util_replay_filter.cpp

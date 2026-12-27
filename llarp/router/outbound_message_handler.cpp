@@ -2,6 +2,7 @@
 #include <llarp/router/outbound_message_handler.hpp>
 
 #include <llarp/messages/link_message.hpp>
+#include <llarp/messages/relay.hpp>
 #include <llarp/router/router.hpp>
 #include <llarp/constants/link_layer.hpp>
 #include <llarp/serialize.hpp>
@@ -613,6 +614,7 @@ namespace llarp
     if (outboundQueue.tryPushBack(std::move(entry)) != llarp::thread::QueueReturn::Success)
     {
       m_queueStats.dropped++;
+      m_queueStats.tailDropped++;
       if (waiter)
         waiter->Resolve(SendStatus::Congestion);
       return false;
@@ -660,6 +662,7 @@ namespace llarp
     if (entry.waiter)
       entry.waiter->Resolve(SendStatus::Congestion);
     m_queueStats.dropped++;
+    m_queueStats.tailDropped++;
     return false;
   }
 
@@ -799,7 +802,8 @@ namespace llarp
           }
           if (pending > 0 or batched > 0)
             m_DeferredPeers.insert(remote);
-          backpressuredPeers.insert(remote);
+          if (backpressuredPeers.insert(remote).second)
+            m_queueStats.backpressureStalls++;
           return false;
         }
 
@@ -811,14 +815,15 @@ namespace llarp
         {
           ownActor.dispatch([this, remote] { return RefreshSessionCache(remote); });
         }
-        backpressuredPeers.insert(remote);
+        if (backpressuredPeers.insert(remote).second)
+          m_queueStats.backpressureStalls++;
         return false;
       };
 
       // send messages for each pathid in roundRobinOrder, stopping when every path's queue is
       // empty or backpressured, or a set maximum amount of messages have been sent.
       size_t consecutive_unserviced = 0;
-      static constexpr size_t MaxCoDelDropsPerTurn = 8;
+      static constexpr size_t MaxCoDelDropsPerTurn = 1;
       for (size_t sent_count = 0; sent_count < MAX_OUTBOUND_MESSAGES_PER_TICK;)
       {
         PathID_t pathid = std::move(roundRobinOrder.front());
@@ -829,8 +834,9 @@ namespace llarp
         if (not message_queue.empty())
         {
           const auto& front = message_queue.top();
-          const bool is_data = (front.priority == 0 and front.waiter == nullptr);
-          if (not is_data or peerHasCapacity(front.router))
+          const bool subject_to_bql =
+              (front.priority <= RELAY_ACK_PRIORITY and front.waiter == nullptr);
+          if (not subject_to_bql or peerHasCapacity(front.router))
           {
             auto& codel = m_PathCoDel[pathid];
             size_t drops = 0;
@@ -839,17 +845,25 @@ namespace llarp
               auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
               message_queue.pop();
               const bool droppable = (entry.priority == 0 and entry.waiter == nullptr);
-              if (droppable and entry.enqueuedAt != util::CoDelState::TimePoint{})
+              if (droppable and drops < MaxCoDelDropsPerTurn
+                  and entry.enqueuedAt != util::CoDelState::TimePoint{})
               {
                 const auto sojourn =
                     std::chrono::duration_cast<util::CoDelState::Duration>(now - entry.enqueuedAt);
                 if (codel.ShouldDrop(now, sojourn, message_queue.empty()))
                 {
-                  m_queueStats.dropped++;
-                  made_progress = true;
-                  if (++drops < MaxCoDelDropsPerTurn and not message_queue.empty())
+                  if (entry.message.size() <= SMALL_CONTROL_MESSAGE_BYTES)
+                  {
+                    m_queueStats.smallPacketProtected++;
+                  }
+                  else
+                  {
+                    m_queueStats.dropped++;
+                    m_queueStats.codelDropped++;
+                    made_progress = true;
+                    ++drops;
                     continue;
-                  break;
+                  }
                 }
               }
 
@@ -962,6 +976,12 @@ namespace llarp
   OutboundMessageHandler::actor()
   {
     return *m_ActorPtr;
+  }
+
+  OutboundQueueStats
+  OutboundMessageHandler::GetQueueStats() const
+  {
+    return m_queueStats;
   }
 
   bool

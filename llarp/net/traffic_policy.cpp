@@ -30,7 +30,7 @@ namespace llarp::net
   bool
   ProtocolInfo::MatchesPacket(const IPPacket& pkt) const
   {
-    if (pkt.Header()->protocol != static_cast<std::underlying_type_t<IPProtocol>>(protocol))
+    if (pkt.protocol() != static_cast<std::underlying_type_t<IPProtocol>>(protocol))
       return false;
 
     if (not port)

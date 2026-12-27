@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 390" width="760" height="390" role="img" aria-labelledby="title desc">
+  <title id="title">Receiver per-worker CPU utilization</title>
+  <desc id="desc">Median line and min-max range of mean CPU per active llarp-worker thread on client-inbound (n=2, commit b91a181d2)</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; }
+    .title { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .subtitle { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #64748b; }
+    .axis-label { font: 500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .group-label { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .tick { font: 400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #64748b; }
+    .legend { font: 500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .val-label { font: 500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .seg-label { font: 500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #ffffff; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .axis { stroke: #cbd5e1; stroke-width: 1; }
+    .divider { stroke: #e2e8f0; stroke-width: 1; stroke-dasharray: 4 4; }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="759" height="389" rx="8"/>
+  <text class="title" x="24" y="30">Receiver per-worker CPU utilization</text>
+  <text class="subtitle" x="24" y="48">Median line and min-max range of mean CPU per active llarp-worker thread on client-inbound (n=2, commit b91a181d2)</text>
+  <rect x="24.0" y="60" width="12" height="12" rx="2" fill="#e66100"/>
+  <text class="legend" x="42.0" y="70">Dual clients</text>
+  <rect x="144.4" y="60" width="12" height="12" rx="2" fill="#1a73e8"/>
+  <text class="legend" x="162.4" y="70">1-stream</text>
+  <line class="axis" x1="68" y1="338.0" x2="732" y2="338.0"/>
+  <text class="tick" x="58" y="342.0" text-anchor="end">0%</text>
+  <line class="grid" x1="68" y1="287.6" x2="732" y2="287.6"/>
+  <text class="tick" x="58" y="291.6" text-anchor="end">20%</text>
+  <line class="grid" x1="68" y1="237.2" x2="732" y2="237.2"/>
+  <text class="tick" x="58" y="241.2" text-anchor="end">40%</text>
+  <line class="grid" x1="68" y1="186.8" x2="732" y2="186.8"/>
+  <text class="tick" x="58" y="190.8" text-anchor="end">60%</text>
+  <line class="grid" x1="68" y1="136.4" x2="732" y2="136.4"/>
+  <text class="tick" x="58" y="140.4" text-anchor="end">80%</text>
+  <line class="grid" x1="68" y1="86.0" x2="732" y2="86.0"/>
+  <text class="tick" x="58" y="90.0" text-anchor="end">100%</text>
+  <line class="axis" x1="68.0" y1="338" x2="68.0" y2="343"/>
+  <text class="tick" x="68.0" y="358" text-anchor="middle">1</text>
+  <line class="axis" x1="162.9" y1="338" x2="162.9" y2="343"/>
+  <text class="tick" x="162.9" y="358" text-anchor="middle">2</text>
+  <line class="axis" x1="257.7" y1="338" x2="257.7" y2="343"/>
+  <text class="tick" x="257.7" y="358" text-anchor="middle">3</text>
+  <line class="axis" x1="352.6" y1="338" x2="352.6" y2="343"/>
+  <text class="tick" x="352.6" y="358" text-anchor="middle">4</text>
+  <line class="axis" x1="447.4" y1="338" x2="447.4" y2="343"/>
+  <text class="tick" x="447.4" y="358" text-anchor="middle">5</text>
+  <line class="axis" x1="542.3" y1="338" x2="542.3" y2="343"/>
+  <text class="tick" x="542.3" y="358" text-anchor="middle">6</text>
+  <line class="axis" x1="637.1" y1="338" x2="637.1" y2="343"/>
+  <text class="tick" x="637.1" y="358" text-anchor="middle">7</text>
+  <line class="axis" x1="732.0" y1="338" x2="732.0" y2="343"/>
+  <text class="tick" x="732.0" y="358" text-anchor="middle">8</text>
+  <text class="axis-label" x="400.0" y="376" text-anchor="middle">worker threads (LLARP_WORKER_THREADS)</text>
+  <text class="axis-label" x="18" y="212.0" text-anchor="middle" transform="rotate(-90 18 212.0)">CPU per worker (%)</text>
+  <polygon points="68.0,94.1 162.9,140.9 257.7,203.2 352.6,224.3 447.4,247.3 542.3,256.6 637.1,273.5 732.0,272.5 732.0,278.5 637.1,273.7 542.3,268.2 447.4,249.3 352.6,237.7 257.7,209.0 162.9,158.6 68.0,96.6" fill="#e66100" fill-opacity="0.14"/>
+  <polygon points="68.0,100.6 162.9,166.4 257.7,207.0 352.6,241.2 447.4,256.9 542.3,266.9 637.1,274.5 732.0,281.3 732.0,285.6 637.1,276.0 542.3,267.7 447.4,279.8 352.6,241.5 257.7,216.5 162.9,168.2 68.0,103.4" fill="#1a73e8" fill-opacity="0.14"/>
+  <polyline points="68.0,95.3 162.9,149.8 257.7,206.0 352.6,230.9 447.4,248.3 542.3,262.4 637.1,273.5 732.0,275.5" fill="none" stroke="#e66100" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="68.0" cy="95.3" r="4" fill="#e66100" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="162.9" cy="149.8" r="4" fill="#e66100" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="257.7" cy="206.0" r="4" fill="#e66100" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="352.6" cy="230.9" r="4" fill="#e66100" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="447.4" cy="248.3" r="4" fill="#e66100" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="542.3" cy="262.4" r="4" fill="#e66100" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="637.1" cy="273.5" r="4" fill="#e66100" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="732.0" cy="275.5" r="4" fill="#e66100" stroke="#ffffff" stroke-width="1.5"/>
+  <polyline points="68.0,101.9 162.9,167.1 257.7,211.7 352.6,241.5 447.4,268.2 542.3,267.4 637.1,275.3 732.0,283.6" fill="none" stroke="#1a73e8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="68.0" cy="101.9" r="4" fill="#1a73e8" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="162.9" cy="167.1" r="4" fill="#1a73e8" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="257.7" cy="211.7" r="4" fill="#1a73e8" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="352.6" cy="241.5" r="4" fill="#1a73e8" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="447.4" cy="268.2" r="4" fill="#1a73e8" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="542.3" cy="267.4" r="4" fill="#1a73e8" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="637.1" cy="275.3" r="4" fill="#1a73e8" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="732.0" cy="283.6" r="4" fill="#1a73e8" stroke="#ffffff" stroke-width="1.5"/>
+  <text class="val-label" x="68.0" y="85.3" text-anchor="middle">96%</text>
+  <text class="val-label" x="162.9" y="139.8" text-anchor="middle">75%</text>
+  <text class="val-label" x="257.7" y="196.0" text-anchor="middle">52%</text>
+  <text class="val-label" x="352.6" y="220.9" text-anchor="middle">42%</text>
+  <text class="val-label" x="447.4" y="238.3" text-anchor="middle">36%</text>
+  <text class="val-label" x="542.3" y="252.4" text-anchor="middle">30%</text>
+  <text class="val-label" x="637.1" y="263.5" text-anchor="middle">26%</text>
+  <text class="val-label" x="732.0" y="265.5" text-anchor="middle">25%</text>
+  <text class="val-label" x="68.0" y="117.9" text-anchor="middle">94%</text>
+  <text class="val-label" x="162.9" y="183.1" text-anchor="middle">68%</text>
+  <text class="val-label" x="257.7" y="227.7" text-anchor="middle">50%</text>
+  <text class="val-label" x="352.6" y="257.5" text-anchor="middle">38%</text>
+  <text class="val-label" x="447.4" y="284.2" text-anchor="middle">28%</text>
+  <text class="val-label" x="542.3" y="283.4" text-anchor="middle">28%</text>
+  <text class="val-label" x="637.1" y="291.3" text-anchor="middle">25%</text>
+  <text class="val-label" x="732.0" y="299.6" text-anchor="middle">22%</text>
+</svg>

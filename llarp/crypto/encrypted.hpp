@@ -69,6 +69,8 @@ namespace llarp
     Encrypted&
     operator=(const Encrypted& other)
     {
+      if (this == &other)
+        return *this;
       return Encrypted::operator=(std::span<const byte_t>{other});
     }
 
@@ -79,7 +81,7 @@ namespace llarp
       {
         _sz = buf.size();
         if (_sz)
-          memcpy(_buf.data(), buf.data(), _sz);
+          std::memmove(_buf.data(), buf.data(), _sz);
       }
       return *this;
     }

@@ -2,6 +2,7 @@
 #include <llarp/net/ip_range.hpp>
 
 #include <llarp/encoding/bt_serialize.hpp>
+#include <charconv>
 
 namespace llarp
 {
@@ -140,8 +141,11 @@ namespace llarp
       addr = net::ExpandV4(ip);
       if (!bitsstr.empty())
       {
-        const auto bits = stoi(bitsstr);
-        if (bits < 0 || bits > 32)
+        int bits = 0;
+        const auto* begin = bitsstr.data();
+        const auto* end = begin + bitsstr.size();
+        const auto [ptr, ec] = std::from_chars(begin, end, bits);
+        if (ec != std::errc{} || ptr != end || bits < 0 || bits > 32)
           return false;
         netmask_bits = net::netmask_ipv6_bits(96 + bits);
       }
@@ -154,8 +158,11 @@ namespace llarp
         return false;
       if (!bitsstr.empty())
       {
-        auto bits = atoi(bitsstr.c_str());
-        if (bits < 0 || bits > 128)
+        int bits = 0;
+        const auto* begin = bitsstr.data();
+        const auto* end = begin + bitsstr.size();
+        const auto [ptr, ec] = std::from_chars(begin, end, bits);
+        if (ec != std::errc{} || ptr != end || bits < 0 || bits > 128)
           return false;
         netmask_bits = net::netmask_ipv6_bits(bits);
       }

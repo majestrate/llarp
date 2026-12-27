@@ -6,6 +6,7 @@
 
 #include <llarp/encoding/endian.hpp>
 #include <algorithm>
+#include <charconv>
 
 namespace llarp::net
 {
@@ -95,13 +96,16 @@ namespace llarp
   bool
   huint16_t::FromString(const std::string& str)
   {
-    if (auto val = std::atoi(str.c_str()); val >= 0)
+    uint16_t val = 0;
+    const auto* begin = str.data();
+    const auto* end = begin + str.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, val);
+    if (ec == std::errc{} && ptr == end)
     {
       h = val;
       return true;
     }
-    else
-      return false;
+    return false;
   }
 
   template <>

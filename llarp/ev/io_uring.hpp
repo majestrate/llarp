@@ -15,7 +15,7 @@ namespace llarp::io_uring
   class Loop : public llarp::EventLoop, public std::enable_shared_from_this<Loop>
   {
     ::io_uring m_Ring{};
-    std::optional<std::thread::id> m_EventLoopThreadID;
+    std::atomic<std::thread::id> m_EventLoopThreadID{};
     using CoroQueue_t = llarp::thread::Queue<std::coroutine_handle<>>;
     using CoroQueue_ptr = std::shared_ptr<CoroQueue_t>;
     CoroQueue_ptr m_LogicCalls;
@@ -28,6 +28,7 @@ namespace llarp::io_uring
     std::vector<std::weak_ptr<Resource>> m_Timers;
     llarp_time_t m_Now;
     std::shared_ptr<EventLoopWakeup> m_LogicWaker;
+    std::atomic<bool> m_LogicWakerReady{false};
     std::shared_ptr<EventLoopWakeup> m_TickerWaker;
     std::vector<std::weak_ptr<Ticker>> m_Tickers;
     std::shared_ptr<TCPConnectionPool> m_ConnectionPool;

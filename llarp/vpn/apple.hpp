@@ -529,62 +529,77 @@ namespace llarp::vpn
 
       // routing socket sockaddrs are packed with 4-byte alignment; sa_len == 0
       // still occupies one alignment unit
-      const auto sa_size = [](const sockaddr* sa) {
+      const auto sa_size = [](const sockaddr& sa) {
         constexpr auto align = sizeof(uint32_t);
-        return sa->sa_len ? ((sa->sa_len + align - 1) & ~(align - 1)) : align;
+        return sa.sa_len ? ((sa.sa_len + align - 1) & ~(align - 1)) : align;
       };
 
-      char* const buf_end = buf.data() + needed;
-      for (char* ptr = buf.data(); ptr + sizeof(rt_msghdr) <= buf_end;)
+      const char* const buf_end = buf.data() + needed;
+      for (const char* ptr = buf.data(); ptr + sizeof(rt_msghdr) <= buf_end;)
       {
-        auto* rtm = reinterpret_cast<rt_msghdr*>(ptr);
-        if (rtm->rtm_msglen < sizeof(rt_msghdr) || ptr + rtm->rtm_msglen > buf_end)
+        rt_msghdr rtm{};
+        std::memcpy(&rtm, ptr, sizeof(rtm));
+        if (rtm.rtm_msglen < sizeof(rt_msghdr) || ptr + rtm.rtm_msglen > buf_end)
           break;
-        char* addrs = ptr + sizeof(rt_msghdr);
-        char* const msg_end = ptr + rtm->rtm_msglen;
+        const char* addrs = ptr + sizeof(rt_msghdr);
+        const char* const msg_end = ptr + rtm.rtm_msglen;
         ptr = msg_end;
 
-        if (rtm->rtm_version != RTM_VERSION)
+        if (rtm.rtm_version != RTM_VERSION)
           continue;
-        if ((rtm->rtm_flags & (RTF_UP | RTF_GATEWAY)) != (RTF_UP | RTF_GATEWAY))
+        if ((rtm.rtm_flags & (RTF_UP | RTF_GATEWAY)) != (RTF_UP | RTF_GATEWAY))
           continue;
-        if (rtm->rtm_index == tun_index)
+        if (rtm.rtm_index == tun_index)
           continue;  // route lives on our own interface
-        if ((rtm->rtm_addrs & (RTA_DST | RTA_GATEWAY)) != (RTA_DST | RTA_GATEWAY))
+        if ((rtm.rtm_addrs & (RTA_DST | RTA_GATEWAY)) != (RTA_DST | RTA_GATEWAY))
           continue;
 
-        const sockaddr* dst = nullptr;
-        const sockaddr* gw = nullptr;
-        char* sa_ptr = addrs;
+        const char* dst_ptr = nullptr;
+        const char* gw_ptr = nullptr;
+        sockaddr dst_sa{};
+        sockaddr gw_sa{};
+        const char* sa_ptr = addrs;
         for (int i = 0; i < RTAX_MAX; i++)
         {
-          if (not(rtm->rtm_addrs & (1 << i)))
+          if (not(rtm.rtm_addrs & (1 << i)))
             continue;
           if (sa_ptr + sizeof(sockaddr) > msg_end)
             break;
-          auto* sa = reinterpret_cast<const sockaddr*>(sa_ptr);
+          sockaddr sa{};
+          std::memcpy(&sa, sa_ptr, sizeof(sa));
           const size_t step = sa_size(sa);
           if (sa_ptr + step > msg_end)
             break;
           if (i == RTAX_DST)
-            dst = sa;
+          {
+            dst_ptr = sa_ptr;
+            dst_sa = sa;
+          }
           else if (i == RTAX_GATEWAY)
-            gw = sa;
+          {
+            gw_ptr = sa_ptr;
+            gw_sa = sa;
+          }
           sa_ptr += step;
         }
-        if (not dst or not gw)
+        if (not dst_ptr or not gw_ptr)
           continue;
 
         // only default routes (dst 0.0.0.0); the poker only consumes IPv4
-        if (dst->sa_family != AF_INET or gw->sa_family != AF_INET)
+        if (dst_sa.sa_family != AF_INET or gw_sa.sa_family != AF_INET)
           continue;
-        if (dst->sa_len < sizeof(sockaddr_in) or gw->sa_len < sizeof(sockaddr_in))
+        if (dst_sa.sa_len < sizeof(sockaddr_in) or gw_sa.sa_len < sizeof(sockaddr_in))
           continue;
-        if (reinterpret_cast<const sockaddr_in*>(dst)->sin_addr.s_addr != 0)
+        if (dst_ptr + sizeof(sockaddr_in) > msg_end or gw_ptr + sizeof(sockaddr_in) > msg_end)
+          continue;
+        sockaddr_in dst_in{};
+        sockaddr_in gw_in{};
+        std::memcpy(&dst_in, dst_ptr, sizeof(dst_in));
+        std::memcpy(&gw_in, gw_ptr, sizeof(gw_in));
+        if (dst_in.sin_addr.s_addr != 0)
           continue;
 
-        gateways.emplace_back(
-            net::ipv4addr_t{reinterpret_cast<const sockaddr_in*>(gw)->sin_addr.s_addr});
+        gateways.emplace_back(net::ipv4addr_t{gw_in.sin_addr.s_addr});
       }
       return gateways;
     }

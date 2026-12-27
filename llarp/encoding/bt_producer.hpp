@@ -44,7 +44,8 @@ namespace llarp
       if (val < 0)
       {
         buf[0] = '-';
-        return apple_to_chars10(buf + 1, static_cast<std::make_unsigned_t<IntType>>(-val));
+        using Unsigned = std::make_unsigned_t<IntType>;
+        return apple_to_chars10(buf + 1, Unsigned{0} - static_cast<Unsigned>(val));
       }
     }
 

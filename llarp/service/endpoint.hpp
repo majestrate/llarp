@@ -476,7 +476,8 @@ namespace llarp::service
         path::Path_ptr p,
         SharedSecret K,
         Introduction replyIntro,
-        ConvoTag tag);
+        ConvoTag tag,
+        uint16_t priority);
 
     runtime::Task<void>
     HandleVerifyGotRouter(dht::GotRouterMessage_constptr msg, RouterID id, bool valid);
@@ -542,10 +543,21 @@ namespace llarp::service
       ConvoTag tag{};
       size_t overhead = 0;
       size_t total_size = 0;
+      uint16_t priority = 0;
     };
 
+    struct EncodedSendBatch
+    {
+      ConvoTag tag{};
+      std::vector<EncodedSendEvent> events;
+    };
+
+    static constexpr size_t MaxInFlightSendBatchesPerConvo = 8;
+    static constexpr size_t MaxInFlightAckBatchesExtra = 4;
+
     thread::KeyedOrderedCompletionQueue<ConvoTag, OrderedRecvBatch> m_OrderedRecv;
-    thread::KeyedOrderedCompletionQueue<ConvoTag, std::vector<EncodedSendEvent>> m_OrderedSend;
+    thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> m_OrderedSend;
+    std::unordered_map<ConvoTag, size_t> m_InFlightSendBatches;
     bool m_OrderedRecvRetryArmed{false};
     bool m_OrderedSendRetryArmed{false};
     size_t m_InboundDrainCursor{0};

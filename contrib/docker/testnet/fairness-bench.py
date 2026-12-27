@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Multi-client fairness benchmark harness for the podman testnet.
+
+Runs N=1..outbound_count concurrent iperf3 clients against client-inbound and records:
+  - per-client throughput splits (Mbps)
+  - aggregate throughput (Mbps)
+  - Jain's Fairness Index (JFI)
+  - max/min throughput ratio
+  - TCP OOO, RetransSegs, TCPTimeouts, and UDP/TUN/eth0 drop deltas
+  - host & container CPU telemetry
+
+Automatically pauses (tears down containers and exits with code 2) if a host CPU spike is detected.
+"""
+
+import argparse
+import concurrent.futures
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+COMPOSE_FILE = "contrib/docker/testnet/docker-compose.yml"
+CLK_TCK = os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+
+PRE_RUN_MAX_HOST_CPU_PCT = 25.0
+DURING_TEST_MAX_HOST_CPU_PCT = 90.0
+
+
+class HostCpuSpikeError(RuntimeError):
+    pass
+
+
+def jains_fairness_index(samples):
+    vals = [max(0.0, float(v)) for v in samples]
+    n = len(vals)
+    if n == 0:
+        return 0.0
+    total = sum(vals)
+    sum_sq = sum(v * v for v in vals)
+    if sum_sq <= 0.0:
+        return 0.0
+    return round((total * total) / (n * sum_sq), 4)
+
+
+def max_min_ratio(samples):
+    if not samples:
+        return 0.0
+    lo = min(samples)
+    if lo <= 0.0:
+        return 0.0
+    return round(max(samples) / lo, 2)
+
+
+def sh(cmd, env=None, check=True, capture=True, timeout=None):
+    merged_env = os.environ.copy()
+    if env:
+        merged_env.update(env)
+    return subprocess.run(
+        cmd,
+        env=merged_env,
+        check=check,
+        text=True,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None,
+        timeout=timeout,
+    )
+
+
+def compose_down():
+    sh(
+        ["podman", "compose", "-f", COMPOSE_FILE, "down", "-v", "--remove-orphans"],
+        check=False,
+    )
+    sh(["podman", "rm", "-f", "testnet-bootstrap-1"], check=False)
+
+
+def compose_up(workers, outbound_count):
+    env = {
+        "LLARP_WORKER_THREADS": str(workers),
+        "CLIENT_OUTBOUND_COUNT": str(outbound_count),
+    }
+    sh(
+        [
+            "podman",
+            "compose",
+            "-f",
+            COMPOSE_FILE,
+            "up",
+            "-d",
+            "--no-build",
+            "--scale",
+            f"client-outbound={outbound_count}",
+        ],
+        env=env,
+        check=True,
+    )
+
+
+def get_containers():
+    r = sh(["podman", "ps", "--format", "{{.Names}}"])
+    names = [line.strip() for line in r.stdout.splitlines() if line.strip().startswith("testnet-")]
+    pids = {}
+    for name in sorted(names):
+        pr = sh(["podman", "inspect", "--format", "{{.State.Pid}}", name])
+        pid = int(pr.stdout.strip())
+        if pid > 0:
+            pids[name] = pid
+    return pids
+
+
+def wait_ready(outbound_count, timeout_s=180):
+    t0 = time.monotonic()
+    addr = None
+    while time.monotonic() - t0 < timeout_s:
+        r = sh(
+            ["podman", "exec", "testnet-client-outbound-1", "cat", "/clients/client-inbound.loki"],
+            check=False,
+        )
+        if r.returncode == 0 and r.stdout.strip().endswith(".loki"):
+            addr = r.stdout.strip()
+            break
+        time.sleep(1.0)
+    if not addr:
+        raise RuntimeError("Timed out waiting for /clients/client-inbound.loki")
+
+    outs = [f"testnet-client-outbound-{i}" for i in range(1, outbound_count + 1)]
+    ready = set()
+    while time.monotonic() - t0 < timeout_s and len(ready) < len(outs):
+        for c in outs:
+            if c in ready:
+                continue
+            r = sh(["podman", "exec", c, "ping", "-c", "1", "-W", "2", addr], check=False)
+            if r.returncode == 0:
+                ready.add(c)
+        if len(ready) < len(outs):
+            time.sleep(1.0)
+    if len(ready) < len(outs):
+        raise RuntimeError(f"Timed out waiting for ping readiness: ready={ready}, expected={outs}")
+    return round(time.monotonic() - t0, 1), addr
+
+
+def start_iperf_servers(ports):
+    sh(["podman", "exec", "testnet-client-inbound-1", "pkill", "-x", "iperf3"], check=False)
+    time.sleep(0.2)
+    for p in ports:
+        sh(["podman", "exec", "-d", "testnet-client-inbound-1", "iperf3", "-s", "-p", str(p)])
+    time.sleep(0.5)
+
+
+def read_host_cpu():
+    with open("/proc/stat") as f:
+        parts = f.readline().split()
+    vals = [int(x) for x in parts[1:]]
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    return idle, sum(vals)
+
+
+def check_idle_host_cpu():
+    i0, t0 = read_host_cpu()
+    time.sleep(1.0)
+    i1, t1 = read_host_cpu()
+    pct = round(100.0 * (1.0 - (i1 - i0) / max(t1 - t0, 1)), 1)
+    if pct >= PRE_RUN_MAX_HOST_CPU_PCT:
+        raise HostCpuSpikeError(
+            f"Pre-run host CPU is {pct:.1f}% (>= {PRE_RUN_MAX_HOST_CPU_PCT:.0f}% threshold)"
+        )
+
+
+def check_test_host_cpu(label, host_cpu_pct):
+    if host_cpu_pct >= DURING_TEST_MAX_HOST_CPU_PCT:
+        raise HostCpuSpikeError(
+            f"Host CPU spike during {label}: {host_cpu_pct:.1f}% "
+            f"(>= {DURING_TEST_MAX_HOST_CPU_PCT:.0f}% threshold)"
+        )
+
+
+def read_proc_tasks(pid):
+    tasks = {}
+    tdir = Path(f"/proc/{pid}/task")
+    if not tdir.exists():
+        return tasks
+    for entry in tdir.iterdir():
+        try:
+            stat_txt = (entry / "stat").read_text()
+            rparen = stat_txt.rfind(")")
+            lparen = stat_txt.find("(")
+            comm = stat_txt[lparen + 1 : rparen]
+            fields = stat_txt[rparen + 2 :].split()
+            tasks[entry.name] = {
+                "comm": comm,
+                "ticks": int(fields[11]) + int(fields[12]),
+            }
+        except (FileNotFoundError, ProcessLookupError, ValueError, IndexError):
+            continue
+    return tasks
+
+
+def parse_kv_netfile(path):
+    res = {}
+    try:
+        lines = Path(path).read_text().splitlines()
+    except (FileNotFoundError, ProcessLookupError):
+        return res
+    i = 0
+    while i + 1 < len(lines):
+        hdr = lines[i].split()
+        vals = lines[i + 1].split()
+        if hdr and vals and hdr[0] == vals[0] and hdr[0].endswith(":"):
+            prefix = hdr[0][:-1]
+            for k, v in zip(hdr[1:], vals[1:]):
+                try:
+                    res[f"{prefix}.{k}"] = int(v)
+                except ValueError:
+                    pass
+            i += 2
+        else:
+            i += 1
+    return res
+
+
+def read_net_dev_drops(pid):
+    drops = 0
+    try:
+        lines = Path(f"/proc/{pid}/net/dev").read_text().splitlines()
+    except (FileNotFoundError, ProcessLookupError):
+        return 0
+    for line in lines[2:]:
+        if ":" not in line:
+            continue
+        iface, rest = line.split(":", 1)
+        if iface.strip() == "lo":
+            continue
+        cols = rest.split()
+        if len(cols) >= 12:
+            drops += int(cols[3]) + int(cols[11])
+    return drops
+
+
+def snapshot(pids):
+    snap = {"time": time.monotonic(), "host_cpu": read_host_cpu(), "procs": {}}
+    for name, pid in pids.items():
+        netstat = parse_kv_netfile(f"/proc/{pid}/net/netstat")
+        snmp = parse_kv_netfile(f"/proc/{pid}/net/snmp")
+        udp_drops = (
+            snmp.get("Udp.InErrors", 0)
+            + snmp.get("Udp.RcvbufErrors", 0)
+            + snmp.get("Udp.SndbufErrors", 0)
+        )
+        snap["procs"][name] = {
+            "tasks": read_proc_tasks(pid),
+            "ofo": netstat.get("TcpExt.TCPOFOQueue", 0),
+            "timeouts": netstat.get("TcpExt.TCPTimeouts", 0),
+            "retrans": snmp.get("Tcp.RetransSegs", 0),
+            "drops": read_net_dev_drops(pid) + udp_drops,
+        }
+    return snap
+
+
+def diff_snaps(before, after):
+    dt = max(after["time"] - before["time"], 0.001)
+    bi, bt = before["host_cpu"]
+    ai, at = after["host_cpu"]
+    host_cpu_pct = round(100.0 * (1.0 - (ai - bi) / max(at - bt, 1)), 1)
+    procs = {}
+    for name, ap in after["procs"].items():
+        bp = before["procs"].get(name)
+        if not bp:
+            continue
+        total_ticks = 0
+        for tid, atask in ap["tasks"].items():
+            btask = bp["tasks"].get(tid)
+            total_ticks += max(atask["ticks"] - (btask["ticks"] if btask else 0), 0)
+        procs[name] = {
+            "total_cpu": round(100.0 * (total_ticks / CLK_TCK) / dt, 1),
+            "ofo": max(ap["ofo"] - bp["ofo"], 0),
+            "timeouts": max(ap["timeouts"] - bp["timeouts"], 0),
+            "retrans": max(ap["retrans"] - bp["retrans"], 0),
+            "drops": max(ap["drops"] - bp["drops"], 0),
+        }
+    return {"dt": round(dt, 2), "host_cpu": host_cpu_pct, "procs": procs}
+
+
+def run_iperf(container, addr, port, duration, reverse=False):
+    cmd = [
+        "podman",
+        "exec",
+        container,
+        "iperf3",
+        "-c",
+        addr,
+        "-p",
+        str(port),
+        "-t",
+        str(duration),
+        "-J",
+    ]
+    if reverse:
+        cmd.append("-R")
+    r = sh(cmd, timeout=duration + 45)
+    data = json.loads(r.stdout)
+    bps = data["end"]["sum_sent"]["bits_per_second"]
+    return round(bps / 1e6, 1)
+
+
+def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
+    compose_down()
+    check_idle_host_cpu()
+    compose_up(workers, outbound_count)
+    rows = []
+    try:
+        ready_s, addr = wait_ready(outbound_count)
+        pids = get_containers()
+        ports = [5201 + i for i in range(outbound_count)]
+        start_iperf_servers(ports)
+
+        # Warm up sessions across all clients.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=outbound_count) as ex:
+            futs = [
+                ex.submit(run_iperf, f"testnet-client-outbound-{i}", addr, 5200 + i, 1, reverse)
+                for i in range(1, outbound_count + 1)
+            ]
+            for f in futs:
+                f.result()
+
+        direction = "reverse" if reverse else "forward"
+        for n in range(1, outbound_count + 1):
+            b = snapshot(pids)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=n) as ex:
+                futs = [
+                    ex.submit(
+                        run_iperf, f"testnet-client-outbound-{i}", addr, 5200 + i, duration, reverse
+                    )
+                    for i in range(1, n + 1)
+                ]
+                splits = [f.result() for f in futs]
+            d = diff_snaps(b, snapshot(pids))
+            check_test_host_cpu(f"W={workers} N={n} {direction}", d["host_cpu"])
+
+            agg = round(sum(splits), 1)
+            jfi = jains_fairness_index(splits)
+            ratio = max_min_ratio(splits)
+            clients = ["testnet-client-inbound-1"] + [
+                f"testnet-client-outbound-{i}" for i in range(1, n + 1)
+            ]
+            ofo = sum(d["procs"][c]["ofo"] for c in clients if c in d["procs"])
+            retrans = sum(d["procs"][c]["retrans"] for c in clients if c in d["procs"])
+            to = sum(v["timeouts"] for v in d["procs"].values())
+            drops = sum(v["drops"] for v in d["procs"].values())
+
+            row = {
+                "workers": workers,
+                "direction": direction,
+                "ready_s": ready_s,
+                "n_clients": n,
+                "aggregate_mbps": agg,
+                "per_client_mbps": splits,
+                "jains_fairness_index": jfi,
+                "max_min_ratio": ratio,
+                "host_cpu": d["host_cpu"],
+                "in_total_cpu": d["procs"]["testnet-client-inbound-1"]["total_cpu"],
+                "ofo": ofo,
+                "retrans": retrans,
+                "timeouts": to,
+                "drops": drops,
+            }
+            rows.append(row)
+            print(
+                f"[FAIRNESS W={workers} N={n} {direction}] agg={agg} Mbps splits={splits} "
+                f"JFI={jfi:.4f} ratio={ratio}x host={d['host_cpu']}% "
+                f"OOO={ofo} retx={retrans} TO={to} drops={drops}",
+                flush=True,
+            )
+        return rows
+    finally:
+        compose_down()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--workers", type=int, nargs="+", default=[4, 6], help="Worker counts to benchmark"
+    )
+    parser.add_argument("--clients", type=int, default=4, help="Max concurrent outbound clients")
+    parser.add_argument("--duration", type=int, default=10, help="iperf3 test duration in seconds")
+    parser.add_argument("--reverse", action="store_true", help="Also run reverse (-R) sweeps")
+    parser.add_argument("--out", type=Path, default=None, help="Optional JSON output path")
+    args = parser.parse_args()
+
+    commit = sh(["git", "rev-parse", "--short=9", "HEAD"]).stdout.strip()
+    results = []
+    try:
+        for w in args.workers:
+            results.extend(run_fairness_sweep(w, args.clients, args.duration, reverse=False))
+            if args.reverse:
+                results.extend(run_fairness_sweep(w, args.clients, args.duration, reverse=True))
+    except HostCpuSpikeError as exc:
+        print(f"[PAUSED] {exc}", file=sys.stderr, flush=True)
+        sys.exit(2)
+
+    payload = {
+        "commit": commit,
+        "date": time.strftime("%Y-%m-%d"),
+        "workers": args.workers,
+        "max_clients": args.clients,
+        "duration_s": args.duration,
+        "runs": results,
+    }
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(payload, indent=2) + "\n")
+        print(f"Saved fairness benchmark results -> {args.out}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

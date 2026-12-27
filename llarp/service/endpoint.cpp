@@ -12,7 +12,9 @@
 #include <llarp/service/protocol_type.hpp>
 
 #include <llarp/net/ip.hpp>
+#include <llarp/net/ip_packet.hpp>
 #include <llarp/net/ip_range.hpp>
+#include <llarp/messages/relay.hpp>
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/key.hpp>
 #include <llarp/dht/messages/findintro.hpp>
@@ -512,6 +514,9 @@ namespace llarp::service
     EndpointUtil::ExpireConvoSessions(now, Sessions());
     m_OrderedRecv.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
     m_OrderedSend.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
+    std::erase_if(m_InFlightSendBatches, [this](const auto& kv) {
+      return not Sessions().contains(kv.first);
+    });
     if (m_OrderedRecv.HasStalledGap())
       FlushOrderedRecv();
     if (m_OrderedSend.HasStalledGap())
@@ -1922,18 +1927,25 @@ namespace llarp::service
   {
     struct IntrosetLookupJoin
     {
-      size_t remaining = 0;
-      std::coroutine_handle<> handle{};
+      std::atomic<size_t> remaining{0};
+      std::atomic<void*> waiter{nullptr};
+
+      static void*
+      done_sentinel() noexcept
+      {
+        return reinterpret_cast<void*>(uintptr_t{1});
+      }
 
       void
       arrive()
       {
-        if (remaining > 0)
-          --remaining;
-        if (remaining != 0)
+        if (remaining.fetch_sub(1, std::memory_order_acq_rel) != 1)
           return;
-        if (auto h = std::exchange(handle, {}))
-          h.resume();
+        if (void* addr = waiter.exchange(done_sentinel(), std::memory_order_acq_rel);
+            addr != nullptr and addr != done_sentinel())
+        {
+          std::coroutine_handle<>::from_address(addr).resume();
+        }
       }
 
       struct Awaiter
@@ -1943,17 +1955,15 @@ namespace llarp::service
         bool
         await_ready() const noexcept
         {
-          return join.remaining == 0;
+          return join.remaining.load(std::memory_order_acquire) == 0;
         }
 
         bool
         await_suspend(std::coroutine_handle<> h) noexcept
         {
-          join.handle = h;
-          if (join.remaining != 0)
-            return true;
-          join.handle = {};
-          return false;
+          void* expected = nullptr;
+          return join.waiter.compare_exchange_strong(
+              expected, h.address(), std::memory_order_acq_rel, std::memory_order_acquire);
         }
 
         void
@@ -2025,7 +2035,7 @@ namespace llarp::service
       co_return found;
 
     IntrosetLookupJoin join;
-    join.remaining = paths.size();
+    join.remaining.store(paths.size(), std::memory_order_release);
     uint64_t order = 0;
     for (const auto& path : paths)
     {
@@ -2038,6 +2048,8 @@ namespace llarp::service
           });
     }
     co_await join;
+    if (not co_await m_Actor.schedule())
+      co_return found;
     if (found.empty())
       m_IntrosetLookupFilter.Remove(remote);
     co_return found;
@@ -2566,11 +2578,13 @@ namespace llarp::service
   {
     struct PendingRemote
     {
+      Address remote{};
       ConvoTag tag{};
       path::Path_ptr path;
       SharedSecret key{};
       Introduction replyIntro{};
-      std::deque<ProtocolMessage> pending;
+      std::deque<PendingBuffer> ackPending;
+      std::deque<PendingBuffer> dataPending;
     };
 
     std::unordered_set<Address> sent{};
@@ -2623,73 +2637,110 @@ namespace llarp::service
         continue;
       }
 
-      bool fail{};
-      std::deque<ProtocolMessage> pending;
+      std::deque<PendingBuffer> ackPending;
+      std::deque<PendingBuffer> dataPending;
       for (auto& pkt : pkts)
       {
-        auto& msg = pending.emplace_back();
-        msg.PutBuffer(pkt.payload);
-        msg.proto = pkt.protocol;
-        msg.introReply = p->intro;
-        msg.sender = m_Identity.pub;
-        if (auto maybe = GetSeqNoForConvo(tag))
-        {
-          msg.seqno = *maybe;
-        }
+        if (net::IsSmallTCPControlPacket(pkt.payload))
+          ackPending.emplace_back(std::move(pkt));
         else
-        {
-          log::warning(logcat, "{} could not set sequence number, no session T={}", Name(), tag);
-          fail = true;
-          break;
-        }
+          dataPending.emplace_back(std::move(pkt));
       }
 
-      if (fail or pending.empty())
+      if (ackPending.empty() and dataPending.empty())
         continue;
 
       ready.push_back(
           PendingRemote{
+              .remote = remote,
               .tag = tag,
               .path = std::move(p),
               .key = K,
               .replyIntro = replyIntro,
-              .pending = std::move(pending)});
+              .ackPending = std::move(ackPending),
+              .dataPending = std::move(dataPending)});
     }
 
     for (const auto& addr : sent)
       m_state->m_PendingTraffic.erase(addr);
 
     static constexpr size_t MaxChunkPayloadBytes = constants::service_proto_message_max_size - 256;
+    static constexpr size_t MaxAckRawBytes = 192;
+
+    auto dispatchNextChunk = [&](PendingRemote& item) -> bool {
+      const bool useAck = not item.ackPending.empty();
+      auto& src = useAck ? item.ackPending : item.dataPending;
+      if (src.empty())
+        return false;
+
+      const size_t limit = useAck ? (MaxInFlightSendBatchesPerConvo + MaxInFlightAckBatchesExtra)
+                                  : MaxInFlightSendBatchesPerConvo;
+      auto& inFlight = m_InFlightSendBatches[item.tag];
+      if (inFlight >= limit)
+        return false;
+
+      std::deque<ProtocolMessage> chunk;
+      size_t approx_bytes = 0;
+      while (not src.empty())
+      {
+        const size_t raw_size = src.front().payload.size();
+        const size_t step_bytes = useAck ? raw_size : (raw_size + 256);
+        const size_t max_bytes = useAck ? MaxAckRawBytes : MaxChunkPayloadBytes;
+        if (not chunk.empty() and approx_bytes + step_bytes > max_bytes)
+          break;
+        auto maybeSeq = GetSeqNoForConvo(item.tag);
+        if (not maybeSeq)
+        {
+          log::warning(
+              logcat, "{} could not set sequence number, no session T={}", Name(), item.tag);
+          item.ackPending.clear();
+          item.dataPending.clear();
+          return false;
+        }
+        auto& msg = chunk.emplace_back();
+        msg.PutBuffer(src.front().payload);
+        msg.proto = src.front().protocol;
+        msg.introReply = item.path->intro;
+        msg.sender = m_Identity.pub;
+        msg.seqno = *maybeSeq;
+        approx_bytes += step_bytes;
+        src.pop_front();
+      }
+      if (chunk.empty())
+        return false;
+
+      ++inFlight;
+      auto ticket = m_OrderedSend.AllocateTicket(item.tag);
+      Loop()->spawn(FlushPendingTrafficBatchAsync(
+          GetSelf(),
+          std::move(ticket),
+          std::move(chunk),
+          item.path,
+          item.key,
+          item.replyIntro,
+          item.tag,
+          useAck ? RELAY_ACK_PRIORITY : uint16_t{0}));
+      return (not item.ackPending.empty()) or (not item.dataPending.empty());
+    };
+
     util::DrainRoundRobinBuckets(
         ready,
         m_PendingFlushCursor,
         [](const PendingRemote& a, const PendingRemote& b) { return a.tag < b.tag; },
-        [&](PendingRemote& item) {
-          if (item.pending.empty())
-            return false;
+        dispatchNextChunk);
 
-          std::deque<ProtocolMessage> chunk;
-          size_t approx_bytes = 0;
-          while (not item.pending.empty())
-          {
-            const size_t msg_bytes = item.pending.front().payload.size() + 256;
-            if (not chunk.empty() and approx_bytes + msg_bytes > MaxChunkPayloadBytes)
-              break;
-            approx_bytes += msg_bytes;
-            chunk.emplace_back(std::move(item.pending.front()));
-            item.pending.pop_front();
-          }
-          auto ticket = m_OrderedSend.AllocateTicket(item.tag);
-          Loop()->spawn(FlushPendingTrafficBatchAsync(
-              GetSelf(),
-              std::move(ticket),
-              std::move(chunk),
-              item.path,
-              item.key,
-              item.replyIntro,
-              item.tag));
-          return not item.pending.empty();
-        });
+    // Re-queue any overflow that hit the per-conversation in-flight cap, keeping ACKs ahead of
+    // bulk data so return ACKs are never starved behind a single heavy sender.
+    for (auto& item : ready)
+    {
+      if (item.ackPending.empty() and item.dataPending.empty())
+        continue;
+      auto& dst = m_state->m_PendingTraffic[item.remote];
+      for (auto& pkt : item.ackPending)
+        dst.emplace_back(std::move(pkt));
+      for (auto& pkt : item.dataPending)
+        dst.emplace_back(std::move(pkt));
+    }
   }
 
   void
@@ -2712,18 +2763,28 @@ namespace llarp::service
   Endpoint::FlushOrderedSend()
   {
     auto* r = Router();
-    const auto deadline = m_OrderedSend.Drain([this, r](std::vector<EncodedSendEvent>&& batch) {
-      for (auto& ev : batch)
+    bool freedInFlight = false;
+    const auto deadline = m_OrderedSend.Drain([this, r, &freedInFlight](EncodedSendBatch&& batch) {
+      if (auto itr = m_InFlightSendBatches.find(batch.tag); itr != m_InFlightSendBatches.end())
+      {
+        if (itr->second <= 1)
+          m_InFlightSendBatches.erase(itr);
+        else
+          --itr->second;
+        freedInFlight = true;
+      }
+      for (auto& ev : batch.events)
       {
         if (not ev.path or not ev.path->IsReady())
           continue;
         const auto overhead = ev.overhead;
         const auto total_size = ev.total_size;
         const auto tag = ev.tag;
+        const auto priority = ev.priority;
         auto& pathActor = ev.path->owningActor();
         if (&pathActor == &m_Actor)
         {
-          if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r))
+          if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r, priority))
           {
             m_Overhead.RecordOverhead(overhead, total_size);
             ConvoTagTX(tag);
@@ -2733,14 +2794,16 @@ namespace llarp::service
         {
           auto path = std::move(ev.path);
           pathActor.dispatch(
-              [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r]() mutable {
-                p->SubmitEncodedUpstream(std::move(payload), nonce, r);
+              [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r, priority]() mutable {
+                p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority);
               });
           m_Overhead.RecordOverhead(overhead, total_size);
           ConvoTagTX(tag);
         }
       }
     });
+    if (freedInFlight and not m_state->m_PendingTraffic.empty())
+      TriggerTrafficFlush();
     if (deadline and not m_OrderedSendRetryArmed and m_Actor.running())
     {
       if (auto loop = Loop())
@@ -2774,7 +2837,8 @@ namespace llarp::service
       path::Path_ptr p,
       SharedSecret K,
       Introduction replyIntro,
-      ConvoTag tag)
+      ConvoTag tag,
+      uint16_t priority)
   {
     const auto origin_path_id = p->intro.pathID;
     co_await Router()->ScheduleWork();
@@ -2812,10 +2876,14 @@ namespace llarp::service
         continue;
       ev.path = p;
       ev.tag = tag;
+      ev.priority = priority;
       events.emplace_back(std::move(ev));
     }
     m_OrderedSend.Complete(
-        tag, std::move(ticket), std::move(events), [this]() { TriggerOrderedSendFlush(); });
+        tag,
+        std::move(ticket),
+        EncodedSendBatch{.tag = tag, .events = std::move(events)},
+        [this]() { TriggerOrderedSendFlush(); });
     (void)epRef;
   }
 

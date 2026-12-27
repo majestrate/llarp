@@ -120,13 +120,13 @@ namespace llarp::log
   bool
   CategoryLogger::should_log(Level lvl) const
   {
-    return m_MinLevel <= lvl;
+    return m_MinLevel.load(std::memory_order_relaxed) <= lvl;
   }
 
   void
   CategoryLogger::min_level(Level lvl)
   {
-    m_MinLevel = lvl;
+    m_MinLevel.store(lvl, std::memory_order_relaxed);
   }
 
   namespace

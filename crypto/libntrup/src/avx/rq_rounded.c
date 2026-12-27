@@ -1,5 +1,6 @@
 #if __AVX2__
 #include <immintrin.h>
+#include <string.h>
 #include "params.h"
 #include <sodium/crypto_uint32.h>
 #include "rq.h"
@@ -105,7 +106,9 @@ rq_roundencode(unsigned char *c, const modq *f)
     __m256i x = _mm256_loadu_si256((__m256i *)&f[16 * i]);
     _mm256_storeu_si256(&h[i], _mm256_mulhrs_epi16(x, v10923_16));
   }
-  f = (const modq *)h;
+  modq h_modq[9 * 16];
+  memcpy(h_modq, h, sizeof(h_modq));
+  f = h_modq;
 
   for(i = 208; i < 253; ++i)
   {
@@ -118,7 +121,7 @@ rq_roundencode(unsigned char *c, const modq *f)
     f2 *= 9;
     f0 += f1 << 9;
     f0 += f2 << 18;
-    *(crypto_int32 *)c = f0;
+    memcpy(c, &f0, sizeof(f0));
     c += 4;
   }
   {
@@ -158,7 +161,7 @@ rq_decoderounded(modq *f, const unsigned char *c)
 
     for(j = 0; j < 2; ++j)
     {
-      x = *(__m256d *)&todo[j];
+      x = _mm256_castsi256_pd(todo[j]);
       x -= alpha;
 
       /* x is f0 + f1*1536 + f2*1536^2 */
