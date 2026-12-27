@@ -278,7 +278,7 @@ namespace llarp::path
   runtime::Task<void>
   TransitWorker::Gather()
   {
-    static constexpr size_t MaxBatchQuantum = 8;
+    static constexpr size_t MaxBatchQuantum = 4;
     auto* r = m_PathContext.Router();
 
     std::unordered_map<TransitHop_ptr, std::vector<RelayUpstreamMessage>> upstream;

@@ -604,6 +604,7 @@ namespace llarp::path
       msg.Y = ev.second;
       msg.pathid = path->TXID();
       msg.priority = item.priority;
+      msg.flow_key = item.flow_key;
       return m_UpstreamGather.tryPushBack(std::make_pair(std::move(item.path), std::move(msg)))
           == thread::QueueReturn::Success;
     };
@@ -627,7 +628,10 @@ namespace llarp::path
 
   void
   PathWorker::SubmitUpstream(
-      std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev, uint16_t priority)
+      std::weak_ptr<Path> path,
+      IHopHandler::TrafficEvent_t ev,
+      uint16_t priority,
+      uint64_t flow_key)
   {
     m_UpstreamInFlight.fetch_add(1, std::memory_order_seq_cst);
     const size_t num_shards = m_NumUpstreamShards.load(std::memory_order_seq_cst);
@@ -637,7 +641,11 @@ namespace llarp::path
       {
         auto& queue = *m_UpstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
         queue.tryPushBack(
-            UpstreamItem{.path = std::move(path), .ev = std::move(ev), .priority = priority});
+            UpstreamItem{
+                .path = std::move(path),
+                .ev = std::move(ev),
+                .priority = priority,
+                .flow_key = flow_key});
       }
     }
     m_UpstreamInFlight.fetch_sub(1, std::memory_order_release);
@@ -860,7 +868,7 @@ namespace llarp::path
   runtime::Task<void>
   PathWorker::Wakeup()
   {
-    static constexpr size_t MaxBatchQuantum = 8;
+    static constexpr size_t MaxBatchQuantum = 4;
 
     std::unordered_map<Path_ptr, std::vector<RelayUpstreamMessage>> upstreams;
     while (auto maybe = m_UpstreamGather.tryPopFront())
@@ -1121,14 +1129,18 @@ namespace llarp::path
 
   bool
   Path::SubmitEncodedUpstream(
-      std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r, uint16_t priority)
+      std::vector<byte_t> payload,
+      TunnelNonce nonce,
+      AbstractRouter* r,
+      uint16_t priority,
+      uint64_t flow_key)
   {
     if (not IsReady())
       return false;
     if (not m_UpstreamReplayFilter.Insert(nonce))
       return false;
     r->pathWorker().SubmitUpstream(
-        weak_from_this(), TrafficEvent_t{std::move(payload), nonce}, priority);
+        weak_from_this(), TrafficEvent_t{std::move(payload), nonce}, priority, flow_key);
     return true;
   }
 

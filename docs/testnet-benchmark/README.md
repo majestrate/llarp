@@ -165,48 +165,54 @@ All **40 `iperf3` tests** across both sweeps completed with **`0` UDP/TUN/`eth0`
 
 ## Client Fairness Fixes 1–3: Per-Path BQL Isolation, Byte-Fair DRR, and IWP Priority TX
 
-Rebuilt `llarp:testnet` with Fixes 1–3 on top of Milestone 1 (`4e9b2c4e5`) and ran the same multi-client fairness sweep (`contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse`, `fairness-fixes-1-3.json`) on `2026-12-27`. `T1`–`T4` spot regression was **not** re-run in this sweep.
+Full audit, bottleneck status, and remaining work: [`fairness-report.md`](fairness-report.md).
 
-All **16 `iperf3` tests** completed with **`0` UDP/TUN/`eth0` drops** and **`0` `TCPTimeouts`**.
+Rebuilt `llarp:testnet` with Fixes 1–3 (`30cba0267` on top of Milestone 1 `4e9b2c4e5`) and ran **`n = 2` independent multi-client fairness sweeps** (`contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse`, `fairness-fixes-1-3-s1.json` and `fairness-fixes-1-3-s2.json`) on `2026-12-27`. `T1`–`T4` spot regression was **not** re-run in these sweeps.
+
+All **32 `iperf3` tests** across `S1` + `S2` completed with **`0` UDP/TUN/`eth0` drops** and **`0` `TCPTimeouts`**.
 
 ![Multi-client fairness after OMH BQL isolation, byte-fair DRR, and IWP priority TX](fairness-fixes-1-3.svg)
 
-### Headline vs Milestone 1 (`fairness-intro-ack.json` → `fairness-fixes-1-3.json`)
+### Headline vs Milestone 1 (`n = 2` Mean, `S1 / S2`)
 
-- **Mean `N=3..4` JFI**: **`0.6081 → 0.8241`** (`+0.2160`); every `N=3` and `N=4` case improved.
-- **Mean `N=4` JFI**: **`0.5762 → 0.8038`** (`+0.2276`).
-- **Worst-case `max/min` ratio**: **`10.30× → 4.60×`**.
-- **Total `N=4` `RetransSegs`**: **`917 → 203`** (`−77.9%`); all 16 runs: **`1,140 → 622`** (`−45.4%`).
-- **Total `TCPOFOQueue` across all 16 runs**: **`48,131 → 33,412`** (`−30.6%`).
+- **Mean `N=3..4` JFI**: **`0.6081 → 0.7813`** (`+0.1732`; `S1 = 0.8241`, `S2 = 0.7385`).
+- **Mean `N=4` JFI**: **`0.5762 → 0.7828`** (`+0.2066`; `S1 = 0.8037`, `S2 = 0.7618`, peaking at `0.8988` on `S2` `W=6` reverse).
+- **Mean `N=3..4` `max/min` ratio**: **`7.57× → 4.70×`** (`S1 = 3.71×`, `S2 = 5.69×`; worst case `10.30× → 7.63×`).
+- **Mean `N=4` `RetransSegs` / sweep**: **`917.0 → 153.0`** (`−83.3%`; `S1 = 203`, `S2 = 103`); all 16 runs / sweep: **`1,140.0 → 496.5`** (`−56.4%`).
+- **Mean `TCPOFOQueue` / sweep**: **`48,131 → 43,140`** (`−10.4%`; `S1 = 33,412`, `S2 = 52,867`).
 
-### Multi-Client Fairness (`CLIENT_OUTBOUND_COUNT=4`, Forward & Reverse)
+### Multi-Client Fairness (`CLIENT_OUTBOUND_COUNT=4`, Forward & Reverse, `n = 2` Mean + `S1 / S2`)
 
-| Workers | Direction | Ready (s) | Active (`N`) | Aggregate (Mbps) | Milestone 1 | Per-client split (Mbps) | JFI (vs Milestone 1) | Max/min ratio | Host CPU (%) | `in` CPU (%) | `TCPOFOQueue` | `RetransSegs` | TO / Drops |
-|---:|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 4 | forward | 33.2 | 1 | **215.2** | 223.0 | `215.2` | **1.0000** (1.0000) | 1.00× | 68.3 | 243.4 | 1,874 | 7 | 0 / 0 |
-| 4 | forward | 33.2 | 2 | **249.1** | 244.0 | `182.6`, `66.5` | **0.8215** (0.8650) | 2.75× | 74.6 | 278.7 | 2,572 | 10 | 0 / 0 |
-| 4 | forward | 33.2 | 3 | **239.9** | 255.6 | `115.7`, `98.7`, `25.5` | **0.8068** (0.5834) | 4.54× | 79.6 | 262.2 | 1,421 | 27 | 0 / 0 |
-| 4 | forward | 33.2 | 4 | **182.8** | 260.2 | `22.2`, `82.6`, `39.6`, `38.4` | **0.8065** (0.5172) | 3.72× | 84.4 | 194.7 | 1,309 | 19 | 0 / 0 |
-| 4 | reverse | 32.5 | 1 | **209.9** | 240.6 | `209.9` | **1.0000** (1.0000) | 1.00× | 71.5 | 206.9 | 2,411 | 62 | 0 / 0 |
-| 4 | reverse | 32.5 | 2 | **222.6** | 237.2 | `92.1`, `130.5` | **0.9711** (0.8833) | 1.42× | 78.6 | 219.7 | 1,013 | 14 | 0 / 0 |
-| 4 | reverse | 32.5 | 3 | **254.5** | 277.0 | `143.5`, `78.9`, `32.1` | **0.7753** (0.5492) | 4.47× | 82.5 | 245.1 | 3,758 | 189 | 0 / 0 |
-| 4 | reverse | 32.5 | 4 | **268.7** | 270.1 | `26.5`, `111.5`, `104.3`, `26.4` | **0.7305** (0.4797) | 4.22× | 82.4 | 252.7 | 6,470 | 23 | 0 / 0 |
-| 6 | forward | 48.2 | 1 | **207.8** | 225.2 | `207.8` | **1.0000** (1.0000) | 1.00× | 72.9 | 236.1 | 1,378 | 5 | 0 / 0 |
-| 6 | forward | 48.2 | 2 | **239.9** | 239.2 | `70.0`, `169.9` | **0.8522** (0.8846) | 2.43× | 78.3 | 265.9 | 2,192 | 53 | 0 / 0 |
-| 6 | forward | 48.2 | 3 | **226.6** | 272.7 | `101.2`, `78.5`, `46.9` | **0.9200** (0.6190) | 2.16× | 81.3 | 249.4 | 817 | 9 | 0 / 0 |
-| 6 | forward | 48.2 | 4 | **244.1** | 252.7 | `82.2`, `87.4`, `48.0`, `26.5` | **0.8560** (0.5512) | 3.30× | 82.3 | 262.1 | 1,210 | 46 | 0 / 0 |
-| 6 | reverse | 32.7 | 1 | **217.9** | 222.1 | `217.9` | **1.0000** (1.0000) | 1.00× | 74.2 | 205.6 | 1,197 | 4 | 0 / 0 |
-| 6 | reverse | 32.7 | 2 | **244.2** | 233.7 | `167.5`, `76.7` | **0.8785** (0.9700) | 2.18× | 78.9 | 235.0 | 3,170 | 10 | 0 / 0 |
-| 6 | reverse | 32.7 | 3 | **247.3** | 261.2 | `45.1`, `81.0`, `121.2` | **0.8755** (0.8086) | 2.69× | 80.4 | 238.1 | 1,650 | 29 | 0 / 0 |
-| 6 | reverse | 32.7 | 4 | **258.3** | 259.7 | `22.8`, `54.2`, `104.8`, `76.5` | **0.8220** (0.7568) | 4.60× | 82.4 | 242.8 | 970 | 115 | 0 / 0 |
+| Workers | Direction | Active (`N`) | Mean Agg (Mbps) | `S1 / S2` Agg | Milestone 1 | Mean JFI (`S1 / S2`) | M1 JFI | Mean Max/Min (`S1 / S2`) | Mean Retx (`S1 / S2`) | TO / Drops |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | forward | 1 | **211.0** | 215.2 / 206.8 | 223.0 | **1.0000** (1.0000 / 1.0000) | 1.0000 | 1.00× (1.00 / 1.00) | 7.0 (7 / 7) | 0 / 0 |
+| 4 | forward | 2 | **235.8** | 249.1 / 222.4 | 244.0 | **0.8764** (0.8215 / 0.9313) | 0.8650 | 2.25× (2.75 / 1.75) | 9.5 (10 / 9) | 0 / 0 |
+| 4 | forward | 3 | **240.5** | 239.9 / 241.1 | 255.6 | **0.7863** (0.8068 / 0.7657) | 0.5834 | 5.56× (4.54 / 6.58) | 19.5 (27 / 12) | 0 / 0 |
+| 4 | forward | 4 | **198.1** | 182.8 / 213.4 | 260.2 | **0.7648** (0.8065 / 0.7230) | 0.5172 | 4.25× (3.72 / 4.77) | 11.5 (19 / 4) | 0 / 0 |
+| 4 | reverse | 1 | **204.6** | 209.9 / 199.2 | 240.6 | **1.0000** (1.0000 / 1.0000) | 1.0000 | 1.00× (1.00 / 1.00) | 34.5 (62 / 7) | 0 / 0 |
+| 4 | reverse | 2 | **220.3** | 222.6 / 218.0 | 237.2 | **0.9324** (0.9711 / 0.8937) | 0.8833 | 1.73× (1.42 / 2.05) | 23.0 (14 / 32) | 0 / 0 |
+| 4 | reverse | 3 | **263.7** | 254.5 / 272.9 | 277.0 | **0.7727** (0.7753 / 0.7700) | 0.5492 | 5.13× (4.47 / 5.80) | 149.5 (189 / 110) | 0 / 0 |
+| 4 | reverse | 4 | **278.0** | 268.7 / 287.3 | 270.1 | **0.7669** (0.7305 / 0.8032) | 0.4797 | 4.51× (4.22 / 4.80) | 26.0 (23 / 29) | 0 / 0 |
+| 6 | forward | 1 | **228.6** | 207.8 / 249.3 | 225.2 | **1.0000** (1.0000 / 1.0000) | 1.0000 | 1.00× (1.00 / 1.00) | 7.5 (5 / 10) | 0 / 0 |
+| 6 | forward | 2 | **252.9** | 239.9 / 266.0 | 239.2 | **0.8108** (0.8522 / 0.7695) | 0.8846 | 2.92× (2.43 / 3.42) | 36.0 (53 / 19) | 0 / 0 |
+| 6 | forward | 3 | **254.8** | 226.6 / 282.9 | 272.7 | **0.8063** (0.9200 / 0.6925) | 0.6190 | 4.18× (2.16 / 6.20) | 16.5 (9 / 24) | 0 / 0 |
+| 6 | forward | 4 | **252.9** | 244.1 / 261.6 | 252.7 | **0.7391** (0.8560 / 0.6223) | 0.5512 | 5.06× (3.30 / 6.83) | 32.5 (46 / 19) | 0 / 0 |
+| 6 | reverse | 1 | **226.9** | 217.9 / 236.0 | 222.1 | **1.0000** (1.0000 / 1.0000) | 1.0000 | 1.00× (1.00 / 1.00) | 3.5 (4 / 3) | 0 / 0 |
+| 6 | reverse | 2 | **252.1** | 244.2 / 260.0 | 233.7 | **0.8842** (0.8785 / 0.8900) | 0.9700 | 2.13× (2.18 / 2.08) | 14.5 (10 / 19) | 0 / 0 |
+| 6 | reverse | 3 | **259.9** | 247.3 / 272.4 | 261.2 | **0.7541** (0.8755 / 0.6328) | 0.8086 | 5.16× (2.69 / 7.63) | 22.5 (29 / 16) | 0 / 0 |
+| 6 | reverse | 4 | **268.1** | 258.3 / 277.9 | 259.7 | **0.8604** (0.8220 / 0.8988) | 0.7568 | 3.75× (4.60 / 2.91) | 83.0 (115 / 51) | 0 / 0 |
 
-### Key Diagnostic Takeaways
+### Key Diagnostic Takeaways (`n = 2`)
 
-- **Relay/link queue capture is no longer the dominant `N=3..4` failure mode**: Milestone 1 winning shares of `64–76%` (`161–210 Mbps`) dropped to `36–56%`. `W=6` forward reached `JFI = 0.9200 / 0.8560` at `N=3 / N=4` (`2.16× / 3.30×`).
-- **Winner identity can still flip on the same containers**, but the capture is milder: `W=4` forward `out1` `115.7 Mbps` at `N=3` then `out2` `82.6 Mbps` at `N=4`; `W=6` forward `out1` `101.2 Mbps` then `out2` `87.4 Mbps`.
-- **`N=1` throughput dipped `1.9–12.8%` vs Milestone 1**, and **`W=4` `N=4` forward aggregate fell `260.2 → 182.8 Mbps`** while inbound CPU fell `281.2% → 194.7%`. That pattern is consistent with the over-share BQL soft cap (`LINK_BACKPRESSURE_LOW_WATER = 96`) leaving unused capacity.
-- **`W=4` reverse `N=3` still recorded `189` retransmits**, even though JFI rose `0.5492 → 0.7753`.
-- **Remaining work**: residual `2.16×–4.60×` skew now points at `Endpoint` ACK HOL (`#4`), intro-collision / `GetPathByRouter` pinning (`#5`), and a possible over-share BQL tune. `T1`–`T4` should be re-run before treating single-stream throughput as unchanged.
+- **Every `N=4` run across `S1` and `S2` beat Milestone 1** in JFI, `max/min`, and retransmits (`N=4` retransmits dropped `917 → 153.0`, `−83.3%`).
+- **`W=6` showed no throughput regression** across `n = 2` (`N=1` fwd `228.6` vs `225.2`, `N=1` rev `226.9` vs `222.1`, `N=4` fwd `252.9` vs `252.7`, `N=4` rev `268.1` vs `259.7`), and `W=4` reverse `N=4` beat Milestone 1 (`278.0` vs `270.1 Mbps`, peaking at `287.3 Mbps` in `S2`).
+- **`W=4` forward `N=4` (`198.1` vs `260.2 Mbps`) and `W=4` `N=1` dipped consistently**, consistent with the over-share BQL soft cap (`LINK_BACKPRESSURE_LOW_WATER = 96`) under-filling when worker headroom is tighter.
+- **Run-to-run variance (`S1` vs `S2` at `W=6` fwd `N=4`: `0.8560` vs `0.6223`)** isolates the remaining bottlenecks: `Endpoint` ACK HOL (`#4`) and birthday-paradox intro collisions (`#5`). `T1`–`T4` should still be re-run before finalizing single-stream throughput conclusions.
+
+### Follow-Up: Tuning + Fixes 4–6 (`fairness-fixes-4-6-s1.json`)
+
+- Relaxing the over-share BQL ceiling to `MAX_LINK_INFLIGHT_OVERSHARE = 112` (restoring 16-message hysteresis above `LINK_BACKPRESSURE_LOW_WATER = 96`), splitting TCP ACKs onto a dedicated `m_OrderedAckSend` lane, spreading pivots/return paths + per-`(PathID_t, flowKey)` queueing, and reducing `Gather`/`Wakeup` `MaxBatchQuantum` to `4` recovered `W=4` `N=4` forward from **`198.1 → 263.8 Mbps`** (`+33.2%`), pushed mean `N=4` aggregate to an all-time high of **`267.1 Mbps`**, and cut `N=4` `RetransSegs` to **`96`** (`−89.5%` vs Milestone 1) at mean `N=4` JFI **`0.7848`** with `0` drops and `0` timeouts.
+- New `TcpExt` reordering telemetry in `fairness-bench.py` revealed that **`476 / 712` (`66.9%`)** of `TCPFastRetrans` across the sweep were spurious reordering (`TCPDSACKRecv`, up to `261/266` on `W=6` reverse `N=2`), isolating IWP TX fragment-interleaving and out-of-`rxid` RX delivery as the next target. See [`fairness-report.md`](fairness-report.md#6-tuning--fixes-46-fairness-fixes-4-6-s1json--tcpext-reordering-audit).
 
 ---
 

@@ -72,6 +72,7 @@ namespace llarp::path
       Ptr_t path;
       IHopHandler::TrafficEvent_t ev;
       uint16_t priority = 0;
+      uint64_t flow_key = 0;
     };
     using UpstreamSubmitQueue_t = thread::Queue<UpstreamItem>;
     using DownstreamSubmitQueue_t = thread::Queue<std::pair<Ptr_t, IHopHandler::TrafficEvent_t>>;
@@ -113,7 +114,11 @@ namespace llarp::path
     void
     Start(size_t upstream_threads, size_t downstream_threads);
     void
-    SubmitUpstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev, uint16_t priority = 0);
+    SubmitUpstream(
+        std::weak_ptr<Path> path,
+        IHopHandler::TrafficEvent_t ev,
+        uint16_t priority = 0,
+        uint64_t flow_key = 0);
     void
     SubmitDownstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev);
   };
@@ -252,7 +257,11 @@ namespace llarp::path
     /// Must be called on owningActor().
     bool
     SubmitEncodedUpstream(
-        std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r, uint16_t priority = 0);
+        std::vector<byte_t> payload,
+        TunnelNonce nonce,
+        AbstractRouter* r,
+        uint16_t priority = 0,
+        uint64_t flow_key = 0);
 
     /// Enqueue a downstream message chunk for ordered single-consumer processing on
     /// owningActor(), preserving per-path packet order across interleaved chunks.

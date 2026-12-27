@@ -87,6 +87,7 @@ namespace llarp::service
     thread::Queue<SendEvent_t> m_SendQueue;
 
    private:
+    thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedAckSend;
     thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
     bool m_OrderedSendRetryArmed{false};
 
@@ -141,7 +142,8 @@ namespace llarp::service
         SharedSecret shared,
         path::Path_ptr path,
         Identity ident,
-        uint16_t priority);
+        uint16_t priority,
+        bool isAck);
 
     void
     TriggerOrderedSendFlush(std::shared_ptr<void> selfRef);

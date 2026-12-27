@@ -48,6 +48,10 @@ namespace llarp
   static constexpr size_t MAX_LINK_INFLIGHT_MESSAGES = 128;
   /// Low-watermark at which a backpressured link session wakes OutboundMessageHandler.
   static constexpr size_t LINK_BACKPRESSURE_LOW_WATER = 96;
+  /// Soft per-peer BQL ceiling for over-share paths under multi-path contention; kept strictly
+  /// above LINK_BACKPRESSURE_LOW_WATER to preserve drain-wakeup hysteresis while leaving headroom
+  /// below MAX_LINK_INFLIGHT_MESSAGES for under-share siblings and ACKs.
+  static constexpr size_t MAX_LINK_INFLIGHT_OVERSHARE = 112;
   /// Extra per-peer BQL headroom reserved for RELAY_ACK_PRIORITY control/ACK frames so bulk
   /// congestion cannot head-of-line block return TCP ACKs.
   static constexpr size_t MAX_LINK_INFLIGHT_ACK_HEADROOM = 32;

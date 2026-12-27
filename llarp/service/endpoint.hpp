@@ -477,7 +477,8 @@ namespace llarp::service
         SharedSecret K,
         Introduction replyIntro,
         ConvoTag tag,
-        uint16_t priority);
+        uint16_t priority,
+        bool isAck);
 
     runtime::Task<void>
     HandleVerifyGotRouter(dht::GotRouterMessage_constptr msg, RouterID id, bool valid);
@@ -553,10 +554,14 @@ namespace llarp::service
     };
 
     static constexpr size_t MaxInFlightSendBatchesPerConvo = 8;
-    static constexpr size_t MaxInFlightAckBatchesExtra = 4;
+    static constexpr size_t MaxInFlightAckBatchesPerConvo = 8;
+    static constexpr size_t MaxPendingDataPacketsPerRemote = 512;
+    static constexpr size_t MaxPendingAckPacketsPerRemote = 256;
 
     thread::KeyedOrderedCompletionQueue<ConvoTag, OrderedRecvBatch> m_OrderedRecv;
+    thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> m_OrderedAckSend;
     thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> m_OrderedSend;
+    std::unordered_map<ConvoTag, size_t> m_InFlightAckBatches;
     std::unordered_map<ConvoTag, size_t> m_InFlightSendBatches;
     bool m_OrderedRecvRetryArmed{false};
     bool m_OrderedSendRetryArmed{false};

@@ -299,6 +299,25 @@ namespace llarp::path
   }
 
   Path_ptr
+  PathSet::GetPathByRouterForKey(RouterID id, uint64_t key, PathRole roles) const
+  {
+    Lock_t l(m_PathsMutex);
+    std::vector<Path_ptr> matches;
+    for (const auto& [_, path] : m_Paths)
+    {
+      if (path->IsReady() and path->SupportsAnyRoles(roles) and path->Endpoint() == id)
+        matches.emplace_back(path);
+    }
+    if (matches.empty())
+      return nullptr;
+    if (matches.size() == 1)
+      return matches.front();
+    std::ranges::sort(
+        matches, [](const Path_ptr& a, const Path_ptr& b) { return a->TXID() < b->TXID(); });
+    return matches[key % matches.size()];
+  }
+
+  Path_ptr
   PathSet::GetRandomPathByRouter(RouterID id, PathRole roles) const
   {
     Lock_t l(m_PathsMutex);

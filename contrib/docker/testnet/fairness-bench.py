@@ -251,6 +251,10 @@ def snapshot(pids):
         snap["procs"][name] = {
             "tasks": read_proc_tasks(pid),
             "ofo": netstat.get("TcpExt.TCPOFOQueue", 0),
+            "dsack_recv": netstat.get("TcpExt.TCPDSACKRecv", 0),
+            "fast_retrans": netstat.get("TcpExt.TCPFastRetrans", 0),
+            "sack_reorder": netstat.get("TcpExt.TCPSACKReorder", 0),
+            "ts_reorder": netstat.get("TcpExt.TCPTSReorder", 0),
             "timeouts": netstat.get("TcpExt.TCPTimeouts", 0),
             "retrans": snmp.get("Tcp.RetransSegs", 0),
             "drops": read_net_dev_drops(pid) + udp_drops,
@@ -275,6 +279,10 @@ def diff_snaps(before, after):
         procs[name] = {
             "total_cpu": round(100.0 * (total_ticks / CLK_TCK) / dt, 1),
             "ofo": max(ap["ofo"] - bp["ofo"], 0),
+            "dsack_recv": max(ap["dsack_recv"] - bp["dsack_recv"], 0),
+            "fast_retrans": max(ap["fast_retrans"] - bp["fast_retrans"], 0),
+            "sack_reorder": max(ap["sack_reorder"] - bp["sack_reorder"], 0),
+            "ts_reorder": max(ap["ts_reorder"] - bp["ts_reorder"], 0),
             "timeouts": max(ap["timeouts"] - bp["timeouts"], 0),
             "retrans": max(ap["retrans"] - bp["retrans"], 0),
             "drops": max(ap["drops"] - bp["drops"], 0),
@@ -345,6 +353,10 @@ def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
                 f"testnet-client-outbound-{i}" for i in range(1, n + 1)
             ]
             ofo = sum(d["procs"][c]["ofo"] for c in clients if c in d["procs"])
+            dsack_recv = sum(d["procs"][c]["dsack_recv"] for c in clients if c in d["procs"])
+            fast_retrans = sum(d["procs"][c]["fast_retrans"] for c in clients if c in d["procs"])
+            sack_reorder = sum(d["procs"][c]["sack_reorder"] for c in clients if c in d["procs"])
+            ts_reorder = sum(d["procs"][c]["ts_reorder"] for c in clients if c in d["procs"])
             retrans = sum(d["procs"][c]["retrans"] for c in clients if c in d["procs"])
             to = sum(v["timeouts"] for v in d["procs"].values())
             drops = sum(v["drops"] for v in d["procs"].values())
@@ -361,6 +373,10 @@ def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
                 "host_cpu": d["host_cpu"],
                 "in_total_cpu": d["procs"]["testnet-client-inbound-1"]["total_cpu"],
                 "ofo": ofo,
+                "dsack_recv": dsack_recv,
+                "fast_retrans": fast_retrans,
+                "sack_reorder": sack_reorder,
+                "ts_reorder": ts_reorder,
                 "retrans": retrans,
                 "timeouts": to,
                 "drops": drops,
@@ -369,7 +385,8 @@ def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
             print(
                 f"[FAIRNESS W={workers} N={n} {direction}] agg={agg} Mbps splits={splits} "
                 f"JFI={jfi:.4f} ratio={ratio}x host={d['host_cpu']}% "
-                f"OOO={ofo} retx={retrans} TO={to} drops={drops}",
+                f"OOO={ofo} retx={retrans} fast={fast_retrans} dsack={dsack_recv} "
+                f"reord={sack_reorder}/{ts_reorder} TO={to} drops={drops}",
                 flush=True,
             )
         return rows

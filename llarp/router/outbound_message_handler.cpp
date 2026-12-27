@@ -15,7 +15,18 @@ namespace llarp
 {
   static auto logcat = log::Cat("router");
 
-  const PathID_t OutboundMessageHandler::zeroID{};
+  const OutboundMessageHandler::QueueKey OutboundMessageHandler::zeroKey{};
+
+  size_t
+  OutboundMessageHandler::QueueKeyHash::operator()(const QueueKey& key) const noexcept
+  {
+    const size_t h1 = std::hash<PathID_t>{}(key.pathid);
+    const size_t h2 = std::hash<uint64_t>{}(key.flowKey);
+    // 64-bit golden-ratio hash combine (floor(2^64 / phi) == 0x9e3779b97f4a7c15ULL, matching
+    // boost::hash_combine): breaks XOR symmetry (so h1 == h2 does not cancel to 0) and spreads
+    // entropy across bit positions when combining a PathID hash with a local flow sub-key.
+    return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6U) + (h1 >> 2U));
+  }
 
   using namespace std::chrono_literals;
 
@@ -64,6 +75,7 @@ namespace llarp
     MessageQueueEntry ent;
     ent.router = remote;
     ent.pathid = msg.pathid;
+    ent.flowKey = msg.pathid.IsZero() ? 0 : msg.flow_key;
     ent.priority = msg.Priority();
     ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
     ent.enqueuedAt = util::CoDelState::Clock::now();
@@ -113,6 +125,7 @@ namespace llarp
       MessageQueueEntry ent;
       ent.router = remote;
       ent.pathid = msg->pathid;
+      ent.flowKey = msg->pathid.IsZero() ? 0 : msg->flow_key;
       ent.priority = msg->Priority();
       ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
       ent.enqueuedAt = util::CoDelState::Clock::now();
@@ -386,21 +399,27 @@ namespace llarp
        * those path queues would be leaked / never removed.
        */
       recentlyRemovedPaths.Insert(pathid);
-      auto itr = outboundMessageQueues.find(pathid);
-      if (itr != outboundMessageQueues.end())
+      for (auto itr = outboundMessageQueues.begin(); itr != outboundMessageQueues.end();)
       {
-        while (not itr->second.empty())
+        if (itr->first.pathid == pathid)
         {
-          auto entry = std::move(const_cast<MessageQueueEntry&>(itr->second.top()));
-          itr->second.pop();
-          if (entry.waiter)
-            entry.waiter->Resolve(SendStatus::NoLink);
+          while (not itr->second.empty())
+          {
+            auto entry = std::move(const_cast<MessageQueueEntry&>(itr->second.top()));
+            itr->second.pop();
+            if (entry.waiter)
+              entry.waiter->Resolve(SendStatus::NoLink);
+          }
+          itr = outboundMessageQueues.erase(itr);
         }
-        outboundMessageQueues.erase(itr);
+        else
+        {
+          ++itr;
+        }
       }
-      m_PathCoDel.erase(pathid);
-      m_PathDeficit.erase(pathid);
-      m_PathLoad.erase(pathid);
+      std::erase_if(m_PathCoDel, [&pathid](const auto& kv) { return kv.first.pathid == pathid; });
+      std::erase_if(m_PathDeficit, [&pathid](const auto& kv) { return kv.first.pathid == pathid; });
+      std::erase_if(m_PathLoad, [&pathid](const auto& kv) { return kv.first.pathid == pathid; });
       removedSomePaths = true;
     });
   }
@@ -410,7 +429,7 @@ namespace llarp
   {
     _router = router;
     m_ActorPtr = shared_actor ? shared_actor : &m_Actor;
-    outboundMessageQueues.emplace(zeroID, MessageQueue());
+    outboundMessageQueues.emplace(zeroKey, MessageQueue());
   }
 
   void
@@ -647,11 +666,13 @@ namespace llarp
       return false;
     }
 
-    auto [queue_itr, is_new] = outboundMessageQueues.emplace(entry.pathid, MessageQueue());
+    const QueueKey key{
+        .pathid = entry.pathid, .flowKey = entry.pathid.IsZero() ? 0 : entry.flowKey};
+    auto [queue_itr, is_new] = outboundMessageQueues.emplace(key, MessageQueue());
 
     if (is_new && !entry.pathid.IsZero())
     {
-      roundRobinOrder.push(entry.pathid);
+      roundRobinOrder.push(key);
     }
 
     MessageQueue& path_queue = queue_itr->second;
@@ -725,7 +746,7 @@ namespace llarp
     };
 
     // send routing messages first priority
-    auto& routing_mq = outboundMessageQueues[zeroID];
+    auto& routing_mq = outboundMessageQueues[zeroKey];
     while (not routing_mq.empty())
     {
       auto entry = std::move(const_cast<MessageQueueEntry&>(routing_mq.top()));
@@ -741,12 +762,12 @@ namespace llarp
     {
       for (size_t i = 0; i < num_queues; i++)
       {
-        PathID_t pathid = std::move(roundRobinOrder.front());
+        QueueKey qkey = std::move(roundRobinOrder.front());
         roundRobinOrder.pop();
 
-        if (outboundMessageQueues.find(pathid) != outboundMessageQueues.end())
+        if (outboundMessageQueues.find(qkey) != outboundMessageQueues.end())
         {
-          roundRobinOrder.push(std::move(pathid));
+          roundRobinOrder.push(std::move(qkey));
         }
       }
     }
@@ -762,18 +783,18 @@ namespace llarp
       std::unordered_map<RouterID, size_t> peerBlockedLimit;
       std::unordered_map<RouterID, size_t> peerActiveCount;
       std::unordered_map<RouterID, double> peerActiveLoad;
-      std::unordered_map<PathID_t, RouterID> activePathPeer;
-      std::unordered_map<PathID_t, size_t> underShareBurstUsed;
+      std::unordered_map<QueueKey, RouterID, QueueKeyHash> activePathPeer;
+      std::unordered_map<QueueKey, size_t, QueueKeyHash> underShareBurstUsed;
 
-      for (const auto& [pid, mq] : outboundMessageQueues)
+      for (const auto& [qkey, mq] : outboundMessageQueues)
       {
-        if (pid.IsZero() or mq.empty())
+        if (qkey.pathid.IsZero() or mq.empty())
           continue;
         const auto& dst = mq.top().router;
-        auto& load = m_PathLoad[pid];
+        auto& load = m_PathLoad[qkey];
         DecayPathLoad(load, now);
         load.peer = dst;
-        activePathPeer.emplace(pid, dst);
+        activePathPeer.emplace(qkey, dst);
         peerActiveCount[dst]++;
         peerActiveLoad[dst] += load.bytes;
       }
@@ -872,15 +893,15 @@ namespace llarp
       static constexpr size_t MaxCoDelDropsPerTurn = 1;
       for (size_t sent_count = 0; sent_count < MAX_OUTBOUND_MESSAGES_PER_TICK;)
       {
-        PathID_t pathid = std::move(roundRobinOrder.front());
+        QueueKey qkey = std::move(roundRobinOrder.front());
         roundRobinOrder.pop();
 
-        auto& message_queue = outboundMessageQueues[pathid];
+        auto& message_queue = outboundMessageQueues[qkey];
         bool made_progress = false;
         if (not message_queue.empty())
         {
-          auto& codel = m_PathCoDel[pathid];
-          auto& deficit = m_PathDeficit[pathid];
+          auto& codel = m_PathCoDel[qkey];
+          auto& deficit = m_PathDeficit[qkey];
           bool quantumGranted = false;
           size_t drops = 0;
           size_t sentInTurn = 0;
@@ -895,7 +916,7 @@ namespace llarp
             const size_t activeOnPeer =
                 peerActiveCount.contains(dst) ? peerActiveCount[dst] : size_t{1};
             const double peerLoad = peerActiveLoad.contains(dst) ? peerActiveLoad[dst] : 0.0;
-            const double pathLoad = m_PathLoad[pathid].bytes;
+            const double pathLoad = m_PathLoad[qkey].bytes;
             const bool hasContention =
                 (activeOnPeer > 1) and (peerLoad >= static_cast<double>(DRR_QUANTUM_BYTES));
             const double fairShare =
@@ -908,13 +929,13 @@ namespace llarp
             {
               bqlLimit = MAX_LINK_INFLIGHT_MESSAGES + MAX_LINK_INFLIGHT_ACK_HEADROOM;
             }
-            else if (underShare and underShareBurstUsed[pathid] < MIN_PATH_BQL_RESERVE)
+            else if (underShare and underShareBurstUsed[qkey] < MIN_PATH_BQL_RESERVE)
             {
               bqlLimit = MAX_LINK_INFLIGHT_MESSAGES + MAX_LINK_INFLIGHT_UNDERSHARE_HEADROOM;
             }
             else if (overShare)
             {
-              bqlLimit = LINK_BACKPRESSURE_LOW_WATER;
+              bqlLimit = MAX_LINK_INFLIGHT_OVERSHARE;
             }
 
             const bool subject_to_bql =
@@ -972,10 +993,10 @@ namespace llarp
             const size_t sentBytes = std::max<size_t>(1, entry.message.size());
             deficit = (deficit > sentBytes) ? (deficit - sentBytes) : 0;
 
-            auto& load = m_PathLoad[pathid];
+            auto& load = m_PathLoad[qkey];
             load.peer = dst;
             load.bytes += static_cast<double>(sentBytes);
-            if (auto ap = activePathPeer.find(pathid); ap != activePathPeer.end())
+            if (auto ap = activePathPeer.find(qkey); ap != activePathPeer.end())
               peerActiveLoad[ap->second] += static_cast<double>(sentBytes);
 
             const bool count_inflight = (entry.waiter == nullptr);
@@ -987,7 +1008,7 @@ namespace llarp
               if (auto inflight_itr = peerInflight.find(dst); inflight_itr != peerInflight.end())
               {
                 if (usedUnderShareBurst and inflight_itr->second >= MAX_LINK_INFLIGHT_MESSAGES)
-                  ++underShareBurstUsed[pathid];
+                  ++underShareBurstUsed[qkey];
                 ++inflight_itr->second;
               }
             }
@@ -999,20 +1020,20 @@ namespace llarp
           if (message_queue.empty())
           {
             deficit = 0;
-            if (auto ap = activePathPeer.find(pathid); ap != activePathPeer.end())
+            if (auto ap = activePathPeer.find(qkey); ap != activePathPeer.end())
             {
               const auto& activePeer = ap->second;
               if (peerActiveCount[activePeer] > 0)
                 --peerActiveCount[activePeer];
               peerActiveLoad[activePeer] =
-                  std::max(0.0, peerActiveLoad[activePeer] - m_PathLoad[pathid].bytes);
+                  std::max(0.0, peerActiveLoad[activePeer] - m_PathLoad[qkey].bytes);
               activePathPeer.erase(ap);
             }
           }
         }
         else
         {
-          m_PathDeficit[pathid] = 0;
+          m_PathDeficit[qkey] = 0;
         }
 
         if (made_progress)
@@ -1020,7 +1041,7 @@ namespace llarp
         else
           consecutive_unserviced++;
 
-        roundRobinOrder.push(std::move(pathid));
+        roundRobinOrder.push(std::move(qkey));
 
         // if num_queues unserviced queues in a row, all remaining queues are empty or
         // backpressured.

@@ -440,5 +440,19 @@ TEST_CASE_METHOD(
   REQUIRE(builder->GetPathByRouter(hopC.id(), llarp::path::ePathRoleIntro) == nullptr);
   REQUIRE(builder->GetPathByRouter(hopB.id(), llarp::path::ePathRoleIntro) == introPath);
 
+  // Keyed lookup spreads multiple conversations deterministically across all ready paths to a
+  // shared endpoint router rather than pinning every flow to one cached path.
+  auto introPath2 = MakeReadyPath(
+      {hopC.rc, hopB.rc}, builder, llarp::path::ePathRoleIntro, builderActor, now, 90s);
+  auto first = builder->GetPathByRouterForKey(hopB.id(), 0, llarp::path::ePathRoleIntro);
+  auto second = builder->GetPathByRouterForKey(hopB.id(), 1, llarp::path::ePathRoleIntro);
+  REQUIRE(first != nullptr);
+  REQUIRE(second != nullptr);
+  REQUIRE(first != second);
+  REQUIRE((first == introPath or first == introPath2));
+  REQUIRE((second == introPath or second == introPath2));
+  REQUIRE(builder->GetPathByRouterForKey(hopB.id(), 0, llarp::path::ePathRoleIntro) == first);
+  REQUIRE(builder->GetPathByRouterForKey(hopB.id(), 1, llarp::path::ePathRoleIntro) == second);
+
   builderActor.stop();
 }

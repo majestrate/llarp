@@ -696,3 +696,137 @@ TEST_CASE_METHOD(
   REQUIRE(largeDelivered < kCount);
   REQUIRE(stats.dropped == stats.tailDropped + stats.codelDropped);
 }
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler preserves hysteresis above LINK_BACKPRESSURE_LOW_WATER for over-share",
+    "[router][fairness][bql]")
+{
+  STATIC_REQUIRE(llarp::MAX_LINK_INFLIGHT_OVERSHARE > llarp::LINK_BACKPRESSURE_LOW_WATER);
+  STATIC_REQUIRE(llarp::MAX_LINK_INFLIGHT_OVERSHARE < llarp::MAX_LINK_INFLIGHT_MESSAGES);
+
+  OMHTestFixture fx;
+  llarp::PathID_t heavyPath{};
+  llarp::PathID_t lightPath{};
+  llarp::Randomize(heavyPath);
+  llarp::Randomize(lightPath);
+
+  const auto bulkHeavy = MakeRelayMsg(heavyPath, 1400, 0);
+  const auto bulkLight = MakeRelayMsg(lightPath, 1400, 0);
+  for (int i = 0; i < 40; ++i)
+    REQUIRE(
+        llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), bulkHeavy)));
+  fx.FlushOMH();
+
+  // At LINK_BACKPRESSURE_LOW_WATER under active two-path contention, an over-share path still
+  // has hysteresis headroom up to MAX_LINK_INFLIGHT_OVERSHARE (so it sends a multi-packet batch
+  // rather than ping-ponging 1 packet at a time), then stalls while the under-share path runs.
+  fx.session->backlog.store(llarp::LINK_BACKPRESSURE_LOW_WATER, std::memory_order_seq_cst);
+  const size_t beforeLowWater = fx.link->SnapshotSent().size();
+  for (int i = 0; i < 30; ++i)
+  {
+    REQUIRE(
+        llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), bulkHeavy)));
+    REQUIRE(
+        llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), bulkLight)));
+  }
+  fx.FlushOMH();
+
+  const auto afterLowWater = fx.link->SnapshotSent();
+  size_t heavySentAtLowWater = 0;
+  size_t lightSentAtLowWater = 0;
+  for (size_t i = beforeLowWater; i < afterLowWater.size(); ++i)
+  {
+    if (afterLowWater[i].pathid == heavyPath)
+      ++heavySentAtLowWater;
+    else if (afterLowWater[i].pathid == lightPath)
+      ++lightSentAtLowWater;
+  }
+  REQUIRE(heavySentAtLowWater >= 4);
+  REQUIRE(heavySentAtLowWater < 30);
+  REQUIRE(lightSentAtLowWater > heavySentAtLowWater);
+
+  // Once backlog reaches MAX_LINK_INFLIGHT_OVERSHARE under active contention, over-share stalls
+  // immediately while under-share continues making forward progress.
+  OMHTestFixture fxCap;
+  const auto bulkHeavyCap = MakeRelayMsg(heavyPath, 1400, 0);
+  const auto bulkLightCap = MakeRelayMsg(lightPath, 1400, 0);
+  for (int i = 0; i < 40; ++i)
+    REQUIRE(llarp::test::run_on(
+        fxCap.omh.actor(), fxCap.omh.QueueMessageNoWait(fxCap.peer.id(), bulkHeavyCap)));
+  fxCap.FlushOMH();
+
+  // Hold both queues back while enqueueing so both paths contend simultaneously on the flush.
+  fxCap.session->backlog.store(
+      llarp::MAX_LINK_INFLIGHT_MESSAGES + llarp::MAX_LINK_INFLIGHT_UNDERSHARE_HEADROOM,
+      std::memory_order_seq_cst);
+  const size_t beforeOverShareCap = fxCap.link->SnapshotSent().size();
+  for (int i = 0; i < 25; ++i)
+  {
+    REQUIRE(llarp::test::run_on(
+        fxCap.omh.actor(), fxCap.omh.QueueMessageNoWait(fxCap.peer.id(), bulkHeavyCap)));
+    REQUIRE(llarp::test::run_on(
+        fxCap.omh.actor(), fxCap.omh.QueueMessageNoWait(fxCap.peer.id(), bulkLightCap)));
+  }
+  fxCap.session->backlog.store(llarp::MAX_LINK_INFLIGHT_OVERSHARE, std::memory_order_seq_cst);
+  fxCap.FlushOMH();
+
+  const auto afterOverShareCap = fxCap.link->SnapshotSent();
+  size_t heavyAtCap = 0;
+  size_t lightAtCap = 0;
+  for (size_t i = beforeOverShareCap; i < afterOverShareCap.size(); ++i)
+  {
+    if (afterOverShareCap[i].pathid == heavyPath)
+      ++heavyAtCap;
+    else if (afterOverShareCap[i].pathid == lightPath)
+      ++lightAtCap;
+  }
+  REQUIRE(heavyAtCap == 0);
+  REQUIRE(lightAtCap >= 16);
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler isolates distinct flow_key queues sharing one PathID and cleans up on "
+    "RemovePath",
+    "[router][fairness][flowkey]")
+{
+  OMHTestFixture fx;
+  llarp::PathID_t sharedPath{};
+  llarp::Randomize(sharedPath);
+
+  auto heavyFlow = MakeRelayMsg(sharedPath, 1400, 0);
+  heavyFlow.flow_key = 101;
+  auto lightFlow = MakeRelayMsg(sharedPath, 1400, 0);
+  lightFlow.flow_key = 202;
+
+  // Establish dominant load on heavyFlow while sharing sharedPath.
+  for (int i = 0; i < 40; ++i)
+    REQUIRE(
+        llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), heavyFlow)));
+  fx.FlushOMH();
+
+  // At MAX_LINK_INFLIGHT_MESSAGES, heavyFlow must stall while lightFlow on the SAME PathID_t
+  // gets under-share headroom because it has its own (PathID, flow_key) queue.
+  fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+  const size_t beforeContention = fx.link->SnapshotSent().size();
+  for (int i = 0; i < 10; ++i)
+    REQUIRE(
+        llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), heavyFlow)));
+  for (int i = 0; i < 6; ++i)
+    REQUIRE(
+        llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), lightFlow)));
+  fx.FlushOMH();
+
+  const auto afterContention = fx.link->SnapshotSent();
+  const size_t sentDuringContention = afterContention.size() - beforeContention;
+  REQUIRE(sentDuringContention >= llarp::MIN_PATH_BQL_RESERVE);
+  REQUIRE(sentDuringContention <= 6);
+
+  // Removing sharedPath must purge all queued messages across every flow_key on that path.
+  llarp::test::run_on(fx.omh.actor(), fx.omh.RemovePath(sharedPath));
+  fx.session->backlog.store(0, std::memory_order_seq_cst);
+  const size_t afterRemove = fx.link->SnapshotSent().size();
+  fx.FlushOMH();
+  REQUIRE(fx.link->SnapshotSent().size() == afterRemove);
+}

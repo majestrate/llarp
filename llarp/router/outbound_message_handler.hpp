@@ -122,12 +122,28 @@ namespace llarp
       std::vector<byte_t> message;
       SendWaiter* waiter = nullptr;
       PathID_t pathid;
+      uint64_t flowKey = 0;
       RouterID router;
       LinkLayer_ptr link;
       util::CoDelState::TimePoint enqueuedAt{};
 
       bool
       operator>(const MessageQueueEntry& other) const;
+    };
+
+    struct QueueKey
+    {
+      PathID_t pathid{};
+      uint64_t flowKey{0};
+
+      bool
+      operator==(const QueueKey& other) const noexcept = default;
+    };
+
+    struct QueueKeyHash
+    {
+      size_t
+      operator()(const QueueKey& key) const noexcept;
     };
 
     using MessageQueueStats = OutboundQueueStats;
@@ -235,10 +251,10 @@ namespace llarp
 
     std::unordered_map<RouterID, MessageQueue> pendingSessionMessageQueues GUARDED_BY(_mutex);
 
-    std::unordered_map<PathID_t, MessageQueue> outboundMessageQueues;
+    std::unordered_map<QueueKey, MessageQueue, QueueKeyHash> outboundMessageQueues;
 
-    std::unordered_map<PathID_t, util::CoDelState> m_PathCoDel;
-    std::unordered_map<PathID_t, size_t> m_PathDeficit;
+    std::unordered_map<QueueKey, util::CoDelState, QueueKeyHash> m_PathCoDel;
+    std::unordered_map<QueueKey, size_t, QueueKeyHash> m_PathDeficit;
 
     struct PathLoadState
     {
@@ -246,12 +262,12 @@ namespace llarp
       double bytes{0.0};
       util::CoDelState::TimePoint lastUpdate{};
     };
-    std::unordered_map<PathID_t, PathLoadState> m_PathLoad;
+    std::unordered_map<QueueKey, PathLoadState, QueueKeyHash> m_PathLoad;
 
     static void
     DecayPathLoad(PathLoadState& state, util::CoDelState::TimePoint now) noexcept;
 
-    std::queue<PathID_t> roundRobinOrder;
+    std::queue<QueueKey> roundRobinOrder;
 
     struct CachedSession
     {
@@ -278,7 +294,7 @@ namespace llarp
 
     // paths cannot have pathid "0", so it can be used as the "pathid"
     // for non-traffic (control) messages, so they can be prioritized.
-    static const PathID_t zeroID;
+    static const QueueKey zeroKey;
   };
 
 }  // namespace llarp
