@@ -10,6 +10,11 @@
 #include <llarp/util/thread/ordered_completion_queue.hpp>
 #include <llarp/util/thread/queue.hpp>
 
+namespace llarp::runtime
+{
+  class Actor;
+}
+
 namespace llarp::service
 {
   struct ServiceInfo;
@@ -76,6 +81,7 @@ namespace llarp::service
       ConvoTag tag{};
       size_t overhead = 0;
       size_t total_size = 0;
+      uint16_t priority = 0;
     };
 
     thread::Queue<SendEvent_t> m_SendQueue;
@@ -134,13 +140,22 @@ namespace llarp::service
         std::deque<ProtocolMessage> msgs,
         SharedSecret shared,
         path::Path_ptr path,
-        Identity ident);
+        Identity ident,
+        uint16_t priority);
 
     void
     TriggerOrderedSendFlush(std::shared_ptr<void> selfRef);
 
     void
     FlushOrderedSend();
+
+    void
+    DrainOrderedSendBatch(
+        AbstractRouter* r,
+        runtime::Actor& epActor,
+        llarp_time_t& rttRMS,
+        size_t& num,
+        std::vector<EncodedSendEvent>&& batch);
 
     runtime::Task<void>
     RetryOrderedSendAfter(

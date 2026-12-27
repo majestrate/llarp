@@ -48,6 +48,23 @@ namespace llarp
   static constexpr size_t MAX_LINK_INFLIGHT_MESSAGES = 128;
   /// Low-watermark at which a backpressured link session wakes OutboundMessageHandler.
   static constexpr size_t LINK_BACKPRESSURE_LOW_WATER = 96;
+  /// Encoded link-message byte ceiling under which a relay message is treated as a small
+  /// ACK/control-sized frame protected from CoDel head-drops.
+  static constexpr size_t SMALL_CONTROL_MESSAGE_BYTES = 768;
+
+  struct OutboundQueueStats
+  {
+    uint64_t queued = 0;
+    uint64_t dropped = 0;
+    uint64_t tailDropped = 0;
+    uint64_t codelDropped = 0;
+    uint64_t sent = 0;
+    uint64_t backpressureStalls = 0;
+    uint64_t smallPacketProtected = 0;
+    uint32_t queueWatermark = 0;
+    uint32_t perTickMax = 0;
+    uint32_t numTicks = 0;
+  };
 
   struct IOutboundMessageHandler
   {
@@ -67,5 +84,11 @@ namespace llarp
 
     virtual runtime::Task<void>
     RemovePath(PathID_t pathid) = 0;
+
+    virtual OutboundQueueStats
+    GetQueueStats() const
+    {
+      return {};
+    }
   };
 }  // namespace llarp

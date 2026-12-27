@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">Aggregate &amp; per-client TCP throughput (1 to 4 outbound clients)</title>
+  <desc id="desc">Stacked per-client sender throughput (10s iperf3, CLIENT_OUTBOUND_COUNT=4, 0 drops across all runs)</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; }
+    .title { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .subtitle { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #64748b; }
+    .axis-label { font: 500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .group-label { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .tick { font: 400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #64748b; }
+    .legend { font: 500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .val-label { font: 500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .seg-label { font: 500 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #ffffff; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .axis { stroke: #cbd5e1; stroke-width: 1; }
+    .divider { stroke: #e2e8f0; stroke-width: 1; stroke-dasharray: 4 4; }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="759" height="399" rx="8"/>
+  <text class="title" x="24" y="30">Aggregate &amp; per-client TCP throughput (1 to 4 outbound clients)</text>
+  <text class="subtitle" x="24" y="48">Stacked per-client sender throughput (10s iperf3, CLIENT_OUTBOUND_COUNT=4, 0 drops across all runs)</text>
+  <rect x="24" y="60" width="12" height="12" rx="2" fill="#e66100"/>
+  <text class="legend" x="42" y="70">out1</text>
+  <rect x="90" y="60" width="12" height="12" rx="2" fill="#1a73e8"/>
+  <text class="legend" x="108" y="70">out2</text>
+  <rect x="156" y="60" width="12" height="12" rx="2" fill="#7b4fd4"/>
+  <text class="legend" x="174" y="70">out3</text>
+  <rect x="222" y="60" width="12" height="12" rx="2" fill="#1e8e3e"/>
+  <text class="legend" x="240" y="70">out4</text>
+  <line class="axis" x1="68" y1="338.0" x2="732" y2="338.0"/>
+  <text class="tick" x="58" y="342.0" text-anchor="end">0</text>
+  <line class="grid" x1="68" y1="302.0" x2="732" y2="302.0"/>
+  <text class="tick" x="58" y="306.0" text-anchor="end">50</text>
+  <line class="grid" x1="68" y1="266.0" x2="732" y2="266.0"/>
+  <text class="tick" x="58" y="270.0" text-anchor="end">100</text>
+  <line class="grid" x1="68" y1="230.0" x2="732" y2="230.0"/>
+  <text class="tick" x="58" y="234.0" text-anchor="end">150</text>
+  <line class="grid" x1="68" y1="194.0" x2="732" y2="194.0"/>
+  <text class="tick" x="58" y="198.0" text-anchor="end">200</text>
+  <line class="grid" x1="68" y1="158.0" x2="732" y2="158.0"/>
+  <text class="tick" x="58" y="162.0" text-anchor="end">250</text>
+  <line class="grid" x1="68" y1="122.0" x2="732" y2="122.0"/>
+  <text class="tick" x="58" y="126.0" text-anchor="end">300</text>
+  <line class="grid" x1="68" y1="86.0" x2="732" y2="86.0"/>
+  <text class="tick" x="58" y="90.0" text-anchor="end">350</text>
+  <line class="divider" x1="400.0" y1="86" x2="400.0" y2="338"/>
+  <text class="axis-label" x="18" y="212.0" text-anchor="middle" transform="rotate(-90 18 212.0)">throughput (Mbps)</text>
+  <text class="group-label" x="223.0" y="386" text-anchor="middle">LLARP_WORKER_THREADS=4</text>
+  <rect x="84.8" y="172.8" width="44.0" height="165.2" fill="#e66100"/>
+  <text class="seg-label" x="106.8" y="258.9" text-anchor="middle">230</text>
+  <text class="val-label" x="106.8" y="166.8" text-anchor="middle">229.5</text>
+  <text class="tick" x="106.8" y="356" text-anchor="middle">N=1</text>
+  <rect x="162.3" y="258.7" width="44.0" height="79.3" fill="#e66100"/>
+  <text class="seg-label" x="184.3" y="301.9" text-anchor="middle">110</text>
+  <rect x="162.3" y="158.3" width="44.0" height="99.4" fill="#1a73e8"/>
+  <text class="seg-label" x="184.3" y="211.5" text-anchor="middle">140</text>
+  <text class="val-label" x="184.3" y="152.3" text-anchor="middle">249.6</text>
+  <text class="tick" x="184.3" y="356" text-anchor="middle">N=2</text>
+  <rect x="239.8" y="305.2" width="44.0" height="32.8" fill="#e66100"/>
+  <text class="seg-label" x="261.8" y="325.1" text-anchor="middle">46</text>
+  <rect x="239.8" y="212.9" width="44.0" height="91.4" fill="#1a73e8"/>
+  <text class="seg-label" x="261.8" y="262.1" text-anchor="middle">128</text>
+  <rect x="239.8" y="148.1" width="44.0" height="63.8" fill="#7b4fd4"/>
+  <text class="seg-label" x="261.8" y="183.5" text-anchor="middle">90</text>
+  <text class="val-label" x="261.8" y="142.1" text-anchor="middle">263.8</text>
+  <text class="tick" x="261.8" y="356" text-anchor="middle">N=3</text>
+  <rect x="317.3" y="323.5" width="44.0" height="14.5" fill="#e66100"/>
+  <text class="seg-label" x="339.3" y="334.2" text-anchor="middle">20</text>
+  <rect x="317.3" y="296.5" width="44.0" height="26.0" fill="#1a73e8"/>
+  <text class="seg-label" x="339.3" y="313.0" text-anchor="middle">38</text>
+  <rect x="317.3" y="175.4" width="44.0" height="120.1" fill="#7b4fd4"/>
+  <text class="seg-label" x="339.3" y="238.9" text-anchor="middle">168</text>
+  <rect x="317.3" y="130.4" width="44.0" height="44.0" fill="#1e8e3e"/>
+  <text class="seg-label" x="339.3" y="155.9" text-anchor="middle">62</text>
+  <text class="val-label" x="339.3" y="124.4" text-anchor="middle">288.4</text>
+  <text class="tick" x="339.3" y="356" text-anchor="middle">N=4</text>
+  <text class="group-label" x="577.0" y="386" text-anchor="middle">LLARP_WORKER_THREADS=6</text>
+  <rect x="438.8" y="168.3" width="44.0" height="169.7" fill="#e66100"/>
+  <text class="seg-label" x="460.8" y="256.6" text-anchor="middle">236</text>
+  <text class="val-label" x="460.8" y="162.3" text-anchor="middle">235.7</text>
+  <text class="tick" x="460.8" y="356" text-anchor="middle">N=1</text>
+  <rect x="516.3" y="299.0" width="44.0" height="39.0" fill="#e66100"/>
+  <text class="seg-label" x="538.3" y="322.0" text-anchor="middle">54</text>
+  <rect x="516.3" y="149.1" width="44.0" height="148.9" fill="#1a73e8"/>
+  <text class="seg-label" x="538.3" y="227.0" text-anchor="middle">208</text>
+  <text class="val-label" x="538.3" y="143.1" text-anchor="middle">262.4</text>
+  <text class="tick" x="538.3" y="356" text-anchor="middle">N=2</text>
+  <rect x="593.8" y="310.0" width="44.0" height="28.0" fill="#e66100"/>
+  <text class="seg-label" x="615.8" y="327.5" text-anchor="middle">39</text>
+  <rect x="593.8" y="219.6" width="44.0" height="89.4" fill="#1a73e8"/>
+  <text class="seg-label" x="615.8" y="267.8" text-anchor="middle">126</text>
+  <rect x="593.8" y="138.6" width="44.0" height="80.0" fill="#7b4fd4"/>
+  <text class="seg-label" x="615.8" y="182.1" text-anchor="middle">112</text>
+  <text class="val-label" x="615.8" y="132.6" text-anchor="middle">276.9</text>
+  <text class="tick" x="615.8" y="356" text-anchor="middle">N=3</text>
+  <rect x="671.3" y="274.4" width="44.0" height="63.6" fill="#e66100"/>
+  <text class="seg-label" x="693.3" y="309.7" text-anchor="middle">88</text>
+  <rect x="671.3" y="260.7" width="44.0" height="12.7" fill="#1a73e8"/>
+  <rect x="671.3" y="153.0" width="44.0" height="106.7" fill="#7b4fd4"/>
+  <text class="seg-label" x="693.3" y="209.9" text-anchor="middle">150</text>
+  <rect x="671.3" y="126.5" width="44.0" height="25.6" fill="#1e8e3e"/>
+  <text class="seg-label" x="693.3" y="142.7" text-anchor="middle">37</text>
+  <text class="val-label" x="693.3" y="120.5" text-anchor="middle">293.8</text>
+  <text class="tick" x="693.3" y="356" text-anchor="middle">N=4</text>
+</svg>

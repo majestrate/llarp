@@ -249,6 +249,7 @@ namespace llarp::iwp
       std::atomic<uint64_t> totalAckedTX{0};
       std::atomic<uint64_t> totalDroppedTX{0};
       std::atomic<uint64_t> totalInFlightTX{0};
+      std::atomic<uint64_t> totalRetransmitsTX{0};
 
       SessionStats
       Snapshot() const noexcept
@@ -260,6 +261,7 @@ namespace llarp::iwp
             .totalAckedTX = totalAckedTX.load(std::memory_order_relaxed),
             .totalDroppedTX = totalDroppedTX.load(std::memory_order_relaxed),
             .totalInFlightTX = totalInFlightTX.load(std::memory_order_relaxed),
+            .totalRetransmitsTX = totalRetransmitsTX.load(std::memory_order_relaxed),
         };
       }
     };

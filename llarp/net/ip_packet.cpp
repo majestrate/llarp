@@ -1105,4 +1105,62 @@ namespace llarp::net
     return make_udp(src.getIP(), src.port(), dst.getIP(), dst.port(), udp_body);
   }
 
+  bool
+  IsSmallTCPControlPacket(std::span<const byte_t> pkt) noexcept
+  {
+    constexpr size_t MaxSmallTCPControlSize = 128;
+    constexpr size_t MinTCPHeaderSize = 20;
+    constexpr auto TCPProto = static_cast<uint8_t>(IPProtocol::TCP);
+    constexpr uint8_t TCPControlMask = 0x17U;  // FIN(0x01) | SYN(0x02) | RST(0x04) | ACK(0x10)
+
+    if (pkt.size() < sizeof(ip_header) + MinTCPHeaderSize || pkt.size() > MaxSmallTCPControlSize)
+      return false;
+
+    const auto version = static_cast<uint8_t>(static_cast<unsigned>(pkt[0]) >> 4U);
+    size_t l4Offset = 0;
+    size_t l4Len = 0;
+
+    if (version == 4U)
+    {
+      const size_t ihl = static_cast<size_t>(static_cast<unsigned>(pkt[0]) & 0x0fU) * 4U;
+      if (ihl < sizeof(ip_header) || ihl + MinTCPHeaderSize > pkt.size())
+        return false;
+      const size_t totLen = (static_cast<size_t>(pkt[2]) << 8U) | static_cast<size_t>(pkt[3]);
+      if (totLen < ihl + MinTCPHeaderSize || totLen > pkt.size())
+        return false;
+      const auto fragField = static_cast<uint16_t>(
+          (static_cast<unsigned>(pkt[6]) & 0x3fU) << 8U | static_cast<unsigned>(pkt[7]));
+      if (fragField != 0U)
+        return false;
+      if (pkt[9] != TCPProto)
+        return false;
+      l4Offset = ihl;
+      l4Len = totLen - ihl;
+    }
+    else if (version == 6U)
+    {
+      if (pkt.size() < sizeof(ipv6_header) + MinTCPHeaderSize)
+        return false;
+      const size_t payloadLen = (static_cast<size_t>(pkt[4]) << 8U) | static_cast<size_t>(pkt[5]);
+      if (payloadLen < MinTCPHeaderSize || sizeof(ipv6_header) + payloadLen > pkt.size())
+        return false;
+      if (pkt[6] != TCPProto)
+        return false;
+      l4Offset = sizeof(ipv6_header);
+      l4Len = payloadLen;
+    }
+    else
+    {
+      return false;
+    }
+
+    const size_t tcpHdrLen =
+        static_cast<size_t>(static_cast<unsigned>(pkt[l4Offset + 12]) >> 4U) * 4U;
+    if (tcpHdrLen < MinTCPHeaderSize || tcpHdrLen > l4Len)
+      return false;
+    if (l4Len != tcpHdrLen)
+      return false;
+    return (static_cast<unsigned>(pkt[l4Offset + 13]) & TCPControlMask) != 0U;
+  }
+
 }  // namespace llarp::net

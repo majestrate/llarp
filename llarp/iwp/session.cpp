@@ -746,8 +746,11 @@ namespace llarp::iwp
       {
         auto* msg = to_resend.top();
         to_resend.pop();
+        const size_t before = pkts.size();
         msg->FlushUnAcked(
             [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now, true);
+        if (pkts.size() > before)
+          m_Stats.totalRetransmitsTX.fetch_add(1, std::memory_order_relaxed);
       }
     }
 
@@ -1362,6 +1365,8 @@ namespace llarp::iwp
       {
         QueueEncryptPacket(pkt);
       }
+      if (not pkts.empty())
+        m_Stats.totalRetransmitsTX.fetch_add(1, std::memory_order_relaxed);
     }
     co_return;
   }

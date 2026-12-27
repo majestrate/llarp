@@ -17,7 +17,9 @@
 #include <llarp/ev/ev.hpp>
 
 #include <functional>
+#include <limits>
 #include <optional>
+#include <unordered_map>
 
 namespace llarp
 {
@@ -258,9 +260,23 @@ namespace llarp::path
     coolingDown = false;
     auto& actor = BuilderActor();
 
+    // Spread active/building paths across available first-hop guard relays so multiple
+    // inbound or outbound paths do not unnecessarily contend on the same guard IWP link.
+    std::unordered_map<RouterID, size_t> guardUseCount;
+    ForEachPath([&guardUseCount](const Path_ptr& p) {
+      if (not p)
+        return;
+      const auto st = p->Status();
+      if (st == ePathEstablished or st == ePathBuilding)
+        ++guardUseCount[p->Upstream()];
+    });
+
     auto peers = co_await m_router->GetPeers(true);
     if (not co_await actor.schedule())
       co_return std::nullopt;
+
+    std::optional<RouterContact> bestRC;
+    size_t bestUseCount = std::numeric_limits<size_t>::max();
 
     for (const auto& peer : peers)
     {
@@ -298,10 +314,18 @@ namespace llarp::path
           continue;
         }
 
-        co_return rc;
+        const auto itr = guardUseCount.find(rc.pubkey);
+        const size_t useCount = itr != guardUseCount.end() ? itr->second : 0;
+        if (useCount == 0)
+          co_return rc;
+        if (useCount < bestUseCount)
+        {
+          bestUseCount = useCount;
+          bestRC = rc;
+        }
       }
     }
-    co_return std::nullopt;
+    co_return bestRC;
   }
 
   runtime::Task<std::optional<std::vector<RouterContact>>>
@@ -401,7 +425,10 @@ namespace llarp::path
     std::vector<RouterContact> hops;
     {
       bool coolingDown = false;
-      const auto maybe = co_await SelectFirstHop(exclude, coolingDown);
+      std::set<RouterID> firstHopExclude = exclude;
+      if (numHops > 1)
+        firstHopExclude.insert(endpoint);
+      const auto maybe = co_await SelectFirstHop(std::move(firstHopExclude), coolingDown);
       if (not maybe.has_value())
       {
         if (coolingDown)

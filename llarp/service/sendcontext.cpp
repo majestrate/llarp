@@ -2,10 +2,13 @@
 #include <llarp/service/sendcontext.hpp>
 
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/messages/relay.hpp>
+#include <llarp/net/ip_packet.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/service/endpoint.hpp>
 #include <cmath>
+#include <functional>
 #include <utility>
 #include <unordered_set>
 #include <llarp/crypto/crypto.hpp>
@@ -147,52 +150,64 @@ namespace llarp::service
     m_DataHandler->PutIntroFor(currentConvoTag, remoteIntro);
     m_DataHandler->PutReplyIntroFor(currentConvoTag, path->intro);
 
-    Introduction introReply{};
-    std::deque<ProtocolMessage> msgs;
-    size_t idx{};
+    Introduction introReply = path->intro;
+    std::deque<ProtocolMessage> ackMsgs;
+    std::deque<ProtocolMessage> dataMsgs;
+    size_t ackIdx{};
+    size_t dataIdx{};
     for (auto& data : datas)
     {
-      auto& msg = msgs.emplace_back();
+      const bool isAck = net::IsSmallTCPControlPacket(data);
+      auto& target = isAck ? ackMsgs : dataMsgs;
+      auto& idx = isAck ? ackIdx : dataIdx;
+      auto& msg = target.emplace_back();
       std::span<byte_t> buf{data};
       msg.PutBuffer(buf);
       msg.sender = m_Endpoint->GetIdentity().pub;
       msg.proto = t;
-      if (auto maybe = m_Endpoint->GetSeqNoForConvo(currentConvoTag); maybe != std::nullopt)
-        msg.seqno = *maybe;
-      if (idx++)
-        continue;
-      msg.introReply = path->intro;
-      introReply = path->intro;
+      if (idx++ == 0)
+        msg.introReply = introReply;
     }
 
     static constexpr size_t MaxChunkPayloadBytes = constants::service_proto_message_max_size - 256;
+    static constexpr size_t MaxAckRawBytes = 192;
     const auto ident = m_Endpoint->GetIdentity();
-    while (not msgs.empty())
-    {
-      std::deque<ProtocolMessage> chunk;
-      size_t approx_bytes = 0;
+    auto dispatchQueue = [&](std::deque<ProtocolMessage>& msgs, bool isAck) {
       while (not msgs.empty())
       {
-        const size_t msg_bytes = msgs.front().payload.size() + 256;
-        if (not chunk.empty() and approx_bytes + msg_bytes > MaxChunkPayloadBytes)
-          break;
-        approx_bytes += msg_bytes;
-        chunk.emplace_back(std::move(msgs.front()));
-        msgs.pop_front();
+        std::deque<ProtocolMessage> chunk;
+        size_t approx_bytes = 0;
+        while (not msgs.empty())
+        {
+          const size_t raw_size = msgs.front().payload.size();
+          const size_t msg_bytes = isAck ? raw_size : (raw_size + 256);
+          const size_t max_bytes = isAck ? MaxAckRawBytes : MaxChunkPayloadBytes;
+          if (not chunk.empty() and approx_bytes + msg_bytes > max_bytes)
+            break;
+          approx_bytes += msg_bytes;
+          auto msg = std::move(msgs.front());
+          msgs.pop_front();
+          if (auto maybe = m_Endpoint->GetSeqNoForConvo(currentConvoTag); maybe != std::nullopt)
+            msg.seqno = *maybe;
+          chunk.emplace_back(std::move(msg));
+        }
+        const uint64_t ticket = m_OrderedSend.AllocateTicket();
+        const uint64_t first_seq = sequenceNo.fetch_add(1, std::memory_order_relaxed) + 1;
+        m_Endpoint->Loop()->spawn(EncryptAndSendAsync(
+            SelfRef(),
+            m_Endpoint->GetSelf(),
+            ticket,
+            first_seq,
+            introReply,
+            std::move(chunk),
+            shared,
+            path,
+            ident,
+            isAck ? RELAY_ACK_PRIORITY : uint16_t{0}));
       }
-      const uint64_t ticket = m_OrderedSend.AllocateTicket();
-      const uint64_t first_seq = sequenceNo.fetch_add(1, std::memory_order_relaxed) + 1;
-      m_Endpoint->Loop()->spawn(EncryptAndSendAsync(
-          SelfRef(),
-          m_Endpoint->GetSelf(),
-          ticket,
-          first_seq,
-          introReply,
-          std::move(chunk),
-          shared,
-          path,
-          ident));
-    }
+    };
+    dispatchQueue(ackMsgs, true);
+    dispatchQueue(dataMsgs, false);
   }
 
   void
@@ -214,6 +229,49 @@ namespace llarp::service
   }
 
   void
+  SendContext::DrainOrderedSendBatch(
+      AbstractRouter* r,
+      runtime::Actor& epActor,
+      llarp_time_t& rttRMS,
+      size_t& num,
+      std::vector<EncodedSendEvent>&& batch)
+  {
+    for (auto& ev : batch)
+    {
+      if (not ev.path or not ev.path->IsReady())
+        continue;
+      const auto overhead = ev.overhead;
+      const auto total_size = ev.total_size;
+      const auto tag = ev.tag;
+      const auto priority = ev.priority;
+      const auto rtt = (ev.path->intro.latency + remoteIntro.latency) * 2;
+      auto& pathActor = ev.path->owningActor();
+      bool submitted = false;
+      if (&pathActor == &epActor)
+      {
+        submitted = ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r, priority);
+      }
+      else
+      {
+        auto path = std::move(ev.path);
+        pathActor.dispatch(
+            [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r, priority]() mutable {
+              p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority);
+            });
+        submitted = true;
+      }
+      if (submitted)
+      {
+        m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
+        lastGoodSend = r->Now();
+        m_Endpoint->ConvoTagTX(tag);
+        rttRMS += rtt * rtt.count();
+        ++num;
+      }
+    }
+  }
+
+  void
   SendContext::FlushOrderedSend()
   {
     auto* r = m_Endpoint->Router();
@@ -221,42 +279,13 @@ namespace llarp::service
     auto rttRMS = 0ms;
     size_t num{};
     const auto deadline = m_OrderedSend.Drain(
-        [this, r, &epActor, &rttRMS, &num](std::vector<EncodedSendEvent>&& batch) {
-          for (auto& ev : batch)
-          {
-            if (not ev.path or not ev.path->IsReady())
-              continue;
-            const auto overhead = ev.overhead;
-            const auto total_size = ev.total_size;
-            const auto tag = ev.tag;
-            const auto rtt = (ev.path->intro.latency + remoteIntro.latency) * 2;
-            auto& pathActor = ev.path->owningActor();
-            if (&pathActor == &epActor)
-            {
-              if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r))
-              {
-                m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
-                lastGoodSend = r->Now();
-                m_Endpoint->ConvoTagTX(tag);
-                rttRMS += rtt * rtt.count();
-                ++num;
-              }
-            }
-            else
-            {
-              auto path = std::move(ev.path);
-              pathActor.dispatch(
-                  [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r]() mutable {
-                    p->SubmitEncodedUpstream(std::move(payload), nonce, r);
-                  });
-              m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
-              lastGoodSend = r->Now();
-              m_Endpoint->ConvoTagTX(tag);
-              rttRMS += rtt * rtt.count();
-              ++num;
-            }
-          }
-        });
+        std::bind_front(
+            &SendContext::DrainOrderedSendBatch,
+            this,
+            r,
+            std::ref(epActor),
+            std::ref(rttRMS),
+            std::ref(num)));
     if (num > 0)
       estimatedRTT =
           std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
@@ -305,7 +334,8 @@ namespace llarp::service
       std::deque<ProtocolMessage> msgs,
       SharedSecret shared,
       path::Path_ptr path,
-      Identity ident)
+      Identity ident,
+      uint16_t priority)
   {
     const auto dest_path = remoteIntro.pathID;
     const auto tag = currentConvoTag;
@@ -341,6 +371,7 @@ namespace llarp::service
         continue;
       ev.path = path;
       ev.tag = tag;
+      ev.priority = priority;
       events.emplace_back(std::move(ev));
     }
     m_OrderedSend.Complete(

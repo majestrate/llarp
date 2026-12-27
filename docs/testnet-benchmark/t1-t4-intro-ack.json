@@ -1,0 +1,138 @@
+{
+  "commit": "b91a181d2+intro-ack",
+  "date": "2026-12-26",
+  "runs": [
+    {
+      "sample": "S1",
+      "workers": 4,
+      "ready_s": 19.6,
+      "t1_mbps": 235.6,
+      "t2_mbps": 240.0,
+      "t3_mbps": 233.2,
+      "t4_mbps": 254.8,
+      "t4_split_mbps": [
+        51.1,
+        203.7
+      ],
+      "t4_jfi": 0.736,
+      "t4_ratio": 3.99,
+      "host_cpu_t1_pct": 75.1,
+      "host_cpu_t4_pct": 81.0,
+      "in_total_cpu_t1_pct": 276.3,
+      "tcp_ofo_queue": 8665,
+      "retrans_segs": 33,
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 6,
+      "ready_s": 24.7,
+      "t1_mbps": 243.0,
+      "t2_mbps": 247.1,
+      "t3_mbps": 240.8,
+      "t4_mbps": 271.3,
+      "t4_split_mbps": [
+        194.8,
+        76.5
+      ],
+      "t4_jfi": 0.8402,
+      "t4_ratio": 2.55,
+      "host_cpu_t1_pct": 75.7,
+      "host_cpu_t4_pct": 81.4,
+      "in_total_cpu_t1_pct": 279.3,
+      "tcp_ofo_queue": 5881,
+      "retrans_segs": 40,
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 8,
+      "ready_s": 42.6,
+      "t1_mbps": 241.0,
+      "t2_mbps": 242.3,
+      "t3_mbps": 237.2,
+      "t4_mbps": 280.1,
+      "t4_split_mbps": [
+        239.0,
+        41.1
+      ],
+      "t4_jfi": 0.667,
+      "t4_ratio": 5.82,
+      "host_cpu_t1_pct": 75.1,
+      "host_cpu_t4_pct": 81.8,
+      "in_total_cpu_t1_pct": 293.5,
+      "tcp_ofo_queue": 9519,
+      "retrans_segs": 161,
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 4,
+      "ready_s": 52.3,
+      "t1_mbps": 226.9,
+      "t2_mbps": 244.5,
+      "t3_mbps": 232.6,
+      "t4_mbps": 270.6,
+      "t4_split_mbps": [
+        39.1,
+        231.5
+      ],
+      "t4_jfi": 0.6642,
+      "t4_ratio": 5.92,
+      "host_cpu_t1_pct": 75.3,
+      "host_cpu_t4_pct": 80.2,
+      "in_total_cpu_t1_pct": 274.5,
+      "tcp_ofo_queue": 8665,
+      "retrans_segs": 37,
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 6,
+      "ready_s": 55.0,
+      "t1_mbps": 253.7,
+      "t2_mbps": 241.3,
+      "t3_mbps": 240.7,
+      "t4_mbps": 262.9,
+      "t4_split_mbps": [
+        68.8,
+        194.1
+      ],
+      "t4_jfi": 0.8149,
+      "t4_ratio": 2.82,
+      "host_cpu_t1_pct": 76.1,
+      "host_cpu_t4_pct": 79.3,
+      "in_total_cpu_t1_pct": 295.1,
+      "tcp_ofo_queue": 6064,
+      "retrans_segs": 35,
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 8,
+      "ready_s": 33.6,
+      "t1_mbps": 250.8,
+      "t2_mbps": 244.8,
+      "t3_mbps": 248.6,
+      "t4_mbps": 265.5,
+      "t4_split_mbps": [
+        167.9,
+        97.6
+      ],
+      "t4_jfi": 0.9345,
+      "t4_ratio": 1.72,
+      "host_cpu_t1_pct": 75.5,
+      "host_cpu_t4_pct": 80.4,
+      "in_total_cpu_t1_pct": 299.7,
+      "tcp_ofo_queue": 4178,
+      "retrans_segs": 27,
+      "tcp_timeouts": 0,
+      "drops": 0
+    }
+  ]
+}

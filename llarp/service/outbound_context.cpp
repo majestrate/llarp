@@ -154,7 +154,31 @@ namespace llarp::service
         return true;
       }
       currentIntroSet = *foundIntro;
-      ShiftIntroRouter(RouterID{});
+      PruneBadIntros(now);
+      // Preserve our current intro router when it still has a healthy, non-penalized intro in
+      // the refreshed IntroSet so concurrent clients do not herd onto a single newest intro.
+      const RouterID preferredRouter =
+          not remoteIntro.router.IsZero() ? remoteIntro.router : m_NextIntro.router;
+      Introduction kept{};
+      if (not preferredRouter.IsZero() and m_Endpoint->SnodeBlacklist().count(preferredRouter) == 0)
+      {
+        for (const auto& intro : currentIntroSet.intros)
+        {
+          if (intro.router == preferredRouter and not intro.ExpiresSoon(now)
+              and not IsIntroBad(intro, now) and intro.expiresAt > kept.expiresAt)
+          {
+            kept = intro;
+          }
+        }
+      }
+      if (not kept.router.IsZero())
+      {
+        m_NextIntro = kept;
+      }
+      else
+      {
+        ShiftIntroRouter(RouterID{});
+      }
     }
     else if (relayOrder > 0)
     {
@@ -179,17 +203,11 @@ namespace llarp::service
   OutboundContext::ShiftIntroRouter(const RouterID r)
   {
     const auto now = Now();
-    Introduction selectedIntro{};
-    for (const auto& intro : currentIntroSet.intros)
-    {
-      if (intro.expiresAt > selectedIntro.expiresAt and intro.router != r)
-      {
-        selectedIntro = intro;
-      }
-    }
-    if (selectedIntro.router.IsZero() || selectedIntro.ExpiresSoon(now))
+    PruneBadIntros(now);
+    const auto selected = SelectDiverseIntro(r, now, /*preferSameRouter=*/false);
+    if (not selected or selected->router.IsZero() or selected->ExpiresSoon(now))
       return;
-    m_NextIntro = selectedIntro;
+    m_NextIntro = *selected;
     lastShift = now;
   }
 
@@ -649,8 +667,112 @@ namespace llarp::service
   }
 
   void
-  OutboundContext::MarkIntroBad(const Introduction&, llarp_time_t)
-  {}
+  OutboundContext::PruneBadIntros(llarp_time_t now)
+  {
+    std::erase_if(m_BadIntros, [now](const auto& kv) { return kv.second.expiresAt <= now; });
+  }
+
+  bool
+  OutboundContext::IsIntroBad(const Introduction& intro, llarp_time_t now) const
+  {
+    if (const auto itr = m_BadIntros.find(intro); itr != m_BadIntros.end())
+      return now < itr->second.expiresAt;
+    return false;
+  }
+
+  std::optional<Introduction>
+  OutboundContext::SelectDiverseIntro(
+      const RouterID& avoidRouter, llarp_time_t now, bool preferSameRouter) const
+  {
+    const auto& blacklist = m_Endpoint->SnodeBlacklist();
+    std::vector<Introduction> healthyOther;
+    std::vector<Introduction> healthyAny;
+    std::vector<std::pair<uint32_t, Introduction>> penalizedOther;
+    std::vector<std::pair<uint32_t, Introduction>> penalizedAny;
+    Introduction renewedSame{};
+
+    for (const auto& intro : currentIntroSet.intros)
+    {
+      if (intro.router.IsZero() or intro.ExpiresSoon(now))
+        continue;
+      if (blacklist.count(intro.router) != 0)
+        continue;
+
+      const auto badItr = m_BadIntros.find(intro);
+      const bool isBad = (badItr != m_BadIntros.end() and now < badItr->second.expiresAt);
+      const bool avoided = (not avoidRouter.IsZero() and intro.router == avoidRouter);
+
+      if (not isBad)
+      {
+        if (preferSameRouter and not remoteIntro.router.IsZero() and not avoided
+            and intro.router == remoteIntro.router and intro.expiresAt > m_NextIntro.expiresAt
+            and intro.expiresAt > renewedSame.expiresAt)
+        {
+          renewedSame = intro;
+        }
+        if (not avoided)
+          healthyOther.push_back(intro);
+        healthyAny.push_back(intro);
+      }
+      else
+      {
+        const uint32_t strikes = badItr->second.strikes;
+        if (not avoided)
+          penalizedOther.emplace_back(strikes, intro);
+        penalizedAny.emplace_back(strikes, intro);
+      }
+    }
+
+    if (not renewedSame.router.IsZero())
+      return renewedSame;
+
+    auto pickRandom = [](const std::vector<Introduction>& pool) -> std::optional<Introduction> {
+      if (pool.empty())
+        return std::nullopt;
+      if (pool.size() == 1)
+        return pool.front();
+      CSRNG rng{};
+      const size_t idx = std::uniform_int_distribution<size_t>{0, pool.size() - 1}(rng);
+      return pool[idx];
+    };
+
+    if (not healthyOther.empty())
+      return pickRandom(healthyOther);
+    if (not healthyAny.empty())
+      return pickRandom(healthyAny);
+
+    auto pickLeastPenalized = [&](const std::vector<std::pair<uint32_t, Introduction>>& pool)
+        -> std::optional<Introduction> {
+      if (pool.empty())
+        return std::nullopt;
+      uint32_t minStrikes = pool.front().first;
+      for (const auto& [s, _] : pool)
+        minStrikes = std::min(minStrikes, s);
+      std::vector<Introduction> best;
+      for (const auto& [s, intro] : pool)
+      {
+        if (s == minStrikes)
+          best.push_back(intro);
+      }
+      return pickRandom(best);
+    };
+
+    if (auto fallback = pickLeastPenalized(penalizedOther))
+      return fallback;
+    return pickLeastPenalized(penalizedAny);
+  }
+
+  void
+  OutboundContext::MarkIntroBad(const Introduction& marked, llarp_time_t now)
+  {
+    if (marked.router.IsZero())
+      return;
+    PruneBadIntros(now);
+    auto& entry = m_BadIntros[marked];
+    entry.strikes = std::min<uint32_t>(entry.strikes + 1, 8);
+    const auto ttl = std::min(BadIntroMaxTTL, BadIntroBaseTTL * entry.strikes);
+    entry.expiresAt = now + ttl;
+  }
 
   bool
   OutboundContext::IntroSent() const
@@ -667,56 +789,21 @@ namespace llarp::service
   bool
   OutboundContext::ShiftIntroduction(bool rebuild)
   {
-    bool success = false;
     const auto now = Now();
     if (abs(now - lastShift) < shiftTimeout)
       return false;
-    bool shifted = false;
-    std::vector<Introduction> intros = currentIntroSet.intros;
-    if (intros.size() > 1)
-    {
-      std::shuffle(intros.begin(), intros.end(), CSRNG{});
-    }
+    PruneBadIntros(now);
 
-    // to find a intro on the same router as before that is newer
-    for (const auto& intro : intros)
-    {
-      if (intro.ExpiresSoon(now))
-        continue;
-      if (m_Endpoint->SnodeBlacklist().count(intro.router))
-        continue;
-      if (remoteIntro.router == intro.router)
-      {
-        if (intro.expiresAt > m_NextIntro.expiresAt)
-        {
-          success = true;
-          m_NextIntro = intro;
-        }
-      }
-    }
-    if (!success)
-    {
-      /// pick newer intro not on same router
-      for (const auto& intro : intros)
-      {
-        if (m_Endpoint->SnodeBlacklist().count(intro.router))
-          continue;
-        m_Endpoint->EnsureRouterIsKnown(intro.router);
-        if (intro.ExpiresSoon(now))
-          continue;
-        if (m_NextIntro != intro)
-        {
-          if (intro.expiresAt > m_NextIntro.expiresAt)
-          {
-            shifted = intro.router != m_NextIntro.router;
-            m_NextIntro = intro;
-            success = true;
-          }
-        }
-      }
-    }
-    if (m_NextIntro.router.IsZero())
+    const bool currentBad = IsIntroBad(remoteIntro, now);
+    const RouterID avoidRouter = currentBad ? remoteIntro.router : RouterID{};
+    const auto selected = SelectDiverseIntro(avoidRouter, now, /*preferSameRouter=*/not currentBad);
+    if (not selected or selected->router.IsZero())
       return false;
+
+    m_Endpoint->EnsureRouterIsKnown(selected->router);
+    const bool changed = (*selected != m_NextIntro or (currentBad and *selected != remoteIntro));
+    const bool shifted = (selected->router != m_NextIntro.router);
+    m_NextIntro = *selected;
     if (shifted)
       lastShift = now;
     if (rebuild && !BuildCooldownHit(Now()))
@@ -728,7 +815,7 @@ namespace llarp::service
               co_await self->BuildOneAlignedTo(r);
           });
     }
-    return success;
+    return changed;
   }
 
   void
@@ -783,6 +870,7 @@ namespace llarp::service
     co_await path::Builder::Tick(now);
     if (IsStopped())
       co_return;
+    PruneBadIntros(now);
     TickOrderedSend();
     if (ShouldKeepAlive(now))
       KeepAlive();

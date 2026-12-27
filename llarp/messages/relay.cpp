@@ -13,6 +13,7 @@ namespace llarp
     X.Clear();
     Zero(Y);
     version = 0;
+    priority = 0;
   }
 
   runtime::Task<bool>
@@ -57,7 +58,7 @@ namespace llarp
   uint16_t
   RelayUpstreamMessage::Priority() const
   {
-    return 0;
+    return priority;
   }
 
   const char*

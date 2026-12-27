@@ -1,0 +1,1505 @@
+{
+  "commit": "0e93d54ae",
+  "date": "2026-12-26",
+  "host": "AMD Ryzen 9 5900X (12 cores / 24 logical CPUs), Linux 6.18.68-gentoo-dist-bin, rootless podman + podman compose",
+  "topology": {
+    "bootstrap": 1,
+    "relays": 10,
+    "client_inbound": 1,
+    "client_outbound": 2,
+    "path_len": 4,
+    "path_count": 6,
+    "ping_interval_s": 5
+  },
+  "outbound_client_scaling": [
+    {
+      "workers": 4,
+      "ready_s": 52.1,
+      "n_clients": 1,
+      "aggregate_mbps": 246.1,
+      "per_client_mbps": [
+        246.1
+      ],
+      "max_min_ratio": 1.0,
+      "host_cpu": 73.3,
+      "in_total_cpu": 275.3,
+      "in_worker_cpu": 39.8,
+      "in_endpoint_cpu": 29.3,
+      "in_nvctx_s": 6156,
+      "top_relay_cpu": 160.2,
+      "ofo": 974,
+      "retrans": 5,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "ready_s": 52.1,
+      "n_clients": 2,
+      "aggregate_mbps": 281.0,
+      "per_client_mbps": [
+        73.6,
+        207.4
+      ],
+      "max_min_ratio": 2.82,
+      "host_cpu": 77.3,
+      "in_total_cpu": 313.7,
+      "in_worker_cpu": 47.0,
+      "in_endpoint_cpu": 32.8,
+      "in_nvctx_s": 7740,
+      "top_relay_cpu": 190.7,
+      "ofo": 2049,
+      "retrans": 71,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "ready_s": 52.1,
+      "n_clients": 3,
+      "aggregate_mbps": 296.2,
+      "per_client_mbps": [
+        20.8,
+        36.6,
+        238.8
+      ],
+      "max_min_ratio": 11.48,
+      "host_cpu": 83.1,
+      "in_total_cpu": 302.5,
+      "in_worker_cpu": 47.8,
+      "in_endpoint_cpu": 29.4,
+      "in_nvctx_s": 8398,
+      "top_relay_cpu": 156.5,
+      "ofo": 6394,
+      "retrans": 14,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "ready_s": 52.1,
+      "n_clients": 4,
+      "aggregate_mbps": 297.0,
+      "per_client_mbps": [
+        173.8,
+        17.4,
+        79.1,
+        26.7
+      ],
+      "max_min_ratio": 9.99,
+      "host_cpu": 82.6,
+      "in_total_cpu": 304.9,
+      "in_worker_cpu": 47.9,
+      "in_endpoint_cpu": 30.1,
+      "in_nvctx_s": 9439,
+      "top_relay_cpu": 167.7,
+      "ofo": 6907,
+      "retrans": 503,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "ready_s": 37.9,
+      "n_clients": 1,
+      "aggregate_mbps": 258.6,
+      "per_client_mbps": [
+        258.6
+      ],
+      "max_min_ratio": 1.0,
+      "host_cpu": 74.6,
+      "in_total_cpu": 284.9,
+      "in_worker_cpu": 28.2,
+      "in_endpoint_cpu": 28.3,
+      "in_nvctx_s": 6640,
+      "top_relay_cpu": 137.3,
+      "ofo": 3036,
+      "retrans": 11,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "ready_s": 37.9,
+      "n_clients": 2,
+      "aggregate_mbps": 272.4,
+      "per_client_mbps": [
+        121.8,
+        150.6
+      ],
+      "max_min_ratio": 1.24,
+      "host_cpu": 78.0,
+      "in_total_cpu": 299.1,
+      "in_worker_cpu": 30.6,
+      "in_endpoint_cpu": 30.5,
+      "in_nvctx_s": 8975,
+      "top_relay_cpu": 171.1,
+      "ofo": 1435,
+      "retrans": 10,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "ready_s": 37.9,
+      "n_clients": 3,
+      "aggregate_mbps": 331.7,
+      "per_client_mbps": [
+        25.1,
+        32.1,
+        274.5
+      ],
+      "max_min_ratio": 10.94,
+      "host_cpu": 83.2,
+      "in_total_cpu": 343.8,
+      "in_worker_cpu": 36.5,
+      "in_endpoint_cpu": 31.4,
+      "in_nvctx_s": 9363,
+      "top_relay_cpu": 226.2,
+      "ofo": 11466,
+      "retrans": 51,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "ready_s": 37.9,
+      "n_clients": 4,
+      "aggregate_mbps": 325.3,
+      "per_client_mbps": [
+        21.4,
+        236.9,
+        34.8,
+        32.2
+      ],
+      "max_min_ratio": 11.07,
+      "host_cpu": 82.9,
+      "in_total_cpu": 333.9,
+      "in_worker_cpu": 35.5,
+      "in_endpoint_cpu": 31.4,
+      "in_nvctx_s": 10990,
+      "top_relay_cpu": 213.7,
+      "ofo": 9831,
+      "retrans": 38,
+      "timeouts": 0,
+      "drops": 0
+    }
+  ],
+  "raw_runs": [
+    {
+      "sample": "S1",
+      "workers": 1,
+      "ready_s": 97.2,
+      "t1_mbps": 133.8,
+      "t2_mbps": 131.2,
+      "t3_mbps": 134.6,
+      "t4_mbps": 138.6,
+      "t4_split_mbps": [
+        29.8,
+        108.8
+      ],
+      "in_worker_cpu_t1_pct": 90.6,
+      "in_worker_cpu_t4_pct": 95.2,
+      "in_total_cpu_t1_pct": 214.1,
+      "in_endpoint_cpu_t1_pct": 31.6,
+      "host_cpu_t1_pct": 70.8,
+      "host_cpu_t4_pct": 73.9,
+      "top_relay_cpu_t4_pct": 158.3,
+      "in_vctx_per_s": 92724,
+      "out1_vctx_per_s": 72765,
+      "hot_relay_vctx_per_s": 103236,
+      "in_nvctx_per_s": 5094,
+      "tcp_ofo_queue": 672,
+      "retrans_segs": 11,
+      "tcp_fast_retrans": 11,
+      "tcp_dsack_recv": 0,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 184,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 2,
+      "ready_s": 73.8,
+      "t1_mbps": 186.6,
+      "t2_mbps": 185.7,
+      "t3_mbps": 184.5,
+      "t4_mbps": 220.8,
+      "t4_split_mbps": [
+        183.6,
+        37.2
+      ],
+      "in_worker_cpu_t1_pct": 65.3,
+      "in_worker_cpu_t4_pct": 77.0,
+      "in_total_cpu_t1_pct": 257.8,
+      "in_endpoint_cpu_t1_pct": 32.0,
+      "host_cpu_t1_pct": 75.4,
+      "host_cpu_t4_pct": 79.6,
+      "top_relay_cpu_t4_pct": 184.2,
+      "in_vctx_per_s": 78315,
+      "out1_vctx_per_s": 48854,
+      "hot_relay_vctx_per_s": 93535,
+      "in_nvctx_per_s": 6980,
+      "tcp_ofo_queue": 4887,
+      "retrans_segs": 29,
+      "tcp_fast_retrans": 27,
+      "tcp_dsack_recv": 2,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 27,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 3,
+      "ready_s": 28.0,
+      "t1_mbps": 206.4,
+      "t2_mbps": 209.8,
+      "t3_mbps": 217.3,
+      "t4_mbps": 195.5,
+      "t4_split_mbps": [
+        46.1,
+        149.4
+      ],
+      "in_worker_cpu_t1_pct": 47.2,
+      "in_worker_cpu_t4_pct": 44.8,
+      "in_total_cpu_t1_pct": 259.4,
+      "in_endpoint_cpu_t1_pct": 29.2,
+      "host_cpu_t1_pct": 75.7,
+      "host_cpu_t4_pct": 83.6,
+      "top_relay_cpu_t4_pct": 196.2,
+      "in_vctx_per_s": 67757,
+      "out1_vctx_per_s": 40541,
+      "hot_relay_vctx_per_s": 91507,
+      "in_nvctx_per_s": 6585,
+      "tcp_ofo_queue": 2051,
+      "retrans_segs": 57,
+      "tcp_fast_retrans": 56,
+      "tcp_dsack_recv": 41,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 29,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 4,
+      "ready_s": 24.2,
+      "t1_mbps": 230.9,
+      "t2_mbps": 236.0,
+      "t3_mbps": 232.0,
+      "t4_mbps": 236.0,
+      "t4_split_mbps": [
+        71.6,
+        164.4
+      ],
+      "in_worker_cpu_t1_pct": 39.9,
+      "in_worker_cpu_t4_pct": 41.1,
+      "in_total_cpu_t1_pct": 281.5,
+      "in_endpoint_cpu_t1_pct": 29.8,
+      "host_cpu_t1_pct": 74.9,
+      "host_cpu_t4_pct": 79.3,
+      "top_relay_cpu_t4_pct": 233.7,
+      "in_vctx_per_s": 67684,
+      "out1_vctx_per_s": 38817,
+      "hot_relay_vctx_per_s": 89481,
+      "in_nvctx_per_s": 6248,
+      "tcp_ofo_queue": 7452,
+      "retrans_segs": 47,
+      "tcp_fast_retrans": 47,
+      "tcp_dsack_recv": 5,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 117,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 5,
+      "ready_s": 24.4,
+      "t1_mbps": 237.3,
+      "t2_mbps": 230.7,
+      "t3_mbps": 234.8,
+      "t4_mbps": 281.6,
+      "t4_split_mbps": [
+        244.9,
+        36.7
+      ],
+      "in_worker_cpu_t1_pct": 32.5,
+      "in_worker_cpu_t4_pct": 38.5,
+      "in_total_cpu_t1_pct": 276.4,
+      "in_endpoint_cpu_t1_pct": 28.4,
+      "host_cpu_t1_pct": 76.1,
+      "host_cpu_t4_pct": 81.3,
+      "top_relay_cpu_t4_pct": 217.1,
+      "in_vctx_per_s": 57305,
+      "out1_vctx_per_s": 36718,
+      "hot_relay_vctx_per_s": 80896,
+      "in_nvctx_per_s": 5986,
+      "tcp_ofo_queue": 8280,
+      "retrans_segs": 36,
+      "tcp_fast_retrans": 35,
+      "tcp_dsack_recv": 4,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 325,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 6,
+      "ready_s": 36.6,
+      "t1_mbps": 241.7,
+      "t2_mbps": 243.4,
+      "t3_mbps": 138.0,
+      "t4_mbps": 175.7,
+      "t4_split_mbps": [
+        90.4,
+        85.3
+      ],
+      "in_worker_cpu_t1_pct": 28.0,
+      "in_worker_cpu_t4_pct": 20.0,
+      "in_total_cpu_t1_pct": 286.8,
+      "in_endpoint_cpu_t1_pct": 28.9,
+      "host_cpu_t1_pct": 76.7,
+      "host_cpu_t4_pct": 88.3,
+      "top_relay_cpu_t4_pct": 157.3,
+      "in_vctx_per_s": 64089,
+      "out1_vctx_per_s": 36131,
+      "hot_relay_vctx_per_s": 81915,
+      "in_nvctx_per_s": 7305,
+      "tcp_ofo_queue": 5340,
+      "retrans_segs": 37,
+      "tcp_fast_retrans": 35,
+      "tcp_dsack_recv": 16,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 411,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 7,
+      "ready_s": 27.7,
+      "t1_mbps": 275.5,
+      "t2_mbps": 263.3,
+      "t3_mbps": 269.0,
+      "t4_mbps": 285.5,
+      "t4_split_mbps": [
+        208.8,
+        76.6
+      ],
+      "in_worker_cpu_t1_pct": 26.1,
+      "in_worker_cpu_t4_pct": 28.2,
+      "in_total_cpu_t1_pct": 300.3,
+      "in_endpoint_cpu_t1_pct": 29.4,
+      "host_cpu_t1_pct": 75.4,
+      "host_cpu_t4_pct": 79.8,
+      "top_relay_cpu_t4_pct": 145.3,
+      "in_vctx_per_s": 58467,
+      "out1_vctx_per_s": 36096,
+      "hot_relay_vctx_per_s": 54444,
+      "in_nvctx_per_s": 6868,
+      "tcp_ofo_queue": 6442,
+      "retrans_segs": 31,
+      "tcp_fast_retrans": 31,
+      "tcp_dsack_recv": 2,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 279,
+      "drops": 0
+    },
+    {
+      "sample": "S1",
+      "workers": 8,
+      "ready_s": 35.9,
+      "t1_mbps": 266.0,
+      "t2_mbps": 270.9,
+      "t3_mbps": 267.5,
+      "t4_mbps": 301.6,
+      "t4_split_mbps": [
+        49.2,
+        252.4
+      ],
+      "in_worker_cpu_t1_pct": 22.3,
+      "in_worker_cpu_t4_pct": 26.2,
+      "in_total_cpu_t1_pct": 299.1,
+      "in_endpoint_cpu_t1_pct": 29.7,
+      "host_cpu_t1_pct": 74.3,
+      "host_cpu_t4_pct": 80.3,
+      "top_relay_cpu_t4_pct": 243.9,
+      "in_vctx_per_s": 67767,
+      "out1_vctx_per_s": 38094,
+      "hot_relay_vctx_per_s": 80369,
+      "in_nvctx_per_s": 6528,
+      "tcp_ofo_queue": 7231,
+      "retrans_segs": 39,
+      "tcp_fast_retrans": 36,
+      "tcp_dsack_recv": 4,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 481,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 1,
+      "ready_s": 24.9,
+      "t1_mbps": 143.7,
+      "t2_mbps": 136.1,
+      "t3_mbps": 139.9,
+      "t4_mbps": 142.3,
+      "t4_split_mbps": [
+        110.2,
+        32.1
+      ],
+      "in_worker_cpu_t1_pct": 94.8,
+      "in_worker_cpu_t4_pct": 97.1,
+      "in_total_cpu_t1_pct": 227.0,
+      "in_endpoint_cpu_t1_pct": 32.3,
+      "host_cpu_t1_pct": 65.1,
+      "host_cpu_t4_pct": 67.0,
+      "top_relay_cpu_t4_pct": 199.2,
+      "in_vctx_per_s": 109897,
+      "out1_vctx_per_s": 88171,
+      "hot_relay_vctx_per_s": 145765,
+      "in_nvctx_per_s": 3320,
+      "tcp_ofo_queue": 1421,
+      "retrans_segs": 20,
+      "tcp_fast_retrans": 20,
+      "tcp_dsack_recv": 0,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 82,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 2,
+      "ready_s": 6.8,
+      "t1_mbps": 208.5,
+      "t2_mbps": 206.0,
+      "t3_mbps": 202.7,
+      "t4_mbps": 221.7,
+      "t4_split_mbps": [
+        137.6,
+        84.2
+      ],
+      "in_worker_cpu_t1_pct": 71.9,
+      "in_worker_cpu_t4_pct": 78.2,
+      "in_total_cpu_t1_pct": 276.5,
+      "in_endpoint_cpu_t1_pct": 34.9,
+      "host_cpu_t1_pct": 72.4,
+      "host_cpu_t4_pct": 76.5,
+      "top_relay_cpu_t4_pct": 161.5,
+      "in_vctx_per_s": 82891,
+      "out1_vctx_per_s": 57765,
+      "hot_relay_vctx_per_s": 81752,
+      "in_nvctx_per_s": 5802,
+      "tcp_ofo_queue": 4063,
+      "retrans_segs": 191,
+      "tcp_fast_retrans": 191,
+      "tcp_dsack_recv": 156,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 214,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 3,
+      "ready_s": 23.9,
+      "t1_mbps": 234.7,
+      "t2_mbps": 233.6,
+      "t3_mbps": 221.3,
+      "t4_mbps": 245.6,
+      "t4_split_mbps": [
+        58.2,
+        187.5
+      ],
+      "in_worker_cpu_t1_pct": 52.7,
+      "in_worker_cpu_t4_pct": 56.4,
+      "in_total_cpu_t1_pct": 284.5,
+      "in_endpoint_cpu_t1_pct": 32.1,
+      "host_cpu_t1_pct": 73.8,
+      "host_cpu_t4_pct": 77.9,
+      "top_relay_cpu_t4_pct": 240.3,
+      "in_vctx_per_s": 72756,
+      "out1_vctx_per_s": 46445,
+      "hot_relay_vctx_per_s": 98072,
+      "in_nvctx_per_s": 5680,
+      "tcp_ofo_queue": 4864,
+      "retrans_segs": 42,
+      "tcp_fast_retrans": 41,
+      "tcp_dsack_recv": 15,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 247,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 4,
+      "ready_s": 23.5,
+      "t1_mbps": 238.0,
+      "t2_mbps": 262.4,
+      "t3_mbps": 249.8,
+      "t4_mbps": 285.2,
+      "t4_split_mbps": [
+        60.8,
+        224.4
+      ],
+      "in_worker_cpu_t1_pct": 39.3,
+      "in_worker_cpu_t4_pct": 49.1,
+      "in_total_cpu_t1_pct": 270.8,
+      "in_endpoint_cpu_t1_pct": 28.9,
+      "host_cpu_t1_pct": 75.4,
+      "host_cpu_t4_pct": 80.1,
+      "top_relay_cpu_t4_pct": 196.5,
+      "in_vctx_per_s": 57561,
+      "out1_vctx_per_s": 37422,
+      "hot_relay_vctx_per_s": 64003,
+      "in_nvctx_per_s": 6551,
+      "tcp_ofo_queue": 8312,
+      "retrans_segs": 58,
+      "tcp_fast_retrans": 57,
+      "tcp_dsack_recv": 25,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 26,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 5,
+      "ready_s": 51.4,
+      "t1_mbps": 270.7,
+      "t2_mbps": 270.6,
+      "t3_mbps": 258.2,
+      "t4_mbps": 292.7,
+      "t4_split_mbps": [
+        74.2,
+        218.5
+      ],
+      "in_worker_cpu_t1_pct": 35.2,
+      "in_worker_cpu_t4_pct": 39.7,
+      "in_total_cpu_t1_pct": 296.0,
+      "in_endpoint_cpu_t1_pct": 30.2,
+      "host_cpu_t1_pct": 75.5,
+      "host_cpu_t4_pct": 79.4,
+      "top_relay_cpu_t4_pct": 199.6,
+      "in_vctx_per_s": 58496,
+      "out1_vctx_per_s": 37111,
+      "hot_relay_vctx_per_s": 53110,
+      "in_nvctx_per_s": 6321,
+      "tcp_ofo_queue": 6539,
+      "retrans_segs": 36,
+      "tcp_fast_retrans": 36,
+      "tcp_dsack_recv": 3,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 216,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 6,
+      "ready_s": 24.5,
+      "t1_mbps": 278.1,
+      "t2_mbps": 271.0,
+      "t3_mbps": 264.8,
+      "t4_mbps": 279.4,
+      "t4_split_mbps": [
+        63.1,
+        216.3
+      ],
+      "in_worker_cpu_t1_pct": 30.8,
+      "in_worker_cpu_t4_pct": 31.6,
+      "in_total_cpu_t1_pct": 315.4,
+      "in_endpoint_cpu_t1_pct": 31.6,
+      "host_cpu_t1_pct": 74.2,
+      "host_cpu_t4_pct": 80.8,
+      "top_relay_cpu_t4_pct": 190.4,
+      "in_vctx_per_s": 73368,
+      "out1_vctx_per_s": 38693,
+      "hot_relay_vctx_per_s": 85175,
+      "in_nvctx_per_s": 6147,
+      "tcp_ofo_queue": 7276,
+      "retrans_segs": 37,
+      "tcp_fast_retrans": 37,
+      "tcp_dsack_recv": 0,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 181,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 7,
+      "ready_s": 26.6,
+      "t1_mbps": 260.4,
+      "t2_mbps": 252.2,
+      "t3_mbps": 262.4,
+      "t4_mbps": 280.0,
+      "t4_split_mbps": [
+        210.7,
+        69.3
+      ],
+      "in_worker_cpu_t1_pct": 24.4,
+      "in_worker_cpu_t4_pct": 27.2,
+      "in_total_cpu_t1_pct": 282.5,
+      "in_endpoint_cpu_t1_pct": 27.6,
+      "host_cpu_t1_pct": 76.4,
+      "host_cpu_t4_pct": 79.7,
+      "top_relay_cpu_t4_pct": 152.3,
+      "in_vctx_per_s": 54657,
+      "out1_vctx_per_s": 33367,
+      "hot_relay_vctx_per_s": 45258,
+      "in_nvctx_per_s": 7468,
+      "tcp_ofo_queue": 8231,
+      "retrans_segs": 147,
+      "tcp_fast_retrans": 147,
+      "tcp_dsack_recv": 117,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 56,
+      "drops": 0
+    },
+    {
+      "sample": "S2",
+      "workers": 8,
+      "ready_s": 28.2,
+      "t1_mbps": 246.1,
+      "t2_mbps": 237.8,
+      "t3_mbps": 266.6,
+      "t4_mbps": 278.1,
+      "t4_split_mbps": [
+        77.9,
+        200.2
+      ],
+      "in_worker_cpu_t1_pct": 21.2,
+      "in_worker_cpu_t4_pct": 24.6,
+      "in_total_cpu_t1_pct": 283.9,
+      "in_endpoint_cpu_t1_pct": 27.8,
+      "host_cpu_t1_pct": 75.7,
+      "host_cpu_t4_pct": 79.5,
+      "top_relay_cpu_t4_pct": 225.6,
+      "in_vctx_per_s": 58517,
+      "out1_vctx_per_s": 33937,
+      "hot_relay_vctx_per_s": 71156,
+      "in_nvctx_per_s": 6150,
+      "tcp_ofo_queue": 5468,
+      "retrans_segs": 35,
+      "tcp_fast_retrans": 33,
+      "tcp_dsack_recv": 8,
+      "tcp_timeouts": 0,
+      "in_out_rsts": 26,
+      "drops": 0
+    }
+  ],
+  "samples_per_worker": 2,
+  "summary_by_workers": {
+    "1": {
+      "workers": 1,
+      "samples": 2,
+      "throughput_mbps": {
+        "t1_1stream": {
+          "median": 138.8,
+          "mean": 138.8,
+          "min": 133.8,
+          "max": 143.7
+        },
+        "t2_reverse": {
+          "median": 133.6,
+          "mean": 133.6,
+          "min": 131.2,
+          "max": 136.1
+        },
+        "t3_4stream": {
+          "median": 137.2,
+          "mean": 137.2,
+          "min": 134.6,
+          "max": 139.9
+        },
+        "t4_dual_clients": {
+          "median": 140.4,
+          "mean": 140.4,
+          "min": 138.6,
+          "max": 142.3
+        }
+      },
+      "cpu_pct": {
+        "in_worker_t1": {
+          "median": 92.7,
+          "mean": 92.7,
+          "min": 90.6,
+          "max": 94.8
+        },
+        "in_worker_t4": {
+          "median": 96.2,
+          "mean": 96.2,
+          "min": 95.2,
+          "max": 97.1
+        },
+        "in_total_t1": {
+          "median": 220.6,
+          "mean": 220.6,
+          "min": 214.1,
+          "max": 227.0
+        },
+        "host_t1": {
+          "median": 67.9,
+          "mean": 67.9,
+          "min": 65.1,
+          "max": 70.8
+        },
+        "host_t4": {
+          "median": 70.5,
+          "mean": 70.5,
+          "min": 67.0,
+          "max": 73.9
+        },
+        "top_relay_t4": {
+          "median": 178.8,
+          "mean": 178.8,
+          "min": 158.3,
+          "max": 199.2
+        }
+      },
+      "vctx_per_s": {
+        "client_inbound": {
+          "median": 101310,
+          "mean": 101310.5,
+          "min": 92724,
+          "max": 109897
+        },
+        "client_outbound_1": {
+          "median": 80468,
+          "mean": 80468,
+          "min": 72765,
+          "max": 88171
+        },
+        "hot_relay": {
+          "median": 124500,
+          "mean": 124500.5,
+          "min": 103236,
+          "max": 145765
+        }
+      },
+      "tcp_ofo_queue": {
+        "median": 1046,
+        "mean": 1046.5,
+        "min": 672,
+        "max": 1421
+      },
+      "retrans_segs": {
+        "median": 16,
+        "mean": 15.5,
+        "min": 11,
+        "max": 20
+      },
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    "2": {
+      "workers": 2,
+      "samples": 2,
+      "throughput_mbps": {
+        "t1_1stream": {
+          "median": 197.6,
+          "mean": 197.6,
+          "min": 186.6,
+          "max": 208.5
+        },
+        "t2_reverse": {
+          "median": 195.8,
+          "mean": 195.8,
+          "min": 185.7,
+          "max": 206.0
+        },
+        "t3_4stream": {
+          "median": 193.6,
+          "mean": 193.6,
+          "min": 184.5,
+          "max": 202.7
+        },
+        "t4_dual_clients": {
+          "median": 221.2,
+          "mean": 221.2,
+          "min": 220.8,
+          "max": 221.7
+        }
+      },
+      "cpu_pct": {
+        "in_worker_t1": {
+          "median": 68.6,
+          "mean": 68.6,
+          "min": 65.3,
+          "max": 71.9
+        },
+        "in_worker_t4": {
+          "median": 77.6,
+          "mean": 77.6,
+          "min": 77.0,
+          "max": 78.2
+        },
+        "in_total_t1": {
+          "median": 267.1,
+          "mean": 267.1,
+          "min": 257.8,
+          "max": 276.5
+        },
+        "host_t1": {
+          "median": 73.9,
+          "mean": 73.9,
+          "min": 72.4,
+          "max": 75.4
+        },
+        "host_t4": {
+          "median": 78.0,
+          "mean": 78.0,
+          "min": 76.5,
+          "max": 79.6
+        },
+        "top_relay_t4": {
+          "median": 172.8,
+          "mean": 172.8,
+          "min": 161.5,
+          "max": 184.2
+        }
+      },
+      "vctx_per_s": {
+        "client_inbound": {
+          "median": 80603,
+          "mean": 80603,
+          "min": 78315,
+          "max": 82891
+        },
+        "client_outbound_1": {
+          "median": 53310,
+          "mean": 53309.5,
+          "min": 48854,
+          "max": 57765
+        },
+        "hot_relay": {
+          "median": 87644,
+          "mean": 87643.5,
+          "min": 81752,
+          "max": 93535
+        }
+      },
+      "tcp_ofo_queue": {
+        "median": 4475,
+        "mean": 4475,
+        "min": 4063,
+        "max": 4887
+      },
+      "retrans_segs": {
+        "median": 110,
+        "mean": 110,
+        "min": 29,
+        "max": 191
+      },
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    "3": {
+      "workers": 3,
+      "samples": 2,
+      "throughput_mbps": {
+        "t1_1stream": {
+          "median": 220.6,
+          "mean": 220.6,
+          "min": 206.4,
+          "max": 234.7
+        },
+        "t2_reverse": {
+          "median": 221.7,
+          "mean": 221.7,
+          "min": 209.8,
+          "max": 233.6
+        },
+        "t3_4stream": {
+          "median": 219.3,
+          "mean": 219.3,
+          "min": 217.3,
+          "max": 221.3
+        },
+        "t4_dual_clients": {
+          "median": 220.6,
+          "mean": 220.6,
+          "min": 195.5,
+          "max": 245.6
+        }
+      },
+      "cpu_pct": {
+        "in_worker_t1": {
+          "median": 50.0,
+          "mean": 50.0,
+          "min": 47.2,
+          "max": 52.7
+        },
+        "in_worker_t4": {
+          "median": 50.6,
+          "mean": 50.6,
+          "min": 44.8,
+          "max": 56.4
+        },
+        "in_total_t1": {
+          "median": 271.9,
+          "mean": 271.9,
+          "min": 259.4,
+          "max": 284.5
+        },
+        "host_t1": {
+          "median": 74.8,
+          "mean": 74.8,
+          "min": 73.8,
+          "max": 75.7
+        },
+        "host_t4": {
+          "median": 80.8,
+          "mean": 80.8,
+          "min": 77.9,
+          "max": 83.6
+        },
+        "top_relay_t4": {
+          "median": 218.2,
+          "mean": 218.2,
+          "min": 196.2,
+          "max": 240.3
+        }
+      },
+      "vctx_per_s": {
+        "client_inbound": {
+          "median": 70256,
+          "mean": 70256.5,
+          "min": 67757,
+          "max": 72756
+        },
+        "client_outbound_1": {
+          "median": 43493,
+          "mean": 43493,
+          "min": 40541,
+          "max": 46445
+        },
+        "hot_relay": {
+          "median": 94790,
+          "mean": 94789.5,
+          "min": 91507,
+          "max": 98072
+        }
+      },
+      "tcp_ofo_queue": {
+        "median": 3458,
+        "mean": 3457.5,
+        "min": 2051,
+        "max": 4864
+      },
+      "retrans_segs": {
+        "median": 50,
+        "mean": 49.5,
+        "min": 42,
+        "max": 57
+      },
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    "4": {
+      "workers": 4,
+      "samples": 2,
+      "throughput_mbps": {
+        "t1_1stream": {
+          "median": 234.4,
+          "mean": 234.4,
+          "min": 230.9,
+          "max": 238.0
+        },
+        "t2_reverse": {
+          "median": 249.2,
+          "mean": 249.2,
+          "min": 236.0,
+          "max": 262.4
+        },
+        "t3_4stream": {
+          "median": 240.9,
+          "mean": 240.9,
+          "min": 232.0,
+          "max": 249.8
+        },
+        "t4_dual_clients": {
+          "median": 260.6,
+          "mean": 260.6,
+          "min": 236.0,
+          "max": 285.2
+        }
+      },
+      "cpu_pct": {
+        "in_worker_t1": {
+          "median": 39.6,
+          "mean": 39.6,
+          "min": 39.3,
+          "max": 39.9
+        },
+        "in_worker_t4": {
+          "median": 45.1,
+          "mean": 45.1,
+          "min": 41.1,
+          "max": 49.1
+        },
+        "in_total_t1": {
+          "median": 276.1,
+          "mean": 276.1,
+          "min": 270.8,
+          "max": 281.5
+        },
+        "host_t1": {
+          "median": 75.2,
+          "mean": 75.2,
+          "min": 74.9,
+          "max": 75.4
+        },
+        "host_t4": {
+          "median": 79.7,
+          "mean": 79.7,
+          "min": 79.3,
+          "max": 80.1
+        },
+        "top_relay_t4": {
+          "median": 215.1,
+          "mean": 215.1,
+          "min": 196.5,
+          "max": 233.7
+        }
+      },
+      "vctx_per_s": {
+        "client_inbound": {
+          "median": 62622,
+          "mean": 62622.5,
+          "min": 57561,
+          "max": 67684
+        },
+        "client_outbound_1": {
+          "median": 38120,
+          "mean": 38119.5,
+          "min": 37422,
+          "max": 38817
+        },
+        "hot_relay": {
+          "median": 76742,
+          "mean": 76742,
+          "min": 64003,
+          "max": 89481
+        }
+      },
+      "tcp_ofo_queue": {
+        "median": 7882,
+        "mean": 7882,
+        "min": 7452,
+        "max": 8312
+      },
+      "retrans_segs": {
+        "median": 52,
+        "mean": 52.5,
+        "min": 47,
+        "max": 58
+      },
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    "5": {
+      "workers": 5,
+      "samples": 2,
+      "throughput_mbps": {
+        "t1_1stream": {
+          "median": 254.0,
+          "mean": 254.0,
+          "min": 237.3,
+          "max": 270.7
+        },
+        "t2_reverse": {
+          "median": 250.7,
+          "mean": 250.7,
+          "min": 230.7,
+          "max": 270.6
+        },
+        "t3_4stream": {
+          "median": 246.5,
+          "mean": 246.5,
+          "min": 234.8,
+          "max": 258.2
+        },
+        "t4_dual_clients": {
+          "median": 287.1,
+          "mean": 287.1,
+          "min": 281.6,
+          "max": 292.7
+        }
+      },
+      "cpu_pct": {
+        "in_worker_t1": {
+          "median": 33.9,
+          "mean": 33.9,
+          "min": 32.5,
+          "max": 35.2
+        },
+        "in_worker_t4": {
+          "median": 39.1,
+          "mean": 39.1,
+          "min": 38.5,
+          "max": 39.7
+        },
+        "in_total_t1": {
+          "median": 286.2,
+          "mean": 286.2,
+          "min": 276.4,
+          "max": 296.0
+        },
+        "host_t1": {
+          "median": 75.8,
+          "mean": 75.8,
+          "min": 75.5,
+          "max": 76.1
+        },
+        "host_t4": {
+          "median": 80.3,
+          "mean": 80.3,
+          "min": 79.4,
+          "max": 81.3
+        },
+        "top_relay_t4": {
+          "median": 208.3,
+          "mean": 208.3,
+          "min": 199.6,
+          "max": 217.1
+        }
+      },
+      "vctx_per_s": {
+        "client_inbound": {
+          "median": 57900,
+          "mean": 57900.5,
+          "min": 57305,
+          "max": 58496
+        },
+        "client_outbound_1": {
+          "median": 36914,
+          "mean": 36914.5,
+          "min": 36718,
+          "max": 37111
+        },
+        "hot_relay": {
+          "median": 67003,
+          "mean": 67003,
+          "min": 53110,
+          "max": 80896
+        }
+      },
+      "tcp_ofo_queue": {
+        "median": 7410,
+        "mean": 7409.5,
+        "min": 6539,
+        "max": 8280
+      },
+      "retrans_segs": {
+        "median": 36,
+        "mean": 36,
+        "min": 36,
+        "max": 36
+      },
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    "6": {
+      "workers": 6,
+      "samples": 2,
+      "throughput_mbps": {
+        "t1_1stream": {
+          "median": 259.9,
+          "mean": 259.9,
+          "min": 241.7,
+          "max": 278.1
+        },
+        "t2_reverse": {
+          "median": 257.2,
+          "mean": 257.2,
+          "min": 243.4,
+          "max": 271.0
+        },
+        "t3_4stream": {
+          "median": 201.4,
+          "mean": 201.4,
+          "min": 138.0,
+          "max": 264.8
+        },
+        "t4_dual_clients": {
+          "median": 227.5,
+          "mean": 227.5,
+          "min": 175.7,
+          "max": 279.4
+        }
+      },
+      "cpu_pct": {
+        "in_worker_t1": {
+          "median": 29.4,
+          "mean": 29.4,
+          "min": 28.0,
+          "max": 30.8
+        },
+        "in_worker_t4": {
+          "median": 25.8,
+          "mean": 25.8,
+          "min": 20.0,
+          "max": 31.6
+        },
+        "in_total_t1": {
+          "median": 301.1,
+          "mean": 301.1,
+          "min": 286.8,
+          "max": 315.4
+        },
+        "host_t1": {
+          "median": 75.5,
+          "mean": 75.5,
+          "min": 74.2,
+          "max": 76.7
+        },
+        "host_t4": {
+          "median": 84.5,
+          "mean": 84.5,
+          "min": 80.8,
+          "max": 88.3
+        },
+        "top_relay_t4": {
+          "median": 173.9,
+          "mean": 173.9,
+          "min": 157.3,
+          "max": 190.4
+        }
+      },
+      "vctx_per_s": {
+        "client_inbound": {
+          "median": 68728,
+          "mean": 68728.5,
+          "min": 64089,
+          "max": 73368
+        },
+        "client_outbound_1": {
+          "median": 37412,
+          "mean": 37412,
+          "min": 36131,
+          "max": 38693
+        },
+        "hot_relay": {
+          "median": 83545,
+          "mean": 83545,
+          "min": 81915,
+          "max": 85175
+        }
+      },
+      "tcp_ofo_queue": {
+        "median": 6308,
+        "mean": 6308,
+        "min": 5340,
+        "max": 7276
+      },
+      "retrans_segs": {
+        "median": 37,
+        "mean": 37,
+        "min": 37,
+        "max": 37
+      },
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    "7": {
+      "workers": 7,
+      "samples": 2,
+      "throughput_mbps": {
+        "t1_1stream": {
+          "median": 267.9,
+          "mean": 267.9,
+          "min": 260.4,
+          "max": 275.5
+        },
+        "t2_reverse": {
+          "median": 257.8,
+          "mean": 257.8,
+          "min": 252.2,
+          "max": 263.3
+        },
+        "t3_4stream": {
+          "median": 265.7,
+          "mean": 265.7,
+          "min": 262.4,
+          "max": 269.0
+        },
+        "t4_dual_clients": {
+          "median": 282.8,
+          "mean": 282.8,
+          "min": 280.0,
+          "max": 285.5
+        }
+      },
+      "cpu_pct": {
+        "in_worker_t1": {
+          "median": 25.2,
+          "mean": 25.2,
+          "min": 24.4,
+          "max": 26.1
+        },
+        "in_worker_t4": {
+          "median": 27.7,
+          "mean": 27.7,
+          "min": 27.2,
+          "max": 28.2
+        },
+        "in_total_t1": {
+          "median": 291.4,
+          "mean": 291.4,
+          "min": 282.5,
+          "max": 300.3
+        },
+        "host_t1": {
+          "median": 75.9,
+          "mean": 75.9,
+          "min": 75.4,
+          "max": 76.4
+        },
+        "host_t4": {
+          "median": 79.8,
+          "mean": 79.8,
+          "min": 79.7,
+          "max": 79.8
+        },
+        "top_relay_t4": {
+          "median": 148.8,
+          "mean": 148.8,
+          "min": 145.3,
+          "max": 152.3
+        }
+      },
+      "vctx_per_s": {
+        "client_inbound": {
+          "median": 56562,
+          "mean": 56562,
+          "min": 54657,
+          "max": 58467
+        },
+        "client_outbound_1": {
+          "median": 34732,
+          "mean": 34731.5,
+          "min": 33367,
+          "max": 36096
+        },
+        "hot_relay": {
+          "median": 49851,
+          "mean": 49851,
+          "min": 45258,
+          "max": 54444
+        }
+      },
+      "tcp_ofo_queue": {
+        "median": 7336,
+        "mean": 7336.5,
+        "min": 6442,
+        "max": 8231
+      },
+      "retrans_segs": {
+        "median": 89,
+        "mean": 89,
+        "min": 31,
+        "max": 147
+      },
+      "tcp_timeouts": 0,
+      "drops": 0
+    },
+    "8": {
+      "workers": 8,
+      "samples": 2,
+      "throughput_mbps": {
+        "t1_1stream": {
+          "median": 256.1,
+          "mean": 256.1,
+          "min": 246.1,
+          "max": 266.0
+        },
+        "t2_reverse": {
+          "median": 254.3,
+          "mean": 254.3,
+          "min": 237.8,
+          "max": 270.9
+        },
+        "t3_4stream": {
+          "median": 267.1,
+          "mean": 267.1,
+          "min": 266.6,
+          "max": 267.5
+        },
+        "t4_dual_clients": {
+          "median": 289.9,
+          "mean": 289.9,
+          "min": 278.1,
+          "max": 301.6
+        }
+      },
+      "cpu_pct": {
+        "in_worker_t1": {
+          "median": 21.8,
+          "mean": 21.8,
+          "min": 21.2,
+          "max": 22.3
+        },
+        "in_worker_t4": {
+          "median": 25.4,
+          "mean": 25.4,
+          "min": 24.6,
+          "max": 26.2
+        },
+        "in_total_t1": {
+          "median": 291.5,
+          "mean": 291.5,
+          "min": 283.9,
+          "max": 299.1
+        },
+        "host_t1": {
+          "median": 75.0,
+          "mean": 75.0,
+          "min": 74.3,
+          "max": 75.7
+        },
+        "host_t4": {
+          "median": 79.9,
+          "mean": 79.9,
+          "min": 79.5,
+          "max": 80.3
+        },
+        "top_relay_t4": {
+          "median": 234.8,
+          "mean": 234.8,
+          "min": 225.6,
+          "max": 243.9
+        }
+      },
+      "vctx_per_s": {
+        "client_inbound": {
+          "median": 63142,
+          "mean": 63142,
+          "min": 58517,
+          "max": 67767
+        },
+        "client_outbound_1": {
+          "median": 36016,
+          "mean": 36015.5,
+          "min": 33937,
+          "max": 38094
+        },
+        "hot_relay": {
+          "median": 75762,
+          "mean": 75762.5,
+          "min": 71156,
+          "max": 80369
+        }
+      },
+      "tcp_ofo_queue": {
+        "median": 6350,
+        "mean": 6349.5,
+        "min": 5468,
+        "max": 7231
+      },
+      "retrans_segs": {
+        "median": 37,
+        "mean": 37,
+        "min": 35,
+        "max": 39
+      },
+      "tcp_timeouts": 0,
+      "drops": 0
+    }
+  }
+}

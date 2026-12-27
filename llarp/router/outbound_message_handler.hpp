@@ -95,6 +95,9 @@ namespace llarp
     runtime::Actor&
     actor();
 
+    OutboundQueueStats
+    GetQueueStats() const override;
+
    private:
     struct SendWaiter
     {
@@ -127,16 +130,7 @@ namespace llarp
       operator>(const MessageQueueEntry& other) const;
     };
 
-    struct MessageQueueStats
-    {
-      uint64_t queued = 0;
-      uint64_t dropped = 0;
-      uint64_t sent = 0;
-      uint32_t queueWatermark = 0;
-
-      uint32_t perTickMax = 0;
-      uint32_t numTicks = 0;
-    };
+    using MessageQueueStats = OutboundQueueStats;
 
     using MessageQueue = util::descending_priority_queue<MessageQueueEntry>;
 

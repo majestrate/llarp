@@ -67,11 +67,18 @@ namespace llarp::path
   class PathWorker
   {
     using Ptr_t = std::weak_ptr<Path>;
-    using SubmitQueue_t = thread::Queue<std::pair<Ptr_t, IHopHandler::TrafficEvent_t>>;
+    struct UpstreamItem
+    {
+      Ptr_t path;
+      IHopHandler::TrafficEvent_t ev;
+      uint16_t priority = 0;
+    };
+    using UpstreamSubmitQueue_t = thread::Queue<UpstreamItem>;
+    using DownstreamSubmitQueue_t = thread::Queue<std::pair<Ptr_t, IHopHandler::TrafficEvent_t>>;
     thread::Queue<std::pair<Ptr_t, RelayUpstreamMessage>> m_UpstreamGather;
     thread::Queue<std::pair<Ptr_t, RelayDownstreamMessage>> m_DownstreamGather;
-    std::vector<std::unique_ptr<SubmitQueue_t>> m_UpstreamShards;
-    std::vector<std::unique_ptr<SubmitQueue_t>> m_DownstreamShards;
+    std::vector<std::unique_ptr<UpstreamSubmitQueue_t>> m_UpstreamShards;
+    std::vector<std::unique_ptr<DownstreamSubmitQueue_t>> m_DownstreamShards;
     std::vector<std::jthread> m_Workers;
     std::atomic<size_t> m_NumUpstreamShards{0};
     std::atomic<size_t> m_NumDownstreamShards{0};
@@ -106,7 +113,7 @@ namespace llarp::path
     void
     Start(size_t upstream_threads, size_t downstream_threads);
     void
-    SubmitUpstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev);
+    SubmitUpstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev, uint16_t priority = 0);
     void
     SubmitDownstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev);
   };
@@ -244,7 +251,8 @@ namespace llarp::path
     /// Submit a pre-encoded routing message directly to the path worker.
     /// Must be called on owningActor().
     bool
-    SubmitEncodedUpstream(std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r);
+    SubmitEncodedUpstream(
+        std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r, uint16_t priority = 0);
 
     /// Enqueue a downstream message chunk for ordered single-consumer processing on
     /// owningActor(), preserving per-path packet order across interleaved chunks.

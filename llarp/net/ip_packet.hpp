@@ -324,4 +324,9 @@ namespace llarp::net
   uint16_t
   ipchksum(const byte_t* buf, size_t sz, uint32_t sum = 0);
 
+  /// Return true if `pkt` is a well-formed, unfragmented IPv4 or IPv6 TCP packet carrying
+  /// zero TCP payload bytes and at least one control flag (ACK/SYN/FIN/RST) within 128 bytes.
+  bool
+  IsSmallTCPControlPacket(std::span<const byte_t> pkt) noexcept;
+
 }  // namespace llarp::net
