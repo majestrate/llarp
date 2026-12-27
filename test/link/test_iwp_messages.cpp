@@ -551,6 +551,12 @@ namespace llarp::iwp
     {
       return s.DecryptMessageInPlace(pkt);
     }
+
+    static bool
+    AcceptNonce(Session& s, const ILinkSession::Packet_t& pkt)
+    {
+      return s.AcceptPacketNonce(pkt);
+    }
   };
 }  // namespace llarp::iwp
 
@@ -754,4 +760,20 @@ TEST_CASE("IWP decrypt rejects short packets", "[iwp]")
   IWPSessionTestFixture f;
   ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead - 1, byte_t{0});
   REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, pkt));
+}
+
+TEST_CASE("IWP drops replayed packet nonces including unused tail mutations", "[iwp]")
+{
+  IWPSessionTestFixture f;
+  ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead, byte_t{0});
+  std::fill_n(pkt.begin() + HMACSIZE, NONCESIZE, byte_t{0x5a});
+
+  REQUIRE(SessionTestPeer::AcceptNonce(*f.session, pkt));
+  REQUIRE_FALSE(SessionTestPeer::AcceptNonce(*f.session, pkt));
+
+  pkt[HMACSIZE + NONCESIZE] ^= 0xff;
+  REQUIRE_FALSE(SessionTestPeer::AcceptNonce(*f.session, pkt));
+
+  pkt[HMACSIZE] ^= 0x01;
+  REQUIRE(SessionTestPeer::AcceptNonce(*f.session, pkt));
 }

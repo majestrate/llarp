@@ -979,7 +979,7 @@ namespace llarp::iwp
   bool
   Session::HandleCreateSessionRequest(Packet_t pkt)
   {
-    if (not DecryptMessageInPlace(pkt))
+    if (not DecryptMessageInPlace(pkt) or not AcceptPacketNonce(pkt))
     {
       log::error(
           logcat,
@@ -1078,7 +1078,7 @@ namespace llarp::iwp
       co_return false;
     }
     Packet_t reply(token.size() + PacketOverhead);
-    if (not DecryptMessageInPlace(pkt))
+    if (not DecryptMessageInPlace(pkt) or not AcceptPacketNonce(pkt))
     {
       log::error(
           logcat, "{} intro ack decrypt failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
@@ -1135,6 +1135,30 @@ namespace llarp::iwp
     curbuf = curbuf.subspan(32);
     log::trace(logcat, "decrypt: {} bytes from {}", curbuf.size(), m_RemoteAddr);
     return CryptoManager::instance()->xchacha20(curbuf, m_SessionKey, N);
+  }
+
+  bool
+  Session::AcceptPacketNonce(const Packet_t& pkt)
+  {
+    if (pkt.size() < PacketOverhead)
+      return false;
+    TunnelNonce N{};
+    // XChaCha20 consumes only the first NONCESIZE bytes; ignore the unused tail so
+    // an on-path hop cannot bypass replay checks by mutating bytes 24-31.
+    std::ranges::copy(std::span{pkt.data() + HMACSIZE, NONCESIZE}, N.begin());
+    constexpr size_t MaxSeenNonces = 4096;
+    if (not m_SeenNonces.insert(N).second)
+    {
+      log::debug(logcat, "replayed nonce from {}", m_RemoteAddr);
+      return false;
+    }
+    m_NonceOrder.push_back(N);
+    if (m_NonceOrder.size() > MaxSeenNonces)
+    {
+      m_SeenNonces.erase(m_NonceOrder.front());
+      m_NonceOrder.pop_front();
+    }
+    return true;
   }
 
   runtime::Task<void>
@@ -1205,6 +1229,8 @@ namespace llarp::iwp
         log::error(logcat, "short plaintext command packet from {}", m_RemoteAddr);
         continue;
       }
+      if (not AcceptPacketNonce(result))
+        continue;
 
       log::debug(
           logcat, "Command {} from {}", static_cast<int>(result[PacketOverhead + 1]), m_RemoteAddr);
@@ -1594,7 +1620,7 @@ namespace llarp::iwp
         {
           // initial data
           // enter introduction phase
-          if (DecryptMessageInPlace(data))
+          if (DecryptMessageInPlace(data) and AcceptPacketNonce(data))
           {
             if (not co_await HandleGotIntro(std::move(data)))
               co_return false;

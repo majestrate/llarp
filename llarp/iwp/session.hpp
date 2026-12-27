@@ -5,6 +5,8 @@
 #include <llarp/iwp/message_buffer.hpp>
 
 #include <concepts>
+#include <cstring>
+#include <deque>
 #include <map>
 #include <ranges>
 #include <set>
@@ -21,6 +23,17 @@ namespace llarp::iwp
 {
   /// packet crypto overhead size
   static constexpr size_t PacketOverhead = HMACSIZE + TUNNONCESIZE;
+
+  struct TunnelNonceHash
+  {
+    size_t
+    operator()(const TunnelNonce& nonce) const noexcept
+    {
+      size_t h = 0;
+      std::memcpy(&h, nonce.data(), sizeof(h));
+      return h;
+    }
+  };
   /// creates a packet with plaintext size + wire overhead + random pad
   ILinkSession::Packet_t
   CreatePacket(Command cmd, size_t plainsize, size_t min_pad = 16, size_t pad_variance = 16);
@@ -314,6 +327,9 @@ namespace llarp::iwp
 
     /// session key
     SharedSecret m_SessionKey;
+    /// recently accepted packet nonces, used to drop replays
+    std::unordered_set<TunnelNonce, TunnelNonceHash> m_SeenNonces;
+    std::deque<TunnelNonce> m_NonceOrder;
     /// session token
     AlignedBuffer<24> token;
 
@@ -349,6 +365,9 @@ namespace llarp::iwp
 
     bool
     DecryptMessageInPlace(Packet_t& pkt);
+
+    bool
+    AcceptPacketNonce(const Packet_t& pkt);
 
     runtime::Task<void>
     HandleRecvMsgCompleted(InboundMessage& msg);
