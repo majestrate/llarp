@@ -17,8 +17,8 @@ namespace llarp
     const size_t s = std::min(lhs.size(), rhs.size());
     for (size_t i = 0; i < s; ++i)
     {
-      auto l = std::tolower(lhs[i]);
-      auto r = std::tolower(rhs[i]);
+      auto l = std::tolower(static_cast<unsigned char>(lhs[i]));
+      auto r = std::tolower(static_cast<unsigned char>(rhs[i]));
 
       if (l < r)
       {

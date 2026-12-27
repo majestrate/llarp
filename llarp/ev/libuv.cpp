@@ -692,7 +692,7 @@ namespace llarp::uv
     }
   };
 
-  class UVWakeup final : public EventLoopWakeup
+  class UVWakeup final : public EventLoopWakeup, public std::enable_shared_from_this<UVWakeup>
   {
     struct Waiter
     {
@@ -700,11 +700,45 @@ namespace llarp::uv
       bool ok = false;
     };
 
+    static constexpr uint32_t ClosingBit = 1u << 31u;
+
     Loop& m_Loop;
     util::AtomicSharedPtr<uvw::AsyncHandle> async;
+    std::atomic<uint32_t> m_SendState{0};
     std::atomic<bool> m_Stopped{false};
     std::atomic<bool> m_Pending{false};
     std::atomic<Waiter*> m_Waiter{nullptr};
+
+    void
+    send_async()
+    {
+      uint32_t state = m_SendState.load(std::memory_order_acquire);
+      while ((state & ClosingBit) == 0)
+      {
+        if (m_SendState.compare_exchange_weak(
+                state, state + 1, std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+          if (auto h = async.load(std::memory_order_acquire))
+            h->send();
+          m_SendState.fetch_sub(1, std::memory_order_release);
+          return;
+        }
+      }
+    }
+
+    void
+    close_async_on_loop()
+    {
+      m_SendState.fetch_or(ClosingBit, std::memory_order_acq_rel);
+      while ((m_SendState.load(std::memory_order_acquire) & ~ClosingBit) != 0)
+        std::this_thread::yield();
+      if (auto h = async.exchange(nullptr, std::memory_order_acq_rel))
+      {
+        h->clear();
+        if (not h->closing())
+          h->close();
+      }
+    }
 
     void
     OnAsync()
@@ -716,12 +750,7 @@ namespace llarp::uv
           w->ok = false;
           w->handle.resume();
         }
-        if (auto h = async.exchange(nullptr, std::memory_order_acq_rel))
-        {
-          h->clear();
-          if (not h->closing())
-            h->close();
-        }
+        close_async_on_loop();
         return;
       }
       m_Loop.mark_io_cycle();
@@ -740,16 +769,29 @@ namespace llarp::uv
    public:
     UVWakeup(Loop& loop, uvw::Loop& uvloop)
         : m_Loop{loop}, async{uvloop.resource<uvw::AsyncHandle>()}
+    {}
+
+    void
+    init()
     {
       auto handle = async.load(std::memory_order_acquire);
-      handle->on<uvw::AsyncEvent>([this](auto&, auto&) { OnAsync(); });
-      handle->on<uvw::CloseEvent>([this](auto&, auto&) {
-        m_Stopped.store(true, std::memory_order_seq_cst);
-        async.store(nullptr, std::memory_order_release);
-        if (auto* w = m_Waiter.exchange(nullptr, std::memory_order_seq_cst))
+      if (not handle)
+        return;
+      std::weak_ptr<UVWakeup> weak = weak_from_this();
+      handle->on<uvw::AsyncEvent>([weak](auto&, auto&) {
+        if (auto self = weak.lock())
+          self->OnAsync();
+      });
+      handle->on<uvw::CloseEvent>([weak](auto&, auto&) {
+        if (auto self = weak.lock())
         {
-          w->ok = false;
-          w->handle.resume();
+          self->m_Stopped.store(true, std::memory_order_seq_cst);
+          self->async.store(nullptr, std::memory_order_release);
+          if (auto* w = self->m_Waiter.exchange(nullptr, std::memory_order_seq_cst))
+          {
+            w->ok = false;
+            w->handle.resume();
+          }
         }
       });
     }
@@ -759,8 +801,7 @@ namespace llarp::uv
     {
       if (m_Stopped.load(std::memory_order_seq_cst))
         return;
-      if (auto h = async.load(std::memory_order_acquire))
-        h->send();
+      send_async();
     }
 
     void
@@ -775,16 +816,11 @@ namespace llarp::uv
           w->ok = false;
           w->handle.resume();
         }
-        if (auto h = async.exchange(nullptr, std::memory_order_acq_rel))
-        {
-          h->clear();
-          if (not h->closing())
-            h->close();
-        }
+        close_async_on_loop();
       }
-      else if (auto h = async.load(std::memory_order_acquire); h and not h->closing())
+      else
       {
-        h->send();
+        send_async();
       }
     }
 
@@ -1570,10 +1606,10 @@ namespace llarp::uv
   Loop::run()
   {
     log::trace(logcat, "Loop::run_loop()");
-    m_EventLoopThreadID = std::this_thread::get_id();
+    m_EventLoopThreadID.store(std::this_thread::get_id(), std::memory_order_release);
     m_Impl->run();
 
-    m_Run.store(false);
+    m_Run.store(false, std::memory_order_release);
 
     FlushLogic();
 
@@ -1592,6 +1628,10 @@ namespace llarp::uv
     m_WorkThreads.clear();
 
     FlushLogic();
+
+    m_WakeupState.fetch_or(WakeupClosingBit, std::memory_order_acq_rel);
+    while ((m_WakeupState.load(std::memory_order_acquire) & ~WakeupClosingBit) != 0)
+      std::this_thread::yield();
 
     if (m_Impl)
     {
@@ -1615,8 +1655,20 @@ namespace llarp::uv
   void
   Loop::wakeup()
   {
-    if (m_Run.load() && m_WakeUp)
-      m_WakeUp->send();
+    if (not m_Run.load(std::memory_order_acquire))
+      return;
+    uint32_t state = m_WakeupState.load(std::memory_order_acquire);
+    while ((state & WakeupClosingBit) == 0)
+    {
+      if (m_WakeupState.compare_exchange_weak(
+              state, state + 1, std::memory_order_acq_rel, std::memory_order_acquire))
+      {
+        if (m_WakeUp)
+          m_WakeUp->send();
+        m_WakeupState.fetch_sub(1, std::memory_order_release);
+        return;
+      }
+    }
   }
 
   std::shared_ptr<llarp::UDPHandle>
@@ -1867,17 +1919,17 @@ namespace llarp::uv
       bool
       await_ready() const noexcept
       {
-        return not self.m_Run.load() || not self.m_WakeUp;
+        return not self.m_Run.load(std::memory_order_acquire);
       }
 
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        if (not self.m_EventLoopThreadID.has_value())
+        if (self.m_EventLoopThreadID.load(std::memory_order_acquire) == std::thread::id{})
         {
           if (self.m_LogicCalls.tryPushBack(std::move(h)) != thread::QueueReturn::Success)
             return false;
-          self.m_WakeUp->send();
+          self.wakeup();
           return true;
         }
 
@@ -1887,7 +1939,7 @@ namespace llarp::uv
         }
         if (self.m_LogicCalls.tryPushBack(std::move(h)) != thread::QueueReturn::Success)
           return false;
-        self.m_WakeUp->send();
+        self.wakeup();
         return true;
       }
 
@@ -2011,10 +2063,10 @@ namespace llarp::uv
       return false;
     }
 
+    m_LocalAddr = SockAddr{*sa};
     const int prev_fd = m_FD.exchange(fd, std::memory_order_acq_rel);
     if (prev_fd >= 0)
       ::close(prev_fd);
-    m_LocalAddr = SockAddr{*sa};
     return true;
   }
 
@@ -2061,8 +2113,9 @@ namespace llarp::uv
   std::shared_ptr<llarp::EventLoopWakeup>
   Loop::make_waker()
   {
-    return std::static_pointer_cast<llarp::EventLoopWakeup>(
-        std::make_shared<UVWakeup>(*this, *m_Impl));
+    auto waker = std::make_shared<UVWakeup>(*this, *m_Impl);
+    waker->init();
+    return std::static_pointer_cast<llarp::EventLoopWakeup>(std::move(waker));
   }
 
   std::shared_ptr<EventLoopRepeater>
@@ -2075,8 +2128,9 @@ namespace llarp::uv
   bool
   Loop::inEventLoop() const
   {
-    if (m_EventLoopThreadID)
-      return *m_EventLoopThreadID == std::this_thread::get_id();
+    const auto tid = m_EventLoopThreadID.load(std::memory_order_acquire);
+    if (tid != std::thread::id{})
+      return tid == std::this_thread::get_id();
     // assume we are in it because we haven't started up yet
     return true;
   }

@@ -446,7 +446,8 @@ namespace llarp::detail
         throw bt_deserialize_invalid(
             "Deserialization of integer failed: negative integer value is too large "
             "for a 64-bit signed int");
-      val.i64 = -static_cast<int64_t>(val.u64);
+      val.i64 = (val.u64 == (uint64_t{1} << 63u)) ? std::numeric_limits<int64_t>::min()
+                                                  : -static_cast<int64_t>(val.u64);
     }
     else
     {

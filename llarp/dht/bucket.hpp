@@ -31,32 +31,22 @@ namespace llarp::dht
       return nodes.size();
     }
 
-    struct SetIntersector
-    {
-      bool
-      operator()(const typename BucketStorage_t::value_type& lhs, const Key_t& rhs)
-      {
-        return lhs.first < rhs;
-      }
-
-      bool
-      operator()(const Key_t& lhs, const typename BucketStorage_t::value_type& rhs)
-      {
-        return lhs < rhs.first;
-      }
-    };
-
     bool
     GetRandomNodeExcluding(Key_t& result, const std::set<Key_t>& exclude) const
     {
-      std::vector<typename BucketStorage_t::value_type> candidates;
-      std::ranges::set_difference(nodes, exclude, std::back_inserter(candidates), SetIntersector());
+      std::vector<Key_t> candidates;
+      candidates.reserve(nodes.size());
+      for (const auto& [key, val] : nodes)
+      {
+        if (not exclude.contains(key))
+          candidates.push_back(key);
+      }
 
       if (candidates.empty())
       {
         return false;
       }
-      result = candidates[random() % candidates.size()].first;
+      result = candidates[random() % candidates.size()];
       return true;
     }
 

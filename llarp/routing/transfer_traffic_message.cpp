@@ -16,7 +16,8 @@ namespace llarp::routing
     byte_t* ptr = X.back().data();
     llarp::write_host_as_big(counter, ptr);
     ptr += 8;
-    memcpy(ptr, buf.data(), buf.size());
+    if (not buf.empty())
+      memcpy(ptr, buf.data(), buf.size());
     // 8 bytes encoding overhead and 8 bytes counter
     _size += buf.size() + 16;
     return true;

@@ -70,13 +70,18 @@ namespace llarp::vpn
     {
       if (ifaddr.fam == AF_INET)
       {
-        ifr.ifr_addr.sa_family = AF_INET;
+        sockaddr_in sin{};
+        sin.sin_family = AF_INET;
         const nuint32_t addr = net::TruncateV6(ifaddr.range.addr);
-        ((sockaddr_in*)&ifr.ifr_addr)->sin_addr.s_addr = addr.n;
+        sin.sin_addr.s_addr = addr.n;
+        std::memcpy(&ifr.ifr_addr, &sin, sizeof(sin));
         control_v4.ioctl(SIOCSIFADDR, &ifr);
 
+        sockaddr_in sin_mask{};
+        sin_mask.sin_family = AF_INET;
         const nuint32_t mask = net::TruncateV6(ifaddr.range.netmask_bits);
-        ((sockaddr_in*)&ifr.ifr_netmask)->sin_addr.s_addr = mask.n;
+        sin_mask.sin_addr.s_addr = mask.n;
+        std::memcpy(&ifr.ifr_netmask, &sin_mask, sizeof(sin_mask));
         control_v4.ioctl(SIOCSIFNETMASK, &ifr);
       }
       if (ifaddr.fam == AF_INET6)
@@ -152,23 +157,23 @@ namespace llarp::vpn
     void
     AddData(int type, const void* data, int alen)
     {
-#define NLMSG_TAIL(nmsg) ((struct rtattr*)(((intptr_t)(nmsg)) + NLMSG_ALIGN((nmsg)->nlmsg_len)))
-
-      int len = RTA_LENGTH(alen);
-      rtattr* rta;
-      if (NLMSG_ALIGN(n.nlmsg_len) + RTA_ALIGN(len) > sizeof(*this))
+      const size_t len = RTA_LENGTH(alen);
+      const size_t offset = NLMSG_ALIGN(n.nlmsg_len);
+      constexpr size_t buf_offset = offsetof(NLRequest, buf);
+      if (offset < buf_offset || offset + RTA_ALIGN(len) > sizeof(*this))
       {
         throw std::length_error{"nlrequest add data overflow"};
       }
-      rta = NLMSG_TAIL(&n);
-      rta->rta_type = type;
-      rta->rta_len = len;
-      if (alen)
+      const size_t buf_pos = offset - buf_offset;
+      rtattr rta{};
+      rta.rta_type = static_cast<unsigned short>(type);
+      rta.rta_len = static_cast<unsigned short>(len);
+      std::memcpy(buf.data() + buf_pos, &rta, sizeof(rta));
+      if (alen > 0)
       {
-        memcpy(RTA_DATA(rta), data, alen);
+        std::memcpy(buf.data() + buf_pos + RTA_LENGTH(0), data, static_cast<size_t>(alen));
       }
-      n.nlmsg_len = NLMSG_ALIGN(n.nlmsg_len) + RTA_ALIGN(len);
-#undef NLMSG_TAIL
+      n.nlmsg_len = static_cast<__u32>(offset + RTA_ALIGN(len));
     }
   };
 

@@ -93,22 +93,59 @@ namespace llarp::net
     return _buf[off + 1];
   }
 
-  const uint16_t&
+  namespace
+  {
+    ip_header
+    read_v4_header(const IPPacket& pkt)
+    {
+      ip_header hdr{};
+      std::memcpy(&hdr, pkt.data(), sizeof(hdr));
+      return hdr;
+    }
+
+    void
+    write_v4_header(IPPacket& pkt, const ip_header& hdr)
+    {
+      std::memcpy(pkt.data(), &hdr, sizeof(hdr));
+    }
+
+    ipv6_header
+    read_v6_header(const IPPacket& pkt)
+    {
+      ipv6_header hdr{};
+      std::memcpy(&hdr, pkt.data(), sizeof(hdr));
+      return hdr;
+    }
+
+    void
+    write_v6_header(IPPacket& pkt, const ipv6_header& hdr)
+    {
+      std::memcpy(pkt.data(), &hdr, sizeof(hdr));
+    }
+
+    size_t
+    ipv4_ihl_bytes(const IPPacket& pkt)
+    {
+      return static_cast<size_t>(static_cast<unsigned>(pkt.data()[0]) & 0x0fU) * 4U;
+    }
+  }  // namespace
+
+  uint16_t
   IPPacket::icmp_checksum() const
   {
     const auto off = payload_offset();
     bounds_check(off + 2, sizeof(uint16_t));
-    const byte_t* ptr = view().data() + off + 2;
-    return *reinterpret_cast<const uint16_t*>(ptr);
+    uint16_t checksum{};
+    std::memcpy(&checksum, view().data() + off + 2, sizeof(checksum));
+    return checksum;
   }
 
-  uint16_t*
-  IPPacket::icmp_checksum()
+  void
+  IPPacket::set_icmp_checksum(uint16_t checksum)
   {
     const auto off = payload_offset();
     bounds_check(off + 2, sizeof(uint16_t));
-    byte_t* ptr = data() + off + 2;
-    return reinterpret_cast<uint16_t*>(ptr);
+    std::memcpy(data() + off + 2, &checksum, sizeof(checksum));
   }
 
   bool
@@ -123,45 +160,21 @@ namespace llarp::net
     return left.timestamp > right.timestamp;
   }
 
-  ip_header*
-  IPPacket::Header()
-  {
-    return reinterpret_cast<ip_header*>(data());
-  }
-
-  const ip_header*
-  IPPacket::Header() const
-  {
-    return reinterpret_cast<const ip_header*>(data());
-  }
-
-  ipv6_header*
-  IPPacket::HeaderV6()
-  {
-    return reinterpret_cast<ipv6_header*>(data());
-  }
-
-  const ipv6_header*
-  IPPacket::HeaderV6() const
-  {
-    return reinterpret_cast<const ipv6_header*>(data());
-  }
-
   int
   IPPacket::Version() const
   {
     if (_buf.empty())
       return 0;
-    return Header()->version;
+    return static_cast<int>(static_cast<unsigned>(_buf[0]) >> 4U);
   }
 
   byte_t
   IPPacket::protocol() const
   {
     if (IsV4())
-      return Header()->protocol;
+      return read_v4_header(*this).protocol;
     if (IsV6())
-      return HeaderV6()->protocol;
+      return read_v6_header(*this).protocol;
     return 0;
   }
 
@@ -247,7 +260,7 @@ namespace llarp::net
     }
     if (Version() == 4)
     {
-      const size_t ihl = size_t{Header()->ihl} * 4;
+      const size_t ihl = ipv4_ihl_bytes(*this);
       if (ihl < sizeof(ip_header) || ihl > size())
       {
         _buf.resize(0);
@@ -268,7 +281,7 @@ namespace llarp::net
     size_t offset{};
     if (IsV4())
     {
-      const size_t ihl = size_t{Header()->ihl} * 4;
+      const size_t ihl = ipv4_ihl_bytes(*this);
       if (ihl < sizeof(ip_header))
         throw std::range_error{"IPPacket::payload_offset(): invalid IPv4 ihl"};
       offset = ihl;
@@ -289,7 +302,7 @@ namespace llarp::net
   llarp::nuint32_t
   ipv6_header::FlowLabel() const
   {
-    return llarp::nuint32_t{preamble.flowlabel & htonl(ipv6_flowlabel_mask)};
+    return llarp::nuint32_t{vtc_flow & htonl(ipv6_flowlabel_mask)};
   }
 
   /// put 20 bit truncated flow label network order
@@ -297,8 +310,7 @@ namespace llarp::net
   ipv6_header::FlowLabel(llarp::nuint32_t label)
   {
     // the ipv6 flow label is the last 20 bits in the first 32 bits of the header
-    preamble.flowlabel =
-        (htonl(ipv6_flowlabel_mask) & label.n) | (preamble.flowlabel & htonl(~ipv6_flowlabel_mask));
+    vtc_flow = (htonl(ipv6_flowlabel_mask) & label.n) | (vtc_flow & htonl(~ipv6_flowlabel_mask));
   };
 
   std::string
@@ -327,16 +339,12 @@ namespace llarp::net
     }
     throw std::invalid_argument{"no such ip protocol: '" + data + "'"};
   }
-  inline static uint32_t*
-  in6_uint32_ptr(in6_addr& addr)
+  static std::array<uint32_t, 4>
+  in6_to_uint32s(const in6_addr& addr)
   {
-    return (uint32_t*)addr.s6_addr;
-  }
-
-  inline static const uint32_t*
-  in6_uint32_ptr(const in6_addr& addr)
-  {
-    return (uint32_t*)addr.s6_addr;
+    std::array<uint32_t, 4> words{};
+    std::memcpy(words.data(), addr.s6_addr, sizeof(words));
+    return words;
   }
 
   net::ipv6addr_t
@@ -344,8 +352,9 @@ namespace llarp::net
   {
     if (IsV6())
     {
+      const auto hdr = read_v6_header(*this);
       net::ipv6addr_t x{};
-      std::ranges::copy(HeaderV6()->srcaddr.s6_addr, reinterpret_cast<uint8_t*>(&x.n));
+      std::memcpy(&x.n, hdr.srcaddr.s6_addr, sizeof(hdr.srcaddr.s6_addr));
       return x;
     }
 
@@ -357,8 +366,9 @@ namespace llarp::net
   {
     if (IsV6())
     {
+      const auto hdr = read_v6_header(*this);
       net::ipv6addr_t x{};
-      std::ranges::copy(HeaderV6()->dstaddr.s6_addr, reinterpret_cast<uint8_t*>(&x.n));
+      std::memcpy(&x.n, hdr.dstaddr.s6_addr, sizeof(hdr.dstaddr.s6_addr));
       return x;
     }
 
@@ -402,8 +412,7 @@ namespace llarp::net
   {
     if (size() < MinSize
         || (Version() == 4
-            && (size_t{Header()->ihl} * 4 < sizeof(ip_header)
-                || size_t{Header()->ihl} * 4 > size()))
+            && (ipv4_ihl_bytes(*this) < sizeof(ip_header) || ipv4_ihl_bytes(*this) > size()))
         || (Version() == 6 && size() < sizeof(ipv6_header)))
       _buf.resize(0);
   }
@@ -421,7 +430,7 @@ namespace llarp::net
     {
       if (pkt.IsV4())
       {
-        const size_t ihl = size_t{pkt.Header()->ihl} * 4;
+        const size_t ihl = ipv4_ihl_bytes(pkt);
         if (ihl < sizeof(ip_header) || ihl > pkt.size())
           return std::nullopt;
         return ihl;
@@ -479,13 +488,13 @@ namespace llarp::net
   net::ipv4addr_t
   IPPacket::srcv4() const
   {
-    return net::ipv4addr_t{Header()->saddr};
+    return net::ipv4addr_t{read_v4_header(*this).saddr};
   }
 
   net::ipv4addr_t
   IPPacket::dstv4() const
   {
-    return net::ipv4addr_t{Header()->daddr};
+    return net::ipv4addr_t{read_v4_header(*this).daddr};
   }
 
   net::ipv6addr_t
@@ -517,15 +526,16 @@ namespace llarp::net
   {
     while (sz > 1)
     {
-      sum += *(const uint16_t*)buf;
+      uint16_t word{};
+      std::memcpy(&word, buf, sizeof(word));
+      sum += word;
       sz -= sizeof(uint16_t);
       buf += sizeof(uint16_t);
     }
     if (sz != 0)
     {
       uint16_t x = 0;
-
-      *(byte_t*)&x = *(const byte_t*)buf;
+      std::memcpy(&x, buf, 1);
       sum += x;
     }
 
@@ -607,15 +617,18 @@ namespace llarp::net
     if (fragoff > chksumoff || psz < chksumoff - fragoff + 2)
       return;
 
-    auto check = (nuint16_t*)(pld + chksumoff - fragoff);
+    byte_t* check_ptr = pld + chksumoff - fragoff;
+    uint16_t raw_check{};
+    std::memcpy(&raw_check, check_ptr, sizeof(raw_check));
 
-    *check = deltaIPv4Checksum(*check, oSrcIP, oDstIP, nSrcIP, nDstIP);
+    auto check = deltaIPv4Checksum(nuint16_t{raw_check}, oSrcIP, oDstIP, nSrcIP, nDstIP);
     // usually, TCP checksum field cannot be 0xFFff,
     // because one's complement addition cannot result in 0x0000,
     // and there's inversion in the end;
     // emulate that.
-    if (check->n == 0xFFff)
-      check->n = 0x0000;
+    if (check.n == 0xFFff)
+      check.n = 0x0000;
+    std::memcpy(check_ptr, &check.n, sizeof(check.n));
   }
 
   static void
@@ -632,15 +645,18 @@ namespace llarp::net
     if (fragoff > chksumoff || psz < chksumoff - fragoff + 2)
       return;
 
-    auto check = (nuint16_t*)(pld + chksumoff - fragoff);
+    byte_t* check_ptr = pld + chksumoff - fragoff;
+    uint16_t raw_check{};
+    std::memcpy(&raw_check, check_ptr, sizeof(raw_check));
 
-    *check = deltaIPv6Checksum(*check, oSrcIP, oDstIP, nSrcIP, nDstIP);
+    auto check = deltaIPv6Checksum(nuint16_t{raw_check}, oSrcIP, oDstIP, nSrcIP, nDstIP);
     // usually, TCP checksum field cannot be 0xFFff,
     // because one's complement addition cannot result in 0x0000,
     // and there's inversion in the end;
     // emulate that.
-    if (check->n == 0xFFff)
-      check->n = 0x0000;
+    if (check.n == 0xFFff)
+      check.n = 0x0000;
+    std::memcpy(check_ptr, &check.n, sizeof(check.n));
   }
 
   static void
@@ -656,19 +672,14 @@ namespace llarp::net
     if (fragoff > 6 || psz < 6 + 2)
       return;
 
-    auto check = (nuint16_t*)(pld + 6);
-    if (check->n == 0x0000)
+    byte_t* check_ptr = pld + 6;
+    uint16_t raw_check{};
+    std::memcpy(&raw_check, check_ptr, sizeof(raw_check));
+    if (raw_check == 0x0000)
       return;  // 0 is used to indicate "no checksum", don't change
 
-    *check = deltaIPv4Checksum(*check, oSrcIP, oDstIP, nSrcIP, nDstIP);
-    // 0 is used to indicate "no checksum"
-    // 0xFFff and 0 are equivalent in one's complement math
-    // 0xFFff + 1 = 0x10000 -> 0x0001 (same as 0 + 1)
-    // infact it's impossible to get 0 with such addition,
-    // when starting from non-0 value.
-    // inside deltachksum we don't invert so it's safe to skip check there
-    // if(check->n == 0x0000)
-    //   check->n = 0xFFff;
+    auto check = deltaIPv4Checksum(nuint16_t{raw_check}, oSrcIP, oDstIP, nSrcIP, nDstIP);
+    std::memcpy(check_ptr, &check.n, sizeof(check.n));
   }
 
   static void
@@ -684,26 +695,15 @@ namespace llarp::net
     if (fragoff > 6 || psz < 6 + 2)
       return;
 
-    auto check = (nuint16_t*)(pld + 6);
+    byte_t* check_ptr = pld + 6;
+    uint16_t raw_check{};
+    std::memcpy(&raw_check, check_ptr, sizeof(raw_check));
     // 0 is used to indicate "no checksum", don't change
-    // even tho this shouldn't happen for IPv6, handle it properly
-    // we actually should drop/log 0-checksum packets per spec
-    // but that should be done at upper level than this function
-    // it's better to do correct thing there regardless
-    // XXX or maybe we should change this function to be able to return error?
-    // either way that's not a priority
-    if (check->n == 0x0000)
+    if (raw_check == 0x0000)
       return;
 
-    *check = deltaIPv6Checksum(*check, oSrcIP, oDstIP, nSrcIP, nDstIP);
-    // 0 is used to indicate "no checksum"
-    // 0xFFff and 0 are equivalent in one's complement math
-    // 0xFFff + 1 = 0x10000 -> 0x0001 (same as 0 + 1)
-    // infact it's impossible to get 0 with such addition,
-    // when starting from non-0 value.
-    // inside deltachksum we don't invert so it's safe to skip check there
-    // if(check->n == 0x0000)
-    //   check->n = 0xFFff;
+    auto check = deltaIPv6Checksum(nuint16_t{raw_check}, oSrcIP, oDstIP, nSrcIP, nDstIP);
+    std::memcpy(check_ptr, &check.n, sizeof(check.n));
   }
 
   void
@@ -713,10 +713,10 @@ namespace llarp::net
       return;
     log::debug(logcat, "set src={} dst={}", nSrcIP, nDstIP);
 
-    auto hdr = Header();
+    ip_header hdr = read_v4_header(*this);
 
-    auto oSrcIP = nuint32_t{hdr->saddr};
-    auto oDstIP = nuint32_t{hdr->daddr};
+    auto oSrcIP = nuint32_t{hdr.saddr};
+    auto oDstIP = nuint32_t{hdr.daddr};
     auto* buf = data();
     auto sz = size();
     // L4 checksum
@@ -726,9 +726,9 @@ namespace llarp::net
       auto pld = buf + ihs;
       auto psz = sz - ihs;
 
-      auto fragoff = size_t((ntohs(hdr->frag_off) & 0x1Fff) * 8);
+      auto fragoff = size_t((ntohs(hdr.frag_off) & 0x1Fff) * 8);
 
-      switch (hdr->protocol)
+      switch (hdr.protocol)
       {
         case 6:  // TCP
           deltaChecksumIPv4TCP(pld, psz, fragoff, 16, oSrcIP, oDstIP, nSrcIP, nDstIP);
@@ -744,12 +744,12 @@ namespace llarp::net
     }
 
     // IPv4 checksum
-    auto v4chk = (nuint16_t*)&(hdr->check);
-    *v4chk = deltaIPv4Checksum(*v4chk, oSrcIP, oDstIP, nSrcIP, nDstIP);
+    hdr.check = deltaIPv4Checksum(nuint16_t{hdr.check}, oSrcIP, oDstIP, nSrcIP, nDstIP).n;
 
     // write new IP addresses
-    hdr->saddr = nSrcIP.n;
-    hdr->daddr = nDstIP.n;
+    hdr.saddr = nSrcIP.n;
+    hdr.daddr = nDstIP.n;
+    write_v4_header(*this, hdr);
   }
 
   void
@@ -764,33 +764,30 @@ namespace llarp::net
     if (sz <= ihs)
       return;
 
-    auto hdr = HeaderV6();
+    ipv6_header hdr = read_v6_header(*this);
     if (flowlabel.has_value())
     {
       // set flow label if desired
-      hdr->FlowLabel(*flowlabel);
+      hdr.FlowLabel(*flowlabel);
     }
 
-    const auto oldSrcIP = hdr->srcaddr;
-    const auto oldDstIP = hdr->dstaddr;
-    const uint32_t* oSrcIP = in6_uint32_ptr(oldSrcIP);
-    const uint32_t* oDstIP = in6_uint32_ptr(oldDstIP);
+    const auto oSrcIP = in6_to_uint32s(hdr.srcaddr);
+    const auto oDstIP = in6_to_uint32s(hdr.dstaddr);
 
     // IPv6 address
-    std::ranges::copy(
-        std::span{reinterpret_cast<const uint8_t*>(&src.n), 16}, hdr->srcaddr.s6_addr);
-    std::ranges::copy(
-        std::span{reinterpret_cast<const uint8_t*>(&dst.n), 16}, hdr->dstaddr.s6_addr);
+    std::memcpy(hdr.srcaddr.s6_addr, &src.n, 16);
+    std::memcpy(hdr.dstaddr.s6_addr, &dst.n, 16);
+    write_v6_header(*this, hdr);
 
-    const uint32_t* nSrcIP = in6_uint32_ptr(hdr->srcaddr);
-    const uint32_t* nDstIP = in6_uint32_ptr(hdr->dstaddr);
+    const auto nSrcIP = in6_to_uint32s(hdr.srcaddr);
+    const auto nDstIP = in6_to_uint32s(hdr.dstaddr);
 
     // TODO IPv6 header options
     auto* pld = data() + ihs;
     auto psz = sz - ihs;
 
     size_t fragoff = 0;
-    auto nextproto = hdr->protocol;
+    auto nextproto = hdr.protocol;
     for (;;)
     {
       switch (nextproto)
@@ -839,14 +836,17 @@ namespace llarp::net
     switch (nextproto)
     {
       case 6:  // TCP
-        deltaChecksumIPv6TCP(pld, psz, fragoff, 16, oSrcIP, oDstIP, nSrcIP, nDstIP);
+        deltaChecksumIPv6TCP(
+            pld, psz, fragoff, 16, oSrcIP.data(), oDstIP.data(), nSrcIP.data(), nDstIP.data());
         break;
       case 17:   // UDP
       case 136:  // UDP-Lite - same checksum place, same 0->0xFFff condition
-        deltaChecksumIPv6UDP(pld, psz, fragoff, oSrcIP, oDstIP, nSrcIP, nDstIP);
+        deltaChecksumIPv6UDP(
+            pld, psz, fragoff, oSrcIP.data(), oDstIP.data(), nSrcIP.data(), nDstIP.data());
         break;
       case 33:  // DCCP
-        deltaChecksumIPv6TCP(pld, psz, fragoff, 6, oSrcIP, oDstIP, nSrcIP, nDstIP);
+        deltaChecksumIPv6TCP(
+            pld, psz, fragoff, 6, oSrcIP.data(), oDstIP.data(), nSrcIP.data(), nDstIP.data());
         break;
     }
   }
@@ -884,7 +884,8 @@ namespace llarp::net
     {
       constexpr size_t outer_ip_header_size = sizeof(ip_header);
       constexpr size_t icmp_Header_size = 8;
-      const size_t inner_ip_header_size = size_t{Header()->ihl} * 4;
+      const ip_header orig_hdr = read_v4_header(*this);
+      const size_t inner_ip_header_size = size_t{orig_hdr.ihl} * 4;
       if (inner_ip_header_size < sizeof(ip_header)
           || size() < inner_ip_header_size + icmp_Header_size)
         return std::nullopt;
@@ -893,19 +894,19 @@ namespace llarp::net
       const size_t pkt_size = outer_ip_header_size + icmp_Header_size + inner_copy_size;
       net::IPPacket pkt{pkt_size};
 
-      auto* pkt_Header = pkt.Header();
-      pkt_Header->version = 4;
-      pkt_Header->ihl = 0x05;
-      pkt_Header->tos = 0;
-      pkt_Header->check = 0;
-      pkt_Header->tot_len = htons(static_cast<uint16_t>(pkt_size));
-      pkt_Header->saddr = Header()->daddr;
-      pkt_Header->daddr = Header()->saddr;
-      pkt_Header->protocol = 1;  // ICMP
-      pkt_Header->ttl = Header()->ttl;
-      pkt_Header->frag_off = htons(0b0100000000000000);
+      ip_header pkt_hdr{};
+      pkt_hdr.version = 4;
+      pkt_hdr.ihl = 0x05;
+      pkt_hdr.tos = 0;
+      pkt_hdr.check = 0;
+      pkt_hdr.tot_len = htons(static_cast<uint16_t>(pkt_size));
+      pkt_hdr.saddr = orig_hdr.daddr;
+      pkt_hdr.daddr = orig_hdr.saddr;
+      pkt_hdr.protocol = 1;  // ICMP
+      pkt_hdr.ttl = orig_hdr.ttl;
+      pkt_hdr.frag_off = htons(0b0100000000000000);
+      write_v4_header(pkt, pkt_hdr);
 
-      uint16_t* checksum;
       uint8_t* itr = pkt.data() + outer_ip_header_size;
       uint8_t* icmp_begin = itr;  // type 'destination unreachable'
       *itr++ = 3;
@@ -913,7 +914,7 @@ namespace llarp::net
       *itr++ = 7;
       // checksum + unused
       llarp::write_host_as_big<uint32_t>(0, itr);
-      checksum = reinterpret_cast<uint16_t*>(itr);
+      uint8_t* checksum_ptr = itr;
       itr += 4;
       // next hop mtu is ignored but let's put something here anyways just in case tm
       llarp::write_host_as_big<uint16_t>(1500, itr);
@@ -923,10 +924,12 @@ namespace llarp::net
       std::ranges::copy(std::span{data(), inner_copy_size}, itr);
       itr += inner_copy_size;
       // calculate checksum of ip header
-      pkt_Header->check = ipchksum(pkt.data(), outer_ip_header_size);
-      const auto icmp_size = std::distance(icmp_begin, itr);
+      pkt_hdr.check = ipchksum(pkt.data(), outer_ip_header_size);
+      write_v4_header(pkt, pkt_hdr);
+      const auto icmp_size = static_cast<size_t>(std::distance(icmp_begin, itr));
       // calculate icmp checksum
-      *checksum = ipchksum(icmp_begin, icmp_size);
+      const uint16_t icmp_sum = ipchksum(icmp_begin, icmp_size);
+      std::memcpy(checksum_ptr, &icmp_sum, sizeof(icmp_sum));
       return pkt;
     }
     return std::nullopt;
@@ -937,16 +940,16 @@ namespace llarp::net
   {
     if (!IsV4())
       return std::nullopt;
-    const auto* hdr = Header();
+    const ip_header hdr = read_v4_header(*this);
     size_t l4_HeaderSize = 0;
-    if (hdr->protocol == 0x11)
+    if (hdr.protocol == 0x11)
     {
       l4_HeaderSize = 8;
     }
     else
       return std::nullopt;
 
-    const size_t ip_hdr_len = size_t{hdr->ihl} * 4;
+    const size_t ip_hdr_len = size_t{hdr.ihl} * 4;
     // check for invalid size
     if (ip_hdr_len < sizeof(ip_header) || size() < ip_hdr_len + l4_HeaderSize)
       return std::nullopt;
@@ -968,17 +971,18 @@ namespace llarp::net
       constexpr auto pkt_overhead = constants::udp_header_bytes + constants::ip_header_min_bytes;
       net::IPPacket pkt{udp_data.size() + pkt_overhead};
 
-      auto* hdr = pkt.Header();
-      pkt.data()[1] = 0;
-      hdr->version = 4;
-      hdr->ihl = 5;
-      hdr->tot_len = htons(pkt_overhead + udp_data.size());
-      hdr->protocol = 0x11;  // udp
-      hdr->ttl = 64;
-      hdr->frag_off = htons(0b0100000000000000);
-
-      hdr->saddr = srcaddr.n;
-      hdr->daddr = dstaddr.n;
+      ip_header hdr{};
+      hdr.version = 4;
+      hdr.ihl = 5;
+      hdr.tos = 0;
+      hdr.tot_len = htons(static_cast<uint16_t>(pkt_overhead + udp_data.size()));
+      hdr.protocol = 0x11;  // udp
+      hdr.ttl = 64;
+      hdr.frag_off = htons(0b0100000000000000);
+      hdr.saddr = srcaddr.n;
+      hdr.daddr = dstaddr.n;
+      hdr.check = 0;
+      write_v4_header(pkt, hdr);
 
       // make udp packet
       uint8_t* ptr = pkt.data() + constants::ip_header_min_bytes;
@@ -993,8 +997,8 @@ namespace llarp::net
       ptr += 2;
       std::ranges::copy(udp_data, ptr);
 
-      hdr->check = 0;
-      hdr->check = net::ipchksum(pkt.data(), 20);
+      hdr.check = net::ipchksum(pkt.data(), 20);
+      write_v4_header(pkt, hdr);
       return pkt;
     }
   }  // namespace
@@ -1039,44 +1043,46 @@ namespace llarp::net
     {
       reply_pkt.icmp_type() = 0;
       reply_pkt.icmp_code() = 0;
-      auto* hdr = reply_pkt.Header();
-      hdr->id++;
-      hdr->ttl--;
-      hdr->frag_off = 0;
+      ip_header hdr = read_v4_header(reply_pkt);
+      hdr.id++;
+      hdr.ttl--;
+      hdr.frag_off = 0;
+      write_v4_header(reply_pkt, hdr);
       reply_pkt.UpdateIPv4Address(pkt.dstv4(), pkt.srcv4());
-      hdr->check = 0;
-      hdr->check = ipchksum(reply_pkt.data(), std::min(size_t{hdr->ihl} * 4, pkt.size()));
-      auto* check = reply_pkt.icmp_checksum();
-      *check = 0;
-      *check = ipchksum(
+      hdr = read_v4_header(reply_pkt);
+      hdr.check = 0;
+      write_v4_header(reply_pkt, hdr);
+      hdr.check = ipchksum(reply_pkt.data(), std::min(size_t{hdr.ihl} * 4, pkt.size()));
+      write_v4_header(reply_pkt, hdr);
+      reply_pkt.set_icmp_checksum(0);
+      reply_pkt.set_icmp_checksum(ipchksum(
           reply_pkt.data() + reply_pkt.payload_offset(),
-          reply_pkt.size() - reply_pkt.payload_offset());
+          reply_pkt.size() - reply_pkt.payload_offset()));
     }
     else if (pkt.IsV6())
     {
       reply_pkt.icmp_type() = 129;
       reply_pkt.icmp_code() = 0;
       reply_pkt.UpdateIPv6Address(pkt.dstv6(), pkt.srcv6());
-      auto* check = reply_pkt.icmp_checksum();
-      *check = 0;
+      reply_pkt.set_icmp_checksum(0);
 
       std::array<uint8_t, 40> psuedo_hdr{};
-      auto* hdr = reply_pkt.HeaderV6();
+      const ipv6_header hdr = read_v6_header(reply_pkt);
       auto* ptr = psuedo_hdr.data();
-      std::ranges::copy(hdr->srcaddr.s6_addr, ptr);
+      std::ranges::copy(hdr.srcaddr.s6_addr, ptr);
       ptr += sizeof(in6_addr);
-      std::ranges::copy(hdr->dstaddr.s6_addr, ptr);
+      std::ranges::copy(hdr.dstaddr.s6_addr, ptr);
       ptr += sizeof(in6_addr);
       const auto len =
           ToNet(huint32_t{static_cast<uint32_t>(reply_pkt.size() - reply_pkt.payload_offset())});
-      std::ranges::copy(std::span{reinterpret_cast<const byte_t*>(&len.n), sizeof(len.n)}, ptr);
-      psuedo_hdr[39] = hdr->protocol;
+      std::memcpy(ptr, &len.n, sizeof(len.n));
+      psuedo_hdr[39] = hdr.protocol;
       const auto psuedo_check = ipchksum(psuedo_hdr.data(), psuedo_hdr.size());
 
-      *check = ipchksum(
+      reply_pkt.set_icmp_checksum(ipchksum(
           reply_pkt.data() + reply_pkt.payload_offset(),
           reply_pkt.size() - reply_pkt.payload_offset(),
-          psuedo_check);
+          psuedo_check));
     }
 
     return reply_pkt;

@@ -1259,7 +1259,7 @@ namespace llarp
           files.emplace_back(std::move(arg));
           if (not fs::exists(files.back()))
           {
-            throw std::invalid_argument("file does not exist: " + arg);
+            throw std::invalid_argument("file does not exist: " + files.back().string());
           }
         });
   }

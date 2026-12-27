@@ -93,6 +93,8 @@ namespace llarp
   SockAddr&
   SockAddr::operator=(const SockAddr& other)
   {
+    if (this == &other)
+      return *this;
     *this = other.m_addr;
     return *this;
   }
@@ -124,6 +126,8 @@ namespace llarp
   SockAddr&
   SockAddr::operator=(const sockaddr_in& other)
   {
+    if (&m_addr4 == &other)
+      return *this;
     init();
     applyIPv4MapBytes();
 
@@ -145,6 +149,8 @@ namespace llarp
   SockAddr&
   SockAddr::operator=(const sockaddr_in6& other)
   {
+    if (&m_addr == &other)
+      return *this;
     init();
 
     memcpy(&m_addr, &other, sizeof(sockaddr_in6));
@@ -170,6 +176,8 @@ namespace llarp
   SockAddr&
   SockAddr::operator=(const in6_addr& other)
   {
+    if (&m_addr.sin6_addr == &other)
+      return *this;
     init();
     memcpy(&m_addr.sin6_addr.s6_addr, &other.s6_addr, sizeof(m_addr.sin6_addr.s6_addr));
     if (IPRange::V4MappedRange().Contains(getIPv6()))

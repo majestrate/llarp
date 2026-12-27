@@ -10,6 +10,8 @@
 
 #include <csignal>
 
+#include <atomic>
+#include <chrono>
 #include <string>
 #include <iostream>
 #include <thread>
@@ -44,33 +46,70 @@ namespace
   void
   handle_signal(int sig);
   static void
-  run_main_context(std::optional<fs::path> confFile, const llarp::RuntimeOptions opts);
+  run_main_context(
+      std::shared_ptr<llarp::Context> context,
+      std::optional<fs::path> confFile,
+      const llarp::RuntimeOptions opts);
 
   // variable declarations
   static auto logcat = llarp::log::Cat("main");
   static auto deadlock_cat = llarp::log::Cat("deadlock");
-  std::shared_ptr<llarp::Context> ctx;
   std::promise<int> exit_code;
+  std::atomic<bool> ctx_ready{false};
+
+  constexpr uint32_t SIG_BIT_INT = 1u << 0u;
+  constexpr uint32_t SIG_BIT_TERM = 1u << 1u;
+  constexpr uint32_t SIG_BIT_HUP = 1u << 2u;
+  constexpr uint32_t SIG_BIT_USR1 = 1u << 3u;
+  std::atomic<uint32_t> pending_signals{0};
+  static_assert(std::atomic<uint32_t>::is_always_lock_free);
 
   llarp::runtime::Task<void>
-  handle_signal_async(int sig)
+  handle_signal_async(std::shared_ptr<llarp::Context> context, int sig)
   {
-    auto context = ctx;
-    if (not context)
+    if (not context or not context->loop)
       co_return;
     co_await context->loop->schedule();
     context->HandleSignal(sig);
   }
 
-  // operational function definitions
+  // Async-signal-safe handler: only records the signal bit atomically.
   void
   handle_signal(int sig)
   {
-    llarp::log::info(logcat, "Handling signal {}", sig);
-    if (ctx)
-      ctx->loop->spawn(handle_signal_async(sig));
-    else
-      std::cerr << "Received signal " << sig << ", but have no context yet. Ignoring!" << std::endl;
+    uint32_t bit = 0;
+    if (sig == SIGINT)
+      bit = SIG_BIT_INT;
+    else if (sig == SIGTERM)
+      bit = SIG_BIT_TERM;
+    else if (sig == SIGHUP)
+      bit = SIG_BIT_HUP;
+    else if (sig == SIGUSR1)
+      bit = SIG_BIT_USR1;
+    if (bit != 0)
+      pending_signals.fetch_or(bit, std::memory_order_relaxed);
+  }
+
+  void
+  dispatch_pending_signals(const std::shared_ptr<llarp::Context>& context)
+  {
+    const uint32_t sigs = pending_signals.exchange(0, std::memory_order_acq_rel);
+    if (sigs == 0)
+      return;
+    const auto dispatch_one = [&](uint32_t bit, int sig) {
+      if ((sigs & bit) == 0)
+        return;
+      llarp::log::info(logcat, "Handling signal {}", sig);
+      if (ctx_ready.load(std::memory_order_acquire) and context and context->loop)
+        context->loop->spawn(handle_signal_async(context, sig));
+      else
+        std::cerr << "Received signal " << sig << ", but have no context yet. Ignoring!"
+                  << std::endl;
+    };
+    dispatch_one(SIG_BIT_INT, SIGINT);
+    dispatch_one(SIG_BIT_TERM, SIGTERM);
+    dispatch_one(SIG_BIT_HUP, SIGHUP);
+    dispatch_one(SIG_BIT_USR1, SIGUSR1);
   }
 
   int
@@ -191,42 +230,52 @@ namespace
     if (options.configOnly)
       return 0;
 
-    std::thread main_thread{[configFile, opts] { run_main_context(configFile, opts); }};
+    auto context = std::make_shared<llarp::Context>();
+    std::thread main_thread{
+        [context, configFile, opts] { run_main_context(context, configFile, opts); }};
     auto ftr = exit_code.get_future();
     llarp::util::SetThreadName("llarp-waiter");
+    auto last_liveness_check = std::chrono::steady_clock::now();
     do
     {
-      // do periodic non lokinet related tasks here
-      if (ctx and ctx->IsUp() and not ctx->LooksAlive())
+      dispatch_pending_signals(context);
+      const auto now = std::chrono::steady_clock::now();
+      if (now - last_liveness_check >= std::chrono::seconds(1))
       {
-        auto deadlock_cat = llarp::log::Cat("deadlock");
-        for (const auto& wtf :
-             {"you have been visited by the mascott of the deadlocked router.",
-              "⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⣀⣴⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄⠄⠄⠄⠄",
-              "⠄⠄⠄⠄⠄⢀⣀⣀⡀⠄⠄⠄⡠⢲⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⡀⠄⠄",
-              "⠄⠄⠄⠔⣈⣀⠄⢔⡒⠳⡴⠊⠄⠸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⣿⣿⣧⠄⠄",
-              "⠄⢜⡴⢑⠖⠊⢐⣤⠞⣩⡇⠄⠄⠄⠙⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣆⠄⠝⠛⠋⠐",
-              "⢸⠏⣷⠈⠄⣱⠃⠄⢠⠃⠐⡀⠄⠄⠄⠄⠙⠻⢿⣿⣿⣿⣿⣿⣿⣿⡿⠛⠸⠄⠄⠄⠄",
-              "⠈⣅⠞⢁⣿⢸⠘⡄⡆⠄⠄⠈⠢⡀⠄⠄⠄⠄⠄⠄⠉⠙⠛⠛⠛⠉⠉⡀⠄⠡⢀⠄⣀",
-              "⠄⠙⡎⣹⢸⠄⠆⢘⠁⠄⠄⠄⢸⠈⠢⢄⡀⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠃⠄⠄⠄⠄⠄",
-              "⠄⠄⠑⢿⠈⢆⠘⢼⠄⠄⠄⠄⠸⢐⢾⠄⡘⡏⠲⠆⠠⣤⢤⢤⡤⠄⣖⡇⠄⠄⠄⠄⠄",
-              "⣴⣶⣿⣿⣣⣈⣢⣸⠄⠄⠄⠄⡾⣷⣾⣮⣤⡏⠁⠘⠊⢠⣷⣾⡛⡟⠈⠄⠄⠄⠄⠄⠄",
-              "⣿⣿⣿⣿⣿⠉⠒⢽⠄⠄⠄⠄⡇⣿⣟⣿⡇⠄⠄⠄⠄⢸⣻⡿⡇⡇⠄⠄⠄⠄⠄⠄⠄",
-              "⠻⣿⣿⣿⣿⣄⠰⢼⠄⠄⠄⡄⠁⢻⣍⣯⠃⠄⠄⠄⠄⠈⢿⣻⠃⠈⡆⡄⠄⠄⠄⠄⠄",
-              "⠄⠙⠿⠿⠛⣿⣶⣤⡇⠄⠄⢣⠄⠄⠈⠄⢠⠂⠄⠁⠄⡀⠄⠄⣀⠔⢁⠃⠄⠄⠄⠄⠄",
-              "⠄⠄⠄⠄⠄⣿⣿⣿⣿⣾⠢⣖⣶⣦⣤⣤⣬⣤⣤⣤⣴⣶⣶⡏⠠⢃⠌⠄⠄⠄⠄⠄⠄",
-              "⠄⠄⠄⠄⠄⠿⠿⠟⠛⡹⠉⠛⠛⠿⠿⣿⣿⣿⣿⣿⡿⠂⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄",
-              "⠠⠤⠤⠄⠄⣀⠄⠄⠄⠑⠠⣤⣀⣀⣀⡘⣿⠿⠙⠻⡍⢀⡈⠂⠄⠄⠄⠄⠄⠄⠄⠄⠄",
-              "⠄⠄⠄⠄⠄⠄⠑⠠⣠⣴⣾⣿⣿⣿⣿⣿⣿⣇⠉⠄⠻⣿⣷⣄⡀⠄⠄⠄⠄⠄⠄⠄⠄",
-              "file a bug report now or be cursed with this "
-              "annoying image in your syslog for all time."})
+        last_liveness_check = now;
+        // do periodic non lokinet related tasks here
+        if (ctx_ready.load(std::memory_order_acquire) and context->IsUp()
+            and not context->LooksAlive())
         {
-          llarp::log::error(deadlock_cat, "{}", std::string_view{wtf});
+          auto deadlock_cat = llarp::log::Cat("deadlock");
+          for (const auto& wtf :
+               {"you have been visited by the mascott of the deadlocked router.",
+                "⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⣀⣴⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄⠄⠄⠄⠄",
+                "⠄⠄⠄⠄⠄⢀⣀⣀⡀⠄⠄⠄⡠⢲⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⡀⠄⠄",
+                "⠄⠄⠄⠔⣈⣀⠄⢔⡒⠳⡴⠊⠄⠸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠿⣿⣿⣧⠄⠄",
+                "⠄⢜⡴⢑⠖⠊⢐⣤⠞⣩⡇⠄⠄⠄⠙⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣆⠄⠝⠛⠋⠐",
+                "⢸⠏⣷⠈⠄⣱⠃⠄⢠⠃⠐⡀⠄⠄⠄⠄⠙⠻⢿⣿⣿⣿⣿⣿⣿⣿⡿⠛⠸⠄⠄⠄⠄",
+                "⠈⣅⠞⢁⣿⢸⠘⡄⡆⠄⠄⠈⠢⡀⠄⠄⠄⠄⠄⠄⠉⠙⠛⠛⠛⠉⠉⡀⠄⠡⢀⠄⣀",
+                "⠄⠙⡎⣹⢸⠄⠆⢘⠁⠄⠄⠄⢸⠈⠢⢄⡀⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠃⠄⠄⠄⠄⠄",
+                "⠄⠄⠑⢿⠈⢆⠘⢼⠄⠄⠄⠄⠸⢐⢾⠄⡘⡏⠲⠆⠠⣤⢤⢤⡤⠄⣖⡇⠄⠄⠄⠄⠄",
+                "⣴⣶⣿⣿⣣⣈⣢⣸⠄⠄⠄⠄⡾⣷⣾⣮⣤⡏⠁⠘⠊⢠⣷⣾⡛⡟⠈⠄⠄⠄⠄⠄⠄",
+                "⣿⣿⣿⣿⣿⠉⠒⢽⠄⠄⠄⠄⡇⣿⣟⣿⡇⠄⠄⠄⠄⢸⣻⡿⡇⡇⠄⠄⠄⠄⠄⠄⠄",
+                "⠻⣿⣿⣿⣿⣄⠰⢼⠄⠄⠄⡄⠁⢻⣍⣯⠃⠄⠄⠄⠄⠈⢿⣻⠃⠈⡆⡄⠄⠄⠄⠄⠄",
+                "⠄⠙⠿⠿⠛⣿⣶⣤⡇⠄⠄⢣⠄⠄⠈⠄⢠⠂⠄⠁⠄⡀⠄⠄⣀⠔⢁⠃⠄⠄⠄⠄⠄",
+                "⠄⠄⠄⠄⠄⣿⣿⣿⣿⣾⠢⣖⣶⣦⣤⣤⣬⣤⣤⣤⣴⣶⣶⡏⠠⢃⠌⠄⠄⠄⠄⠄⠄",
+                "⠄⠄⠄⠄⠄⠿⠿⠟⠛⡹⠉⠛⠛⠿⠿⣿⣿⣿⣿⣿⡿⠂⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄",
+                "⠠⠤⠤⠄⠄⣀⠄⠄⠄⠑⠠⣤⣀⣀⣀⡘⣿⠿⠙⠻⡍⢀⡈⠂⠄⠄⠄⠄⠄⠄⠄⠄⠄",
+                "⠄⠄⠄⠄⠄⠄⠑⠠⣠⣴⣾⣿⣿⣿⣿⣿⣿⣇⠉⠄⠻⣿⣷⣄⡀⠄⠄⠄⠄⠄⠄⠄⠄",
+                "file a bug report now or be cursed with this "
+                "annoying image in your syslog for all time."})
+          {
+            llarp::log::error(deadlock_cat, "{}", std::string_view{wtf});
+          }
+          llarp::sys::service_manager->failed();
+          std::abort();
         }
-        llarp::sys::service_manager->failed();
-        std::abort();
       }
-    } while (ftr.wait_for(std::chrono::seconds(1)) != std::future_status::ready);
+    } while (ftr.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready);
 
     main_thread.join();
 
@@ -247,16 +296,17 @@ namespace
       code = 2;
     }
     llarp::sys::service_manager->stopped();
-    if (ctx)
-    {
-      ctx.reset();
-    }
+    ctx_ready.store(false, std::memory_order_release);
+    context.reset();
     return code;
   }
 
   // this sets up, configures and runs the main context
   static void
-  run_main_context(std::optional<fs::path> confFile, const llarp::RuntimeOptions opts)
+  run_main_context(
+      std::shared_ptr<llarp::Context> context,
+      std::optional<fs::path> confFile,
+      const llarp::RuntimeOptions opts)
   {
     llarp::util::SetThreadName("llarp-state");
     llarp::log::info(logcat, "starting up {} {}", llarp::VERSION_FULL, llarp::RELEASE_MOTTO);
@@ -282,8 +332,7 @@ namespace
       // change cwd to dataDir to support relative paths in config
       fs::current_path(conf->router.m_dataDir);
 
-      ctx = std::make_shared<llarp::Context>();
-      ctx->Configure(std::move(conf));
+      context->Configure(std::move(conf));
 
       signal(SIGINT, handle_signal);
       signal(SIGTERM, handle_signal);
@@ -293,7 +342,7 @@ namespace
 
       try
       {
-        ctx->Setup(opts);
+        context->Setup(opts);
       }
       catch (llarp::util::bind_socket_error& ex)
       {
@@ -307,7 +356,8 @@ namespace
         exit_code.set_value(1);
         return;
       }
-      auto result = ctx->Run(opts);
+      ctx_ready.store(true, std::memory_order_release);
+      auto result = context->Run(opts);
       exit_code.set_value(result);
     }
     catch (std::exception& e)

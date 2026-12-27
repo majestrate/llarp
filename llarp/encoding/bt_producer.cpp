@@ -20,7 +20,10 @@ namespace llarp
   }
 
   bt_list_producer::bt_list_producer(bt_list_producer&& other)  // NOLINT(bugprone-exception-escape)
-      : data{std::move(other.data)}, out{other.out}, from{other.from}, next{other.next}
+      : data{std::move(other.data)}
+      , out{std::holds_alternative<output>(data) ? std::get<output>(data) : other.out}
+      , from{other.from}
+      , next{other.next}
   {
     if (other.has_child)
       throw std::logic_error{"Cannot move bt_list/dict_producer with active sublists/subdicts"};
@@ -76,11 +79,11 @@ namespace llarp
     {
       auto* bs = std::get_if<buf_span>(&out);
       assert(bs);
-      auto* begin = bs->init + next;
-      auto* end = begin + count;
-      if (end > bs->end)
+      const auto avail = static_cast<size_t>(std::distance(bs->init + next, bs->end));
+      if (count > avail)
         throw std::length_error{"Cannot write bt_producer: buffer size exceeded"};
-      std::fill(begin, end, 'e');
+      auto* begin = bs->init + next;
+      std::fill_n(begin, count, 'e');
     }
   }
 

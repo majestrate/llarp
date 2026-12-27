@@ -1,5 +1,6 @@
 #if __AVX2__
 #include <immintrin.h>
+#include <string.h>
 #include "params.h"
 #include <sodium/crypto_uint32.h>
 #include <sodium/crypto_int64.h>
@@ -106,8 +107,8 @@ rq_decode(modq *f, const unsigned char *c)
     bd    = _mm256_unpackhi_epi32(abcd, alpha_top); /* b0 b1 d0 d1 */
     abcd1 = _mm256_unpackhi_epi64(ac, bd);          /* a1 b1 c1 d1 */
     abcd0 = _mm256_unpacklo_epi64(ac, bd);          /* a0 b0 c0 d0 */
-    x1    = *(__m256d *)&abcd1;
-    x0    = *(__m256d *)&abcd0;
+    x1    = _mm256_castsi256_pd(abcd1);
+    x0    = _mm256_castsi256_pd(abcd0);
 
     x1 -= alpha;
     x0 -= alpha;
@@ -163,10 +164,16 @@ rq_decode(modq *f, const unsigned char *c)
     xab = _mm_sub_epi16(xab, v2295_16_128);
     xcd = _mm_sub_epi16(xcd, v2295_16_128);
 
-    *(crypto_int64 *)(f + 0)  = _mm_extract_epi64(xab, 0);
-    *(crypto_int64 *)(f + 5)  = _mm_extract_epi64(xab, 1);
-    *(crypto_int64 *)(f + 10) = _mm_extract_epi64(xcd, 0);
-    *(crypto_int64 *)(f + 15) = _mm_extract_epi64(xcd, 1);
+    {
+      crypto_int64 v0 = _mm_extract_epi64(xab, 0);
+      crypto_int64 v1 = _mm_extract_epi64(xab, 1);
+      crypto_int64 v2 = _mm_extract_epi64(xcd, 0);
+      crypto_int64 v3 = _mm_extract_epi64(xcd, 1);
+      memcpy(f + 0, &v0, sizeof(v0));
+      memcpy(f + 5, &v1, sizeof(v1));
+      memcpy(f + 10, &v2, sizeof(v2));
+      memcpy(f + 15, &v3, sizeof(v3));
+    }
     f += 20;
   }
 

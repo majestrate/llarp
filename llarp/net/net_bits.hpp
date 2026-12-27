@@ -3,31 +3,26 @@
 
 namespace llarp::net::detail
 {
-  /// get a netmask with the higest numset bits set
-  constexpr huint128_t
-  _netmask_ipv6_bits(uint32_t numset)
-  {
-    return (128 - numset) ? (huint128_t{1} << numset) | _netmask_ipv6_bits(numset + 1)
-                          : huint128_t{0};
-  }
-
+  /// get a netmask with the highest numset bits set
   constexpr huint128_t
   netmask_ipv6_bits(uint32_t numset)
   {
-    return _netmask_ipv6_bits(128 - numset);
+    if (numset == 0)
+      return huint128_t{0};
+    if (numset >= 128)
+      return ~huint128_t{0};
+    return ~huint128_t{0} << static_cast<int>(128u - numset);
   }
 
-  /// get a netmask with the higest numset bits set
-  constexpr uint32_t
-  _netmask_ipv4_bits(uint32_t numset)
-  {
-    return (32 - numset) ? (1 << numset) | _netmask_ipv4_bits(numset + 1) : 0;
-  }
   /// get a netmask given some /N range
   constexpr huint32_t
   netmask_ipv4_bits(uint32_t num)
   {
-    return huint32_t{_netmask_ipv4_bits(32 - num)};
+    if (num == 0)
+      return huint32_t{0};
+    if (num >= 32)
+      return huint32_t{0xFFFF'FFFFu};
+    return huint32_t{0xFFFF'FFFFu << (32u - num)};
   }
 
   constexpr huint32_t

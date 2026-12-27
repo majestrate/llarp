@@ -108,7 +108,7 @@ namespace llarp::uv
 
    protected:
     std::shared_ptr<uvw::Loop> m_Impl;
-    std::optional<std::thread::id> m_EventLoopThreadID;
+    std::atomic<std::thread::id> m_EventLoopThreadID{};
 
     void
     io_cycle_complete();
@@ -117,6 +117,8 @@ namespace llarp::uv
     void
     close_tracked_handles();
 
+    static constexpr uint32_t WakeupClosingBit = 1u << 31u;
+    std::atomic<uint32_t> m_WakeupState{0};
     std::shared_ptr<uvw::AsyncHandle> m_WakeUp;
     std::shared_ptr<uvw::CheckHandle> m_Check;
     std::shared_ptr<TCPConnectionPool> m_ConnectionPool;

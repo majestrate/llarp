@@ -75,12 +75,7 @@ namespace llarp::net
 
   struct ipv6_header
   {
-    union
-    {
-      ipv6_header_preamble preamble;
-      uint32_t flowlabel;
-    } preamble;
-
+    uint32_t vtc_flow;
     uint16_t payload_len;
     uint8_t protocol;
     uint8_t hoplimit;
@@ -126,7 +121,7 @@ namespace llarp::net
   {
     static constexpr size_t _max_size =
         constants::service_proto_message_max_size - constants::service_proto_message_overhead;
-    llarp_time_t timestamp;
+    llarp_time_t timestamp{0s};
     std::vector<byte_t> _buf;
 
     /// throws a std::range_error if memory access at offset is out of bounds.
@@ -211,11 +206,11 @@ namespace llarp::net
     byte_t&
     icmp_code();
 
-    const uint16_t&
+    uint16_t
     icmp_checksum() const;
 
-    uint16_t*
-    icmp_checksum();
+    void
+    set_icmp_checksum(uint16_t checksum);
 
     struct CompareSize
     {
@@ -228,18 +223,6 @@ namespace llarp::net
       bool
       operator()(const IPPacket& left, const IPPacket& right) const;
     };
-
-    ip_header*
-    Header();
-
-    const ip_header*
-    Header() const;
-
-    ipv6_header*
-    HeaderV6();
-
-    const ipv6_header*
-    HeaderV6() const;
 
     int
     Version() const;

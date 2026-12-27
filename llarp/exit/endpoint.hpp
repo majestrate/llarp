@@ -94,7 +94,7 @@ namespace llarp::exit
     llarp::PubKey m_remoteSignKey;
     llarp::path::HopHandler_ptr m_CurrentPath;
     net::ipv6addr_t m_IP;
-    uint64_t m_TxRate, m_RxRate;
+    uint64_t m_TxRate{0}, m_RxRate{0};
     llarp_time_t m_LastActive;
     bool m_RewriteSource;
     using InboundTrafficQueue_t = std::deque<llarp::routing::TransferTrafficMessage>;
@@ -115,6 +115,6 @@ namespace llarp::exit
 
     using UpstreamQueue_t = util::descending_priority_queue<UpstreamBuffer>;
     UpstreamQueue_t m_UpstreamQueue;
-    uint64_t m_Counter;
+    uint64_t m_Counter{0};
   };
 }  // namespace llarp::exit

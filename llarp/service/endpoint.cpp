@@ -1922,18 +1922,25 @@ namespace llarp::service
   {
     struct IntrosetLookupJoin
     {
-      size_t remaining = 0;
-      std::coroutine_handle<> handle{};
+      std::atomic<size_t> remaining{0};
+      std::atomic<void*> waiter{nullptr};
+
+      static void*
+      done_sentinel() noexcept
+      {
+        return reinterpret_cast<void*>(uintptr_t{1});
+      }
 
       void
       arrive()
       {
-        if (remaining > 0)
-          --remaining;
-        if (remaining != 0)
+        if (remaining.fetch_sub(1, std::memory_order_acq_rel) != 1)
           return;
-        if (auto h = std::exchange(handle, {}))
-          h.resume();
+        if (void* addr = waiter.exchange(done_sentinel(), std::memory_order_acq_rel);
+            addr != nullptr and addr != done_sentinel())
+        {
+          std::coroutine_handle<>::from_address(addr).resume();
+        }
       }
 
       struct Awaiter
@@ -1943,17 +1950,15 @@ namespace llarp::service
         bool
         await_ready() const noexcept
         {
-          return join.remaining == 0;
+          return join.remaining.load(std::memory_order_acquire) == 0;
         }
 
         bool
         await_suspend(std::coroutine_handle<> h) noexcept
         {
-          join.handle = h;
-          if (join.remaining != 0)
-            return true;
-          join.handle = {};
-          return false;
+          void* expected = nullptr;
+          return join.waiter.compare_exchange_strong(
+              expected, h.address(), std::memory_order_acq_rel, std::memory_order_acquire);
         }
 
         void
@@ -2025,7 +2030,7 @@ namespace llarp::service
       co_return found;
 
     IntrosetLookupJoin join;
-    join.remaining = paths.size();
+    join.remaining.store(paths.size(), std::memory_order_release);
     uint64_t order = 0;
     for (const auto& path : paths)
     {
@@ -2038,6 +2043,8 @@ namespace llarp::service
           });
     }
     co_await join;
+    if (not co_await m_Actor.schedule())
+      co_return found;
     if (found.empty())
       m_IntrosetLookupFilter.Remove(remote);
     co_return found;

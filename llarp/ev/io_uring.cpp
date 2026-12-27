@@ -321,7 +321,6 @@ namespace llarp::io_uring
       }
     };
 
-#pragma pack(1)
     struct send_buffer_t
     {
       std::array<byte_t, ent_size - sizeof(buffer_inner)> _buf{};
@@ -408,7 +407,6 @@ namespace llarp::io_uring
         return SockAddr{(const sockaddr&)inner.addr};
       }
     };
-#pragma pack(0)
 
     struct UDPSender : public Resource
     {
@@ -1286,7 +1284,7 @@ namespace llarp::io_uring
   }  // namespace
 
   Loop::Loop(size_t queue_size, size_t worker_threads)
-      : llarp::EventLoop{}, m_EventLoopThreadID{std::nullopt}, m_Now{llarp::time_now_ms()}
+      : llarp::EventLoop{}, m_EventLoopThreadID{}, m_Now{llarp::time_now_ms()}
   {
     if (int err = ::io_uring_queue_init(1024, &m_Ring, 0); err < 0)
       throw std::runtime_error{fmt::format("io_uring_queue_init(): {}", strerror(-err))};
@@ -1368,15 +1366,17 @@ namespace llarp::io_uring
   bool
   Loop::inEventLoop() const
   {
-    if (not m_EventLoopThreadID)
+    const auto tid = m_EventLoopThreadID.load(std::memory_order_acquire);
+    if (tid == std::thread::id{})
       return false;
-    return *m_EventLoopThreadID == std::this_thread::get_id();
+    return tid == std::this_thread::get_id();
   }
 
   void
   Loop::wakeup()
   {
-    m_LogicWaker->Trigger();
+    if (m_LogicWakerReady.load(std::memory_order_acquire) and m_LogicWaker)
+      m_LogicWaker->Trigger();
   }
 
   void
@@ -1568,12 +1568,13 @@ namespace llarp::io_uring
   Loop::run()
   {
     m_Run = true;
-    m_EventLoopThreadID = std::this_thread::get_id();
+    m_EventLoopThreadID.store(std::this_thread::get_id(), std::memory_order_release);
     llarp::util::SetThreadName("llarpd-mainloop");
 
     auto logic_waker = std::make_shared<Wakeup>(*this, false);
     auto ticker_waker = std::make_shared<Wakeup>(*this, true);
     m_LogicWaker = logic_waker;
+    m_LogicWakerReady.store(true, std::memory_order_release);
     m_TickerWaker = ticker_waker;
     logic_waker->submit();
     ticker_waker->submit();
