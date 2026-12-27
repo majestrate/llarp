@@ -214,6 +214,17 @@ All **32 `iperf3` tests** across `S1` + `S2` completed with **`0` UDP/TUN/`eth0`
 - Relaxing the over-share BQL ceiling to `MAX_LINK_INFLIGHT_OVERSHARE = 112` (restoring 16-message hysteresis above `LINK_BACKPRESSURE_LOW_WATER = 96`), splitting TCP ACKs onto a dedicated `m_OrderedAckSend` lane, spreading pivots/return paths + per-`(PathID_t, flowKey)` queueing, and reducing `Gather`/`Wakeup` `MaxBatchQuantum` to `4` recovered `W=4` `N=4` forward from **`198.1 → 263.8 Mbps`** (`+33.2%`), pushed mean `N=4` aggregate to an all-time high of **`267.1 Mbps`**, and cut `N=4` `RetransSegs` to **`96`** (`−89.5%` vs Milestone 1) at mean `N=4` JFI **`0.7848`** with `0` drops and `0` timeouts.
 - New `TcpExt` reordering telemetry in `fairness-bench.py` revealed that **`476 / 712` (`66.9%`)** of `TCPFastRetrans` across the sweep were spurious reordering (`TCPDSACKRecv`, up to `261/266` on `W=6` reverse `N=2`), isolating IWP TX fragment-interleaving and out-of-`rxid` RX delivery as the next target. See [`fairness-report.md`](fairness-report.md#6-tuning--fixes-46-fairness-fixes-4-6-s1json--tcpext-reordering-audit).
 
+### Follow-Up: HEAD `cdc5ac3fb` Contiguous IWP TX + 1-bit Tunnel CE (`n = 2`)
+
+Rebuilt `llarp:testnet` from HEAD `cdc5ac3fb` and ran **`n = 2` independent multi-client fairness sweeps** (`fairness-ecn-s1.json`, `fairness-ecn-s2.json`) on `2026-12-27`. Full tables: [`fairness-report.md`](fairness-report.md#7-head-cdc5ac3fb-contiguous-iwp-tx--1-bit-tunnel-ce-n--2).
+
+All **32 `iperf3` tests** completed with **`0` UDP/TUN/`eth0` drops** and **`0` `TCPTimeouts`**.
+
+- **Throughput recovered vs IWP-order `n=2`**: mean `N=1` **`185.7 → 215.1 Mbps`**, mean `N=4` **`236.2 → 258.0 Mbps`** (`S1 = 254.1`, `S2 = 261.9`). Versus Fixes 4–6, `N=1` matched (`215.1` vs `215.8`) and `N=4` sat `3.4%` lower (`258.0` vs `267.1`).
+- **Mean total `RetransSegs` / sweep**: **`511.5`** (`S1 = 308`, `S2 = 715`), down from Fixes 4–6 `740` and IWP-order `1,225`. Mean `N=4` `RetransSegs` / sweep rose to **`307.5`** (`105 / 510`), driven by `S2` `W=6` reverse `N=4` (`329` retransmits, `315` DSACK).
+- **Mean `N=4` JFI**: **`0.6731`** (`S1 = 0.6849`, `S2 = 0.6613`) vs Fixes 4–6 `0.7848` and IWP-order `0.7420`. Mean `N=4` `max/min` **`6.73×`**. Best HEAD `N=4` JFI is `0.8123` (`S1` `W=4` forward).
+- **Spurious reordering remains**: **`650 / 962` (`67.6%`)** of HEAD `TCPFastRetrans` were `TCPDSACKRecv`. `S1` `W=6` reverse `N=1` recorded `92` retransmits with `83` DSACK / `82` TS-reorder on a single stream.
+
 ---
 
 ## Raw Per-Run Data (16 Runs)
@@ -257,5 +268,5 @@ podman exec testnet-client-outbound-1 iperf3 -c "$ADDR" -p 5201 -t 10
 podman compose -f contrib/docker/testnet/docker-compose.yml down -v
 
 # Run the multi-client fairness harness (forward + reverse, N=1..4, W=4 and W=6)
-python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-fixes-1-3.json
+python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-ecn-s2.json
 ```

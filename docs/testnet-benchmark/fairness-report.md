@@ -1,14 +1,17 @@
 # Client Flow Fairness Audit & Bottleneck Report
 
-Measured on the 14–16 container podman testnet (10 relays, 4-hop paths, 6 paths/client, 10s `iperf3` flows). This report covers Milestone 1 (intro diversity + return ACK protection) and Fixes 1–3 (per-path BQL isolation, byte-fair DRR, and IWP priority TX) across **`n = 2` independent samples** (`S1` + `S2`, **32 runs total**).
+Measured on the 14–16 container podman testnet (10 relays, 4-hop paths, 6 paths/client, 10s `iperf3` flows). This report covers Milestone 1 (intro diversity + return ACK protection), Fixes 1–3 (per-path BQL isolation, byte-fair DRR, and IWP priority TX), Tuning + Fixes 4–6, IWP ordering follow-ups, and HEAD **`cdc5ac3fb`** (contiguous IWP TX + 1-bit tunnel CE). HEAD was rebuilt and re-measured on `2026-12-27` across **`n = 2` independent samples** (`fairness-ecn-s1.json` + `fairness-ecn-s2.json`, **32 runs**).
 
 Raw data:
 
 - Milestone 1: `fairness-intro-ack.json`, `t1-t4-intro-ack.json`
 - Fixes 1–3 (`n = 2`): `fairness-fixes-1-3-s1.json` (also `fairness-fixes-1-3.json`), `fairness-fixes-1-3-s2.json`, `fairness-fixes-1-3.svg`
 - Tuning + Fixes 4–6 (`n = 1`, with `TcpExt` reordering telemetry): `fairness-fixes-4-6-s1.json`
+- IWP ordering (`n = 2`, JSON `commit` field `510833f55` from the dirty tree that preceded `3d1396f0c`): `fairness-iwp-order-s1.json`, `fairness-iwp-order-s2.json`
+- Contiguous-TX isolation (`W=6` only): `fairness-iwp-contiguous-s1.json`
+- HEAD `cdc5ac3fb` (`n = 2`): `fairness-ecn-s1.json`, `fairness-ecn-s2.json`
 
-All **32 post-fix `iperf3` tests** recorded **0** UDP/TUN/`eth0` drops and **0** `TCPTimeouts`. `T1`–`T4` was not re-run after Fixes 1–3.
+All **32 HEAD `iperf3` tests** recorded **0** UDP/TUN/`eth0` drops and **0** `TCPTimeouts`. `T1`–`T4` was not re-run after Fixes 1–3.
 
 ## Headline After Fixes 1–3 (`n = 2` samples: `S1` + `S2`)
 
@@ -194,9 +197,79 @@ Adding `TCPDSACKRecv`, `TCPFastRetrans`, `TCPSACKReorder`, and `TCPTSReorder` to
   2. `iwp::Session::maybe_queue_verify` (`llarp/iwp/session.cpp:1816-1836`) delivers completed RX messages strictly in completion order rather than `rxid` order, and missing fragments wait on 200–300ms timers instead of fast fragment-gap NACKs.
   3. After eliminating IWP reordering, evaluate ECN marking or CoDel `target` tuning to shrink the ~250-segment BDP-OOO floor.
 
+## 7. HEAD `cdc5ac3fb`: Contiguous IWP TX + 1-bit Tunnel CE (`n = 2`)
+
+Rebuilt `llarp:testnet` from HEAD `cdc5ac3fb` (`Dockerfile.testnet`, Debian `stable-slim` `RelWithDebInfo`) and ran **`n = 2` independent multi-client fairness sweeps** (`contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse`) on `2026-12-27`.
+
+HEAD includes:
+
+- **`3d1396f0c`**: emit IWP bulk fragments contiguously in TXID order.
+- **`3dff66a98`**: 1-bit tunnel CE on relay `v=1` (`Y[31]` MSB). CoDel marks v=1 frames while sojourn stays below `CODEL_ECN_DROP_CEILING = 250ms` and drops above that ceiling. `TunnelCEMixer` applies random packet/time deferral (`maxDeferPackets = 3`, `maxDeferDelay = 15ms`) and randomized `50–100ms` coalescing. Egress `ApplyTunnelECN(true)` marks ECT inner IP CE and drops Not-ECT on CE. Origins emit v=1 only when every hop RC is `>= 0.13.0`.
+
+### Headline vs Fixes 4–6 and IWP-order (`n = 2` Mean, `S1 / S2`)
+
+| Metric | Fixes 4–6 (`n=1`) | IWP-order Mean (`n=2`) | HEAD Mean (`n=2`) | HEAD `S1` / `S2` |
+|---|---:|---:|---:|---:|
+| Mean `N=1` aggregate (Mbps) | 215.8 | 185.7 | **215.1** | 204.5 / 225.8 |
+| Mean `N=4` aggregate (Mbps) | **267.1** | 236.2 | **258.0** | 254.1 / 261.9 |
+| Mean `N=4` JFI | **0.7848** | 0.7420 | 0.6731 | 0.6849 / 0.6613 |
+| Mean `N=3..4` JFI | **0.7761** | 0.7418 | 0.6866 | 0.7008 / 0.6724 |
+| Mean `N=4` `max/min` ratio | **5.13×** | 5.00× | 6.73× | 6.36× / 7.11× |
+| Worst `N=4` JFI | 0.7245 | 0.6276 | 0.5667 | 0.5667 / 0.5804 |
+| Mean `N=4` `RetransSegs` / sweep | **96** | 992.0 | 307.5 | 105 / 510 |
+| Mean total `RetransSegs` / sweep | 740 | 1,225.0 | **511.5** | 308 / 715 |
+| `TCPDSACKRecv` / `TCPFastRetrans` | 476 / 712 (66.9%) | 450 / 2,393 (18.8%) | 650 / 962 (67.6%) | 127/277 · 523/685 |
+| Packet drops / TCP timeouts | 0 / 0 | 0 / 0 | **0 / 0** (32 runs) | 0/0 · 0/0 |
+
+HEAD recovered single-stream and `N=4` throughput to the Fixes 4–6 band (`N=1` **215.1** vs `215.8 Mbps`; `N=4` **258.0** vs `267.1 Mbps`, `−3.4%`) after the IWP-order throughput dip (`N=4` `236.2 Mbps`). Mean total retransmits fell to **`511.5` / sweep**, the lowest `n=2` total in this series. `N=4` fairness moved the other way: mean JFI **`0.6731`**, with winner shares of `49–62%` on most `N=4` runs and two capture events (`S1` `W=4` reverse `N=4` `out2` `168.2 Mbps` / `62.4%`, JFI `0.5667`; `S2` `W=6` reverse `N=4` `out3` `167.7 Mbps` / `61.3%`, JFI `0.5804`).
+
+### Multi-Client Fairness (`CLIENT_OUTBOUND_COUNT=4`, Forward & Reverse, `n = 2` Mean + `S1 / S2`)
+
+| Workers | Dir | N | Mean Agg (Mbps) | `S1 / S2` Agg | Mean JFI | `S1 / S2` JFI | Mean Max/Min (`S1 / S2`) | Mean Retx (`S1 / S2`) | TO / Drops |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | forward | 1 | **206.2** | 193.9 / 218.6 | 1.0000 | 1.0000 / 1.0000 | 1.00× (1.00 / 1.00) | 7.5 (8 / 7) | 0 / 0 |
+| 4 | forward | 2 | **240.2** | 231.3 / 249.1 | 0.7429 | 0.7854 / 0.7004 | 3.99× (3.19 / 4.78) | 7.5 (4 / 11) | 0 / 0 |
+| 4 | forward | 3 | **236.3** | 226.1 / 246.5 | 0.7306 | 0.8518 / 0.6094 | 4.11× (3.26 / 4.95) | 10.0 (12 / 8) | 0 / 0 |
+| 4 | forward | 4 | **237.5** | 226.4 / 248.6 | **0.7201** | 0.8123 / 0.6279 | 6.69× (5.04 / 8.33) | 36.5 (9 / 64) | 0 / 0 |
+| 4 | reverse | 1 | **209.4** | 201.8 / 216.9 | 1.0000 | 1.0000 / 1.0000 | 1.00× (1.00 / 1.00) | 6.0 (6 / 6) | 0 / 0 |
+| 4 | reverse | 2 | **225.2** | 217.4 / 233.0 | **0.8730** | 0.7784 / 0.9677 | 2.37× (3.29 / 1.45) | 8.5 (14 / 3) | 0 / 0 |
+| 4 | reverse | 3 | **241.9** | 244.3 / 239.4 | 0.6828 | 0.5847 / 0.7810 | 6.72× (9.77 / 3.67) | 14.0 (15 / 13) | 0 / 0 |
+| 4 | reverse | 4 | **265.6** | 269.4 / 261.8 | **0.6444** | 0.5667 / 0.7222 | 7.50× (8.29 / 6.71) | 39.5 (47 / 32) | 0 / 0 |
+| 6 | forward | 1 | **220.0** | 204.4 / 235.6 | 1.0000 | 1.0000 / 1.0000 | 1.00× (1.00 / 1.00) | 4.0 (4 / 4) | 0 / 0 |
+| 6 | forward | 2 | **245.6** | 225.9 / 265.3 | 0.8546 | 0.9384 / 0.7707 | 2.54× (1.69 / 3.40) | 9.0 (8 / 10) | 0 / 0 |
+| 6 | forward | 3 | **258.0** | 257.3 / 258.6 | 0.7712 | 0.8050 / 0.7373 | 4.21× (4.38 / 4.03) | 14.0 (12 / 16) | 0 / 0 |
+| 6 | forward | 4 | **260.1** | 256.6 / 263.6 | **0.6948** | 0.6747 / 0.7149 | 6.09× (6.56 / 5.62) | 59.5 (34 / 85) | 0 / 0 |
+| 6 | reverse | 1 | **224.9** | 217.8 / 232.1 | 1.0000 | 1.0000 / 1.0000 | 1.00× (1.00 / 1.00) | 61.0 (92 / 30) | 0 / 0 |
+| 6 | reverse | 2 | **248.3** | 249.0 / 247.7 | 0.7372 | 0.6679 / 0.8066 | 4.35× (5.78 / 2.92) | 22.0 (19 / 25) | 0 / 0 |
+| 6 | reverse | 3 | **256.4** | 257.7 / 255.0 | 0.6156 | 0.6252 / 0.6060 | 5.64× (5.63 / 5.65) | 40.5 (9 / 72) | 0 / 0 |
+| 6 | reverse | 4 | **268.8** | 264.0 / 273.5 | **0.6332** | 0.6860 / 0.5804 | 6.65× (5.55 / 7.76) | 172.0 (15 / 329) | 0 / 0 |
+
+### Winner Share (`N=3..4`)
+
+| Sample & Sweep | N=3 splits (Mbps) | N=3 winner | N=3 JFI | N=4 splits (Mbps) | N=4 winner | N=4 JFI |
+|---|---|---|---:|---|---|---:|
+| `S1` W=4 forward | `93.1`, `31.2`, `101.8` | out3 (45.0%) | 0.8518 | `19.0`, `57.9`, `53.7`, `95.8` | out4 (42.3%) | 0.8123 |
+| `S2` W=4 forward | `175.2`, `35.9`, `35.4` | out1 (71.1%) | 0.6094 | `39.7`, `49.3`, `17.1`, `142.5` | out4 (57.3%) | 0.6279 |
+| `S1` W=6 forward | `132.6`, `94.4`, `30.3` | out1 (51.5%) | 0.8050 | `28.6`, `76.0`, `131.9`, `20.1` | out3 (51.4%) | 0.6747 |
+| `S2` W=6 forward | `39.2`, `157.8`, `61.6` | out2 (61.0%) | 0.7373 | `129.2`, `23.0`, `34.8`, `76.6` | out1 (49.0%) | 0.7149 |
+| `S1` W=4 reverse | `18.1`, `176.8`, `49.4` | out2 (72.4%) | 0.5847 | `45.1`, `168.2`, `35.8`, `20.3` | out2 (62.4%) | 0.5667 |
+| `S2` W=4 reverse | `37.5`, `137.5`, `64.4` | out2 (57.4%) | 0.7810 | `66.5`, `129.5`, `46.5`, `19.3` | out2 (49.5%) | 0.7222 |
+| `S1` W=6 reverse | `46.2`, `179.6`, `31.9` | out2 (69.7%) | 0.6252 | `25.2`, `23.5`, `130.4`, `84.9` | out3 (49.4%) | 0.6860 |
+| `S2` W=6 reverse | `32.2`, `41.0`, `181.8` | out3 (71.3%) | 0.6060 | `48.6`, `21.6`, `167.7`, `35.6` | out3 (61.3%) | 0.5804 |
+
+### Diagnostic Takeaways
+
+- **Throughput recovered after IWP-order**: mean `N=1` `185.7 → 215.1 Mbps` and mean `N=4` `236.2 → 258.0 Mbps`. `W=6` reverse `N=4` aggregate returned to **`268.8 Mbps`** (Fixes 4–6: `273.4`). `W=4` forward `N=4` averaged **`237.5 Mbps`** (`226.4 / 248.6` vs Fixes 4–6 `263.8`).
+- **`N=4` fairness is the open regression**: mean JFI `0.7848 → 0.6731`, mean `max/min` `5.13× → 6.73×`. Capture still flips winners inside one testnet instance (`S2` `W=4` forward: `out1` `175.2 Mbps` at `N=3`, then `out4` `142.5 Mbps` at `N=4`).
+- **Retransmits concentrate on reverse `W=6`**: `S1` `W=6` reverse `N=1` recorded `92` `RetransSegs` with `83` `TCPDSACKRecv` and `82` `TCPTSReorder` on a single stream. `S2` `W=6` reverse `N=4` recorded `329` retransmits (`315` DSACK, `311` TS reorder) and accounts for most of `S2`'s `510` `N=4` retransmits. Across both HEAD sweeps, **`650 / 962` (`67.6%`)** of `TCPFastRetrans` were DSACK-confirmed spurious, matching the Fixes 4–6 reordering share (`66.9%`).
+- **CE marking left `N=4` JFI below both prior baselines on this harness**. CoDel now signals congestion on v=1 paths by marking CE below `250ms` sojourn, and Linux TCP on the testnet is ECT-capable, so CE can shrink CUBIC windows while CoDel keeps the packet. The measured `N=4` JFI of `0.6731` and residual reverse DSACK/TS-reorder spikes show remaining IWP/path reordering and CUBIC capture still set `N=3..4` share.
+- **Startup readiness stayed variable**: `S1` ready times `132.7s / 43.8s / 20.1s / 17.9s` (`W=4` fwd/rev, `W=6` fwd/rev); `S2` `17.0s / 113.1s / 82.3s / 67.7s`.
+
+Target remains `N=4` JFI `>= 0.90` with `max/min <= 1.8×`. Best HEAD `N=4` JFI is `0.8123` (`S1` `W=4` forward).
+
 ## Reproducing
 
 ```bash
 podman build -f Dockerfile.testnet -t llarp:testnet .
-python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-fixes-1-3-s2.json
+python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-ecn-s2.json
 ```
