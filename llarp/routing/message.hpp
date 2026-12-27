@@ -45,9 +45,12 @@ namespace llarp::routing
 
   struct IMessage
   {
-    PathID_t from;
     uint64_t S{0};
     uint64_t version = llarp::constants::proto_version;
+    PathID_t from;
+    /// Local-only inbound TunnelNonce ECN/flags byte (Y[31]) from relay v1 messages.
+    /// Not serialized on the wire; 0 for legacy v0 relay messages.
+    byte_t tunnel_flags{0};
 
     IMessage() = default;
 

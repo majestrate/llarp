@@ -225,6 +225,130 @@ TEST_CASE("IPPacket bounds and memory safety", "[net][ip_packet]")
     REQUIRE(pkt.IsV4());
     CHECK_FALSE(pkt.MakeICMPUnreachable().has_value());
   }
+
+  SECTION("IPv4 ECN extraction and MarkECNCE update checksum identically to ipchksum")
+  {
+    const auto make_v4 = [](uint8_t tos) {
+      std::array<byte_t, 40> raw{};
+      raw[0] = 0x45;  // IPv4, IHL=5 (20 bytes)
+      raw[1] = tos;
+      raw[2] = 0x00;
+      raw[3] = 40;
+      raw[4] = 0x12;
+      raw[5] = 0x34;
+      raw[8] = 64;
+      raw[9] = static_cast<byte_t>(llarp::net::IPProtocol::TCP);
+      raw[12] = 10;
+      raw[15] = 1;
+      raw[16] = 10;
+      raw[19] = 2;
+      const uint16_t sum = llarp::net::ipchksum(raw.data(), 20);
+      std::memcpy(raw.data() + 10, &sum, sizeof(sum));
+      return llarp::net::IPPacket{std::span<const byte_t>{raw}};
+    };
+
+    // Not-ECT must not be marked.
+    auto notEct = make_v4(0x28);  // DSCP=10, ECN=0b00
+    CHECK(notEct.ECN() == 0x00);
+    CHECK(llarp::net::ExtractPacketECN(notEct.ConstBuffer()) == 0x00);
+    CHECK_FALSE(notEct.MarkECNCE());
+    CHECK(notEct.ECN() == 0x00);
+
+    // ECT(0), ECT(1), and CE across diverse DSCP values must mark CE while preserving DSCP and
+    // maintaining an exact RFC 791 header checksum.
+    for (uint8_t dscp : {uint8_t{0x00}, uint8_t{0x28}, uint8_t{0xB8}, uint8_t{0xFC}})
+    {
+      for (uint8_t ecn : {uint8_t{0x01}, uint8_t{0x02}, uint8_t{0x03}})
+      {
+        auto pkt = make_v4(static_cast<uint8_t>(dscp | ecn));
+        REQUIRE(pkt.ECN() == ecn);
+        REQUIRE(pkt.MarkECNCE());
+        CHECK(pkt.ECN() == 0x03);
+        CHECK((static_cast<unsigned>(pkt.data()[1]) & 0xFCU) == dscp);
+        // Verify incremental checksum matches full ipchksum recomputation bit-for-bit.
+        uint16_t actual_check = 0;
+        std::memcpy(&actual_check, pkt.data() + 10, sizeof(actual_check));
+        std::vector<byte_t> copy{pkt.data(), pkt.data() + 20};
+        copy[10] = 0;
+        copy[11] = 0;
+        const uint16_t expected_check = llarp::net::ipchksum(copy.data(), 20);
+        CHECK(actual_check == expected_check);
+      }
+    }
+  }
+
+  SECTION("IPv6 ECN extraction and MarkECNCE preserve DSCP and Flow Label")
+  {
+    const auto make_v6 = [](uint8_t trafficClass, uint32_t flowLabel) {
+      std::array<byte_t, 60> raw{};
+      const uint32_t vtc = (6U << 28U) | (static_cast<uint32_t>(trafficClass) << 20U)
+          | (flowLabel & 0x000FFFFFU);
+      raw[0] = static_cast<byte_t>((vtc >> 24U) & 0xFFU);
+      raw[1] = static_cast<byte_t>((vtc >> 16U) & 0xFFU);
+      raw[2] = static_cast<byte_t>((vtc >> 8U) & 0xFFU);
+      raw[3] = static_cast<byte_t>(vtc & 0xFFU);
+      raw[5] = 20;  // payload length
+      raw[6] = static_cast<byte_t>(llarp::net::IPProtocol::TCP);
+      raw[7] = 64;
+      return llarp::net::IPPacket{std::span<const byte_t>{raw}};
+    };
+
+    auto notEct = make_v6(0xA4, 0xABCDE);  // DSCP=0x29, ECN=0b00
+    CHECK(notEct.ECN() == 0x00);
+    CHECK_FALSE(notEct.MarkECNCE());
+    CHECK(notEct.ECN() == 0x00);
+
+    for (uint8_t ecn : {uint8_t{0x01}, uint8_t{0x02}, uint8_t{0x03}})
+    {
+      auto pkt = make_v6(static_cast<uint8_t>(0xA4U | static_cast<unsigned>(ecn)), 0x5A3C1);
+      REQUIRE(pkt.ECN() == ecn);
+      REQUIRE(pkt.MarkECNCE());
+      CHECK(pkt.ECN() == 0x03);
+      // DSCP (top 6 bits of traffic class) and 20-bit flow label must remain untouched.
+      const auto tc = static_cast<uint8_t>(
+          ((static_cast<unsigned>(pkt.data()[0]) & 0x0FU) << 4U)
+          | ((static_cast<unsigned>(pkt.data()[1]) & 0xF0U) >> 4U));
+      CHECK((tc & 0xFCU) == 0xA4U);
+      const uint32_t flow = (static_cast<uint32_t>(pkt.data()[1] & 0x0FU) << 16U)
+          | (static_cast<uint32_t>(pkt.data()[2]) << 8U) | static_cast<uint32_t>(pkt.data()[3]);
+      CHECK(flow == 0x5A3C1U);
+    }
+  }
+
+  SECTION("ApplyTunnelECN marks ECN-capable packets on CE and drops Not-ECT packets on CE")
+  {
+    const auto make_v4 = [](uint8_t ecn) {
+      std::array<byte_t, 40> raw{};
+      raw[0] = 0x45;
+      raw[1] = static_cast<byte_t>(0x28U | static_cast<unsigned>(ecn));
+      raw[3] = 40;
+      raw[8] = 64;
+      raw[9] = static_cast<byte_t>(llarp::net::IPProtocol::TCP);
+      const uint16_t sum = llarp::net::ipchksum(raw.data(), 20);
+      std::memcpy(raw.data() + 10, &sum, sizeof(sum));
+      return llarp::net::IPPacket{std::span<const byte_t>{raw}};
+    };
+
+    // Unmarked outer frame leaves every inner ECN codepoint untouched (including Not-ECT).
+    for (uint8_t inner : {uint8_t{0x00}, uint8_t{0x01}, uint8_t{0x02}, uint8_t{0x03}})
+    {
+      auto p = make_v4(inner);
+      CHECK(p.ApplyTunnelECN(false));
+      CHECK(p.ECN() == inner);
+    }
+
+    // Outer CE drops Not-ECT inner packets so non-ECN flows still back off via packet loss.
+    auto p00 = make_v4(0x00);
+    CHECK_FALSE(p00.ApplyTunnelECN(true));
+
+    // Outer CE marks ECT(0), ECT(1), and CE inner packets as CE.
+    for (uint8_t inner : {uint8_t{0x01}, uint8_t{0x02}, uint8_t{0x03}})
+    {
+      auto p = make_v4(inner);
+      CHECK(p.ApplyTunnelECN(true));
+      CHECK(p.ECN() == 0x03);
+    }
+  }
 }
 
 TEST_CASE("EventLoop UDPHandle lifecycle does not throw or deadlock", "[ev]")

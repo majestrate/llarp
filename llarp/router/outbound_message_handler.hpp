@@ -118,6 +118,9 @@ namespace llarp
     struct MessageQueueEntry
     {
       uint16_t priority;
+      /// Byte offset of Y[TUNNEL_NONCE_FLAGS_INDEX] inside `message` for relay v1 frames (0 =
+      /// none), enabling O(1) in-place ECN CE marking on CoDel congestion without re-encoding.
+      uint32_t tunnelFlagsOffset = 0;
       uint64_t seqno = 0;
       std::vector<byte_t> message;
       SendWaiter* waiter = nullptr;
@@ -254,6 +257,7 @@ namespace llarp
     std::unordered_map<QueueKey, MessageQueue, QueueKeyHash> outboundMessageQueues;
 
     std::unordered_map<QueueKey, util::CoDelState, QueueKeyHash> m_PathCoDel;
+    std::unordered_map<QueueKey, util::TunnelCEMixer, QueueKeyHash> m_PathCEMixer;
     std::unordered_map<QueueKey, size_t, QueueKeyHash> m_PathDeficit;
 
     struct PathLoadState

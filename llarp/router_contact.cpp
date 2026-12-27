@@ -117,6 +117,15 @@ namespace llarp
   }
 
   bool
+  RouterContact::SupportsRelayECN() const
+  {
+    if (not routerVersion)
+      return false;
+    const RouterVersion minVersion{RelayECNMinVersion, constants::proto_version};
+    return not(*routerVersion < minVersion);
+  }
+
+  bool
   RouterContact::HasNick() const
   {
     return nickname[0] != 0;

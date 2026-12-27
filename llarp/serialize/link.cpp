@@ -38,6 +38,20 @@ namespace llarp::serialize
       version = value;
     }
 
+    void
+    read_relay_version(bt_dict_consumer& in, uint64_t& version)
+    {
+      if (in.is_finished() or in.key() != "v")
+      {
+        version = RELAY_VERSION_LEGACY;
+        return;
+      }
+      const auto value = in.consume_integer<uint64_t>();
+      if (value != RELAY_VERSION_LEGACY and value != RELAY_VERSION_ECN)
+        throw bt_deserialize_invalid{"unsupported relay message version"};
+      version = value;
+    }
+
     template <size_t N>
     void
     encode_frames(bt_dict_producer& out, const std::array<EncryptedFrame, N>& frames)
@@ -84,7 +98,7 @@ namespace llarp::serialize
   {
     out.append("a", "u");
     out.append("p", msg.pathid);
-    out.append("v", llarp::constants::proto_version);
+    out.append("v", msg.version);
     out.append("x", msg.X);
     out.append("y", msg.Y);
   }
@@ -99,7 +113,7 @@ namespace llarp::serialize
         throw bt_deserialize_invalid{"relay upstream missing path id"};
       load_fixed(msg.pathid, value);
     }
-    read_version(in, msg.version);
+    read_relay_version(in, msg.version);
     {
       auto [key, value] = in.next_span();
       if (key != "x")
@@ -122,7 +136,7 @@ namespace llarp::serialize
   {
     out.append("a", "d");
     out.append("p", msg.pathid);
-    out.append("v", llarp::constants::proto_version);
+    out.append("v", msg.version);
     out.append("x", msg.X);
     out.append("y", msg.Y);
   }
@@ -137,7 +151,7 @@ namespace llarp::serialize
         throw bt_deserialize_invalid{"relay downstream missing path id"};
       load_fixed(msg.pathid, value);
     }
-    read_version(in, msg.version);
+    read_relay_version(in, msg.version);
     {
       auto [key, value] = in.next_span();
       if (key != "x")

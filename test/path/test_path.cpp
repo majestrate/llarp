@@ -3,6 +3,7 @@
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/transit_hop.hpp>
 #include <llarp/runtime/actor.hpp>
+#include <llarp/serialize.hpp>
 #include <catch2/catch.hpp>
 
 #include <atomic>
@@ -77,6 +78,8 @@ namespace
 
     std::vector<llarp::TunnelNonce> upstream_nonces;
     std::vector<llarp::TunnelNonce> downstream_nonces;
+    std::vector<uint64_t> upstream_versions;
+    std::vector<uint64_t> downstream_versions;
     std::atomic<size_t> upstream_count{0};
     std::atomic<size_t> downstream_count{0};
 
@@ -85,7 +88,10 @@ namespace
     HandleAllUpstream(std::vector<llarp::RelayUpstreamMessage> msgs, llarp::AbstractRouter*) override
     {
       for (const auto& msg : msgs)
+      {
         upstream_nonces.push_back(msg.Y);
+        upstream_versions.push_back(msg.version);
+      }
       upstream_count.fetch_add(msgs.size(), std::memory_order_release);
       co_return;
     }
@@ -95,7 +101,10 @@ namespace
         std::vector<llarp::RelayDownstreamMessage> msgs, llarp::AbstractRouter*) override
     {
       for (const auto& msg : msgs)
+      {
         downstream_nonces.push_back(msg.Y);
+        downstream_versions.push_back(msg.version);
+      }
       downstream_count.fetch_add(msgs.size(), std::memory_order_release);
       co_return;
     }
@@ -189,4 +198,236 @@ TEST_CASE(
   }
 
   actor.stop();
+}
+
+TEST_CASE(
+    "Relay v1 omits TunnelNonce last byte from XOR and gates on router version >= 0.13.0",
+    "[path][ecn]")
+{
+  llarp::sodium::CryptoLibSodium crypto{};
+  llarp::CryptoManager cryptoManager{&crypto};
+
+  SECTION("Path::SupportsRelayECN requires every hop >= 0.13.0")
+  {
+    llarp::runtime::Actor actor;
+    auto make_rc = [](char id, std::optional<llarp::RouterVersion::Version_t> ver) {
+      RC_t rc = MakeHop(id);
+      if (ver)
+        rc.routerVersion = llarp::RouterVersion{*ver, llarp::constants::proto_version};
+      return rc;
+    };
+
+    const std::vector<RC_t> all_new{
+        make_rc('a', llarp::RouterVersion::Version_t{{0, 13, 0}}),
+        make_rc('b', llarp::RouterVersion::Version_t{{0, 13, 1}}),
+        make_rc('c', llarp::RouterVersion::Version_t{{1, 0, 0}})};
+    auto path_new = std::make_shared<Path_t>(
+        all_new, std::weak_ptr<llarp::path::PathSet>{}, 0, "new", actor);
+    CHECK(path_new->SupportsRelayECN());
+    CHECK(path_new->RelayMessageVersion() == llarp::RELAY_VERSION_ECN);
+
+    const std::vector<RC_t> mixed_old{
+        make_rc('a', llarp::RouterVersion::Version_t{{0, 13, 0}}),
+        make_rc('b', llarp::RouterVersion::Version_t{{0, 12, 9}}),
+        make_rc('c', llarp::RouterVersion::Version_t{{0, 13, 0}})};
+    auto path_old = std::make_shared<Path_t>(
+        mixed_old, std::weak_ptr<llarp::path::PathSet>{}, 0, "old", actor);
+    CHECK_FALSE(path_old->SupportsRelayECN());
+    CHECK(path_old->RelayMessageVersion() == llarp::RELAY_VERSION_LEGACY);
+
+    const std::vector<RC_t> missing_ver{
+        make_rc('a', llarp::RouterVersion::Version_t{{0, 13, 0}}), make_rc('b', std::nullopt)};
+    auto path_missing = std::make_shared<Path_t>(
+        missing_ver, std::weak_ptr<llarp::path::PathSet>{}, 0, "missing", actor);
+    CHECK_FALSE(path_missing->SupportsRelayECN());
+    CHECK(path_missing->RelayMessageVersion() == llarp::RELAY_VERSION_LEGACY);
+  }
+
+  SECTION("RelayUpstreamMessage and RelayDownstreamMessage round-trip v0 and v1, reject v2")
+  {
+    std::array<byte_t, 512> buf{};
+    for (uint64_t ver : {llarp::RELAY_VERSION_LEGACY, llarp::RELAY_VERSION_ECN})
+    {
+      llarp::RelayUpstreamMessage up{};
+      up.version = ver;
+      up.pathid.Fill(0x33);
+      up.Y.fill(0x44);
+      llarp::SetTunnelNonceFlags(up.Y, llarp::ClearTunnelECNCE());
+      CHECK(up.Y[llarp::TUNNEL_NONCE_FLAGS_INDEX] == byte_t{0x7FU});
+      std::vector<byte_t> payload(32, byte_t{0x55});
+      up.X = payload;
+
+      auto out = std::span<byte_t>{buf};
+      llarp::serialize::Encode(out, up);
+      auto encoded = llarp::span_consumed(std::span<byte_t>{buf}, out);
+      REQUIRE(encoded.back() == byte_t{'e'});
+      CHECK(encoded[encoded.size() - 2] == byte_t{0x7FU});
+
+      llarp::RelayUpstreamMessage up_dec{};
+      auto in = std::span<const byte_t>{encoded};
+      llarp::serialize::Decode(in, up_dec);
+      CHECK(up_dec.version == ver);
+      CHECK(up_dec.Y == up.Y);
+      CHECK(up_dec.pathid == up.pathid);
+
+      llarp::RelayDownstreamMessage down{};
+      down.version = ver;
+      down.pathid.Fill(0x66);
+      down.Y.fill(0x77);
+      llarp::SetTunnelNonceFlags(down.Y, llarp::MarkTunnelECNCE());
+      CHECK(down.Y[llarp::TUNNEL_NONCE_FLAGS_INDEX] == byte_t{0xFFU});
+      down.X = payload;
+
+      out = std::span<byte_t>{buf};
+      llarp::serialize::Encode(out, down);
+      encoded = llarp::span_consumed(std::span<byte_t>{buf}, out);
+      REQUIRE(encoded.back() == byte_t{'e'});
+      CHECK(encoded[encoded.size() - 2] == byte_t{0xFFU});
+
+      llarp::RelayDownstreamMessage down_dec{};
+      in = std::span<const byte_t>{encoded};
+      llarp::serialize::Decode(in, down_dec);
+      CHECK(down_dec.version == ver);
+      CHECK(down_dec.Y == down.Y);
+      CHECK(down_dec.pathid == down.pathid);
+    }
+
+    llarp::RelayUpstreamMessage bad{};
+    bad.version = 2;
+    bad.pathid.Fill(0x11);
+    bad.Y.fill(0x22);
+    auto out = std::span<byte_t>{buf};
+    llarp::serialize::Encode(out, bad);
+    auto encoded = llarp::span_consumed(std::span<byte_t>{buf}, out);
+    llarp::RelayUpstreamMessage bad_dec{};
+    auto in = std::span<const byte_t>{encoded};
+    CHECK_THROWS(llarp::serialize::Decode(in, bad_dec));
+
+    // Omitting "v" must decode as implicit legacy v=0 for both upstream and downstream messages.
+    {
+      llarp::PathID_t pid{};
+      pid.Fill(0x88);
+      llarp::TunnelNonce nonce{};
+      nonce.fill(0x99);
+      const std::vector<byte_t> payload(32, byte_t{0xAA});
+
+      {
+        llarp::bt_dict_producer dict{};
+        dict.append("a", "u");
+        dict.append("p", std::span<const byte_t>{pid});
+        dict.append("x", std::span<const byte_t>{payload});
+        dict.append("y", std::span<const byte_t>{nonce});
+        const auto raw = dict.view();
+        llarp::RelayUpstreamMessage dec{};
+        dec.version = llarp::RELAY_VERSION_ECN;
+        auto in_raw = std::span<const byte_t>{
+            reinterpret_cast<const byte_t*>(raw.data()), raw.size()};
+        llarp::serialize::Decode(in_raw, dec);
+        CHECK(dec.version == llarp::RELAY_VERSION_LEGACY);
+        CHECK(dec.pathid == pid);
+        CHECK(dec.Y == nonce);
+      }
+      {
+        llarp::bt_dict_producer dict{};
+        dict.append("a", "d");
+        dict.append("p", std::span<const byte_t>{pid});
+        dict.append("x", std::span<const byte_t>{payload});
+        dict.append("y", std::span<const byte_t>{nonce});
+        const auto raw = dict.view();
+        llarp::RelayDownstreamMessage dec{};
+        dec.version = llarp::RELAY_VERSION_ECN;
+        auto in_raw = std::span<const byte_t>{
+            reinterpret_cast<const byte_t*>(raw.data()), raw.size()};
+        llarp::serialize::Decode(in_raw, dec);
+        CHECK(dec.version == llarp::RELAY_VERSION_LEGACY);
+        CHECK(dec.pathid == pid);
+        CHECK(dec.Y == nonce);
+      }
+    }
+  }
+
+  SECTION("CanonicalizeTunnelNonceFlags preserves only MSB CE bit and forces bits [6:0] set")
+  {
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x00U) == byte_t{0x7FU});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x5AU) == byte_t{0x7FU});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x7FU) == byte_t{0x7FU});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x80U) == byte_t{0xFFU});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0xA5U) == byte_t{0xFFU});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0xFFU) == byte_t{0xFFU});
+    CHECK_FALSE(llarp::IsTunnelECNMarked(byte_t{0x7FU}));
+    CHECK(llarp::IsTunnelECNMarked(byte_t{0xFFU}));
+  }
+
+  SECTION(
+      "TransitWorker preserves MSB CE bit in Y[31] and forces bits [6:0] set for v1, XORs Y[31] "
+      "for v0, and blocks Y[31]-flipped replays")
+  {
+    llarp::runtime::Actor actor;
+    actor.start("test-transit-v1");
+    {
+      llarp::path::PathContext ctx{nullptr};
+      llarp::path::TransitWorker worker{ctx, actor};
+      worker.Start(1, 1);
+
+      auto hop = std::make_shared<RecordingTransitHop>(actor);
+      hop->pathKey.Fill(0x31);
+      hop->nonceXOR.fill(0xAA);
+      hop->info.txID.Fill(0x10);
+      hop->info.rxID.Fill(0x20);
+
+      llarp::TunnelNonce v1_nonce{};
+      v1_nonce.fill(0x55);
+      // Simulate a peer/relay clearing lower reserved bits [6:0] with MSB=0: TransitWorker must
+      // force bits [6:0] set (0x7F).
+      v1_nonce[llarp::TUNNEL_NONCE_FLAGS_INDEX] = byte_t{0x12U};
+
+      llarp::TunnelNonce v1_replay_flipped = v1_nonce;
+      llarp::SetTunnelNonceFlags(v1_replay_flipped, llarp::MarkTunnelECNCE());
+
+      llarp::TunnelNonce v0_nonce{};
+      v0_nonce.fill(0x66);
+      v0_nonce[llarp::TUNNEL_NONCE_FLAGS_INDEX] = byte_t{0x92U};
+
+      const std::vector<byte_t> payload(64, byte_t{0x77});
+
+      worker.SubmitUpstream(
+          hop, {.payload = payload, .nonce = v1_nonce, .version = llarp::RELAY_VERSION_ECN});
+      worker.SubmitUpstream(
+          hop,
+          {.payload = payload, .nonce = v1_replay_flipped, .version = llarp::RELAY_VERSION_ECN});
+      worker.SubmitUpstream(
+          hop, {.payload = payload, .nonce = v0_nonce, .version = llarp::RELAY_VERSION_LEGACY});
+
+      REQUIRE(WaitForCount(hop->upstream_count, 2));
+      REQUIRE(hop->upstream_nonces.size() == 2);
+      REQUIRE(hop->upstream_versions.size() == 2);
+      // v1: bytes [0..30] XORed, byte 31 preserves MSB CE=0 with bits [6:0] forced to 1 (0x7F);
+      // flipped replay was dropped!
+      CHECK(hop->upstream_versions[0] == llarp::RELAY_VERSION_ECN);
+      CHECK(hop->upstream_nonces[0][0] == byte_t{0x55U ^ 0xAAU});
+      CHECK(hop->upstream_nonces[0][30] == byte_t{0x55U ^ 0xAAU});
+      CHECK(hop->upstream_nonces[0][31] == byte_t{0x7FU});
+      // v0: all 32 bytes XORed including byte 31.
+      CHECK(hop->upstream_versions[1] == llarp::RELAY_VERSION_LEGACY);
+      CHECK(hop->upstream_nonces[1][0] == byte_t{0x66U ^ 0xAAU});
+      CHECK(hop->upstream_nonces[1][31] == byte_t{0x92U ^ 0xAAU});
+
+      worker.SubmitDownstream(
+          hop, {.payload = payload, .nonce = v1_nonce, .version = llarp::RELAY_VERSION_ECN});
+      worker.SubmitDownstream(
+          hop,
+          {.payload = payload, .nonce = v1_replay_flipped, .version = llarp::RELAY_VERSION_ECN});
+      worker.SubmitDownstream(
+          hop, {.payload = payload, .nonce = v0_nonce, .version = llarp::RELAY_VERSION_LEGACY});
+
+      REQUIRE(WaitForCount(hop->downstream_count, 2));
+      REQUIRE(hop->downstream_nonces.size() == 2);
+      CHECK(hop->downstream_versions[0] == llarp::RELAY_VERSION_ECN);
+      CHECK(hop->downstream_nonces[0][0] == byte_t{0x55U ^ 0xAAU});
+      CHECK(hop->downstream_nonces[0][31] == byte_t{0x7FU});
+      CHECK(hop->downstream_versions[1] == llarp::RELAY_VERSION_LEGACY);
+      CHECK(hop->downstream_nonces[1][31] == byte_t{0x92U ^ 0xAAU});
+    }
+    actor.stop();
+  }
 }

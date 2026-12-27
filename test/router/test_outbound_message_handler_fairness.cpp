@@ -246,6 +246,8 @@ namespace
     llarp::PathID_t pathid;
     size_t encodedSize = 0;
     uint16_t priority = 0;
+    uint64_t version = 0;
+    byte_t tunnelFlags = 0;
   };
 
   struct FakeLinkLayer final : public llarp::ILinkLayer
@@ -315,10 +317,14 @@ namespace
         llarp::RelayUpstreamMessage decoded{};
         auto span = std::span<const byte_t>{item.message};
         llarp::PathID_t pid{};
+        uint64_t ver = 0;
+        byte_t flags = 0;
         try
         {
           llarp::serialize::Decode(span, decoded);
           pid = decoded.pathid;
+          ver = decoded.version;
+          flags = llarp::GetTunnelNonceFlags(decoded.Y);
         }
         catch (const std::exception&)
         {
@@ -328,7 +334,9 @@ namespace
             .remote = remote,
             .pathid = pid,
             .encodedSize = item.message.size(),
-            .priority = item.priority});
+            .priority = item.priority,
+            .version = ver,
+            .tunnelFlags = flags});
       }
       co_return {};
     }
@@ -829,4 +837,138 @@ TEST_CASE_METHOD(
   const size_t afterRemove = fx.link->SnapshotSent().size();
   fx.FlushOMH();
   REQUIRE(fx.link->SnapshotSent().size() == afterRemove);
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler marks v1 relay frames with 1-bit MSB CE via mixer, coalesces CE "
+    "bursts, and drops v0 or ceiling-exceeding frames",
+    "[router][fairness][codel][ecn]")
+{
+  OMHTestFixture fx;
+  constexpr size_t kCount = 12;
+
+  // 1. v1 unmarked frames (0x7F) are marked CE (0xFF) via CoDel + TunnelCEMixer without dropping
+  //    when CoDel triggers below CODEL_ECN_DROP_CEILING, keeping reserved bits [6:0] forced set.
+  fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+  llarp::PathID_t ecnPath{};
+  llarp::Randomize(ecnPath);
+  auto ecnMsg = MakeRelayMsg(ecnPath, 1400, 0);
+  ecnMsg.version = llarp::RELAY_VERSION_ECN;
+  llarp::SetTunnelNonceFlags(ecnMsg.Y, llarp::ClearTunnelECNCE());
+  REQUIRE(llarp::GetTunnelNonceFlags(ecnMsg.Y) == byte_t{0x7FU});
+  for (size_t i = 0; i < kCount; ++i)
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), ecnMsg)));
+
+  std::this_thread::sleep_for(20ms);
+  fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES - 1, std::memory_order_seq_cst);
+  fx.FlushOMH();
+
+  std::this_thread::sleep_for(115ms);
+  fx.session->backlog.store(0, std::memory_order_seq_cst);
+  fx.FlushOMH();
+
+  const auto ecnStats = fx.omh.GetQueueStats();
+  REQUIRE(ecnStats.codelEcnMarked >= 1);
+  REQUIRE(ecnStats.codelDropped == 0);
+
+  size_t ecnDelivered = 0;
+  size_t ceMarked = 0;
+  for (const auto& rec : fx.link->SnapshotSent())
+  {
+    if (rec.pathid == ecnPath)
+    {
+      ++ecnDelivered;
+      CHECK(rec.version == llarp::RELAY_VERSION_ECN);
+      CHECK((rec.tunnelFlags & llarp::TUNNEL_FLAGS_MASK) == llarp::TUNNEL_FLAGS_MASK);
+      if (llarp::IsTunnelECNMarked(rec.tunnelFlags))
+      {
+        CHECK(rec.tunnelFlags == byte_t{0xFFU});
+        ++ceMarked;
+      }
+      else
+      {
+        CHECK(rec.tunnelFlags == byte_t{0x7FU});
+      }
+    }
+  }
+  REQUIRE(ecnDelivered == kCount);
+  REQUIRE(ceMarked == 1);
+
+  // 2. An incoming burst of v1 CE=1 frames (even with corrupted lower bits) is scrubbed and
+  //    coalesced to strictly one CE=1 frame within a single cooldown window.
+  llarp::PathID_t burstPath{};
+  llarp::Randomize(burstPath);
+  auto burstMsg = MakeRelayMsg(burstPath, 1400, 0);
+  burstMsg.version = llarp::RELAY_VERSION_ECN;
+  burstMsg.Y[llarp::TUNNEL_NONCE_FLAGS_INDEX] = byte_t{0x81U};  // CE=1, dirty lower bits
+  for (size_t i = 0; i < kCount; ++i)
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), burstMsg)));
+  fx.FlushOMH();
+
+  size_t burstDelivered = 0;
+  size_t burstCE = 0;
+  for (const auto& rec : fx.link->SnapshotSent())
+  {
+    if (rec.pathid == burstPath)
+    {
+      ++burstDelivered;
+      CHECK((rec.tunnelFlags & llarp::TUNNEL_FLAGS_MASK) == llarp::TUNNEL_FLAGS_MASK);
+      if (llarp::IsTunnelECNMarked(rec.tunnelFlags))
+      {
+        CHECK(rec.tunnelFlags == byte_t{0xFFU});
+        ++burstCE;
+      }
+      else
+      {
+        CHECK(rec.tunnelFlags == byte_t{0x7FU});
+      }
+    }
+  }
+  REQUIRE(burstDelivered == kCount);
+  REQUIRE(burstCE == 1);
+
+  // 3. Legacy v0 frames are still hard-dropped by CoDel (never ECN-marked).
+  fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+  llarp::PathID_t v0Path{};
+  llarp::Randomize(v0Path);
+  auto v0Msg = MakeRelayMsg(v0Path, 1400, 0);
+  v0Msg.version = llarp::RELAY_VERSION_LEGACY;
+  for (size_t i = 0; i < kCount; ++i)
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), v0Msg)));
+
+  std::this_thread::sleep_for(20ms);
+  fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES - 1, std::memory_order_seq_cst);
+  fx.FlushOMH();
+
+  std::this_thread::sleep_for(115ms);
+  fx.session->backlog.store(0, std::memory_order_seq_cst);
+  fx.FlushOMH();
+
+  const auto v0Stats = fx.omh.GetQueueStats();
+  REQUIRE(v0Stats.codelEcnMarked == ecnStats.codelEcnMarked);
+  REQUIRE(v0Stats.codelDropped >= 1);
+
+  // 4. v1 frames exceeding CODEL_ECN_DROP_CEILING are hard-dropped.
+  fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+  llarp::PathID_t ceilingPath{};
+  llarp::Randomize(ceilingPath);
+  auto ceilingMsg = MakeRelayMsg(ceilingPath, 1400, 0);
+  ceilingMsg.version = llarp::RELAY_VERSION_ECN;
+  llarp::SetTunnelNonceFlags(ceilingMsg.Y, llarp::ClearTunnelECNCE());
+  for (size_t i = 0; i < kCount; ++i)
+    REQUIRE(
+        llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), ceilingMsg)));
+
+  std::this_thread::sleep_for(20ms);
+  fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES - 1, std::memory_order_seq_cst);
+  fx.FlushOMH();
+
+  std::this_thread::sleep_for(llarp::CODEL_ECN_DROP_CEILING + 20ms);
+  fx.session->backlog.store(0, std::memory_order_seq_cst);
+  fx.FlushOMH();
+
+  const auto ceilingStats = fx.omh.GetQueueStats();
+  REQUIRE(ceilingStats.codelEcnMarked == v0Stats.codelEcnMarked);
+  REQUIRE(ceilingStats.codelDropped > v0Stats.codelDropped);
 }

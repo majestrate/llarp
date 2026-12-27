@@ -1683,6 +1683,16 @@ namespace llarp::service
          && (m_state->m_ExitEnabled || m_ExitMap.ContainsValue(msg->sender.Addr())))
         || msg->proto == ProtocolType::TrafficV4 || msg->proto == ProtocolType::TrafficV6)
     {
+      if (IsTunnelECNMarked(msg->tunnel_flags))
+      {
+        // 1-bit tunnel egress ECN decapsulation: mark ECN-capable inner IP packets CE and drop
+        // Not-ECT inner packets so non-ECN flows still get loss-based congestion backoff.
+        net::IPPacket ip{std::move(msg->payload)};
+        if (not ip.ApplyTunnelECN(true))
+          return true;
+        msg->payload = ip.steal();
+        msg->tunnel_flags = 0;
+      }
       if (m_Actor.on_actor() and m_InboundTrafficQueue.empty())
       {
         if (HandleInboundPacket(msg->tag, msg->payload, msg->proto, msg->seqno))
@@ -2909,6 +2919,8 @@ namespace llarp::service
       ev.total_size = total_size_for(transfer);
       if (not path::Path::EncodeRoutingMessage(transfer, ev.payload, ev.nonce))
         continue;
+      if (p->SupportsRelayECN())
+        SetTunnelNonceFlags(ev.nonce, ClearTunnelECNCE());
       ev.path = p;
       ev.tag = tag;
       ev.priority = priority;

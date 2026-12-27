@@ -65,6 +65,10 @@ namespace llarp
   /// Encoded link-message byte ceiling under which a relay message is treated as a small
   /// ACK/control-sized frame protected from CoDel head-drops.
   static constexpr size_t SMALL_CONTROL_MESSAGE_BYTES = 768;
+  /// Sojourn ceiling above which CoDel falls back from ECN CE marking to hard-dropping even
+  /// for ECN-capable v1 relay frames (2.5x CoDel's 100ms interval / 25x target, letting
+  /// legitimate multi-hop RTT bursts mark CE while still hard-dropping unresponsive flows).
+  static constexpr std::chrono::milliseconds CODEL_ECN_DROP_CEILING{250};
 
   struct OutboundQueueStats
   {
@@ -72,6 +76,7 @@ namespace llarp
     uint64_t dropped = 0;
     uint64_t tailDropped = 0;
     uint64_t codelDropped = 0;
+    uint64_t codelEcnMarked = 0;
     uint64_t sent = 0;
     uint64_t backpressureStalls = 0;
     uint64_t smallPacketProtected = 0;

@@ -1,6 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/router/outbound_message_handler.hpp>
 
+#include <llarp/crypto/crypto.hpp>
 #include <llarp/messages/link_message.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/router/router.hpp>
@@ -9,11 +10,42 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <unordered_set>
 
 namespace llarp
 {
   static auto logcat = log::Cat("router");
+
+  namespace
+  {
+    /// Locate the serialized byte offset of Y[TUNNEL_NONCE_FLAGS_INDEX] for a v1 relay message,
+    /// returning 0 if not a v1 relay message.
+    /// In canonical bencode (`a`, `p`, `v`, `x`, `y`), `y` is the final 32-byte field immediately
+    /// before the dict's closing `'e'`, so Y[31] lives at `encoded.size() - 2`.
+    uint32_t
+    FindTunnelFlagsOffset(const ILinkMessage& msg, std::span<const byte_t> encoded) noexcept
+    {
+      if (not IsTunnelECNVersion(msg.version))
+        return 0;
+      const TunnelNonce* nonce = nullptr;
+      if (const auto* up = dynamic_cast<const RelayUpstreamMessage*>(&msg))
+        nonce = &up->Y;
+      else if (const auto* down = dynamic_cast<const RelayDownstreamMessage*>(&msg))
+        nonce = &down->Y;
+      else
+        return 0;
+
+      // Minimum tail: "1:y32:" (6) + TUNNONCESIZE (32) + "e" (1)
+      if (encoded.size() < TUNNONCESIZE + 7 or encoded.back() != byte_t{'e'})
+        return 0;
+      const size_t offset = encoded.size() - 2;
+      if (offset > std::numeric_limits<uint32_t>::max()
+          or encoded[offset] != (*nonce)[TUNNEL_NONCE_FLAGS_INDEX])
+        return 0;
+      return static_cast<uint32_t>(offset);
+    }
+  }  // namespace
 
   const OutboundMessageHandler::QueueKey OutboundMessageHandler::zeroKey{};
 
@@ -90,6 +122,7 @@ namespace llarp
     }
 
     auto written = llarp::span_consumed(buf_storage, buf);
+    ent.tunnelFlagsOffset = FindTunnelFlagsOffset(msg, written);
     ent.message.assign(written.begin(), written.end());
 
     return QueueEncodedMessage(std::move(ent));
@@ -130,6 +163,7 @@ namespace llarp
       ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
       ent.enqueuedAt = util::CoDelState::Clock::now();
       auto written = llarp::span_consumed(buf_storage, buf);
+      ent.tunnelFlagsOffset = FindTunnelFlagsOffset(*msg, written);
       ent.message.assign(written.begin(), written.end());
       entries.emplace_back(std::move(ent));
     }
@@ -418,6 +452,7 @@ namespace llarp
         }
       }
       std::erase_if(m_PathCoDel, [&pathid](const auto& kv) { return kv.first.pathid == pathid; });
+      std::erase_if(m_PathCEMixer, [&pathid](const auto& kv) { return kv.first.pathid == pathid; });
       std::erase_if(m_PathDeficit, [&pathid](const auto& kv) { return kv.first.pathid == pathid; });
       std::erase_if(m_PathLoad, [&pathid](const auto& kv) { return kv.first.pathid == pathid; });
       removedSomePaths = true;
@@ -472,6 +507,7 @@ namespace llarp
     }
     outboundMessageQueues.clear();
     m_PathCoDel.clear();
+    m_PathCEMixer.clear();
     m_PathDeficit.clear();
     m_PathLoad.clear();
     {
@@ -958,6 +994,7 @@ namespace llarp
 
             auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
             message_queue.pop();
+            bool localCE = false;
             const bool droppable = (entry.priority == 0 and entry.waiter == nullptr);
             if (droppable and drops < MaxCoDelDropsPerTurn
                 and entry.enqueuedAt != util::CoDelState::TimePoint{})
@@ -978,6 +1015,15 @@ namespace llarp
                   {
                     m_queueStats.smallPacketProtected++;
                   }
+                  else if (
+                      sojourn < CODEL_ECN_DROP_CEILING and entry.tunnelFlagsOffset != 0
+                      and entry.tunnelFlagsOffset < entry.message.size())
+                  {
+                    // 1-bit ECN CE: feed local congestion into the per-path CE mixer instead of
+                    // dropping while sojourn remains below CODEL_ECN_DROP_CEILING.
+                    localCE = true;
+                    m_queueStats.codelEcnMarked++;
+                  }
                   else
                   {
                     m_queueStats.dropped++;
@@ -988,6 +1034,17 @@ namespace llarp
                   }
                 }
               }
+            }
+
+            if (entry.tunnelFlagsOffset != 0 and entry.tunnelFlagsOffset < entry.message.size())
+            {
+              auto& flagByte = entry.message[entry.tunnelFlagsOffset];
+              const bool incomingCE = localCE or IsTunnelECNMarked(flagByte);
+              const bool eligibleToEmit =
+                  (entry.priority == 0 and entry.message.size() > SMALL_CONTROL_MESSAGE_BYTES);
+              const bool emitCE = m_PathCEMixer[qkey].Process(
+                  incomingCE, eligibleToEmit, now, []() { return randint(); });
+              flagByte = emitCE ? MarkTunnelECNCE() : ClearTunnelECNCE();
             }
 
             const size_t sentBytes = std::max<size_t>(1, entry.message.size());

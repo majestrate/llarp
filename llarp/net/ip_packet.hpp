@@ -313,6 +313,24 @@ namespace llarp::net
     void
     ZeroSourceAddress(std::optional<net::flowlabel_t> flowlabel = std::nullopt);
 
+    /// Return the 2-bit RFC 3168 ECN codepoint (0..3) of this IPv4/IPv6 packet, or 0 if invalid.
+    uint8_t
+    ECN() const noexcept;
+
+    /// RFC 3168 / RFC 6040 CE marking: if this IPv4/IPv6 packet is ECN-capable (ECT(0), ECT(1),
+    /// or CE), set its ECN field to CE (0b11) (updating the IPv4 header checksum incrementally)
+    /// and return true. Returns false if Not-ECT or not a valid IPv4/IPv6 packet.
+    bool
+    MarkECNCE() noexcept;
+
+    /// Apply 1-bit tunnel egress ECN decapsulation:
+    /// - `ce_marked == false`: leave inner packet untouched and return true.
+    /// - `ce_marked == true` with ECN-capable inner packet (ECT(0)/ECT(1)/CE): mark inner packet
+    ///   CE and return true.
+    /// - `ce_marked == true` with Not-ECT (or invalid) inner packet: return false (drop).
+    bool
+    ApplyTunnelECN(bool ce_marked) noexcept;
+
     /// make an icmp unreachable reply packet based of this ip packet
     std::optional<IPPacket>
     MakeICMPUnreachable() const;
@@ -323,6 +341,11 @@ namespace llarp::net
   /// generate ip checksum
   uint16_t
   ipchksum(const byte_t* buf, size_t sz, uint32_t sum = 0);
+
+  /// Extract the 2-bit RFC 3168 ECN codepoint (0..3) from raw IPv4/IPv6 packet bytes,
+  /// returning 0 (Not-ECT) if truncated or neither IPv4 nor IPv6.
+  uint8_t
+  ExtractPacketECN(std::span<const byte_t> pkt) noexcept;
 
   /// Return true if `pkt` is a well-formed, unfragmented IPv4 or IPv6 TCP packet carrying
   /// zero TCP payload bytes and at least one control flag (ACK/SYN/FIN/RST) within 128 bytes.

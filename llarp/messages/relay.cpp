@@ -6,6 +6,24 @@
 
 namespace llarp
 {
+  TunnelNonce
+  XorTunnelNonce(const TunnelNonce& nonce, const TunnelNonce& mask, uint64_t version) noexcept
+  {
+    TunnelNonce out = nonce ^ mask;
+    if (IsTunnelECNVersion(version))
+      out[TUNNEL_NONCE_FLAGS_INDEX] = CanonicalizeTunnelNonceFlags(nonce[TUNNEL_NONCE_FLAGS_INDEX]);
+    return out;
+  }
+
+  TunnelNonce
+  ReplayFilterNonce(const TunnelNonce& nonce, uint64_t version) noexcept
+  {
+    TunnelNonce out = nonce;
+    if (IsTunnelECNVersion(version))
+      out[TUNNEL_NONCE_FLAGS_INDEX] = 0;
+    return out;
+  }
+
   void
   RelayUpstreamMessage::Clear()
   {
@@ -23,7 +41,7 @@ namespace llarp
     if (path)
     {
       std::vector<byte_t> payload(X.data(), X.data() + X.size());
-      co_await path->HandleUpstream(std::move(payload), Y, r);
+      co_await path->HandleUpstream(std::move(payload), Y, r, version);
     }
     co_return true;
   }
@@ -44,7 +62,7 @@ namespace llarp
     if (path)
     {
       std::vector<byte_t> payload(X.data(), X.data() + X.size());
-      co_await path->HandleDownstream(std::move(payload), Y, r);
+      co_await path->HandleDownstream(std::move(payload), Y, r, version);
     }
     co_return true;
   }

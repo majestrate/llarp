@@ -384,6 +384,8 @@ namespace llarp::service
       ev.total_size = total_size_for(ptm);
       if (not path::Path::EncodeRoutingMessage(ptm, ev.payload, ev.nonce))
         continue;
+      if (path->SupportsRelayECN())
+        SetTunnelNonceFlags(ev.nonce, ClearTunnelECNCE());
       ev.path = path;
       ev.tag = tag;
       ev.priority = priority;

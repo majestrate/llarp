@@ -2,6 +2,8 @@
 #include <llarp/exit/endpoint.hpp>
 
 #include <llarp/handlers/exit.hpp>
+#include <llarp/messages/relay.hpp>
+#include <llarp/net/ip_packet.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/router/abstractrouter.hpp>
 

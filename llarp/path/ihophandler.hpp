@@ -27,7 +27,12 @@ namespace llarp::path
 {
   struct IHopHandler
   {
-    using TrafficEvent_t = std::pair<std::vector<byte_t>, TunnelNonce>;
+    struct TrafficEvent_t
+    {
+      std::vector<byte_t> payload;
+      TunnelNonce nonce;
+      uint64_t version = RELAY_VERSION_LEGACY;
+    };
 
     virtual ~IHopHandler() = default;
 
@@ -48,12 +53,17 @@ namespace llarp::path
     virtual runtime::Task<bool>
     SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) = 0;
 
+    /// send routing message carrying an initial TunnelNonce ECN/flags byte (used when relay v1)
+    virtual runtime::Task<bool>
+    SendRoutingMessageWithFlags(
+        const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags) = 0;
+
     // handle data in upstream direction
     virtual runtime::Task<bool>
-    HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) = 0;
+    HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r, uint64_t version) = 0;
     // handle data in downstream direction
     virtual runtime::Task<bool>
-    HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) = 0;
+    HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r, uint64_t version) = 0;
 
     /// return timestamp last remote activity happened at
     virtual llarp_time_t

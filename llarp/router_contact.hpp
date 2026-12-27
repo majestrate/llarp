@@ -136,6 +136,10 @@ namespace llarp
     /// Hop stats DHT messages are supported by routers advertising this version or higher.
     static constexpr RouterVersion::Version_t HopStatsMinVersion{{0, 13, 0}};
 
+    /// Relay v1 messages (last byte of TunnelNonce omitted from XOR and used as ECN/flags)
+    /// are supported by routers advertising this version or higher.
+    static constexpr RouterVersion::Version_t RelayECNMinVersion{{0, 13, 0}};
+
     /// should we serialize the exit info?
     const static bool serializeExit = true;
 
@@ -175,6 +179,9 @@ namespace llarp
 
     bool
     SupportsHopStats() const;
+
+    bool
+    SupportsRelayECN() const;
 
     void
     SetNick(std::string_view nick);
