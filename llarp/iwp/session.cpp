@@ -249,7 +249,7 @@ namespace llarp::iwp
   }
 
   void
-  Session::QueueEncryptPacket(std::span<const byte_t> data)
+  Session::QueueEncryptPacket(std::span<const byte_t> data, bool highPriority)
   {
     if (m_State == State::LinkIntro or m_State == State::Ready)
     {
@@ -266,17 +266,45 @@ namespace llarp::iwp
       log::debug(
           logcat, "Command {} to {}", static_cast<int>(data[PacketOverhead + 1]), m_RemoteAddr);
     }
-    m_EncryptNext.emplace_back(data.begin(), data.end());
+    auto& dst = highPriority ? m_EncryptPriorityNext : m_EncryptNext;
+    dst.emplace_back(data.begin(), data.end());
+  }
+
+  void
+  Session::QueueEncryptBulkMessage(CryptoQueue_t pkts)
+  {
+    if (pkts.empty())
+      return;
+    if (m_State == State::LinkIntro or m_State == State::Ready)
+    {
+      std::erase_if(pkts, [this](const Packet_t& pkt) {
+        if (pkt.size() < PacketOverhead + CommandOverhead)
+        {
+          log::warning(
+              logcat,
+              "dropping short outbound packet ({} < {}) to {}",
+              pkt.size(),
+              PacketOverhead + CommandOverhead,
+              m_RemoteAddr);
+          return true;
+        }
+        log::debug(
+            logcat, "Command {} to {}", static_cast<int>(pkt[PacketOverhead + 1]), m_RemoteAddr);
+        return false;
+      });
+    }
+    if (not pkts.empty())
+      m_EncryptBulkMsgs.emplace_back(std::move(pkts));
   }
 
   runtime::Task<void>
   Session::EncryptAndSend(std::span<const byte_t> data)
   {
     auto keepalive = weak_from_this().lock();
-    QueueEncryptPacket(data);
+    QueueEncryptPacket(data, true);
     if (not IsEstablished())
     {
-      auto pending = std::exchange(m_EncryptNext, CryptoQueue_t{});
+      auto pending = std::exchange(m_EncryptPriorityNext, CryptoQueue_t{});
       if (auto* worker = m_Parent->Router()->linkWorker().get())
         worker->Encrypt(weak_from_this(), m_SessionKey, std::move(pending));
     }
@@ -294,6 +322,9 @@ namespace llarp::iwp
     m_Parent->UnmapAddr(m_RemoteAddr);
     m_State = State::Closed;
     m_ToHash.clear();
+    m_EncryptPriorityNext.clear();
+    m_EncryptNext.clear();
+    m_EncryptBulkMsgs.clear();
     m_PlaintextQueue = {};
     // Notify any in-flight outbound messages so callers (e.g., LRCM/LRSM) do not hang until timeout
     auto pending = std::exchange(m_TXMsgs, {});
@@ -315,11 +346,30 @@ namespace llarp::iwp
   runtime::Task<ILinkSession::DeliveryStatus>
   Session::SendMessageBuffer(ILinkSession::Message_t buf, uint16_t priority)
   {
+    const size_t queueLimit =
+        (priority > 0) ? (MaxSendQueueSize + MaxPrioritySendQueueHeadroom) : MaxSendQueueSize;
     if (m_State == State::Closed || buf.empty() || buf.size() > MAX_LINK_MSG_SIZE
-        || m_TXMsgs.size() >= MaxSendQueueSize)
+        || m_TXMsgs.size() >= queueLimit)
     {
       if (buf.empty())
+      {
         log::warning(logcat, "dropping zero-size message to {}", m_RemoteAddr);
+      }
+      else
+      {
+        m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+        if (m_TXMsgs.size() >= queueLimit)
+        {
+          MarkBackpressured();
+          log::warning(
+              logcat,
+              "dropping outbound message to {} (tx_queue={} >= limit={}, priority={})",
+              m_RemoteAddr,
+              m_TXMsgs.size(),
+              queueLimit,
+              priority);
+        }
+      }
       co_return ILinkSession::DeliveryStatus::eDeliveryDropped;
     }
 
@@ -363,11 +413,30 @@ namespace llarp::iwp
   bool
   Session::QueueMessageBuffer(ILinkSession::Message_t& buf, uint16_t priority)
   {
+    const size_t queueLimit =
+        (priority > 0) ? (MaxSendQueueSize + MaxPrioritySendQueueHeadroom) : MaxSendQueueSize;
     if (m_State == State::Closed || buf.empty() || buf.size() > MAX_LINK_MSG_SIZE
-        || m_TXMsgs.size() >= MaxSendQueueSize)
+        || m_TXMsgs.size() >= queueLimit)
     {
       if (buf.empty())
+      {
         log::warning(logcat, "dropping zero-size message to {}", m_RemoteAddr);
+      }
+      else
+      {
+        m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+        if (m_TXMsgs.size() >= queueLimit)
+        {
+          MarkBackpressured();
+          log::warning(
+              logcat,
+              "dropping fast-path outbound message to {} (tx_queue={} >= limit={}, priority={})",
+              m_RemoteAddr,
+              m_TXMsgs.size(),
+              queueLimit,
+              priority);
+        }
+      }
       return true;
     }
 
@@ -593,14 +662,34 @@ namespace llarp::iwp
   {
     const auto bufsz = msg.size();
     const auto now = m_Parent->Now();
-    QueueEncryptPacket(msg.XMIT());
-    if (bufsz > FragmentSize)
+    const bool highPriority = (msg.m_ResendPriority > 0);
+    if (highPriority)
     {
-      msg.FlushUnAcked([this](ILinkSession::Packet_t pkt) { QueueEncryptPacket(pkt); }, now);
+      QueueEncryptPacket(msg.XMIT(), true);
+      if (bufsz > FragmentSize)
+      {
+        msg.FlushUnAcked(
+            [this](ILinkSession::Packet_t pkt) { QueueEncryptPacket(pkt, true); }, now);
+      }
+      else
+      {
+        msg.m_LastFlush = now;
+      }
     }
     else
     {
-      msg.m_LastFlush = now;
+      CryptoQueue_t pkts;
+      pkts.emplace_back(msg.XMIT());
+      if (bufsz > FragmentSize)
+      {
+        msg.FlushUnAcked(
+            [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
+      }
+      else
+      {
+        msg.m_LastFlush = now;
+      }
+      QueueEncryptBulkMessage(std::move(pkts));
     }
     m_Stats.totalInFlightTX++;
     log::debug(
@@ -667,7 +756,7 @@ namespace llarp::iwp
         numAcks--;
         ptr += sizeof(uint64_t);
       }
-      QueueEncryptPacket(mack);
+      QueueEncryptPacket(mack, true);
     }
   }
 
@@ -690,17 +779,54 @@ namespace llarp::iwp
   void
   Session::FlushCryptoQueues()
   {
-    if (not m_EncryptNext.empty())
+    auto* worker = m_Parent->Router()->linkWorker().get();
+    if (not m_EncryptPriorityNext.empty())
     {
-      auto toEncrypt = std::exchange(m_EncryptNext, {});
-      if (auto* worker = m_Parent->Router()->linkWorker().get())
+      auto toEncryptPriority = std::exchange(m_EncryptPriorityNext, {});
+      if (worker)
+        worker->Encrypt(weak_from_this(), m_SessionKey, std::move(toEncryptPriority));
+    }
+
+    if (not m_EncryptNext.empty() or not m_EncryptBulkMsgs.empty())
+    {
+      CryptoQueue_t toEncrypt;
+      auto bulkMsgs = std::exchange(m_EncryptBulkMsgs, {});
+      if (m_EncryptNext.empty() and bulkMsgs.size() == 1)
+      {
+        toEncrypt = std::move(bulkMsgs[0]);
+      }
+      else
+      {
+        size_t total = m_EncryptNext.size();
+        size_t maxFrags = 0;
+        for (const auto& group : bulkMsgs)
+        {
+          total += group.size();
+          maxFrags = std::max(maxFrags, group.size());
+        }
+        toEncrypt.reserve(total);
+        for (auto& pkt : m_EncryptNext)
+          toEncrypt.emplace_back(std::move(pkt));
+        m_EncryptNext.clear();
+        // Interleave fragments round-robin across queued bulk messages so multi-fragment jumbo
+        // frames cannot burst back-to-back ahead of sibling flows' XMITs.
+        for (size_t fragIdx = 0; fragIdx < maxFrags; ++fragIdx)
+        {
+          for (auto& group : bulkMsgs)
+          {
+            if (fragIdx < group.size())
+              toEncrypt.emplace_back(std::move(group[fragIdx]));
+          }
+        }
+      }
+      if (worker and not toEncrypt.empty())
         worker->Encrypt(weak_from_this(), m_SessionKey, std::move(toEncrypt));
     }
 
     if (not m_DecryptNext.empty())
     {
       auto toDecrypt = std::exchange(m_DecryptNext, {});
-      if (auto* worker = m_Parent->Router()->linkWorker().get())
+      if (worker)
         worker->Decrypt(weak_from_this(), std::move(toDecrypt));
     }
   }
@@ -711,7 +837,9 @@ namespace llarp::iwp
     auto keepalive = weak_from_this().lock();
     const auto now = m_Parent->Now();
     static constexpr auto ResendScanInterval = 20ms;
-    std::vector<ILinkSession::Packet_t> pkts;
+    std::vector<ILinkSession::Packet_t> ackPkts;
+    std::vector<ILinkSession::Packet_t> priorityResends;
+    std::vector<CryptoQueue_t> bulkResends;
     bool need_ping = false;
     if (m_State == State::Ready || m_State == State::LinkIntro)
     {
@@ -728,7 +856,8 @@ namespace llarp::iwp
           if (msg.ShouldSendACKS(now))
           {
             msg.SendACKS(
-                [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
+                [&ackPkts](ILinkSession::Packet_t pkt) { ackPkts.emplace_back(std::move(pkt)); },
+                now);
           }
         }
       }
@@ -746,26 +875,46 @@ namespace llarp::iwp
       {
         auto* msg = to_resend.top();
         to_resend.pop();
-        const size_t before = pkts.size();
+        CryptoQueue_t resent;
         msg->FlushUnAcked(
-            [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now, true);
-        if (pkts.size() > before)
+            [&resent](ILinkSession::Packet_t pkt) { resent.emplace_back(std::move(pkt)); },
+            now,
+            true);
+        if (not resent.empty())
+        {
           m_Stats.totalRetransmitsTX.fetch_add(1, std::memory_order_relaxed);
+          if (msg->m_ResendPriority > 0)
+          {
+            for (auto& pkt : resent)
+              priorityResends.emplace_back(std::move(pkt));
+          }
+          else
+          {
+            bulkResends.emplace_back(std::move(resent));
+          }
+        }
       }
     }
 
     if (need_ping)
     {
-      QueueEncryptPacket(CreatePacket(Command::ePING, 0));
+      QueueEncryptPacket(CreatePacket(Command::ePING, 0), true);
     }
-    for (const auto& pkt : pkts)
+    for (const auto& pkt : ackPkts)
     {
-      QueueEncryptPacket(pkt);
+      QueueEncryptPacket(pkt, true);
     }
-
     if ((m_State == State::Ready || m_State == State::LinkIntro) && not m_SendMACKs.empty())
     {
       QueueMACKs();
+    }
+    for (const auto& pkt : priorityResends)
+    {
+      QueueEncryptPacket(pkt, true);
+    }
+    for (auto& group : bulkResends)
+    {
+      QueueEncryptBulkMessage(std::move(group));
     }
 
     FlushCryptoQueues();
@@ -1361,11 +1510,18 @@ namespace llarp::iwp
             [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
       else
         itr->second.m_LastFlush = now;
-      for (const auto& pkt : pkts)
+      const bool hadPkts = not pkts.empty();
+      const bool highPriority = (itr->second.m_ResendPriority > 0);
+      if (highPriority)
       {
-        QueueEncryptPacket(pkt);
+        for (const auto& pkt : pkts)
+          QueueEncryptPacket(pkt, true);
       }
-      if (not pkts.empty())
+      else
+      {
+        QueueEncryptBulkMessage(std::move(pkts));
+      }
+      if (hadPkts)
         m_Stats.totalRetransmitsTX.fetch_add(1, std::memory_order_relaxed);
     }
     co_return;
@@ -1533,9 +1689,15 @@ namespace llarp::iwp
       std::vector<ILinkSession::Packet_t> pkts;
       itr->second.FlushUnAcked(
           [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now, true);
-      for (const auto& pkt : pkts)
+      const bool highPriority = (itr->second.m_ResendPriority > 0);
+      if (highPriority)
       {
-        QueueEncryptPacket(pkt);
+        for (const auto& pkt : pkts)
+          QueueEncryptPacket(pkt, true);
+      }
+      else
+      {
+        QueueEncryptBulkMessage(std::move(pkts));
       }
     }
     co_return;

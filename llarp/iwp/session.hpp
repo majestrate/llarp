@@ -114,7 +114,7 @@ namespace llarp::iwp
     EncryptAndSend(std::span<const byte_t> data);
 
     void
-    QueueEncryptPacket(std::span<const byte_t> data);
+    QueueEncryptPacket(std::span<const byte_t> data, bool highPriority = false);
 
     runtime::Task<void>
     Start() override;
@@ -301,7 +301,16 @@ namespace llarp::iwp
 
     using CryptoQueue_t = std::vector<Packet_t>;
 
+    /// Extra TX queue slots reserved for priority > 0 (control / return ACK) frames so bulk
+    /// saturation cannot force high-priority drops.
+    static constexpr size_t MaxPrioritySendQueueHeadroom = 128;
+
+    void
+    QueueEncryptBulkMessage(CryptoQueue_t pkts);
+
+    CryptoQueue_t m_EncryptPriorityNext;
     CryptoQueue_t m_EncryptNext;
+    std::vector<CryptoQueue_t> m_EncryptBulkMsgs;
     CryptoQueue_t m_DecryptNext;
 
     std::set<uint64_t> m_ToHash;

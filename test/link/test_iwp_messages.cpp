@@ -5,6 +5,7 @@
 #include <llarp/crypto/crypto_libsodium.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
+#include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/router/router.hpp>
 #include <mocks/mock_hasher.hpp>
 #include <llarp/util/compare_ptr.hpp>
@@ -551,6 +552,43 @@ namespace llarp::iwp
     {
       return s.DecryptMessageInPlace(pkt);
     }
+
+    static size_t
+    PriorityEncryptCount(const Session& s)
+    {
+      return s.m_EncryptPriorityNext.size();
+    }
+
+    static size_t
+    BulkMessageGroupCount(const Session& s)
+    {
+      return s.m_EncryptBulkMsgs.size();
+    }
+
+    static size_t
+    BulkMessageGroupSize(const Session& s, size_t idx)
+    {
+      return s.m_EncryptBulkMsgs.at(idx).size();
+    }
+
+    static bool
+    IsBackpressured(const Session& s)
+    {
+      return s.m_Backpressured.load(std::memory_order_acquire);
+    }
+
+    static void
+    FillTXToBulkLimit(Session& s)
+    {
+      const auto now = s.m_Parent->Now();
+      while (s.m_TXMsgs.size() < MaxSendQueueSize)
+      {
+        const auto id = s.m_TXID++;
+        s.m_TXMsgs.emplace(
+            id, OutboundMessage{id, ILinkSession::Message_t(64, byte_t{0x01}), now, nullptr, 0});
+      }
+      s.UpdateTXBacklog(false);
+    }
   };
 }  // namespace llarp::iwp
 
@@ -754,4 +792,54 @@ TEST_CASE("IWP decrypt rejects short packets", "[iwp]")
   IWPSessionTestFixture f;
   ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead - 1, byte_t{0});
   REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, pkt));
+}
+
+TEST_CASE(
+    "IWP Session separates priority lane, groups bulk fragments, and accounts drops",
+    "[iwp][fairness]")
+{
+  IWPSessionTestFixture f;
+  auto& linkActor = f.linkLayer->actor();
+
+  SECTION("priority frames route to priority lane while multi-fragment bulk stays grouped")
+  {
+    llarp::test::run_fn(linkActor, [&] {
+      auto bulk1 = ILinkSession::Message_t(FragmentSize * 3, byte_t{0x11});
+      auto bulk2 = ILinkSession::Message_t(FragmentSize * 2, byte_t{0x22});
+      auto prio = ILinkSession::Message_t(256, byte_t{0x33});
+      REQUIRE(f.session->QueueMessageBuffer(bulk1, 0));
+      REQUIRE(f.session->QueueMessageBuffer(bulk2, 0));
+      REQUIRE(f.session->QueueMessageBuffer(prio, llarp::RELAY_ACK_PRIORITY));
+    });
+
+    REQUIRE(SessionTestPeer::PriorityEncryptCount(*f.session) == 1);
+    REQUIRE(SessionTestPeer::BulkMessageGroupCount(*f.session) == 2);
+    REQUIRE(SessionTestPeer::BulkMessageGroupSize(*f.session, 0) == 3);
+    REQUIRE(SessionTestPeer::BulkMessageGroupSize(*f.session, 1) == 2);
+  }
+
+  SECTION("bulk queue full accounts drops and backpressure while priority uses headroom")
+  {
+    llarp::test::run_fn(linkActor, [&] { SessionTestPeer::FillTXToBulkLimit(*f.session); });
+    REQUIRE(f.session->SendQueueBacklog() == MaxSendQueueSize);
+    REQUIRE(f.session->GetSessionStats().totalDroppedTX == 0);
+    REQUIRE_FALSE(SessionTestPeer::IsBackpressured(*f.session));
+
+    // Priority-0 bulk message at MaxSendQueueSize must be dropped, accounted, and set backpressure.
+    llarp::test::run_fn(linkActor, [&] {
+      auto bulk = ILinkSession::Message_t(256, byte_t{0x44});
+      REQUIRE(f.session->QueueMessageBuffer(bulk, 0));
+    });
+    REQUIRE(f.session->SendQueueBacklog() == MaxSendQueueSize);
+    REQUIRE(f.session->GetSessionStats().totalDroppedTX == 1);
+    REQUIRE(SessionTestPeer::IsBackpressured(*f.session));
+
+    // Priority > 0 (e.g., RELAY_ACK_PRIORITY) still gets accepted via dedicated priority headroom.
+    llarp::test::run_fn(linkActor, [&] {
+      auto prio = ILinkSession::Message_t(256, byte_t{0x55});
+      REQUIRE(f.session->QueueMessageBuffer(prio, llarp::RELAY_ACK_PRIORITY));
+    });
+    REQUIRE(f.session->SendQueueBacklog() == MaxSendQueueSize + 1);
+    REQUIRE(f.session->GetSessionStats().totalDroppedTX == 1);
+  }
 }

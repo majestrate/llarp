@@ -238,6 +238,18 @@ namespace llarp
     std::unordered_map<PathID_t, MessageQueue> outboundMessageQueues;
 
     std::unordered_map<PathID_t, util::CoDelState> m_PathCoDel;
+    std::unordered_map<PathID_t, size_t> m_PathDeficit;
+
+    struct PathLoadState
+    {
+      RouterID peer{};
+      double bytes{0.0};
+      util::CoDelState::TimePoint lastUpdate{};
+    };
+    std::unordered_map<PathID_t, PathLoadState> m_PathLoad;
+
+    static void
+    DecayPathLoad(PathLoadState& state, util::CoDelState::TimePoint now) noexcept;
 
     std::queue<PathID_t> roundRobinOrder;
 

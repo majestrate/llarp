@@ -7,6 +7,7 @@
 #include <llarp/constants/link_layer.hpp>
 #include <llarp/serialize.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <unordered_set>
 
@@ -398,6 +399,8 @@ namespace llarp
         outboundMessageQueues.erase(itr);
       }
       m_PathCoDel.erase(pathid);
+      m_PathDeficit.erase(pathid);
+      m_PathLoad.erase(pathid);
       removedSomePaths = true;
     });
   }
@@ -450,6 +453,8 @@ namespace llarp
     }
     outboundMessageQueues.clear();
     m_PathCoDel.clear();
+    m_PathDeficit.clear();
+    m_PathLoad.clear();
     {
       util::Lock l{_mutex};
       for (auto& [remote, mq] : pendingSessionMessageQueues)
@@ -675,6 +680,21 @@ namespace llarp
     }
   }
 
+  void
+  OutboundMessageHandler::DecayPathLoad(
+      PathLoadState& state, util::CoDelState::TimePoint now) noexcept
+  {
+    static constexpr double LoadDecayTauMs = 50.0;
+    if (state.lastUpdate != util::CoDelState::TimePoint{} and now > state.lastUpdate)
+    {
+      const double dtMs = std::chrono::duration<double, std::milli>(now - state.lastUpdate).count();
+      state.bytes *= std::exp(-dtMs / LoadDecayTauMs);
+      if (state.bytes < 1.0)
+        state.bytes = 0.0;
+    }
+    state.lastUpdate = now;
+  }
+
   bool
   OutboundMessageHandler::SendRoundRobin()
   {
@@ -738,7 +758,25 @@ namespace llarp
     {
       const auto now = util::CoDelState::Clock::now();
       std::unordered_map<RouterID, size_t> peerInflight;
-      std::unordered_set<RouterID> backpressuredPeers;
+      std::unordered_set<RouterID> stalledPeers;
+      std::unordered_map<RouterID, size_t> peerBlockedLimit;
+      std::unordered_map<RouterID, size_t> peerActiveCount;
+      std::unordered_map<RouterID, double> peerActiveLoad;
+      std::unordered_map<PathID_t, RouterID> activePathPeer;
+      std::unordered_map<PathID_t, size_t> underShareBurstUsed;
+
+      for (const auto& [pid, mq] : outboundMessageQueues)
+      {
+        if (pid.IsZero() or mq.empty())
+          continue;
+        const auto& dst = mq.top().router;
+        auto& load = m_PathLoad[pid];
+        DecayPathLoad(load, now);
+        load.peer = dst;
+        activePathPeer.emplace(pid, dst);
+        peerActiveCount[dst]++;
+        peerActiveLoad[dst] += load.bytes;
+      }
 
       auto batchedForPeer = [&](const RouterID& remote) -> size_t {
         if (auto batch_itr = noWaitBatches.find(remote); batch_itr != noWaitBatches.end())
@@ -766,8 +804,9 @@ namespace llarp
         return live;
       };
 
-      auto peerHasCapacity = [&](const RouterID& remote) -> bool {
-        if (backpressuredPeers.contains(remote))
+      auto peerHasCapacity = [&](const RouterID& remote, size_t limit) -> bool {
+        if (auto blk = peerBlockedLimit.find(remote);
+            blk != peerBlockedLimit.end() and limit <= blk->second)
           return false;
         auto [itr, inserted] = peerInflight.try_emplace(remote, 0);
         if (inserted)
@@ -777,7 +816,7 @@ namespace llarp
             initial += sess->SendQueueBacklog();
           itr->second = initial;
         }
-        if (itr->second < MAX_LINK_INFLIGHT_MESSAGES)
+        if (itr->second < limit)
           return true;
 
         // Dekker handshake across all live sessions for this peer: mark backpressured then
@@ -794,16 +833,21 @@ namespace llarp
           const size_t batched = batchedForPeer(remote);
           const size_t pending = pendingDispatchedForPeer(remote);
           itr->second = current + batched + pending;
-          if (itr->second < MAX_LINK_INFLIGHT_MESSAGES)
+          if (itr->second < limit)
           {
-            for (const auto& sess : liveSessions)
-              sess->ClearBackpressured();
+            if (not stalledPeers.contains(remote))
+            {
+              for (const auto& sess : liveSessions)
+                sess->ClearBackpressured();
+            }
             return true;
           }
           if (pending > 0 or batched > 0)
             m_DeferredPeers.insert(remote);
-          if (backpressuredPeers.insert(remote).second)
+          if (stalledPeers.insert(remote).second)
             m_queueStats.backpressureStalls++;
+          auto& blocked = peerBlockedLimit[remote];
+          blocked = std::max(blocked, limit);
           return false;
         }
 
@@ -815,13 +859,15 @@ namespace llarp
         {
           ownActor.dispatch([this, remote] { return RefreshSessionCache(remote); });
         }
-        if (backpressuredPeers.insert(remote).second)
+        if (stalledPeers.insert(remote).second)
           m_queueStats.backpressureStalls++;
+        auto& blocked = peerBlockedLimit[remote];
+        blocked = std::max(blocked, limit);
         return false;
       };
 
-      // send messages for each pathid in roundRobinOrder, stopping when every path's queue is
-      // empty or backpressured, or a set maximum amount of messages have been sent.
+      // Byte-fair Deficit Round-Robin (DRR) with per-path fair-share BQL isolation and
+      // collateral CoDel protection across paths sharing a peer link.
       size_t consecutive_unserviced = 0;
       static constexpr size_t MaxCoDelDropsPerTurn = 1;
       for (size_t sent_count = 0; sent_count < MAX_OUTBOUND_MESSAGES_PER_TICK;)
@@ -833,20 +879,75 @@ namespace llarp
         bool made_progress = false;
         if (not message_queue.empty())
         {
-          const auto& front = message_queue.top();
-          const bool subject_to_bql =
-              (front.priority <= RELAY_ACK_PRIORITY and front.waiter == nullptr);
-          if (not subject_to_bql or peerHasCapacity(front.router))
+          auto& codel = m_PathCoDel[pathid];
+          auto& deficit = m_PathDeficit[pathid];
+          bool quantumGranted = false;
+          size_t drops = 0;
+          size_t sentInTurn = 0;
+
+          while (not message_queue.empty() and sent_count < MAX_OUTBOUND_MESSAGES_PER_TICK)
           {
-            auto& codel = m_PathCoDel[pathid];
-            size_t drops = 0;
-            while (not message_queue.empty())
+            const auto& front = message_queue.top();
+            const auto dst = front.router;
+            const size_t frontSize = std::max<size_t>(1, front.message.size());
+            const bool isHighPriority = (front.priority > 0 or front.waiter != nullptr);
+
+            const size_t activeOnPeer =
+                peerActiveCount.contains(dst) ? peerActiveCount[dst] : size_t{1};
+            const double peerLoad = peerActiveLoad.contains(dst) ? peerActiveLoad[dst] : 0.0;
+            const double pathLoad = m_PathLoad[pathid].bytes;
+            const bool hasContention =
+                (activeOnPeer > 1) and (peerLoad >= static_cast<double>(DRR_QUANTUM_BYTES));
+            const double fairShare =
+                hasContention ? (peerLoad / static_cast<double>(activeOnPeer)) : 0.0;
+            const bool underShare = hasContention and (pathLoad < fairShare * 0.85);
+            const bool overShare = hasContention and (pathLoad > fairShare * 1.15);
+
+            size_t bqlLimit = MAX_LINK_INFLIGHT_MESSAGES;
+            if (front.priority == RELAY_ACK_PRIORITY)
             {
-              auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
-              message_queue.pop();
-              const bool droppable = (entry.priority == 0 and entry.waiter == nullptr);
-              if (droppable and drops < MaxCoDelDropsPerTurn
-                  and entry.enqueuedAt != util::CoDelState::TimePoint{})
+              bqlLimit = MAX_LINK_INFLIGHT_MESSAGES + MAX_LINK_INFLIGHT_ACK_HEADROOM;
+            }
+            else if (underShare and underShareBurstUsed[pathid] < MIN_PATH_BQL_RESERVE)
+            {
+              bqlLimit = MAX_LINK_INFLIGHT_MESSAGES + MAX_LINK_INFLIGHT_UNDERSHARE_HEADROOM;
+            }
+            else if (overShare)
+            {
+              bqlLimit = LINK_BACKPRESSURE_LOW_WATER;
+            }
+
+            const bool subject_to_bql =
+                (front.priority <= RELAY_ACK_PRIORITY and front.waiter == nullptr);
+            if (subject_to_bql and not peerHasCapacity(dst, bqlLimit))
+              break;
+
+            if (not quantumGranted)
+            {
+              deficit =
+                  std::min(deficit + DRR_QUANTUM_BYTES, std::max(frontSize, DRR_QUANTUM_BYTES * 2));
+              quantumGranted = true;
+            }
+
+            if (not isHighPriority and frontSize > deficit)
+            {
+              if (sentInTurn > 0)
+                break;
+            }
+
+            auto entry = std::move(const_cast<MessageQueueEntry&>(message_queue.top()));
+            message_queue.pop();
+            const bool droppable = (entry.priority == 0 and entry.waiter == nullptr);
+            if (droppable and drops < MaxCoDelDropsPerTurn
+                and entry.enqueuedAt != util::CoDelState::TimePoint{})
+            {
+              if (underShare)
+              {
+                // Do not punish an under-share path whose sojourn grew while an over-share
+                // sibling path held the shared peer BQL.
+                codel.Reset();
+              }
+              else
               {
                 const auto sojourn =
                     std::chrono::duration_cast<util::CoDelState::Duration>(now - entry.enqueuedAt);
@@ -866,20 +967,52 @@ namespace llarp
                   }
                 }
               }
+            }
 
-              const auto dst = entry.router;
-              const bool count_inflight = (entry.waiter == nullptr);
-              dispatchEntry(std::move(entry));
-              if (count_inflight)
+            const size_t sentBytes = std::max<size_t>(1, entry.message.size());
+            deficit = (deficit > sentBytes) ? (deficit - sentBytes) : 0;
+
+            auto& load = m_PathLoad[pathid];
+            load.peer = dst;
+            load.bytes += static_cast<double>(sentBytes);
+            if (auto ap = activePathPeer.find(pathid); ap != activePathPeer.end())
+              peerActiveLoad[ap->second] += static_cast<double>(sentBytes);
+
+            const bool count_inflight = (entry.waiter == nullptr);
+            const bool usedUnderShareBurst =
+                (entry.priority == 0 and count_inflight and underShare);
+            dispatchEntry(std::move(entry));
+            if (count_inflight)
+            {
+              if (auto inflight_itr = peerInflight.find(dst); inflight_itr != peerInflight.end())
               {
-                if (auto inflight_itr = peerInflight.find(dst); inflight_itr != peerInflight.end())
-                  ++inflight_itr->second;
+                if (usedUnderShareBurst and inflight_itr->second >= MAX_LINK_INFLIGHT_MESSAGES)
+                  ++underShareBurstUsed[pathid];
+                ++inflight_itr->second;
               }
-              made_progress = true;
-              sent_count++;
-              break;
+            }
+            made_progress = true;
+            ++sentInTurn;
+            ++sent_count;
+          }
+
+          if (message_queue.empty())
+          {
+            deficit = 0;
+            if (auto ap = activePathPeer.find(pathid); ap != activePathPeer.end())
+            {
+              const auto& activePeer = ap->second;
+              if (peerActiveCount[activePeer] > 0)
+                --peerActiveCount[activePeer];
+              peerActiveLoad[activePeer] =
+                  std::max(0.0, peerActiveLoad[activePeer] - m_PathLoad[pathid].bytes);
+              activePathPeer.erase(ap);
             }
           }
+        }
+        else
+        {
+          m_PathDeficit[pathid] = 0;
         }
 
         if (made_progress)

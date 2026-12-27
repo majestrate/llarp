@@ -163,6 +163,53 @@ All **40 `iperf3` tests** across both sweeps completed with **`0` UDP/TUN/`eth0`
 
 ---
 
+## Client Fairness Fixes 1–3: Per-Path BQL Isolation, Byte-Fair DRR, and IWP Priority TX
+
+Rebuilt `llarp:testnet` with Fixes 1–3 on top of Milestone 1 (`4e9b2c4e5`) and ran the same multi-client fairness sweep (`contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse`, `fairness-fixes-1-3.json`) on `2026-12-27`. `T1`–`T4` spot regression was **not** re-run in this sweep.
+
+All **16 `iperf3` tests** completed with **`0` UDP/TUN/`eth0` drops** and **`0` `TCPTimeouts`**.
+
+![Multi-client fairness after OMH BQL isolation, byte-fair DRR, and IWP priority TX](fairness-fixes-1-3.svg)
+
+### Headline vs Milestone 1 (`fairness-intro-ack.json` → `fairness-fixes-1-3.json`)
+
+- **Mean `N=3..4` JFI**: **`0.6081 → 0.8241`** (`+0.2160`); every `N=3` and `N=4` case improved.
+- **Mean `N=4` JFI**: **`0.5762 → 0.8038`** (`+0.2276`).
+- **Worst-case `max/min` ratio**: **`10.30× → 4.60×`**.
+- **Total `N=4` `RetransSegs`**: **`917 → 203`** (`−77.9%`); all 16 runs: **`1,140 → 622`** (`−45.4%`).
+- **Total `TCPOFOQueue` across all 16 runs**: **`48,131 → 33,412`** (`−30.6%`).
+
+### Multi-Client Fairness (`CLIENT_OUTBOUND_COUNT=4`, Forward & Reverse)
+
+| Workers | Direction | Ready (s) | Active (`N`) | Aggregate (Mbps) | Milestone 1 | Per-client split (Mbps) | JFI (vs Milestone 1) | Max/min ratio | Host CPU (%) | `in` CPU (%) | `TCPOFOQueue` | `RetransSegs` | TO / Drops |
+|---:|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 | forward | 33.2 | 1 | **215.2** | 223.0 | `215.2` | **1.0000** (1.0000) | 1.00× | 68.3 | 243.4 | 1,874 | 7 | 0 / 0 |
+| 4 | forward | 33.2 | 2 | **249.1** | 244.0 | `182.6`, `66.5` | **0.8215** (0.8650) | 2.75× | 74.6 | 278.7 | 2,572 | 10 | 0 / 0 |
+| 4 | forward | 33.2 | 3 | **239.9** | 255.6 | `115.7`, `98.7`, `25.5` | **0.8068** (0.5834) | 4.54× | 79.6 | 262.2 | 1,421 | 27 | 0 / 0 |
+| 4 | forward | 33.2 | 4 | **182.8** | 260.2 | `22.2`, `82.6`, `39.6`, `38.4` | **0.8065** (0.5172) | 3.72× | 84.4 | 194.7 | 1,309 | 19 | 0 / 0 |
+| 4 | reverse | 32.5 | 1 | **209.9** | 240.6 | `209.9` | **1.0000** (1.0000) | 1.00× | 71.5 | 206.9 | 2,411 | 62 | 0 / 0 |
+| 4 | reverse | 32.5 | 2 | **222.6** | 237.2 | `92.1`, `130.5` | **0.9711** (0.8833) | 1.42× | 78.6 | 219.7 | 1,013 | 14 | 0 / 0 |
+| 4 | reverse | 32.5 | 3 | **254.5** | 277.0 | `143.5`, `78.9`, `32.1` | **0.7753** (0.5492) | 4.47× | 82.5 | 245.1 | 3,758 | 189 | 0 / 0 |
+| 4 | reverse | 32.5 | 4 | **268.7** | 270.1 | `26.5`, `111.5`, `104.3`, `26.4` | **0.7305** (0.4797) | 4.22× | 82.4 | 252.7 | 6,470 | 23 | 0 / 0 |
+| 6 | forward | 48.2 | 1 | **207.8** | 225.2 | `207.8` | **1.0000** (1.0000) | 1.00× | 72.9 | 236.1 | 1,378 | 5 | 0 / 0 |
+| 6 | forward | 48.2 | 2 | **239.9** | 239.2 | `70.0`, `169.9` | **0.8522** (0.8846) | 2.43× | 78.3 | 265.9 | 2,192 | 53 | 0 / 0 |
+| 6 | forward | 48.2 | 3 | **226.6** | 272.7 | `101.2`, `78.5`, `46.9` | **0.9200** (0.6190) | 2.16× | 81.3 | 249.4 | 817 | 9 | 0 / 0 |
+| 6 | forward | 48.2 | 4 | **244.1** | 252.7 | `82.2`, `87.4`, `48.0`, `26.5` | **0.8560** (0.5512) | 3.30× | 82.3 | 262.1 | 1,210 | 46 | 0 / 0 |
+| 6 | reverse | 32.7 | 1 | **217.9** | 222.1 | `217.9` | **1.0000** (1.0000) | 1.00× | 74.2 | 205.6 | 1,197 | 4 | 0 / 0 |
+| 6 | reverse | 32.7 | 2 | **244.2** | 233.7 | `167.5`, `76.7` | **0.8785** (0.9700) | 2.18× | 78.9 | 235.0 | 3,170 | 10 | 0 / 0 |
+| 6 | reverse | 32.7 | 3 | **247.3** | 261.2 | `45.1`, `81.0`, `121.2` | **0.8755** (0.8086) | 2.69× | 80.4 | 238.1 | 1,650 | 29 | 0 / 0 |
+| 6 | reverse | 32.7 | 4 | **258.3** | 259.7 | `22.8`, `54.2`, `104.8`, `76.5` | **0.8220** (0.7568) | 4.60× | 82.4 | 242.8 | 970 | 115 | 0 / 0 |
+
+### Key Diagnostic Takeaways
+
+- **Relay/link queue capture is no longer the dominant `N=3..4` failure mode**: Milestone 1 winning shares of `64–76%` (`161–210 Mbps`) dropped to `36–56%`. `W=6` forward reached `JFI = 0.9200 / 0.8560` at `N=3 / N=4` (`2.16× / 3.30×`).
+- **Winner identity can still flip on the same containers**, but the capture is milder: `W=4` forward `out1` `115.7 Mbps` at `N=3` then `out2` `82.6 Mbps` at `N=4`; `W=6` forward `out1` `101.2 Mbps` then `out2` `87.4 Mbps`.
+- **`N=1` throughput dipped `1.9–12.8%` vs Milestone 1**, and **`W=4` `N=4` forward aggregate fell `260.2 → 182.8 Mbps`** while inbound CPU fell `281.2% → 194.7%`. That pattern is consistent with the over-share BQL soft cap (`LINK_BACKPRESSURE_LOW_WATER = 96`) leaving unused capacity.
+- **`W=4` reverse `N=3` still recorded `189` retransmits**, even though JFI rose `0.5492 → 0.7753`.
+- **Remaining work**: residual `2.16×–4.60×` skew now points at `Endpoint` ACK HOL (`#4`), intro-collision / `GetPathByRouter` pinning (`#5`), and a possible over-share BQL tune. `T1`–`T4` should be re-run before treating single-stream throughput as unchanged.
+
+---
+
 ## Raw Per-Run Data (16 Runs)
 
 | Sample | Workers | Ready (s) | T1 (Mbps) | T2 (Mbps) | T3 (Mbps) | T4 (Mbps) | wCPU T1/T4 (%) | Host CPU T1/T4 (%) | `in` `vctx/s` | `out1` `vctx/s` | OOO | Retx | TO | Drops |
@@ -204,5 +251,5 @@ podman exec testnet-client-outbound-1 iperf3 -c "$ADDR" -p 5201 -t 10
 podman compose -f contrib/docker/testnet/docker-compose.yml down -v
 
 # Run the multi-client fairness harness (forward + reverse, N=1..4, W=4 and W=6)
-python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-intro-ack.json
+python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-fixes-1-3.json
 ```

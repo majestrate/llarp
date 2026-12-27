@@ -48,6 +48,16 @@ namespace llarp
   static constexpr size_t MAX_LINK_INFLIGHT_MESSAGES = 128;
   /// Low-watermark at which a backpressured link session wakes OutboundMessageHandler.
   static constexpr size_t LINK_BACKPRESSURE_LOW_WATER = 96;
+  /// Extra per-peer BQL headroom reserved for RELAY_ACK_PRIORITY control/ACK frames so bulk
+  /// congestion cannot head-of-line block return TCP ACKs.
+  static constexpr size_t MAX_LINK_INFLIGHT_ACK_HEADROOM = 32;
+  /// Extra per-peer BQL headroom allowing under-share paths to make immediate forward progress
+  /// when an aggressive sibling path has saturated the bulk BQL ceiling.
+  static constexpr size_t MAX_LINK_INFLIGHT_UNDERSHARE_HEADROOM = 16;
+  /// Per-tick message reserve above bulk BQL for an under-share path.
+  static constexpr size_t MIN_PATH_BQL_RESERVE = 4;
+  /// Byte quantum granted per path per Deficit Round-Robin (DRR) turn.
+  static constexpr size_t DRR_QUANTUM_BYTES = 2048;
   /// Encoded link-message byte ceiling under which a relay message is treated as a small
   /// ACK/control-sized frame protected from CoDel head-drops.
   static constexpr size_t SMALL_CONTROL_MESSAGE_BYTES = 768;

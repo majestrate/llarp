@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 420" width="860" height="420" role="img" aria-labelledby="title desc">
+  <title id="title">Multi-client fairness: OMH BQL isolation, byte-fair DRR, and IWP priority TX</title>
+  <desc id="desc">Stacked per-client throughput (Mbps) and Jain Fairness Index for N=1..4 forward and reverse flows at W=4 and W=6 after Fixes 1-3</desc>
+  <style>
+    .bg { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1; }
+    .title { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .subtitle { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #64748b; }
+    .axis-label { font: 500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .group-label { font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .tick { font: 400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #64748b; }
+    .legend { font: 500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #334155; }
+    .val-label { font: 600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #0f172a; }
+    .jfi-label { font: 500 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #475569; }
+    .seg-label { font: 500 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #ffffff; }
+    .grid { stroke: #e2e8f0; stroke-width: 1; }
+    .axis { stroke: #cbd5e1; stroke-width: 1; }
+    .divider { stroke: #e2e8f0; stroke-width: 1; stroke-dasharray: 4 4; }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="859" height="419" rx="8"/>
+  <text class="title" x="24" y="30">Multi-client fairness: OMH BQL isolation, byte-fair DRR, and IWP priority TX</text>
+  <text class="subtitle" x="24" y="48">Stacked per-client throughput (Mbps) with aggregate and Jain's Fairness Index (JFI) above each bar (0 drops, 0 timeouts)</text>
+  <rect x="24" y="60" width="12" height="12" rx="2" fill="#e66100"/>
+  <text class="legend" x="42" y="70">out1</text>
+  <rect x="90" y="60" width="12" height="12" rx="2" fill="#1a73e8"/>
+  <text class="legend" x="108" y="70">out2</text>
+  <rect x="156" y="60" width="12" height="12" rx="2" fill="#7b4fd4"/>
+  <text class="legend" x="174" y="70">out3</text>
+  <rect x="222" y="60" width="12" height="12" rx="2" fill="#1e8e3e"/>
+  <text class="legend" x="240" y="70">out4</text>
+  <line class="axis" x1="68" y1="350.0" x2="836" y2="350.0"/>
+  <text class="tick" x="58" y="354.0" text-anchor="end">0</text>
+  <line class="grid" x1="68" y1="310.3" x2="836" y2="310.3"/>
+  <text class="tick" x="58" y="314.3" text-anchor="end">50</text>
+  <line class="grid" x1="68" y1="270.6" x2="836" y2="270.6"/>
+  <text class="tick" x="58" y="274.6" text-anchor="end">100</text>
+  <line class="grid" x1="68" y1="230.9" x2="836" y2="230.9"/>
+  <text class="tick" x="58" y="234.9" text-anchor="end">150</text>
+  <line class="grid" x1="68" y1="191.3" x2="836" y2="191.3"/>
+  <text class="tick" x="58" y="195.3" text-anchor="end">200</text>
+  <line class="grid" x1="68" y1="151.6" x2="836" y2="151.6"/>
+  <text class="tick" x="58" y="155.6" text-anchor="end">250</text>
+  <line class="grid" x1="68" y1="111.9" x2="836" y2="111.9"/>
+  <text class="tick" x="58" y="115.9" text-anchor="end">300</text>
+  <text class="axis-label" x="20" y="223.0" transform="rotate(-90 20 223.0)" text-anchor="middle">Throughput (Mbps)</text>
+  <text class="group-label" x="164.0" y="398" text-anchor="middle">W=4 Forward</text>
+  <rect x="85.0" y="179.2" width="32" height="170.8" fill="#e66100"/>
+  <text class="seg-label" x="101.0" y="268.1" text-anchor="middle">215</text>
+  <text class="val-label" x="101.0" y="165.2" text-anchor="middle">215</text>
+  <text class="jfi-label" x="101.0" y="175.2" text-anchor="middle">1.00</text>
+  <text class="tick" x="101.0" y="366" text-anchor="middle">N=1</text>
+  <rect x="127.0" y="205.1" width="32" height="144.9" fill="#e66100"/>
+  <text class="seg-label" x="143.0" y="281.0" text-anchor="middle">183</text>
+  <rect x="127.0" y="152.3" width="32" height="52.8" fill="#1a73e8"/>
+  <text class="seg-label" x="143.0" y="182.2" text-anchor="middle">66</text>
+  <text class="val-label" x="143.0" y="138.3" text-anchor="middle">249</text>
+  <text class="jfi-label" x="143.0" y="148.3" text-anchor="middle">0.82</text>
+  <text class="tick" x="143.0" y="366" text-anchor="middle">N=2</text>
+  <rect x="169.0" y="258.2" width="32" height="91.8" fill="#e66100"/>
+  <text class="seg-label" x="185.0" y="307.6" text-anchor="middle">116</text>
+  <rect x="169.0" y="179.8" width="32" height="78.3" fill="#1a73e8"/>
+  <text class="seg-label" x="185.0" y="222.5" text-anchor="middle">99</text>
+  <rect x="169.0" y="159.6" width="32" height="20.2" fill="#7b4fd4"/>
+  <text class="seg-label" x="185.0" y="173.2" text-anchor="middle">26</text>
+  <text class="val-label" x="185.0" y="145.6" text-anchor="middle">240</text>
+  <text class="jfi-label" x="185.0" y="155.6" text-anchor="middle">0.81</text>
+  <text class="tick" x="185.0" y="366" text-anchor="middle">N=3</text>
+  <rect x="211.0" y="332.4" width="32" height="17.6" fill="#e66100"/>
+  <text class="seg-label" x="227.0" y="344.7" text-anchor="middle">22</text>
+  <rect x="211.0" y="266.8" width="32" height="65.6" fill="#1a73e8"/>
+  <text class="seg-label" x="227.0" y="303.1" text-anchor="middle">83</text>
+  <rect x="211.0" y="235.4" width="32" height="31.4" fill="#7b4fd4"/>
+  <text class="seg-label" x="227.0" y="254.6" text-anchor="middle">40</text>
+  <rect x="211.0" y="204.9" width="32" height="30.5" fill="#1e8e3e"/>
+  <text class="seg-label" x="227.0" y="223.7" text-anchor="middle">38</text>
+  <text class="val-label" x="227.0" y="190.9" text-anchor="middle">183</text>
+  <text class="jfi-label" x="227.0" y="200.9" text-anchor="middle">0.81</text>
+  <text class="tick" x="227.0" y="366" text-anchor="middle">N=4</text>
+  <line class="divider" x1="260.0" y1="96" x2="260.0" y2="382"/>
+  <text class="group-label" x="356.0" y="398" text-anchor="middle">W=4 Reverse</text>
+  <rect x="277.0" y="183.4" width="32" height="166.6" fill="#e66100"/>
+  <text class="seg-label" x="293.0" y="270.2" text-anchor="middle">210</text>
+  <text class="val-label" x="293.0" y="169.4" text-anchor="middle">210</text>
+  <text class="jfi-label" x="293.0" y="179.4" text-anchor="middle">1.00</text>
+  <text class="tick" x="293.0" y="366" text-anchor="middle">N=1</text>
+  <rect x="319.0" y="276.9" width="32" height="73.1" fill="#e66100"/>
+  <text class="seg-label" x="335.0" y="317.0" text-anchor="middle">92</text>
+  <rect x="319.0" y="173.3" width="32" height="103.6" fill="#1a73e8"/>
+  <text class="seg-label" x="335.0" y="228.6" text-anchor="middle">130</text>
+  <text class="val-label" x="335.0" y="159.3" text-anchor="middle">223</text>
+  <text class="jfi-label" x="335.0" y="169.3" text-anchor="middle">0.97</text>
+  <text class="tick" x="335.0" y="366" text-anchor="middle">N=2</text>
+  <rect x="361.0" y="236.1" width="32" height="113.9" fill="#e66100"/>
+  <text class="seg-label" x="377.0" y="296.6" text-anchor="middle">144</text>
+  <rect x="361.0" y="173.5" width="32" height="62.6" fill="#1a73e8"/>
+  <text class="seg-label" x="377.0" y="208.3" text-anchor="middle">79</text>
+  <rect x="361.0" y="148.0" width="32" height="25.5" fill="#7b4fd4"/>
+  <text class="seg-label" x="377.0" y="164.3" text-anchor="middle">32</text>
+  <text class="val-label" x="377.0" y="134.0" text-anchor="middle">254</text>
+  <text class="jfi-label" x="377.0" y="144.0" text-anchor="middle">0.78</text>
+  <text class="tick" x="377.0" y="366" text-anchor="middle">N=3</text>
+  <rect x="403.0" y="329.0" width="32" height="21.0" fill="#e66100"/>
+  <text class="seg-label" x="419.0" y="343.0" text-anchor="middle">26</text>
+  <rect x="403.0" y="240.5" width="32" height="88.5" fill="#1a73e8"/>
+  <text class="seg-label" x="419.0" y="288.2" text-anchor="middle">112</text>
+  <rect x="403.0" y="157.7" width="32" height="82.8" fill="#7b4fd4"/>
+  <text class="seg-label" x="419.0" y="202.6" text-anchor="middle">104</text>
+  <rect x="403.0" y="136.7" width="32" height="21.0" fill="#1e8e3e"/>
+  <text class="seg-label" x="419.0" y="150.7" text-anchor="middle">26</text>
+  <text class="val-label" x="419.0" y="122.7" text-anchor="middle">269</text>
+  <text class="jfi-label" x="419.0" y="132.7" text-anchor="middle">0.73</text>
+  <text class="tick" x="419.0" y="366" text-anchor="middle">N=4</text>
+  <line class="divider" x1="452.0" y1="96" x2="452.0" y2="382"/>
+  <text class="group-label" x="548.0" y="398" text-anchor="middle">W=6 Forward</text>
+  <rect x="469.0" y="185.1" width="32" height="164.9" fill="#e66100"/>
+  <text class="seg-label" x="485.0" y="271.0" text-anchor="middle">208</text>
+  <text class="val-label" x="485.0" y="171.1" text-anchor="middle">208</text>
+  <text class="jfi-label" x="485.0" y="181.1" text-anchor="middle">1.00</text>
+  <text class="tick" x="485.0" y="366" text-anchor="middle">N=1</text>
+  <rect x="511.0" y="294.4" width="32" height="55.6" fill="#e66100"/>
+  <text class="seg-label" x="527.0" y="325.7" text-anchor="middle">70</text>
+  <rect x="511.0" y="159.6" width="32" height="134.8" fill="#1a73e8"/>
+  <text class="seg-label" x="527.0" y="230.5" text-anchor="middle">170</text>
+  <text class="val-label" x="527.0" y="145.6" text-anchor="middle">240</text>
+  <text class="jfi-label" x="527.0" y="155.6" text-anchor="middle">0.85</text>
+  <text class="tick" x="527.0" y="366" text-anchor="middle">N=2</text>
+  <rect x="553.0" y="269.7" width="32" height="80.3" fill="#e66100"/>
+  <text class="seg-label" x="569.0" y="313.3" text-anchor="middle">101</text>
+  <rect x="553.0" y="207.4" width="32" height="62.3" fill="#1a73e8"/>
+  <text class="seg-label" x="569.0" y="242.0" text-anchor="middle">78</text>
+  <rect x="553.0" y="170.2" width="32" height="37.2" fill="#7b4fd4"/>
+  <text class="seg-label" x="569.0" y="192.3" text-anchor="middle">47</text>
+  <text class="val-label" x="569.0" y="156.2" text-anchor="middle">227</text>
+  <text class="jfi-label" x="569.0" y="166.2" text-anchor="middle">0.92</text>
+  <text class="tick" x="569.0" y="366" text-anchor="middle">N=3</text>
+  <rect x="595.0" y="284.8" width="32" height="65.2" fill="#e66100"/>
+  <text class="seg-label" x="611.0" y="320.9" text-anchor="middle">82</text>
+  <rect x="595.0" y="215.4" width="32" height="69.4" fill="#1a73e8"/>
+  <text class="seg-label" x="611.0" y="253.6" text-anchor="middle">87</text>
+  <rect x="595.0" y="177.3" width="32" height="38.1" fill="#7b4fd4"/>
+  <text class="seg-label" x="611.0" y="199.8" text-anchor="middle">48</text>
+  <rect x="595.0" y="156.3" width="32" height="21.0" fill="#1e8e3e"/>
+  <text class="seg-label" x="611.0" y="170.3" text-anchor="middle">26</text>
+  <text class="val-label" x="611.0" y="142.3" text-anchor="middle">244</text>
+  <text class="jfi-label" x="611.0" y="152.3" text-anchor="middle">0.86</text>
+  <text class="tick" x="611.0" y="366" text-anchor="middle">N=4</text>
+  <line class="divider" x1="644.0" y1="96" x2="644.0" y2="382"/>
+  <text class="group-label" x="740.0" y="398" text-anchor="middle">W=6 Reverse</text>
+  <rect x="661.0" y="177.1" width="32" height="172.9" fill="#e66100"/>
+  <text class="seg-label" x="677.0" y="267.0" text-anchor="middle">218</text>
+  <text class="val-label" x="677.0" y="163.1" text-anchor="middle">218</text>
+  <text class="jfi-label" x="677.0" y="173.1" text-anchor="middle">1.00</text>
+  <text class="tick" x="677.0" y="366" text-anchor="middle">N=1</text>
+  <rect x="703.0" y="217.1" width="32" height="132.9" fill="#e66100"/>
+  <text class="seg-label" x="719.0" y="287.0" text-anchor="middle">168</text>
+  <rect x="703.0" y="156.2" width="32" height="60.9" fill="#1a73e8"/>
+  <text class="seg-label" x="719.0" y="190.1" text-anchor="middle">77</text>
+  <text class="val-label" x="719.0" y="142.2" text-anchor="middle">244</text>
+  <text class="jfi-label" x="719.0" y="152.2" text-anchor="middle">0.88</text>
+  <text class="tick" x="719.0" y="366" text-anchor="middle">N=2</text>
+  <rect x="745.0" y="314.2" width="32" height="35.8" fill="#e66100"/>
+  <text class="seg-label" x="761.0" y="335.6" text-anchor="middle">45</text>
+  <rect x="745.0" y="249.9" width="32" height="64.3" fill="#1a73e8"/>
+  <text class="seg-label" x="761.0" y="285.6" text-anchor="middle">81</text>
+  <rect x="745.0" y="153.7" width="32" height="96.2" fill="#7b4fd4"/>
+  <text class="seg-label" x="761.0" y="205.3" text-anchor="middle">121</text>
+  <text class="val-label" x="761.0" y="139.7" text-anchor="middle">247</text>
+  <text class="jfi-label" x="761.0" y="149.7" text-anchor="middle">0.88</text>
+  <text class="tick" x="761.0" y="366" text-anchor="middle">N=3</text>
+  <rect x="787.0" y="331.9" width="32" height="18.1" fill="#e66100"/>
+  <text class="seg-label" x="803.0" y="344.5" text-anchor="middle">23</text>
+  <rect x="787.0" y="288.9" width="32" height="43.0" fill="#1a73e8"/>
+  <text class="seg-label" x="803.0" y="313.9" text-anchor="middle">54</text>
+  <rect x="787.0" y="205.7" width="32" height="83.2" fill="#7b4fd4"/>
+  <text class="seg-label" x="803.0" y="250.8" text-anchor="middle">105</text>
+  <rect x="787.0" y="145.0" width="32" height="60.7" fill="#1e8e3e"/>
+  <text class="seg-label" x="803.0" y="178.9" text-anchor="middle">76</text>
+  <text class="val-label" x="803.0" y="131.0" text-anchor="middle">258</text>
+  <text class="jfi-label" x="803.0" y="141.0" text-anchor="middle">0.82</text>
+  <text class="tick" x="803.0" y="366" text-anchor="middle">N=4</text>
+</svg>
