@@ -430,7 +430,19 @@ namespace llarp::path
     {
       if (auto locked = hop.lock())
       {
-        auto& queue = *m_DownstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+        size_t shard = locked->m_DownstreamShard.load(std::memory_order_relaxed);
+        if (shard == TransitHop::UnassignedShard)
+        {
+          static std::atomic<size_t> nextDownstreamShard{0};
+          const size_t picked = nextDownstreamShard.fetch_add(1, std::memory_order_relaxed);
+          size_t expected = TransitHop::UnassignedShard;
+          if (locked->m_DownstreamShard.compare_exchange_strong(
+                  expected, picked, std::memory_order_relaxed))
+            shard = picked;
+          else
+            shard = expected;
+        }
+        auto& queue = *m_DownstreamShards[shard % num_shards];
         queue.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
       }
     }
@@ -446,7 +458,19 @@ namespace llarp::path
     {
       if (auto locked = hop.lock())
       {
-        auto& queue = *m_UpstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+        size_t shard = locked->m_UpstreamShard.load(std::memory_order_relaxed);
+        if (shard == TransitHop::UnassignedShard)
+        {
+          static std::atomic<size_t> nextUpstreamShard{0};
+          const size_t picked = nextUpstreamShard.fetch_add(1, std::memory_order_relaxed);
+          size_t expected = TransitHop::UnassignedShard;
+          if (locked->m_UpstreamShard.compare_exchange_strong(
+                  expected, picked, std::memory_order_relaxed))
+            shard = picked;
+          else
+            shard = expected;
+        }
+        auto& queue = *m_UpstreamShards[shard % num_shards];
         queue.tryPushBack(std::make_pair(std::move(hop), std::move(ev)));
       }
     }

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <unordered_set>
 #include <vector>
@@ -408,6 +409,9 @@ namespace llarp::path
     uint64_t m_RXRate = 0;
     uint64_t m_LastTXRate = 0;
     std::atomic<uint64_t> m_TXRate{0};
+    static constexpr size_t UnassignedShard = std::numeric_limits<size_t>::max();
+    std::atomic<size_t> m_UpstreamShard{UnassignedShard};
+    std::atomic<size_t> m_DownstreamShard{UnassignedShard};
     std::deque<llarp_time_t> m_LatencySamples;
     const std::string m_shortName;
     runtime::Actor& m_Actor;

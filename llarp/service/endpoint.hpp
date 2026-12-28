@@ -568,6 +568,8 @@ namespace llarp::service
     size_t m_InboundDrainCursor{0};
     size_t m_SendDrainCursor{0};
     size_t m_PendingFlushCursor{0};
+    uint64_t m_PendingTrafficDrops{0};
+    uint64_t m_LastLoggedPendingTrafficDrops{0};
 
    protected:
     IDataHandler* m_DataHandler = nullptr;

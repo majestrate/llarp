@@ -125,7 +125,8 @@ namespace llarp::service
   SendContext::EncryptAndSendTo(std::vector<std::vector<byte_t>> datas, ProtocolType t)
   {
     SharedSecret shared{};
-    auto path = m_PathSet->GetPathByRouter(remoteIntro.router);
+    auto path = m_PathSet->GetPathByRouterForKey(
+        remoteIntro.router, static_cast<uint64_t>(std::hash<ConvoTag>{}(currentConvoTag)));
     if (not path or not path->IsReady())
     {
       log::warning(

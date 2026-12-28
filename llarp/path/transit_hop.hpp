@@ -12,6 +12,7 @@
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -245,6 +246,9 @@ namespace llarp::path
 
     runtime::Actor& m_Actor;
     std::atomic<uint64_t> m_RelayVersion{RELAY_VERSION_LEGACY};
+    static constexpr size_t UnassignedShard = std::numeric_limits<size_t>::max();
+    std::atomic<size_t> m_UpstreamShard{UnassignedShard};
+    std::atomic<size_t> m_DownstreamShard{UnassignedShard};
   };
 }  // namespace llarp::path
 

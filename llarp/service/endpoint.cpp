@@ -524,6 +524,11 @@ namespace llarp::service
       FlushOrderedRecv();
     if (m_OrderedAckSend.HasStalledGap() or m_OrderedSend.HasStalledGap())
       FlushOrderedSend();
+    if (m_PendingTrafficDrops != m_LastLoggedPendingTrafficDrops)
+    {
+      m_LastLoggedPendingTrafficDrops = m_PendingTrafficDrops;
+      log::info(logcat, "[EP_STATS] name={} pending_drops={}", Name(), m_PendingTrafficDrops);
+    }
 
     if (NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
     {
@@ -2974,6 +2979,7 @@ namespace llarp::service
                                  : MaxPendingDataPacketsPerRemote;
       if (pending.size() >= limit)
       {
+        ++m_PendingTrafficDrops;
         TriggerTrafficFlush();
         return false;
       }
@@ -3006,9 +3012,17 @@ namespace llarp::service
       }
     }
     log::trace(logcat, "Making an outbound session and queuing the data");
-    // add pending traffic
-    auto& traffic = m_state->m_PendingTraffic;
-    traffic[remote].emplace_back(data, t);
+    // add pending traffic (bounded so slow session establishment cannot grow unbounded)
+    auto& pending = m_state->m_PendingTraffic[remote];
+    const bool isAck = net::IsSmallTCPControlPacket(data);
+    const size_t limit = isAck ? (MaxPendingDataPacketsPerRemote + MaxPendingAckPacketsPerRemote)
+                               : MaxPendingDataPacketsPerRemote;
+    if (pending.size() >= limit)
+    {
+      ++m_PendingTrafficDrops;
+      return false;
+    }
+    pending.emplace_back(data, t);
     m_Actor.dispatch([this, remote] { return FlushPendingTrafficForService(remote); });
     return true;
   }
