@@ -25,7 +25,12 @@ namespace llarp::exit
         const std::string& name, const NetworkConfig& networkConfig, const DnsConfig& dnsConfig);
 
     bool
-    ObtainNewExit(const PubKey& remote, const PathID_t& path, bool permitInternet);
+    ObtainNewExit(
+        const PubKey& remote,
+        const PathID_t& path,
+        bool permitInternet,
+        std::vector<exit::Policy> blacklist = {},
+        std::vector<exit::Policy> whitelist = {});
 
     exit::Endpoint*
     FindEndpointForPath(const PathID_t& path) const;

@@ -70,12 +70,17 @@ namespace llarp::exit
   }
 
   bool
-  Context::ObtainNewExit(const PubKey& pk, const PathID_t& path, bool permitInternet)
+  Context::ObtainNewExit(
+      const PubKey& pk,
+      const PathID_t& path,
+      bool permitInternet,
+      std::vector<exit::Policy> blacklist,
+      std::vector<exit::Policy> whitelist)
   {
     auto itr = m_Exits.begin();
     while (itr != m_Exits.end())
     {
-      if (itr->second->AllocateNewExit(pk, path, permitInternet))
+      if (itr->second->AllocateNewExit(pk, path, permitInternet, blacklist, whitelist))
         return true;
       ++itr;
     }

@@ -674,7 +674,7 @@ namespace llarp::path
   TransitHop::HandleObtainExitMessage(
       const llarp::routing::ObtainExitMessage& msg, AbstractRouter* r)
   {
-    if (msg.Verify() && r->exitContext().ObtainNewExit(msg.I, info.rxID, msg.E != 0))
+    if (msg.Verify() && r->exitContext().ObtainNewExit(msg.I, info.rxID, msg.E != 0, msg.B, msg.W))
     {
       llarp::routing::GrantExitMessage grant;
       grant.S = NextSeqNo();

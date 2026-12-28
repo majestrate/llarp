@@ -1,10 +1,14 @@
 #pragma once
 
 #include <llarp/exit/endpoint.hpp>
+#include <llarp/exit/policy.hpp>
 #include <llarp/exit/session.hpp>
 #include <llarp/handlers/tun.hpp>
 #include <llarp/dns/server.hpp>
+#include <llarp/net/traffic_policy.hpp>
+#include <optional>
 #include <unordered_map>
+#include <vector>
 
 namespace llarp
 {
@@ -83,7 +87,12 @@ namespace llarp::handlers
     LookupServiceAsync(std::string name, std::string service) override;
 
     bool
-    AllocateNewExit(const PubKey pk, const PathID_t& path, bool permitInternet);
+    AllocateNewExit(
+        const PubKey pk,
+        const PathID_t& path,
+        bool permitInternet,
+        std::vector<exit::Policy> blacklist = {},
+        std::vector<exit::Policy> whitelist = {});
 
     exit::Endpoint*
     FindEndpointByPath(const PathID_t& path);
@@ -237,8 +246,11 @@ namespace llarp::handlers
     PacketQueue_t m_InetToNetwork;
     DnsConfig m_DNSConf;
     std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
-    bool m_ShouldInitTun;
-    bool m_PermitExit;
-    bool m_UseV6;
+    bool m_ShouldInitTun{true};
+    bool m_PermitExit{false};
+    bool m_UseV6{false};
+    std::unordered_map<PubKey, std::vector<exit::Policy>> m_ExitBlacklist;
+    std::unordered_map<PubKey, std::vector<exit::Policy>> m_ExitWhitelist;
+    std::optional<net::TrafficPolicy> m_LocalTrafficPolicy;
   };
 }  // namespace llarp::handlers
