@@ -81,7 +81,7 @@ namespace llarp
   inline constexpr bool allow_raw_randomize = true;
 
   template <typename T>
-    requires is_aligned_buffer<T> && allow_raw_randomize<T>
+    requires(is_aligned_buffer<T> or is_std_array<T>) && allow_raw_randomize<T>
   void
   Randomize(T& t)
   {
