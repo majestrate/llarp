@@ -303,6 +303,16 @@ def read_container_tcp_ecn(container):
         return None
 
 
+def read_container_tcp_cc(container):
+    r = sh(
+        ["podman", "exec", container, "sysctl", "-n", "net.ipv4.tcp_congestion_control"],
+        check=False,
+    )
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip() or None
+
+
 def set_client_tcp_ecn(outbound_count, value):
     clients = ["testnet-client-inbound-1"] + [
         f"testnet-client-outbound-{i}" for i in range(1, outbound_count + 1)
@@ -371,7 +381,7 @@ def collect_llarp_stats(pids):
     return {"omh": omh_totals, "iwp": iwp_totals, "ep": ep_totals}
 
 
-def run_iperf(container, addr, port, duration, reverse=False):
+def run_iperf(container, addr, port, duration, reverse=False, cc=None):
     cmd = [
         "podman",
         "exec",
@@ -385,6 +395,8 @@ def run_iperf(container, addr, port, duration, reverse=False):
         str(duration),
         "-J",
     ]
+    if cc:
+        cmd.extend(["-C", cc])
     if reverse:
         cmd.append("-R")
     r = sh(cmd, timeout=duration + 45)
@@ -404,7 +416,7 @@ def run_iperf(container, addr, port, duration, reverse=False):
 
 
 def run_fairness_sweep(
-    workers, outbound_count, duration, reverse=False, tcp_ecn=None, n_values=None
+    workers, outbound_count, duration, reverse=False, tcp_ecn=None, n_values=None, cc=None
 ):
     compose_down()
     check_idle_host_cpu()
@@ -415,6 +427,7 @@ def run_fairness_sweep(
         if tcp_ecn is not None:
             set_client_tcp_ecn(outbound_count, tcp_ecn)
         actual_tcp_ecn = read_container_tcp_ecn("testnet-client-inbound-1")
+        actual_tcp_cc = cc or read_container_tcp_cc("testnet-client-inbound-1")
         pids = get_containers()
         ports = [5201 + i for i in range(outbound_count)]
         start_iperf_servers(ports)
@@ -422,7 +435,7 @@ def run_fairness_sweep(
         # Warm up sessions across all clients.
         with concurrent.futures.ThreadPoolExecutor(max_workers=outbound_count) as ex:
             futs = [
-                ex.submit(run_iperf, f"testnet-client-outbound-{i}", addr, 5200 + i, 1, reverse)
+                ex.submit(run_iperf, f"testnet-client-outbound-{i}", addr, 5200 + i, 1, reverse, cc)
                 for i in range(1, outbound_count + 1)
             ]
             for f in futs:
@@ -435,7 +448,13 @@ def run_fairness_sweep(
             with concurrent.futures.ThreadPoolExecutor(max_workers=n) as ex:
                 futs = [
                     ex.submit(
-                        run_iperf, f"testnet-client-outbound-{i}", addr, 5200 + i, duration, reverse
+                        run_iperf,
+                        f"testnet-client-outbound-{i}",
+                        addr,
+                        5200 + i,
+                        duration,
+                        reverse,
+                        cc,
                     )
                     for i in range(1, n + 1)
                 ]
@@ -466,6 +485,7 @@ def run_fairness_sweep(
                 "direction": direction,
                 "ready_s": ready_s,
                 "tcp_ecn": actual_tcp_ecn,
+                "tcp_cc": actual_tcp_cc,
                 "n_clients": n,
                 "aggregate_mbps": agg,
                 "per_client_mbps": splits,
@@ -486,7 +506,8 @@ def run_fairness_sweep(
             }
             rows.append(row)
             print(
-                f"[FAIRNESS W={workers} N={n} {direction} ecn={actual_tcp_ecn}] agg={agg} Mbps "
+                f"[FAIRNESS W={workers} N={n} {direction} cc={actual_tcp_cc} ecn={actual_tcp_ecn}] "
+                f"agg={agg} Mbps "
                 f"splits={splits} JFI={jfi:.4f} ratio={ratio}x host={d['host_cpu']}% "
                 f"OOO={ofo} retx={retrans} fast={fast_retrans} dsack={dsack_recv} "
                 f"reord={sack_reorder}/{ts_reorder} ce={delivered_ce} TO={to} drops={drops}",
@@ -527,6 +548,12 @@ def main():
         default=None,
         help="Optional subset of client counts N to run per sweep (e.g. --n-only 4)",
     )
+    parser.add_argument(
+        "--cc",
+        type=str,
+        default=None,
+        help="Optional TCP congestion control algorithm passed to iperf3 -C (e.g. cubic, bbr)",
+    )
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON output path")
     args = parser.parse_args()
 
@@ -542,6 +569,7 @@ def main():
                     reverse=False,
                     tcp_ecn=args.tcp_ecn,
                     n_values=args.n_only,
+                    cc=args.cc,
                 )
             )
             if args.reverse:
@@ -553,6 +581,7 @@ def main():
                         reverse=True,
                         tcp_ecn=args.tcp_ecn,
                         n_values=args.n_only,
+                        cc=args.cc,
                     )
                 )
     except HostCpuSpikeError as exc:

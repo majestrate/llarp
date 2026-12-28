@@ -306,3 +306,43 @@ Raw data:
 - **Zero `OMH` / `IWP` drops**: `omh.tail` fell `170 → 0`, `codel_drop = 0`, `iwp = 0/0/0`. Only `W=6` reverse recorded `ep.pending_drops = 14`.
 - **Reordering & retransmits slashed**: total `RetransSegs` dropped **`256 → 72`** (`−71.9%`); `TCPSACKReorder` dropped **`1,049 → 392`** (`−62.6%`, with `W=4` forward `148 → 3` and `W=6` reverse `331 → 15`).
 - **Remaining open target (`N=4` JFI `>= 0.90`, `max/min <= 1.8×`)**: even with zero link/queue drops and near-zero reordering, `N=4` JFI remains `0.6026–0.6809` (`7.16×–7.47×`, slowest flow `17.5–26.1 Mbps` vs winner `130.7–187.0 Mbps`), confirming the remaining gap is driven by shared-path / intro-collision capture and TCP CUBIC / ACK-clock scheduling rather than packet loss or IWP reordering.
+
+## 9. Root-Cause Breakthrough: Containers Were Running BBRv1, Not CUBIC (`phase5-cubic-n4.json`)
+
+Live `ss -tin` sampling during a `W=4 N=4` forward run revealed **`net.ipv4.tcp_congestion_control = bbr`** (inherited from the host kernel), **not CUBIC**. Every prior sweep in this report was hitting classic **BBRv1 high-`minRTT` flow capture**:
+
+- In a single `W=4 N=4` forward run, `ss -tin` captured:
+  - `out3`: `minrtt=16.011ms`, `cwnd=1474`, `bw=264.5 Mbps` → **`212.8 Mbps`** (`2` retx)
+  - `out1`: `minrtt=6.817ms`, `cwnd=154`, `bw=64.6 Mbps` → **`69.2 Mbps`** (`1` retx)
+  - `out2`: `minrtt=4.461ms`, `cwnd=40`, `bw=13.9 Mbps` → **`19.6 Mbps`** (`4` retx)
+  - `out4`: `minrtt=1.643ms`, `cwnd=30`, `bw=9.6 Mbps` → **`20.8 Mbps`** (`0` retx)
+- Because BBRv1 holds `RTprop` for 10s, the flow measuring the highest initial `minrtt` gets `cwnd = 2 × BtlBw × RTprop` and starves lower-`minrtt` flows (whose `cwnd` shrinks monotonically with zero retransmits as their `delivery_rate` falls).
+
+### Same-Instance Back-to-Back A/B (`W=4 N=4`, Zero Code Changes)
+
+| CC | Dir | Agg (Mbps) | Splits (Mbps) | JFI | Ratio | OOO | Retx / DSACK |
+|---|---|---:|---|---:|---:|---:|---|
+| `bbr` | forward | 299.3 | `[45.7, 21.1, 196.3, 36.2]` | 0.5285 | 9.30× | 2,623 | 15 / 9 |
+| `bbr` | reverse | 299.1 | `[63.5, 23.3, 170.8, 41.5]` | 0.6305 | 7.33× | 6,501 | 16 / 3 |
+| **`cubic`** | forward | 293.8 | `[53.7, 61.6, 84.1, 94.4]` | **0.9522** | **1.76×** | 7,462 | 46 / 2 |
+| **`cubic`** | reverse | 291.7 | `[51.3, 76.0, 96.3, 68.1]` | **0.9531** | **1.88×** | 3,557 | 141 / 2 |
+
+### Controlled `--cc cubic` Sweep (`c6878d903`, `phase5-cubic-n4.json`)
+
+| Workers | Dir | CC | Agg (Mbps) | Splits (Mbps) | **JFI** | **Ratio** | Retx / Fast / DSACK | Reord (SACK/TS) | `omh.tail` | `ecn` (trig/emit/supp) | `bp_stalls` | `iwp` / `ep` drops |
+|---:|---|---|---:|---|---:|---:|---|---|---:|---|---:|---|
+| 4 | forward | `cubic` | 283.5 | `[84.3, 52.5, 58.4, 88.3]` | **0.9536** | **1.68×** | 83 / 81 / 20 | 4 / 17 | 50 | 0 / 0 / 0 | 11,645 | 0 / 0 |
+| 4 | reverse | `cubic` | **302.8** | `[103.0, 33.9, 50.1, 115.8]` | **0.8282** | 3.42× | 15 / 13 / 2 | 27 / 3 | 0 | 1 / 7 / 5 | 25,255 | 0 / 0 |
+| 6 | forward | `cubic` | **321.7** | `[82.0, 49.1, 117.6, 73.0]` | **0.9144** | **2.40×** | 192 / 188 / 3 | 9 / 0 | 181 | 3 / 9 / 8 | 28,443 | 0 / 0 |
+| 6 | reverse | `cubic` | **312.3** | `[111.8, 94.8, 39.3, 66.4]` | **0.8886** | **2.84×** | 185 / 180 / 4 | 3 / 0 | 168 | 1 / 8 / 5 | 26,172 | 0 / 0 |
+
+- **Mean `N=4` JFI (`cubic` vs `bbr` `phase1-4-n4.json`)**: **`0.6538 → 0.8962`** (**`+0.2424`**; `W=4 fwd` **`0.9536` / `1.68×`**; `W=6 fwd` **`0.9144`**).
+- **Mean `N=4` `max/min` ratio**: **`7.34× → 2.59×`** (`−64.7%`).
+- **Mean `N=4` aggregate throughput**: **`291.8 → 305.1 Mbps`** (new all-time high, peaking at **`321.7 Mbps`** on `W=6` forward).
+- **Loss accounting closes**: on `W=6` forward (`retx=192`), `omh.tail=181` + `ecn_emit=9` (Not-ECT egress drops because `tcp_ecn=2`) accounts for ~190/192 retransmits, with `0` `IWP` drops, `0` `ep.pending_drops`, `0` kernel drops, and `0` `TCPTimeouts`.
+- **Reproducibility**: `fairness-bench.py` now records `tcp_cc` and accepts `--cc <algo>` (`iperf3 -C`).
+
+### Updated Status of #7
+
+- **Under CUBIC**: the overlay fairness fixes achieve **`0.8962` mean `N=4` JFI** (`0.9536` / `1.68×` on `W=4` forward, **`305.1 Mbps`** mean aggregate, **0** timeouts / **0** link drops).
+- **Under BBRv1**: high-`minRTT` flow capture dominates whenever flows share a standing queue exceeding `minrtt` (a known BBRv1 property; mitigation requires either BBRv2/v3 on endpoints or keeping standing queue delay below `minrtt` via smaller `MAX_LINK_INFLIGHT_MESSAGES` / AQM).
