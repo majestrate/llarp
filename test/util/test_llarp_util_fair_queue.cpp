@@ -179,3 +179,82 @@ TEST_CASE("DrainRoundRobinBuckets skips exhausted buckets instead of revisiting 
   REQUIRE(callbacks == 3);
   REQUIRE(cursor == 2);
 }
+
+TEST_CASE("DrainRoundRobinBuckets and OrderRoundRobinByFlow handle empty, wrap, and custom keys")
+{
+  struct Bucket
+  {
+    int key{};
+    bool hasItem{false};
+  };
+
+  size_t cursor = 7;
+  std::vector<Bucket> empty;
+  DrainRoundRobinBuckets(
+      empty,
+      cursor,
+      [](const Bucket& a, const Bucket& b) { return a.key < b.key; },
+      [](Bucket&) { return false; });
+  CHECK(cursor == 7);
+
+  // Buckets whose first step returns false are dropped cleanly while cursor wraps cleanly.
+  std::vector<Bucket> mixed{
+      {.key = 10, .hasItem = false},
+      {.key = 20, .hasItem = true},
+      {.key = 30, .hasItem = false},
+  };
+  std::vector<int> seen;
+  DrainRoundRobinBuckets(
+      mixed,
+      cursor,
+      [](const Bucket& a, const Bucket& b) { return a.key < b.key; },
+      [&](Bucket& b) {
+        if (not b.hasItem)
+          return false;
+        b.hasItem = false;
+        seen.push_back(b.key);
+        return false;
+      });
+  CHECK(seen == std::vector<int>{20});
+  CHECK(cursor == 8);
+
+  // Empty and single-element OrderRoundRobinByFlow fast paths.
+  std::vector<FlowPacket> noItems;
+  CHECK(
+      OrderRoundRobinByFlow(
+          std::move(noItems),
+          cursor,
+          [](const FlowPacket& p) { return p.flow; },
+          [](const FlowPacket& a, const FlowPacket& b) { return a.seqno < b.seqno; })
+          .empty());
+
+  std::vector<FlowPacket> oneItem{{.flow = 5, .seqno = 9, .id = 1}};
+  CHECK(
+      OrderRoundRobinByFlow(
+          std::move(oneItem),
+          cursor,
+          [](const FlowPacket& p) { return p.flow; },
+          [](const FlowPacket& a, const FlowPacket& b) { return a.seqno < b.seqno; })
+      == std::vector<FlowPacket>{{.flow = 5, .seqno = 9, .id = 1}});
+
+  // Custom descending keyLess comparator.
+  size_t descCursor = 0;
+  std::vector<FlowPacket> descInput{
+      {.flow = 1, .seqno = 1, .id = 11},
+      {.flow = 3, .seqno = 1, .id = 31},
+      {.flow = 2, .seqno = 1, .id = 21},
+  };
+  auto descOrdered = OrderRoundRobinByFlow(
+      std::move(descInput),
+      descCursor,
+      [](const FlowPacket& p) { return p.flow; },
+      [](const FlowPacket& a, const FlowPacket& b) { return a.seqno < b.seqno; },
+      std::greater<int>{});
+  CHECK(
+      descOrdered
+      == std::vector<FlowPacket>{
+          {.flow = 3, .seqno = 1, .id = 31},
+          {.flow = 2, .seqno = 1, .id = 21},
+          {.flow = 1, .seqno = 1, .id = 11},
+      });
+}

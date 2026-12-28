@@ -206,8 +206,11 @@ namespace llarp
       link = lookup.link;
       is_client = lookup.is_client;
       if (link)
+      {
+        m_SessionRefreshRetryAt.erase(remote);
         m_SessionCache[remote] =
             CachedSession{.link = link, .is_client = is_client, .sessions = lookup.sessions};
+      }
     }
 
     if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
@@ -273,8 +276,11 @@ namespace llarp
       link = lookup.link;
       is_client = lookup.is_client;
       if (link)
+      {
+        m_SessionRefreshRetryAt.erase(remote);
         m_SessionCache[remote] =
             CachedSession{.link = link, .is_client = is_client, .sessions = lookup.sessions};
+      }
     }
     // if the destination is invalid, return failure on the router event loop
     if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
@@ -392,14 +398,19 @@ namespace llarp
     m_RefreshingSessions.erase(remote);
     if (lookup.link)
     {
+      m_SessionRefreshRetryAt.erase(remote);
       m_SessionCache[remote] = CachedSession{
           .link = lookup.link, .is_client = lookup.is_client, .sessions = lookup.sessions};
+      TriggerPump();
     }
     else
     {
       m_SessionCache.erase(remote);
+      // Back off instead of unconditionally re-triggering Pump() so a vanished session cannot
+      // spin RefreshSessionCache -> TriggerPump -> SendRoundRobin while queued packets await
+      // RemovePath() or session re-establishment.
+      m_SessionRefreshRetryAt[remote] = util::CoDelState::Clock::now() + 100ms;
     }
-    TriggerPump();
   }
 
   runtime::Task<void>
@@ -471,7 +482,10 @@ namespace llarp
   OutboundMessageHandler::InvalidateSessionCache(const RouterID& remote)
   {
     auto& ownActor = actor();
-    ownActor.dispatch([this, remote] { m_SessionCache.erase(remote); });
+    ownActor.dispatch([this, remote] {
+      m_SessionCache.erase(remote);
+      m_SessionRefreshRetryAt.erase(remote);
+    });
   }
 
   void
@@ -488,6 +502,7 @@ namespace llarp
       m_Actor.stop();
     m_SessionCache.clear();
     m_RefreshingSessions.clear();
+    m_SessionRefreshRetryAt.clear();
     m_PendingDispatched.clear();
     m_DeferredPeers.clear();
     while (auto maybe = outboundQueue.tryPopFront())
@@ -909,10 +924,13 @@ namespace llarp
         }
 
         // Session cache entry is missing or all cached weak_ptrs expired, so we cannot arm a
-        // drain notification on any session. Refresh the cache asynchronously and trigger a
-        // follow-up pump when the lookup completes so queued packets can never stall.
+        // drain notification on any session. Refresh the cache asynchronously (with backoff if a
+        // prior lookup found no session) so queued packets neither stall permanently nor spin.
         m_SessionCache.erase(remote);
-        if (m_RefreshingSessions.insert(remote).second)
+        const auto retryItr = m_SessionRefreshRetryAt.find(remote);
+        const bool backoffActive =
+            (retryItr != m_SessionRefreshRetryAt.end() and now < retryItr->second);
+        if (not backoffActive and m_RefreshingSessions.insert(remote).second)
         {
           ownActor.dispatch([this, remote] { return RefreshSessionCache(remote); });
         }
@@ -1020,9 +1038,12 @@ namespace llarp
                       and entry.tunnelFlagsOffset < entry.message.size())
                   {
                     // 1-bit ECN CE: feed local congestion into the per-path CE mixer instead of
-                    // dropping while sojourn remains below CODEL_ECN_DROP_CEILING.
+                    // dropping while sojourn remains below CODEL_ECN_DROP_CEILING. Count against
+                    // MaxCoDelDropsPerTurn so a lagging m_DropNext cannot burst-trigger every
+                    // packet in one turn and accelerate CoDel's drop rate.
                     localCE = true;
                     m_queueStats.codelEcnMarked++;
+                    ++drops;
                   }
                   else
                   {

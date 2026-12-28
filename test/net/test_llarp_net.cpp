@@ -348,6 +348,21 @@ TEST_CASE("IPPacket bounds and memory safety", "[net][ip_packet]")
       CHECK(p.ApplyTunnelECN(true));
       CHECK(p.ECN() == 0x03);
     }
+
+    // ExtractPacketECN rejects empty, truncated, and non-IPv4/IPv6 buffers safely.
+    CHECK(llarp::net::ExtractPacketECN({}) == 0);
+    std::array<byte_t, 12> truncV4{};
+    truncV4[0] = 0x45;
+    truncV4[1] = 0x03;
+    CHECK(llarp::net::ExtractPacketECN(truncV4) == 0);
+    std::array<byte_t, 20> truncV6{};
+    truncV6[0] = 0x60;
+    truncV6[1] = 0x30;
+    CHECK(llarp::net::ExtractPacketECN(truncV6) == 0);
+    std::array<byte_t, 40> badVer{};
+    badVer[0] = 0x50;
+    badVer[1] = 0x03;
+    CHECK(llarp::net::ExtractPacketECN(badVer) == 0);
   }
 }
 

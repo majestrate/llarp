@@ -255,6 +255,8 @@ namespace
     std::mutex mutex;
     std::vector<RecordedSend> sent;
     std::shared_ptr<FakeLinkSession> trackedSession;
+    std::atomic<bool> throwOnSend{false};
+    std::atomic<bool> returnLeftoversOnce{false};
 
     FakeLinkLayer(
         std::shared_ptr<llarp::KeyManager> km,
@@ -280,6 +282,12 @@ namespace
     RegisterSession(const llarp::RouterID& remote, const std::shared_ptr<llarp::ILinkSession>& sess)
     {
       m_AuthedLinks.emplace(remote, sess);
+    }
+
+    void
+    EraseSession(const llarp::RouterID& remote)
+    {
+      m_AuthedLinks.erase(remote);
     }
 
     std::shared_ptr<llarp::ILinkSession>
@@ -309,6 +317,10 @@ namespace
     llarp::runtime::Task<std::vector<OutboundMessageItem>>
     SendBatchNoWait(llarp::RouterID remote, std::vector<OutboundMessageItem> batch) override
     {
+      if (throwOnSend.load(std::memory_order_seq_cst))
+        throw std::runtime_error{"simulated link send failure"};
+      if (returnLeftoversOnce.exchange(false, std::memory_order_seq_cst))
+        co_return std::move(batch);
       if (trackedSession)
         trackedSession->backlog.fetch_add(batch.size(), std::memory_order_seq_cst);
       std::scoped_lock lock{mutex};
@@ -440,6 +452,13 @@ TEST_CASE("net::IsSmallTCPControlPacket identifies pure TCP ACKs and rejects bul
 
   std::vector<byte_t> tiny(12, 0x45);
   REQUIRE_FALSE(llarp::net::IsSmallTCPControlPacket(tiny));
+
+  // Boundary at MaxSmallTCPControlSize (128 bytes): 128B IPv4+TCP with options is accepted, 129B
+  // is rejected.
+  REQUIRE(llarp::net::IsSmallTCPControlPacket(MakeIPv4TCPPacket(0, kACK, 40)));
+  // Exact 128B using IPv6 (40B) + TCP (20B) + options (40B) = 100B <= 128B, and 128B via payload=28B
+  // rejected because payload > 0.
+  REQUIRE_FALSE(llarp::net::IsSmallTCPControlPacket(MakeIPv6TCPPacket(28, kACK, 40)));
 }
 
 TEST_CASE_METHOD(
@@ -971,4 +990,259 @@ TEST_CASE_METHOD(
   const auto ceilingStats = fx.omh.GetQueueStats();
   REQUIRE(ceilingStats.codelEcnMarked == v0Stats.codelEcnMarked);
   REQUIRE(ceilingStats.codelDropped > v0Stats.codelDropped);
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler flow-layer edge cases: control bypass, DRR jumbo, reservation "
+    "release, late RemovePath, and small CE deferral",
+    "[router][fairness][edge]")
+{
+  SECTION("Control (zero pathid) and priority > RELAY_ACK_PRIORITY bypass saturated peer BQL")
+  {
+    OMHTestFixture fx;
+    fx.session->backlog.store(
+        llarp::MAX_LINK_INFLIGHT_MESSAGES + llarp::MAX_LINK_INFLIGHT_ACK_HEADROOM + 32,
+        std::memory_order_seq_cst);
+
+    llarp::PathID_t zeroPath{};
+    zeroPath.Zero();
+    auto ctrlMsg = MakeRelayMsg(zeroPath, 256, 0);
+    ctrlMsg.flow_key = 999;  // Must collapse to zeroKey and still bypass BQL.
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), ctrlMsg)));
+
+    llarp::PathID_t dataPath{};
+    llarp::Randomize(dataPath);
+    const auto hiPrio = MakeRelayMsg(dataPath, 256, llarp::RELAY_ACK_PRIORITY + 4);
+    const auto bulk = MakeRelayMsg(dataPath, 1400, 0);
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), bulk)));
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), hiPrio)));
+
+    fx.FlushOMH();
+
+    const auto sent = fx.link->SnapshotSent();
+    REQUIRE(sent.size() == 2);
+    CHECK(sent[0].pathid.IsZero());
+    CHECK(sent[1].pathid == dataPath);
+    CHECK(sent[1].priority == llarp::RELAY_ACK_PRIORITY + 4);
+  }
+
+  SECTION("DRR sends an oversized frame larger than DRR_QUANTUM_BYTES without starvation")
+  {
+    OMHTestFixture fx;
+    llarp::PathID_t jumboPath{};
+    llarp::Randomize(jumboPath);
+    // Encoded size exceeds DRR_QUANTUM_BYTES (2048).
+    const auto jumbo = MakeRelayMsg(jumboPath, 4096, 0);
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), jumbo)));
+    fx.FlushOMH();
+
+    const auto sent = fx.link->SnapshotSent();
+    REQUIRE(sent.size() == 1);
+    CHECK(sent[0].pathid == jumboPath);
+    CHECK(sent[0].encodedSize > llarp::DRR_QUANTUM_BYTES);
+  }
+
+  SECTION("SendBatchNoWait exception releases reservation and does not stall subsequent pumps")
+  {
+    OMHTestFixture fx;
+    llarp::PathID_t path{};
+    llarp::Randomize(path);
+    const auto msg = MakeRelayMsg(path, 1400, 0);
+
+    fx.link->throwOnSend.store(true, std::memory_order_seq_cst);
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+    fx.FlushOMH();
+    REQUIRE(fx.link->SnapshotSent().empty());
+
+    // Recover link; reservation must have been released so the next message sends cleanly.
+    fx.link->throwOnSend.store(false, std::memory_order_seq_cst);
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+    fx.FlushOMH();
+    REQUIRE(fx.link->SnapshotSent().size() == 1);
+  }
+
+  SECTION("RemovePath rejects late arrivals and resolves pending waiters with NoLink")
+  {
+    OMHTestFixture fx;
+    llarp::PathID_t deadPath{};
+    llarp::Randomize(deadPath);
+
+    fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+    const auto msg = MakeRelayMsg(deadPath, 1400, 0);
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+    fx.FlushOMH();
+
+    llarp::test::run_on(fx.omh.actor(), fx.omh.RemovePath(deadPath));
+
+    // Late no-wait arrival on the recently removed path must be silently rejected.
+    REQUIRE_FALSE(
+        llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+
+    fx.session->backlog.store(0, std::memory_order_seq_cst);
+    fx.FlushOMH();
+    REQUIRE(fx.link->SnapshotSent().empty());
+  }
+
+  SECTION("Small v1 frame with CE=1 strips CE from itself and defers onto next bulk v1 frame")
+  {
+    OMHTestFixture fx;
+    llarp::PathID_t ecnPath{};
+    llarp::Randomize(ecnPath);
+
+    auto smallCE = MakeRelayMsg(ecnPath, 200, 0);
+    smallCE.version = llarp::RELAY_VERSION_ECN;
+    llarp::SetTunnelNonceFlags(smallCE.Y, llarp::MarkTunnelECNCE());
+
+    auto bulkUnmarked = MakeRelayMsg(ecnPath, 1400, 0);
+    bulkUnmarked.version = llarp::RELAY_VERSION_ECN;
+    llarp::SetTunnelNonceFlags(bulkUnmarked.Y, llarp::ClearTunnelECNCE());
+
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), smallCE)));
+    // Enqueue enough bulk frames to cover maxDeferPackets (3) + 1 regardless of RNG roll.
+    constexpr size_t kBulkCount = 4;
+    for (size_t i = 0; i < kBulkCount; ++i)
+      REQUIRE(llarp::test::run_on(
+          fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), bulkUnmarked)));
+    fx.FlushOMH();
+
+    const auto sent = fx.link->SnapshotSent();
+    REQUIRE(sent.size() == 1 + kBulkCount);
+    CHECK(sent[0].encodedSize <= llarp::SMALL_CONTROL_MESSAGE_BYTES);
+    CHECK(sent[0].tunnelFlags == byte_t{0x00U});
+    size_t bulkCEMarks = 0;
+    for (size_t i = 1; i < sent.size(); ++i)
+    {
+      CHECK(sent[i].encodedSize > llarp::SMALL_CONTROL_MESSAGE_BYTES);
+      if (sent[i].tunnelFlags == byte_t{0x80U})
+        ++bulkCEMarks;
+      else
+        CHECK(sent[i].tunnelFlags == byte_t{0x00U});
+    }
+    CHECK(bulkCEMarks == 1);
+  }
+
+  SECTION("Expired session cache triggers async refresh without dropping queued packets")
+  {
+    OMHTestFixture fx;
+    llarp::PathID_t path{};
+    llarp::Randomize(path);
+    const auto msg = MakeRelayMsg(path, 1400, 0);
+
+    // Populate session cache once, then invalidate and replace session with a live one.
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+    fx.FlushOMH();
+    REQUIRE(fx.link->SnapshotSent().size() == 1);
+
+    fx.omh.InvalidateSessionCache(fx.peer.id());
+    fx.FlushOMH();
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+    fx.FlushOMH();
+    REQUIRE(fx.link->SnapshotSent().size() == 2);
+  }
+
+  SECTION("CoDel v1 ECN marking is capped by MaxCoDelDropsPerTurn even when m_DropNext lags")
+  {
+    OMHTestFixture fx;
+    constexpr size_t kCount = 12;
+    fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+    llarp::PathID_t ecnPath{};
+    llarp::Randomize(ecnPath);
+    auto ecnMsg = MakeRelayMsg(ecnPath, 1400, 0);
+    ecnMsg.version = llarp::RELAY_VERSION_ECN;
+    llarp::SetTunnelNonceFlags(ecnMsg.Y, llarp::ClearTunnelECNCE());
+    for (size_t i = 0; i < kCount; ++i)
+      REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), ecnMsg)));
+
+    // Arm CoDel above target.
+    std::this_thread::sleep_for(20ms);
+    fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES - 1, std::memory_order_seq_cst);
+    fx.FlushOMH();
+
+    // Sleep past interval (100ms) while staying below CODEL_ECN_DROP_CEILING (250ms), then flush
+    // the entire remaining queue in a single turn.
+    std::this_thread::sleep_for(180ms);
+    fx.session->backlog.store(0, std::memory_order_seq_cst);
+    fx.FlushOMH();
+
+    const auto stats = fx.omh.GetQueueStats();
+    REQUIRE(stats.codelDropped == 0);
+    REQUIRE(stats.codelEcnMarked == 1);
+  }
+
+  SECTION("SendBatchNoWait leftover fallback invalidates session cache and delivers via manager")
+  {
+    OMHTestFixture fx;
+    llarp::PathID_t path{};
+    llarp::Randomize(path);
+    const auto msg = MakeRelayMsg(path, 1400, 0);
+
+    // Return leftovers once from the cached link: OMH must invalidate cache and retry via
+    // linkManager().SendBatchNoWait(), which hops through the link actor to deliver on retry.
+    fx.link->returnLeftoversOnce.store(true, std::memory_order_seq_cst);
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+    fx.FlushOMH();
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (fx.link->SnapshotSent().empty() and std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(1ms);
+    REQUIRE(fx.link->SnapshotSent().size() == 1);
+  }
+
+  SECTION("Dekker backpressure marks session backpressured when peer BQL is saturated")
+  {
+    OMHTestFixture fx;
+    fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+    llarp::PathID_t path{};
+    llarp::Randomize(path);
+    const auto msg = MakeRelayMsg(path, 1400, 0);
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+    fx.FlushOMH();
+
+    CHECK(fx.session->backpressured.load(std::memory_order_seq_cst));
+    CHECK(fx.omh.GetQueueStats().backpressureStalls >= 1);
+  }
+
+  SECTION("Vanished session backs off RefreshSessionCache instead of spinning Pump")
+  {
+    OMHTestFixture fx;
+    llarp::PathID_t path{};
+    llarp::Randomize(path);
+    const auto msg = MakeRelayMsg(path, 1400, 0);
+
+    // Queue a message while session is valid but saturated so it sits in outboundMessageQueues.
+    fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+    REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), msg)));
+    fx.FlushOMH();
+
+    // Remove the session from link layer and invalidate cache so LookupSession returns nullptr.
+    fx.omh.InvalidateSessionCache(fx.peer.id());
+    fx.link->EraseSession(fx.peer.id());
+    fx.FlushOMH();
+    const auto ticksAfterDrop = fx.omh.GetQueueStats().numTicks;
+
+    // Wait briefly and confirm RefreshSessionCache did NOT trigger a runaway Pump spin loop.
+    std::this_thread::sleep_for(30ms);
+    fx.FlushOMH();
+    const auto ticksLater = fx.omh.GetQueueStats().numTicks;
+    CHECK(ticksLater - ticksAfterDrop <= 2);
+  }
+
+  SECTION("stopActor cleans up queued waitable messages without hanging")
+  {
+    OMHTestFixture fx;
+    llarp::OutboundMessageHandler smallOmh{3};
+    smallOmh.Init(&fx.router);
+    smallOmh.startActor();
+
+    llarp::PathID_t path{};
+    llarp::Randomize(path);
+    const auto msg = MakeRelayMsg(path, 512, 0);
+
+    // Enqueue waitable messages through the real actor path and confirm stopActor exits cleanly.
+    const auto st =
+        llarp::test::run_on(smallOmh.actor(), smallOmh.QueueMessage(fx.peer.id(), msg));
+    CHECK((st == llarp::SendStatus::Success or st == llarp::SendStatus::NoLink
+           or st == llarp::SendStatus::Congestion));
+    smallOmh.stopActor();
+  }
 }

@@ -281,6 +281,7 @@ namespace llarp
     };
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
     std::unordered_set<RouterID> m_RefreshingSessions;
+    std::unordered_map<RouterID, util::CoDelState::TimePoint> m_SessionRefreshRetryAt;
     std::unordered_map<RouterID, size_t> m_PendingDispatched;
     std::unordered_set<RouterID> m_DeferredPeers;
 
