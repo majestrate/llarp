@@ -75,7 +75,7 @@ namespace llarp
       co_return false;
     }
     // verify RC
-    if (!rc.Verify(llarp::time_now_ms()))
+    if (!rc.Verify(llarp::time_now_ms(), false))
     {
       log::error(logcat, "invalid RC in link intro");
       co_return false;

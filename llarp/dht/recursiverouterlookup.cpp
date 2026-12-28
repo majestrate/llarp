@@ -24,7 +24,7 @@ namespace llarp::dht
   bool
   RecursiveRouterLookup::Validate(const RouterContact& rc) const
   {
-    if (!rc.Verify(parent->Now()))
+    if (!rc.Verify(parent->Now(), false))
     {
       log::warning(logcat, "rc from lookup result is invalid");
       return false;

@@ -141,12 +141,16 @@ namespace llarp
   bool
   RouterContact::IsExpired(llarp_time_t now) const
   {
+    if (last_updated > now and last_updated - now > ClockSkew)
+      return true;
     return Age(now) >= rc_expire_age;
   }
 
   llarp_time_t
   RouterContact::TimeUntilExpires(llarp_time_t now) const
   {
+    if (last_updated > now and last_updated - now > ClockSkew)
+      return 0s;
     const auto expiresAt = last_updated + Lifetime;
     return now < expiresAt ? expiresAt - now : 0s;
   }
@@ -234,6 +238,12 @@ namespace llarp
     {
       log::error(
           logcat, "netid mismatch: '{}' (theirs) != '{}' (ours)", netID, NetID::DefaultValue());
+      return false;
+    }
+
+    if (last_updated > now and last_updated - now > ClockSkew)
+    {
+      log::error(logcat, "rejecting RC with timestamp too far in the future: {}", *this);
       return false;
     }
 

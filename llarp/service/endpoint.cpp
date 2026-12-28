@@ -1133,7 +1133,7 @@ namespace llarp::service
   {
     auto weak = GetWeak();
     co_await Router()->ScheduleWork();
-    const bool valid = rc.Verify(llarp::time_now_ms());
+    const bool valid = rc.Verify(llarp::time_now_ms(), false);
     if (auto self = weak.lock())
     {
       if (valid)

@@ -259,7 +259,7 @@ namespace llarp
       co_return false;
     }
 
-    if (not rc.pubkey.IsValidIdentity() or not rc.Verify(_dht->impl->Now()))
+    if (not rc.pubkey.IsValidIdentity() or not rc.Verify(_dht->impl->Now(), false))
     {
       log::warning(logcat, "RC for {} is invalid", RouterID(rc.pubkey));
       _dht->impl->DelRCNodeAsync(dht::Key_t{rc.pubkey});

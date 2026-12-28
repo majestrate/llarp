@@ -186,6 +186,9 @@ namespace llarp
     void
     SetNick(std::string_view nick);
 
+    /// Permitted clock skew when accepting a remote RC timestamp.
+    static constexpr auto ClockSkew = 1h;
+
     bool
     Verify(llarp_time_t now, bool allowExpired = true) const;
 

@@ -115,6 +115,37 @@ namespace llarp
     REQUIRE(decoded_rc == rc);
   }
 
+  TEST_CASE("RouterContact rejects expired and future-dated RCs", "[RC][RouterContact][expiry]")
+  {
+    RouterContact rc;
+
+    SecretKey sign;
+    cmanager.instance()->identity_keygen(sign);
+
+    SecretKey encr;
+    cmanager.instance()->encryption_keygen(encr);
+
+    rc.enckey = encr.toPublic();
+    rc.pubkey = sign.toPublic();
+
+    REQUIRE(rc.Sign(sign));
+    const auto now = time_now_ms();
+    REQUIRE(rc.Verify(now, false));
+
+    const auto expired_now = now + (RouterContact::Lifetime * 10) + 1s;
+    REQUIRE(rc.IsExpired(expired_now));
+    REQUIRE(rc.Verify(expired_now, true));
+    REQUIRE_FALSE(rc.Verify(expired_now, false));
+
+    const auto skewed_now = now - (RouterContact::ClockSkew / 2);
+    REQUIRE(rc.Verify(skewed_now, false));
+
+    const auto future_now = now - RouterContact::ClockSkew - 1s;
+    REQUIRE(rc.IsExpired(future_now));
+    REQUIRE_FALSE(rc.Verify(future_now, true));
+    REQUIRE_FALSE(rc.Verify(future_now, false));
+  }
+
   TEST_CASE("RouterContact Decode Mixed Versions", "[RC][RouterContact]")
   {
     RouterContact rc1, rc2, rc3, rc4;
