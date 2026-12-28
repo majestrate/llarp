@@ -346,3 +346,21 @@ Live `ss -tin` sampling during a `W=4 N=4` forward run revealed **`net.ipv4.tcp_
 
 - **Under CUBIC**: the overlay fairness fixes achieve **`0.8962` mean `N=4` JFI** (`0.9536` / `1.68×` on `W=4` forward, **`305.1 Mbps`** mean aggregate, **0** timeouts / **0** link drops).
 - **Under BBRv1**: high-`minRTT` flow capture dominates whenever flows share a standing queue exceeding `minrtt` (a known BBRv1 property; mitigation requires either BBRv2/v3 on endpoints or keeping standing queue delay below `minrtt` via smaller `MAX_LINK_INFLIGHT_MESSAGES` / AQM).
+
+## 10. Post-PR #111 + IWP Intro Hardening Verification (`4d0a58f0e`, `hotfixes-cubic-n4.json`)
+
+Rebuilt `llarp:testnet` from `4d0a58f0e` (`2026-12-28-hotfixes`: PR #111 dev review fixes `95928c792` + IWP multi-bucket `(ip + intro)` replay filter with rotating salt and `30/min` per-IP intro rate limiter) and re-ran the controlled `--cc cubic` `N=4` sweep (`fairness-bench.py --workers 4 6 --clients 4 --n-only 4 --duration 10 --reverse --cc cubic --out docs/testnet-benchmark/hotfixes-cubic-n4.json`) on `2026-12-28`.
+
+| Workers | Dir | Ready (s) | Agg (Mbps) | Splits (Mbps) | **JFI** | **Ratio** | Retx / Fast / DSACK | Reord (SACK/TS) | `omh.tail` | `ecn` (trig/emit/supp) | `bp_stalls` | `iwp` (`drop_tx/drop_rx/retx_tx`) | `ep` drops | TO / Drops |
+|---:|---|---:|---:|---|---:|---:|---|---|---:|---|---:|---|---:|---|
+| 4 | forward | 98.4 | 255.0 | `[61.9, 69.7, 36.2, 87.2]` | **0.9234** | 2.41× | 34 / 33 / 4 | 30 / 1 | 0 | 0 / 0 / 0 | 3,799 | 0 / 0 / 8 | 0 | 0 / 0 |
+| 4 | reverse | 73.5 | **276.8** | `[70.3, 44.9, 86.1, 75.5]` | **0.9543** | 1.92× | 51 / 50 / 7 | 87 / 3 | 17 | 0 / 0 / 0 | 19,445 | 0 / 0 / 11 | 0 | 0 / 0 |
+| 6 | forward | **18.6** | 248.2 | `[61.4, 84.7, 48.6, 53.5]` | **0.9525** | **1.74×** | 34 / 33 / 3 | 9 / 2 | 0 | 0 / 0 / 0 | 3,778 | 0 / 0 / 7 | 0 | 0 / 0 |
+| 6 | reverse | **34.3** | 264.1 | `[87.5, 68.2, 59.6, 48.8]` | **0.9559** | **1.79×** | 37 / 35 / 12 | 36 / 4 | 0 | 0 / 0 / 0 | 10,957 | 0 / 0 / 20 | 0 | 0 / 0 |
+
+### Delta vs `phase5-cubic-n4.json` (`4d0580d6b` → `4d0a58f0e`)
+
+- **New all-time high `N=4` fairness**: mean `N=4` JFI rose **`0.8962 → 0.9465`** (**`+0.0503`**, all 4 runs `>= 0.9234`, 3 of 4 `>= 0.9525`); mean `max/min` tightened **`2.58× → 1.97×`**, with both `W=6` runs meeting the target (`1.74×` forward, `1.79×` reverse).
+- **Retransmits, tail drops, and backpressure stalls fell sharply**: total `RetransSegs` **`475 → 156`** (`−67.2%`), `omh.tail` **`399 → 17`** (`−95.7%`), and `bp_stalls` **`91,515 → 37,979`** (`−58.5%`), with `0` `IWP` drops, `0` `ep.pending_drops`, `0` kernel drops, and `0` `TCPTimeouts`.
+- **No startup regression from `30/min` per-IP intro rate limiting**: mean readiness dropped **`111.8s → 56.2s`** (`18.6s` / `34.3s` at `W=6`), confirming normal full-mesh relay + client handshakes stay well below the per-IP intro cap.
+- **Aggregate throughput**: mean `N=4` aggregate measured **`261.0 Mbps`** (`248.2–276.8 Mbps`) vs `305.1 Mbps` in `phase5-cubic-n4.json` (`−14.5%`, alongside lower `in` CPU `275.0%` vs `294.1%` and `46` total `iwp.retx_tx` vs `0`); this reflects the combined delta of PR #111 (`95928c792`) and `4d0a58f0e` across a single `n = 1` sweep.
