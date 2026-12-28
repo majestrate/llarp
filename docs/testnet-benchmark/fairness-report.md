@@ -347,20 +347,22 @@ Live `ss -tin` sampling during a `W=4 N=4` forward run revealed **`net.ipv4.tcp_
 - **Under CUBIC**: the overlay fairness fixes achieve **`0.8962` mean `N=4` JFI** (`0.9536` / `1.68×` on `W=4` forward, **`305.1 Mbps`** mean aggregate, **0** timeouts / **0** link drops).
 - **Under BBRv1**: high-`minRTT` flow capture dominates whenever flows share a standing queue exceeding `minrtt` (a known BBRv1 property; mitigation requires either BBRv2/v3 on endpoints or keeping standing queue delay below `minrtt` via smaller `MAX_LINK_INFLIGHT_MESSAGES` / AQM).
 
-## 10. Post-PR #111 + IWP Intro Hardening Verification (`4d0a58f0e`, `hotfixes-cubic-n4.json`)
+## 10. Post-PR #111 + IWP Intro Hardening Verification (`4d0a58f0e`, `n = 12` Over 6 Hours)
 
-Rebuilt `llarp:testnet` from `4d0a58f0e` (`2026-12-28-hotfixes`: PR #111 dev review fixes `95928c792` + IWP multi-bucket `(ip + intro)` replay filter with rotating salt and `30/min` per-IP intro rate limiter) and re-ran the controlled `--cc cubic` `N=4` sweep (`fairness-bench.py --workers 4 6 --clients 4 --n-only 4 --duration 10 --reverse --cc cubic --out docs/testnet-benchmark/hotfixes-cubic-n4.json`) on `2026-12-28`.
+Rebuilt `llarp:testnet` from `4d0a58f0e` (`2026-12-28-hotfixes`: PR #111 dev review fixes `95928c792` + IWP multi-bucket `(ip + intro)` replay filter with rotating salt and `30/min` per-IP intro rate limiter) and collected **`n = 12` independent controlled `--cc cubic` `N=4` sweeps** (**48 `iperf3` `N=4` tests total**) spaced every ~30 minutes over 6 hours on `2026-12-28` (`hotfixes-cubic-n4.json` and `hotfixes-cubic-n4-s2.json` through `hotfixes-cubic-n4-s12.json`).
 
-| Workers | Dir | Ready (s) | Agg (Mbps) | Splits (Mbps) | **JFI** | **Ratio** | Retx / Fast / DSACK | Reord (SACK/TS) | `omh.tail` | `ecn` (trig/emit/supp) | `bp_stalls` | `iwp` (`drop_tx/drop_rx/retx_tx`) | `ep` drops | TO / Drops |
-|---:|---|---:|---:|---|---:|---:|---|---|---:|---|---:|---|---:|---|
-| 4 | forward | 98.4 | 255.0 | `[61.9, 69.7, 36.2, 87.2]` | **0.9234** | 2.41× | 34 / 33 / 4 | 30 / 1 | 0 | 0 / 0 / 0 | 3,799 | 0 / 0 / 8 | 0 | 0 / 0 |
-| 4 | reverse | 73.5 | **276.8** | `[70.3, 44.9, 86.1, 75.5]` | **0.9543** | 1.92× | 51 / 50 / 7 | 87 / 3 | 17 | 0 / 0 / 0 | 19,445 | 0 / 0 / 11 | 0 | 0 / 0 |
-| 6 | forward | **18.6** | 248.2 | `[61.4, 84.7, 48.6, 53.5]` | **0.9525** | **1.74×** | 34 / 33 / 3 | 9 / 2 | 0 | 0 / 0 / 0 | 3,778 | 0 / 0 / 7 | 0 | 0 / 0 |
-| 6 | reverse | **34.3** | 264.1 | `[87.5, 68.2, 59.6, 48.8]` | **0.9559** | **1.79×** | 37 / 35 / 12 | 36 / 4 | 0 | 0 / 0 / 0 | 10,957 | 0 / 0 / 20 | 0 | 0 / 0 |
+Values are **Median** (`Mean`; `Min–Max`) across `n = 12` samples per row.
 
-### Delta vs `phase5-cubic-n4.json` (`4d0580d6b` → `4d0a58f0e`)
+| Workers | Dir | Ready (s) | Agg (Mbps) | **JFI** | **Max/Min Ratio** | Mean Retx (`Min–Max`) | `DSACK / Fast` | Total `omh.tail` | Mean `bp_stalls` | `iwp` / `ep` / TO / Drops |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 4 | forward | **83.0** (83.4; 32.8–136.4) | **248.9** (247.1; 218.9–262.9) | **0.9430** (0.9411; 0.8605–0.9898) | **2.00×** (1.98×; 1.34×–2.76×) | 37.2 (28–65) | 108 / 425 | 0 | 6,126 | 0 / 0 / 0 / 0 |
+| 4 | reverse | **67.9** (69.7; 5.0–185.3) | **250.3** (248.3; 199.8–276.8) | **0.9591** (0.9457; 0.8725–0.9896) | **1.71×** (1.97×; 1.30×–3.69×) | 53.2 (26–252) | 95 / 621 | 241 | 10,795 | 0 / 0 / 0 / 0 |
+| 6 | forward | **33.8** (51.1; 16.2–133.9) | **251.2** (243.8; 184.0–270.5) | **0.9331** (0.9276; 0.8220–0.9876) | **2.07×** (2.09×; 1.36×–2.96×) | 40.1 (31–71) | 130 / 466 | 0 | 3,172 | 0 / 0 / 0 / 0 |
+| 6 | reverse | **70.7** (79.0; 22.9–148.5) | **256.4** (252.8; 195.8–278.6) | **0.9534** (0.9494; 0.8836–0.9938) | **1.79×** (1.87×; 1.23×–3.14×) | 36.9 (27–49) | 121 / 429 | 0 | 7,181 | 0 / 0 / 1 / 0 |
 
-- **New all-time high `N=4` fairness**: mean `N=4` JFI rose **`0.8962 → 0.9465`** (**`+0.0503`**, all 4 runs `>= 0.9234`, 3 of 4 `>= 0.9525`); mean `max/min` tightened **`2.58× → 1.97×`**, with both `W=6` runs meeting the target (`1.74×` forward, `1.79×` reverse).
-- **Retransmits, tail drops, and backpressure stalls fell sharply**: total `RetransSegs` **`475 → 156`** (`−67.2%`), `omh.tail` **`399 → 17`** (`−95.7%`), and `bp_stalls` **`91,515 → 37,979`** (`−58.5%`), with `0` `IWP` drops, `0` `ep.pending_drops`, `0` kernel drops, and `0` `TCPTimeouts`.
-- **No startup regression from `30/min` per-IP intro rate limiting**: mean readiness dropped **`111.8s → 56.2s`** (`18.6s` / `34.3s` at `W=6`), confirming normal full-mesh relay + client handshakes stay well below the per-IP intro cap.
-- **Aggregate throughput**: mean `N=4` aggregate measured **`261.0 Mbps`** (`248.2–276.8 Mbps`) vs `305.1 Mbps` in `phase5-cubic-n4.json` (`−14.5%`, alongside lower `in` CPU `275.0%` vs `294.1%` and `46` total `iwp.retx_tx` vs `0`); this reflects the combined delta of PR #111 (`95928c792`) and `4d0a58f0e` across a single `n = 1` sweep.
+### 6-Hour Aggregate (`n = 12`, 48 Tests) vs `phase5-cubic-n4.json` (`4d0580d6b`)
+
+- **Sustained `N=4` fairness above target**: overall median JFI **`0.9517`** (mean **`0.9409`**, range `0.8220–0.9938`, vs `0.8962` in `phase5-cubic-n4.json`), with **`41 / 48` (`85.4%`)** tests meeting `JFI >= 0.90`. Overall median `max/min` ratio **`1.81×`** (mean **`1.98×`**, range `1.23×–3.69×`, vs `2.58×` in `phase5-cubic-n4.json`), with **`24 / 48` (`50.0%`)** tests meeting `<= 1.8×` and both reverse configs under `1.8×` median (`1.71×` at `W=4`, `1.79×` at `W=6`).
+- **Near-zero loss and low spurious reordering**: across all 48 tests, **`0`** `IWP` drops, **`0`** `ep.pending_drops`, **`0`** kernel UDP/TUN/`eth0` drops, and **`1`** `TCPTimeouts` total (`s4` `W=6` rev). Mean `RetransSegs` / sweep fell **`475 → 167.5`** (`−64.7%`), mean `omh.tail` / sweep fell **`399 → 20.1`** (`−95.0%`, `0` on 46 of 48 tests), and `TCPDSACKRecv / TCPFastRetrans` stood at **`454 / 1,941` (`23.4%`)** (down from `67.6%` in Section 7).
+- **No startup regression from `30/min` per-IP intro rate limiting**: median readiness **`69.2s`** (mean **`70.8s`**, range `5.0s–185.3s`, vs `111.8s` mean in `phase5-cubic-n4.json`), confirming normal full-mesh relay + client handshakes stay well below the per-IP intro cap.
+- **Aggregate throughput**: overall median **`251.4 Mbps`** (mean **`248.0 Mbps`**, range `184.0–278.6 Mbps`) vs `305.1 Mbps` in `phase5-cubic-n4.json` (`−18.7%` mean across the combined PR #111 `95928c792` + `4d0a58f0e` delta).
