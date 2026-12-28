@@ -11,14 +11,13 @@ namespace llarp::iwp
 {
   static auto logcat = log::Cat("iwp");
 
-  namespace
+  runtime::Task<void>
+  EncryptWorker::SendRemainingAsync(
+      std::shared_ptr<Session> session, std::vector<EncryptWorker::Packet_t> pkts)
   {
-    runtime::Task<void>
-    SendRemainingAsync(std::shared_ptr<Session> session, std::vector<EncryptWorker::Packet_t> pkts)
-    {
-      co_await session->SendMany_LL(pkts);
-    }
-  }  // namespace
+    co_await session->SendMany_LL(pkts);
+    session->m_DeferredUDPCount.fetch_sub(1, std::memory_order_release);
+  }
 
   void
   EncryptWorker::Work(size_t shard_idx)
@@ -53,32 +52,37 @@ namespace llarp::iwp
 
     if constexpr (llarp::platform::is_linux)
     {
-      if (auto maybe_fd = session->m_Parent->GetUDPFD())
+      if (session->m_DeferredUDPCount.load(std::memory_order_acquire) == 0)
       {
-        std::vector<std::span<const byte_t>> spans;
-        spans.reserve(pkts.size());
-        for (const auto& pkt : pkts)
-          spans.emplace_back(pkt);
-        const auto res = detail::udp_sendmmsg(*maybe_fd, session->m_RemoteAddr, spans);
-        if (res.error)
+        if (auto maybe_fd = session->m_Parent->GetUDPFD())
         {
-          log::error(logcat, "could not send udp packets to {}", session->m_RemoteAddr);
-          return;
-        }
-        if (not res.would_block)
-        {
-          session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
-          session->m_TXRate.fetch_add(total_bytes, std::memory_order_relaxed);
-          return;
-        }
-        if (res.sent > 0)
-        {
-          size_t sent_bytes = 0;
-          for (size_t i = 0; i < res.sent; ++i)
-            sent_bytes += pkts[i].size();
-          session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
-          session->m_TXRate.fetch_add(sent_bytes, std::memory_order_relaxed);
-          pkts.erase(pkts.begin(), pkts.begin() + static_cast<std::ptrdiff_t>(res.sent));
+          std::vector<std::span<const byte_t>> spans;
+          spans.reserve(pkts.size());
+          for (const auto& pkt : pkts)
+            spans.emplace_back(pkt);
+          const auto res = detail::udp_sendmmsg(*maybe_fd, session->m_RemoteAddr, spans);
+          if (res.error)
+          {
+            session->m_Stats.totalDroppedTX.fetch_add(pkts.size(), std::memory_order_relaxed);
+            session->MarkBackpressured();
+            log::error(logcat, "could not send udp packets to {}", session->m_RemoteAddr);
+            return;
+          }
+          if (not res.would_block)
+          {
+            session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
+            session->m_TXRate.fetch_add(total_bytes, std::memory_order_relaxed);
+            return;
+          }
+          if (res.sent > 0)
+          {
+            size_t sent_bytes = 0;
+            for (size_t i = 0; i < res.sent; ++i)
+              sent_bytes += pkts[i].size();
+            session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
+            session->m_TXRate.fetch_add(sent_bytes, std::memory_order_relaxed);
+            pkts.erase(pkts.begin(), pkts.begin() + static_cast<std::ptrdiff_t>(res.sent));
+          }
         }
       }
     }
@@ -86,7 +90,10 @@ namespace llarp::iwp
     if (not pkts.empty())
     {
       if (auto loop = session->m_Parent->Loop(); loop and loop->running())
+      {
+        session->m_DeferredUDPCount.fetch_add(1, std::memory_order_release);
         loop->spawn(SendRemainingAsync(std::move(session), std::move(pkts)));
+      }
     }
   }
 

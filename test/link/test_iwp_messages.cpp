@@ -881,3 +881,47 @@ TEST_CASE(
     REQUIRE(pktMsgID(wire[5]) == 2);
   }
 }
+
+TEST_CASE("IWP gap ACK detection and faster NACK cooldown", "[iwp][fairness]")
+{
+  const auto t0 = time_now_ms();
+
+  SECTION("InboundMessage detects missing lower fragments and rate-limits gap ACKs")
+  {
+    InboundMessage rx{7, static_cast<uint16_t>(FragmentSize * 3), ShortHash{}, t0};
+    REQUIRE_FALSE(rx.HasFragmentGap());
+    REQUIRE_FALSE(rx.ShouldSendGapACK(t0 + 100ms));
+
+    std::vector<byte_t> frag(FragmentSize, byte_t{0xAA});
+    // Receive fragment 2 before 0 and 1 -> gap exists.
+    rx.HandleData(static_cast<uint16_t>(FragmentSize * 2), frag, t0);
+    REQUIRE(rx.HasFragmentGap());
+    // Rate-limited right after construction (m_LastACKSent == t0).
+    REQUIRE_FALSE(rx.ShouldSendGapACK(t0 + 10ms));
+    REQUIRE(rx.ShouldSendGapACK(t0 + 25ms));
+
+    // Sending gap ACK resets cooldown.
+    size_t sent = 0;
+    rx.SendACKS([&](ILinkSession::Packet_t) { ++sent; }, t0 + 25ms);
+    REQUIRE(sent == 1);
+    REQUIRE_FALSE(rx.ShouldSendGapACK(t0 + 40ms));
+    REQUIRE(rx.ShouldSendGapACK(t0 + 50ms));
+
+    // Filling fragments 0 and 1 clears the gap.
+    rx.HandleData(0, frag, t0 + 30ms);
+    REQUIRE(rx.HasFragmentGap());
+    rx.HandleData(static_cast<uint16_t>(FragmentSize), frag, t0 + 31ms);
+    REQUIRE_FALSE(rx.HasFragmentGap());
+    REQUIRE(rx.IsCompleted());
+  }
+
+  SECTION("OutboundMessage responds to NACKs after 50ms cooldown instead of 300ms")
+  {
+    OutboundMessage tx{8, ILinkSession::Message_t(64, byte_t{0xBB}), t0, nullptr, 0};
+    tx.m_Digest[0] = byte_t{0x01};
+    REQUIRE(tx.ShouldRespondToNACK(t0));
+    tx.m_LastNACK = t0;
+    REQUIRE_FALSE(tx.ShouldRespondToNACK(t0 + 49ms));
+    REQUIRE(tx.ShouldRespondToNACK(t0 + 50ms));
+  }
+}

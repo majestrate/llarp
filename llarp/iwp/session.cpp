@@ -991,6 +991,23 @@ namespace llarp::iwp
         m_TXRate.exchange(0, std::memory_order_relaxed), std::memory_order_relaxed);
     m_Stats.currentRateRX.store(m_RXRate, std::memory_order_relaxed);
     m_RXRate = 0;
+    const auto dropTX = m_Stats.totalDroppedTX.load(std::memory_order_relaxed);
+    const auto dropRX = m_Stats.totalDroppedRX.load(std::memory_order_relaxed);
+    const auto retxTX = m_Stats.totalRetransmitsTX.load(std::memory_order_relaxed);
+    if (dropTX != m_LastLoggedDroppedTX or dropRX != m_LastLoggedDroppedRX
+        or retxTX != m_LastLoggedRetransmitsTX)
+    {
+      m_LastLoggedDroppedTX = dropTX;
+      m_LastLoggedDroppedRX = dropRX;
+      m_LastLoggedRetransmitsTX = retxTX;
+      log::info(
+          logcat,
+          "[IWP_STATS] peer={} drop_tx={} drop_rx={} retx_tx={}",
+          m_RemoteAddr,
+          dropTX,
+          dropRX,
+          retxTX);
+    }
   }
 
   runtime::Task<void>
@@ -1317,11 +1334,10 @@ namespace llarp::iwp
       co_return;
     auto& linkActor = m_Parent->actor();
     static constexpr size_t MaxPlaintextBatch = 64;
-    // Drain all currently buffered decrypted packets from m_PlaintextRecv into the
-    // sequence-ordered map so out-of-order completions from parallel decrypt workers never
-    // hide an earlier eXMIT behind newer completions and trigger spurious eNACKs. Keep memory
-    // strictly bounded at m_PlaintextRecv.capacity() by retaining the lowest-sequence packets
-    // and tail-dropping the highest-sequence ones under sustained overload.
+    // Drain buffered decrypted packets from m_PlaintextRecv into the sequence-ordered map.
+    // DecryptWorker shards per session so packets normally arrive in order; retaining sequence
+    // ordering here keeps delivery monotonic across drains while bounding memory at
+    // m_PlaintextRecv.capacity().
     const size_t maxQueueSize = m_PlaintextRecv.capacity();
     for (size_t drained = 0; drained < maxQueueSize; ++drained)
     {
@@ -1567,6 +1583,7 @@ namespace llarp::iwp
       {
         if (m_RXMsgs.size() >= MaxSendQueueSize)
         {
+          m_Stats.totalDroppedRX.fetch_add(1, std::memory_order_relaxed);
           log::warning(logcat, "dropping XMIT rxid={} from {}: RX queue full", rxid, m_RemoteAddr);
           return;
         }
@@ -1617,9 +1634,16 @@ namespace llarp::iwp
     }
 
     {
+      const auto now = m_Parent->Now();
       const std::span<const byte_t> buf(
           data.data() + PacketOverhead + 12, data.size() - (PacketOverhead + 12));
-      itr->second.HandleData(sz, buf, m_Parent->Now());
+      itr->second.HandleData(sz, buf, now);
+      if (not itr->second.IsCompleted() and itr->second.ShouldSendGapACK(now))
+      {
+        itr->second.SendACKS(
+            [this](ILinkSession::Packet_t pkt) { QueueEncryptPacket(pkt, true); }, now);
+        FlushCryptoQueues();
+      }
     }
     maybe_queue_verify(itr);
   }

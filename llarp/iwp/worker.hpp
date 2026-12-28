@@ -55,6 +55,9 @@ namespace llarp::iwp
     static void
     EncryptAndSendPackets(
         std::shared_ptr<Session> session, const SharedSecret& key, std::vector<Packet_t> pkts);
+
+    static runtime::Task<void>
+    SendRemainingAsync(std::shared_ptr<Session> session, std::vector<Packet_t> pkts);
   };
 
   class DecryptWorker
