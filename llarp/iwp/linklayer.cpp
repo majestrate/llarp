@@ -12,7 +12,7 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <sodium/crypto_shorthash_siphash24.h>
-#include <sodium/randombytes.h>
+#include <llarp/util/aligned.hpp>
 #include <cstring>
 
 namespace llarp::iwp
@@ -24,24 +24,86 @@ namespace llarp::iwp
       std::shared_ptr<EventLoop> ev,
       ILinkEventHandler& events,
       runtime::Actor& worker,
-      bool allowInbound)
-      : ILinkLayer{keyManager, ev, events, worker}, m_Inbound{allowInbound}
+      bool allowInbound,
+      size_t maxIntrosPerMinute)
+      : ILinkLayer{keyManager, ev, events, worker}
+      , m_Inbound{allowInbound}
+      , m_MaxIntrosPerMinute{maxIntrosPerMinute}
   {
     static_assert(
         std::tuple_size_v<decltype(m_IntroReplayKey)> == crypto_shorthash_siphashx24_KEYBYTES);
-    randombytes_buf(m_IntroReplayKey.data(), m_IntroReplayKey.size());
+    llarp::Randomize(m_IntroReplayKey);
+    llarp::Randomize(m_IntroBucketSalt);
+  }
+
+  void
+  LinkLayer::MaybeRotateIntroBucketSalt(llarp_time_t now) noexcept
+  {
+    if (m_IntroBucketSaltLastRotate == std::nullopt)
+    {
+      m_IntroBucketSaltLastRotate = now;
+      return;
+    }
+    auto& last_rotate = *m_IntroBucketSaltLastRotate;
+    if (now < last_rotate)
+      return;
+    const auto elapsed = now - last_rotate;
+    if (elapsed >= IntroBucketSaltRotateInterval)
+    {
+      if (elapsed < IntroBucketSaltRotateInterval + (IntroReplayRotateInterval * 2))
+        m_PrevIntroBucketSalt = m_IntroBucketSalt;
+      else
+        m_PrevIntroBucketSalt.reset();
+      llarp::Randomize(m_IntroBucketSalt);
+      last_rotate = now;
+      return;
+    }
+    if (m_PrevIntroBucketSalt != std::nullopt and elapsed >= IntroReplayRotateInterval * 2)
+    {
+      m_PrevIntroBucketSalt.reset();
+    }
+  }
+
+  size_t
+  LinkLayer::IntroReplayBucketIndex(
+      const SockAddr& from, const AlignedBuffer<sizeof(uint64_t)>& salt) const noexcept
+  {
+    const auto ip = from.getIPv6();
+    std::array<unsigned char, sizeof(salt) + sizeof(ip)> input{};
+    std::memcpy(input.data(), salt.data(), salt.size());
+    std::memcpy(input.data() + salt.size(), &ip, sizeof(ip));
+    static_assert(crypto_shorthash_siphash24_BYTES == sizeof(uint64_t));
+    uint64_t bucketHash = 0;
+    crypto_shorthash_siphash24(
+        reinterpret_cast<unsigned char*>(&bucketHash),
+        input.data(),
+        input.size(),
+        reinterpret_cast<const unsigned char*>(m_IntroReplayKey.data()));
+    return static_cast<size_t>(bucketHash % IntroReplayNumBuckets);
+  }
+
+  size_t
+  LinkLayer::IntroReplayBucketIndex(const SockAddr& from) const noexcept
+  {
+    return IntroReplayBucketIndex(from, m_IntroBucketSalt);
   }
 
   std::pair<uint64_t, uint64_t>
-  LinkLayer::HashIntroBody(std::span<const byte_t> introBody) const noexcept
+  LinkLayer::HashIntro(const SockAddr& from, std::span<const byte_t> introBody) const noexcept
   {
+    assert(introBody.size() == IntroReplayBodySize);
+    const auto ip = from.getIPv6();
+    std::array<unsigned char, sizeof(ip) + IntroReplayBodySize> input{};
+    std::memcpy(input.data(), &ip, sizeof(ip));
+    std::memcpy(input.data() + sizeof(ip), introBody.data(), introBody.size());
+
     static_assert(crypto_shorthash_siphashx24_BYTES == 2 * sizeof(uint64_t));
     std::array<unsigned char, crypto_shorthash_siphashx24_BYTES> out{};
     crypto_shorthash_siphashx24(
         out.data(),
-        reinterpret_cast<const unsigned char*>(introBody.data()),
-        introBody.size(),
-        m_IntroReplayKey.data());
+        input.data(),
+        input.size(),
+        reinterpret_cast<const unsigned char*>(m_IntroReplayKey.data()));
     uint64_t h1 = 0;
     uint64_t h2 = 0;
     std::memcpy(&h1, out.data(), sizeof(h1));
@@ -49,19 +111,108 @@ namespace llarp::iwp
     return {h1, h2};
   }
 
-  bool
-  LinkLayer::IsIntroReplayed(std::span<const byte_t> introBody, llarp_time_t now)
+  size_t
+  LinkLayer::IntroRateBucketIndex(const SockAddr& from) const noexcept
   {
-    const auto [h1, h2] = HashIntroBody(introBody);
-    m_IntroReplayFilter.MaybeRotate(now);
-    return m_IntroReplayFilter.Contains(h1, h2);
+    const auto ip = from.getIPv6();
+    std::array<unsigned char, sizeof(m_IntroBucketSalt) + sizeof(ip)> input{};
+    std::memcpy(input.data(), m_IntroBucketSalt.data(), m_IntroBucketSalt.size());
+    std::memcpy(input.data() + m_IntroBucketSalt.size(), &ip, sizeof(ip));
+    uint64_t bucketHash = 0;
+    crypto_shorthash_siphash24(
+        reinterpret_cast<unsigned char*>(&bucketHash),
+        input.data(),
+        input.size(),
+        reinterpret_cast<const unsigned char*>(m_IntroReplayKey.data()));
+    return static_cast<size_t>(bucketHash % IntroRateNumBuckets);
   }
 
   bool
-  LinkLayer::RecordIntro(std::span<const byte_t> introBody, llarp_time_t now)
+  LinkLayer::AllowIntro(const SockAddr& from, llarp_time_t now) noexcept
   {
-    const auto [h1, h2] = HashIntroBody(introBody);
-    return m_IntroReplayFilter.Insert(h1, h2, now);
+    if (m_MaxIntrosPerMinute == 0)
+      return true;
+    MaybeRotateIntroBucketSalt(now);
+    auto& bucket = m_IntroRateBuckets[IntroRateBucketIndex(from)];
+
+    if (bucket.lastRotate == std::nullopt)
+    {
+      bucket.lastRotate = now;
+    }
+    else
+    {
+      auto& last_rotate = *bucket.lastRotate;
+      if (now >= last_rotate)
+      {
+        const auto elapsed = now - last_rotate;
+        if (elapsed >= IntroRateWindow * 2)
+        {
+          bucket.previous = 0;
+          bucket.current = 0;
+          last_rotate = now;
+        }
+        else if (elapsed >= IntroRateWindow)
+        {
+          bucket.previous = bucket.current;
+          bucket.current = 0;
+          last_rotate += IntroRateWindow;
+        }
+      }
+    }
+
+    const auto wMs = static_cast<uint64_t>(IntroRateWindow.count());
+    const auto elapsedMs = now >= *bucket.lastRotate
+        ? std::min<uint64_t>(static_cast<uint64_t>((now - *bucket.lastRotate).count()), wMs)
+        : uint64_t{0};
+    const uint64_t weightedPrev = (uint64_t{bucket.previous} * (wMs - elapsedMs)) / wMs;
+    const bool limited = (weightedPrev + uint64_t{bucket.current} >= m_MaxIntrosPerMinute);
+    if (bucket.current < std::numeric_limits<uint32_t>::max())
+      ++bucket.current;
+    return not limited;
+  }
+
+  bool
+  LinkLayer::IsIntroReplayed(
+      const SockAddr& from, std::span<const byte_t> introBody, llarp_time_t now)
+  {
+    if (introBody.size() != IntroReplayBodySize)
+      return true;
+    MaybeRotateIntroBucketSalt(now);
+    const auto [h1, h2] = HashIntro(from, introBody);
+    auto& curBucket = m_IntroReplayBuckets[IntroReplayBucketIndex(from, m_IntroBucketSalt)];
+    curBucket.MaybeRotate(now);
+    if (curBucket.Contains(h1, h2))
+      return true;
+    if (m_PrevIntroBucketSalt != std::nullopt)
+    {
+      auto& prevBucket = m_IntroReplayBuckets[IntroReplayBucketIndex(from, *m_PrevIntroBucketSalt)];
+      prevBucket.MaybeRotate(now);
+      return prevBucket.Contains(h1, h2);
+    }
+    return false;
+  }
+
+  bool
+  LinkLayer::RecordIntro(const SockAddr& from, std::span<const byte_t> introBody, llarp_time_t now)
+  {
+    if (introBody.size() != IntroReplayBodySize)
+      return false;
+    MaybeRotateIntroBucketSalt(now);
+    const auto [h1, h2] = HashIntro(from, introBody);
+    if (m_PrevIntroBucketSalt != std::nullopt)
+    {
+      const auto prevIdx = IntroReplayBucketIndex(from, *m_PrevIntroBucketSalt);
+      const auto curIdx = IntroReplayBucketIndex(from, m_IntroBucketSalt);
+      if (prevIdx != curIdx)
+      {
+        auto& prevBucket = m_IntroReplayBuckets[prevIdx];
+        prevBucket.MaybeRotate(now);
+        if (prevBucket.Contains(h1, h2))
+          return false;
+      }
+    }
+    auto& bucket = m_IntroReplayBuckets[IntroReplayBucketIndex(from, m_IntroBucketSalt)];
+    return bucket.Insert(h1, h2, now);
   }
 
   std::shared_ptr<Session>

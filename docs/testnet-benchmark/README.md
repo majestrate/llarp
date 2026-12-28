@@ -225,6 +225,11 @@ All **32 `iperf3` tests** completed with **`0` UDP/TUN/`eth0` drops** and **`0` 
 - **Mean `N=4` JFI**: **`0.6731`** (`S1 = 0.6849`, `S2 = 0.6613`) vs Fixes 4–6 `0.7848` and IWP-order `0.7420`. Mean `N=4` `max/min` **`6.73×`**. Best HEAD `N=4` JFI is `0.8123` (`S1` `W=4` forward).
 - **Spurious reordering remains**: **`650 / 962` (`67.6%`)** of HEAD `TCPFastRetrans` were `TCPDSACKRecv`. `S1` `W=6` reverse `N=1` recorded `92` retransmits with `83` DSACK / `82` TS-reorder on a single stream.
 
+### Follow-Up: Phase 0–5 (`phase5-cubic-n4.json`) & `2026-12-28-hotfixes` (`4d0a58f0e`, `hotfixes-cubic-n4.json`)
+
+- **CUBIC vs BBRv1 breakthrough (`phase5-cubic-n4.json`)**: live `ss -tin` inspection showed testnet containers inherited host `net.ipv4.tcp_congestion_control = bbr` (BBRv1 high-`minRTT` capture). Under `--cc cubic` on `c6878d903`, mean `N=4` JFI jumped **`0.6538 → 0.8962`** (`W=4` fwd `0.9536` / `1.68×`, `305.1 Mbps` mean aggregate). Full details: [`fairness-report.md`](fairness-report.md#9-root-cause-breakthrough-containers-were-running-bbrv1-not-cubic-phase5-cubic-n4json).
+- **Post-PR #111 + IWP intro hardening (`4d0a58f0e`, `n = 12` over 6 hours, `hotfixes-cubic-n4*.json`)**: 48 controlled `--cc cubic` `N=4` tests (`W=4, 6`, forward & reverse) achieved **`0.9517` median JFI** (`0.9409` mean, **`41 / 48`** `>= 0.90`), **`1.81×` median `max/min`** (`1.98×` mean; reverse medians `1.71×` / `1.79×`), **`251.4 Mbps` median aggregate** (`248.0 Mbps` mean), **`−64.7%`** mean retransmits/sweep (`475 → 167.5`), **`−95.0%`** mean `omh.tail`/sweep (`399 → 20.1`), **`0` drops / `1` timeout** across 48 tests, and **`69.2s` median readiness** (confirming no startup penalty from the `30/min` per-IP intro rate limiter). Full table: [`fairness-report.md`](fairness-report.md#10-post-pr-111--iwp-intro-hardening-verification-4d0a58f0e-n--12-over-6-hours).
+
 ---
 
 ## Raw Per-Run Data (16 Runs)

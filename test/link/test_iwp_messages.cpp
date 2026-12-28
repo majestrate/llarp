@@ -819,6 +819,39 @@ namespace llarp::iwp
         return itr->second;
       return nullptr;
     }
+
+    static size_t
+    IntroReplayBucketIndex(const LinkLayer& link, const SockAddr& from)
+    {
+      return link.IntroReplayBucketIndex(from);
+    }
+
+    static AlignedBuffer<sizeof(uint64_t)>
+    IntroBucketSalt(const LinkLayer& link)
+    {
+      return link.m_IntroBucketSalt;
+    }
+
+    static bool
+    HasPrevIntroBucketSalt(const LinkLayer& link)
+    {
+      return link.m_PrevIntroBucketSalt.has_value();
+    }
+
+    static LinkLayer::IntroRateBucket&
+    RateBucketFor(LinkLayer& link, const SockAddr& from, llarp_time_t now)
+    {
+      link.MaybeRotateIntroBucketSalt(now);
+      return link.m_IntroRateBuckets[link.IntroRateBucketIndex(from)];
+    }
+
+    static constexpr llarp_time_t IntroRateWindow = LinkLayer::IntroRateWindow;
+    static constexpr size_t IntroReplayBodySize = LinkLayer::IntroReplayBodySize;
+    static constexpr size_t IntroReplayNumBuckets = LinkLayer::IntroReplayNumBuckets;
+    static constexpr size_t IntroReplayMaxItems = LinkLayer::IntroReplayMaxItems;
+    static constexpr llarp_time_t IntroReplayRotateInterval = LinkLayer::IntroReplayRotateInterval;
+    static constexpr llarp_time_t IntroBucketSaltRotateInterval =
+        LinkLayer::IntroBucketSaltRotateInterval;
   };
 }  // namespace llarp::iwp
 
@@ -2047,13 +2080,13 @@ TEST_CASE("IWP rejects replayed session packets and replayed intro packets", "[i
     auto s1 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2001}});
     REQUIRE(llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s1, introBody)));
 
-    // Exact replay from a different source address must be rejected.
-    auto s2 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 12, huint16_t{2002}});
+    // Exact replay from the same source IP (even on a different port) must be rejected.
+    auto s2 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2002}});
     REQUIRE_FALSE(llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s2, introBody)));
 
-    // Re-wrapped envelope with a fresh outer nonce/HMAC must still be rejected by intro body filter.
+    // Re-wrapped envelope with a fresh outer nonce/HMAC from the same IP must still be rejected.
     auto rewrapped = WrapIntroWirePacket(crypto, serverRC.pubkey, introBody);
-    auto s3 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 13, huint16_t{2003}});
+    auto s3 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2003}});
     REQUIRE(llarp::test::run_on(inbound->actor(), s3->Recv_LL(std::move(rewrapped))) == false);
 
     // Brand-new intro with a fresh inner nonce must succeed.
@@ -2437,4 +2470,248 @@ TEST_CASE("IWP InboundMessage::HandleData rejects misaligned fragment offsets", 
   REQUIRE(rx.m_Acks.test(1));
   REQUIRE_FALSE(rx.m_Acks.test(0));
   REQUIRE(rx.m_LastActiveAt == t0 + 20ms);
+}
+
+TEST_CASE("IWP intro replay uses fixed multi-bucket filter keyed to IP + intro", "[iwp]")
+{
+  IWPSessionTestFixture f;
+  auto& link = *f.linkLayer;
+  const auto t0 = 1000s;
+
+  auto makeIntro = [](uint64_t id) {
+    constexpr size_t introSize = PubKey::SIZE * 2 + TUNNONCESIZE + Signature::SIZE;
+    std::vector<byte_t> body(introSize, byte_t{0});
+    llarp::write_host_as_big(id, body.data());
+    return body;
+  };
+
+  const SockAddr victimPort1{"10.0.0.2", huint16_t{1090}};
+  const SockAddr victimPort2{"10.0.0.2", huint16_t{2090}};
+  const auto victimBucket = LinkLayerTestPeer::IntroReplayBucketIndex(link, victimPort1);
+  // Same IP with a different UDP source port always maps to the same bucket.
+  REQUIRE(LinkLayerTestPeer::IntroReplayBucketIndex(link, victimPort2) == victimBucket);
+
+  // Pick a distinct IP that lands in a different bucket.
+  SockAddr otherIP{"10.1.0.1", huint16_t{1090}};
+  for (uint8_t last = 1; last < 255; ++last)
+  {
+    SockAddr cand{10, 1, 0, last, huint16_t{1090}};
+    if (LinkLayerTestPeer::IntroReplayBucketIndex(link, cand) != victimBucket)
+    {
+      otherIP = cand;
+      break;
+    }
+  }
+  REQUIRE(LinkLayerTestPeer::IntroReplayBucketIndex(link, otherIP) != victimBucket);
+
+  // Empty, short, and oversized intro bodies fail closed.
+  REQUIRE(link.IsIntroReplayed(victimPort1, std::span<const byte_t>{}, t0));
+  REQUIRE_FALSE(link.RecordIntro(victimPort1, std::span<const byte_t>{}, t0));
+  const auto victimIntro = makeIntro(1);
+  const auto shortIntro = std::span<const byte_t>{victimIntro}.first(victimIntro.size() - 1);
+  REQUIRE(link.IsIntroReplayed(victimPort1, shortIntro, t0));
+  REQUIRE_FALSE(link.RecordIntro(victimPort1, shortIntro, t0));
+  auto bigIntro = victimIntro;
+  bigIntro.push_back(byte_t{0});
+  REQUIRE(link.IsIntroReplayed(victimPort1, bigIntro, t0));
+  REQUIRE_FALSE(link.RecordIntro(victimPort1, bigIntro, t0));
+  REQUIRE(link.RecordIntro(victimPort1, victimIntro, t0));
+  // Replay from the same IP on a different UDP source port is rejected.
+  REQUIRE(link.IsIntroReplayed(victimPort2, victimIntro, t0 + 1s));
+  REQUIRE_FALSE(link.RecordIntro(victimPort2, victimIntro, t0 + 1s));
+
+  // Same intro body from a different IP is a distinct (ip + intro) key.
+  REQUIRE_FALSE(link.IsIntroReplayed(otherIP, victimIntro, t0 + 1s));
+
+  // Flooding another bucket past multiple early rotations does not evict victim's bucket.
+  const size_t floodCount = LinkLayerTestPeer::IntroReplayMaxItems * 3;
+  for (size_t i = 0; i < floodCount; ++i)
+  {
+    (void)link.RecordIntro(otherIP, makeIntro(1000 + i), t0 + 2s);
+  }
+  REQUIRE(link.IsIntroReplayed(victimPort1, victimIntro, t0 + 3s));
+
+  // Salt rotates periodically while preserving replay detection across the transition window.
+  const auto saltBefore = LinkLayerTestPeer::IntroBucketSalt(link);
+  const auto preRotate = t0 + LinkLayerTestPeer::IntroBucketSaltRotateInterval - 1s;
+  const auto preRotateIntro = makeIntro(424242);
+  REQUIRE(link.RecordIntro(victimPort1, preRotateIntro, preRotate));
+  REQUIRE(LinkLayerTestPeer::IntroBucketSalt(link) == saltBefore);
+
+  const auto afterRotate = t0 + LinkLayerTestPeer::IntroBucketSaltRotateInterval + 1s;
+  REQUIRE(link.IsIntroReplayed(victimPort2, preRotateIntro, afterRotate));
+  REQUIRE_FALSE(link.RecordIntro(victimPort2, preRotateIntro, afterRotate));
+  REQUIRE(LinkLayerTestPeer::IntroBucketSalt(link) != saltBefore);
+  REQUIRE(LinkLayerTestPeer::HasPrevIntroBucketSalt(link));
+
+  // Once 2 * IntroReplayRotateInterval passes after rotation, previous salt is cleared.
+  const auto afterGrace = afterRotate + (LinkLayerTestPeer::IntroReplayRotateInterval * 2);
+  REQUIRE_FALSE(link.IsIntroReplayed(victimPort2, preRotateIntro, afterGrace));
+  REQUIRE_FALSE(LinkLayerTestPeer::HasPrevIntroBucketSalt(link));
+}
+
+TEST_CASE("IWP per-IP intro rate limiter enforces N intros per minute", "[iwp]")
+{
+  sodium::CryptoLibSodium crypto;
+  auto loop = EventLoop::create(1);
+  auto keyManager = std::make_shared<KeyManager>();
+  crypto.identity_keygen(keyManager->identityKey);
+  crypto.encryption_keygen(keyManager->encryptionKey);
+  crypto.encryption_keygen(keyManager->transportKey);
+  RouterContact serverRC;
+  serverRC.pubkey = keyManager->identityKey.toPublic();
+  serverRC.enckey = keyManager->encryptionKey.toPublic();
+  SigningLinkEventHandler events{serverRC, keyManager->identityKey, crypto};
+  runtime::Actor workerActor;
+  constexpr size_t limit = 3;
+  auto link = std::make_shared<iwp::LinkLayer>(keyManager, loop, events, workerActor, true, limit);
+
+  const auto t0 = 1000s;
+  const SockAddr ip1Port1{"10.0.0.5", huint16_t{1090}};
+  const SockAddr ip1Port2{"10.0.0.5", huint16_t{2090}};
+  const SockAddr ip2{"10.0.0.6", huint16_t{1090}};
+
+  // Same IP across ports shares the 3/min quota.
+  REQUIRE(link->AllowIntro(ip1Port1, t0));
+  REQUIRE(link->AllowIntro(ip1Port2, t0 + 1s));
+  REQUIRE(link->AllowIntro(ip1Port1, t0 + 2s));
+  REQUIRE_FALSE(link->AllowIntro(ip1Port2, t0 + 3s));
+
+  // Rate-limited intro is still counted, keeping the IP throttled into the next window.
+  REQUIRE_FALSE(link->AllowIntro(ip1Port1, t0 + 61s));
+
+  // Unrelated IP still gets its own quota.
+  REQUIRE(link->AllowIntro(ip2, t0 + 3s));
+
+  // After a full decay window (2 minutes), ip1 is allowed again.
+  REQUIRE(link->AllowIntro(ip1Port1, t0 + 120s));
+}
+
+TEST_CASE("IWP intro DoS mitigations: port-hopping flood, saturation, and isolation", "[iwp][dos]")
+{
+  sodium::CryptoLibSodium crypto;
+  auto loop = EventLoop::create(1);
+  auto keyManager = std::make_shared<KeyManager>();
+  crypto.identity_keygen(keyManager->identityKey);
+  crypto.encryption_keygen(keyManager->encryptionKey);
+  crypto.encryption_keygen(keyManager->transportKey);
+  RouterContact serverRC;
+  serverRC.pubkey = keyManager->identityKey.toPublic();
+  serverRC.enckey = keyManager->encryptionKey.toPublic();
+  SigningLinkEventHandler events{serverRC, keyManager->identityKey, crypto};
+  runtime::Actor workerActor;
+  auto link = std::make_shared<iwp::LinkLayer>(keyManager, loop, events, workerActor, true);
+
+  const auto t0 = 5000s;
+  const SockAddr attackerBase{"198.51.100.1", huint16_t{10000}};
+  const SockAddr benign{"203.0.113.10", huint16_t{1090}};
+
+  SECTION("single-IP port-hopping flood is capped at DefaultMaxIntrosPerMinute and persists")
+  {
+    size_t allowed = 0;
+    size_t denied = 0;
+    for (uint16_t i = 0; i < 100; ++i)
+    {
+      const SockAddr src{198, 51, 100, 1, huint16_t{static_cast<uint16_t>(10000 + i)}};
+      if (link->AllowIntro(src, t0 + 1s))
+        ++allowed;
+      else
+        ++denied;
+    }
+    REQUIRE(allowed == iwp::LinkLayer::DefaultMaxIntrosPerMinute);
+    REQUIRE(denied == 100 - iwp::LinkLayer::DefaultMaxIntrosPerMinute);
+
+    // Benign IP is unaffected.
+    REQUIRE(link->AllowIntro(benign, t0 + 1s));
+
+    // Sustained burst (100 attempts) keeps attacker blocked halfway through the next window.
+    REQUIRE_FALSE(link->AllowIntro(attackerBase, t0 + LinkLayerTestPeer::IntroRateWindow + 30s));
+
+    // Wait out a quiet 2 * IntroRateWindow from the last denied attempt and attacker recovers.
+    const auto recovered =
+        t0 + LinkLayerTestPeer::IntroRateWindow + 30s + (LinkLayerTestPeer::IntroRateWindow * 2);
+    REQUIRE(link->AllowIntro(attackerBase, recovered));
+  }
+
+  SECTION("rate bucket counter saturates at UINT32_MAX without wrapping around")
+  {
+    auto& bucket = LinkLayerTestPeer::RateBucketFor(*link, attackerBase, t0);
+    bucket.lastRotate = t0;
+    bucket.current = std::numeric_limits<uint32_t>::max() - 1;
+    bucket.previous = 0;
+
+    REQUIRE_FALSE(link->AllowIntro(attackerBase, t0 + 1s));
+    REQUIRE(bucket.current == std::numeric_limits<uint32_t>::max());
+    REQUIRE_FALSE(link->AllowIntro(attackerBase, t0 + 2s));
+    REQUIRE(bucket.current == std::numeric_limits<uint32_t>::max());
+  }
+
+  SECTION("invalid-signature intro flood consumes attacker quota without poisoning valid peer")
+  {
+    CryptoManager cryptoManager{&crypto};
+    auto testLoop = std::make_shared<TestEventLoop>();
+    auto router = std::make_unique<mocks::HasherRouter>(testLoop, nullptr);
+    auto inbound =
+        std::make_shared<iwp::LinkLayer>(keyManager, testLoop, events, workerActor, true, 5);
+    inbound->Bind(router.get(), SockAddr{10, 0, 0, 1, huint16_t{1090}});
+    inbound->actor().start("dos-inbound");
+
+    SecretKey clientId;
+    SecretKey clientEnc;
+    crypto.identity_keygen(clientId);
+    crypto.encryption_keygen(clientEnc);
+    const auto validIntro = MakeRawIntroPayload(crypto, clientId, clientEnc.toPublic());
+    auto badSig = validIntro;
+    badSig.back() ^= byte_t{0xFF};
+
+    // Send 10 bad-signature intros from attacker IP across different ports; all must fail.
+    for (uint16_t i = 0; i < 10; ++i)
+    {
+      auto s = std::make_shared<iwp::Session>(
+          inbound.get(), SockAddr{198, 51, 100, 99, huint16_t{static_cast<uint16_t>(2000 + i)}});
+      REQUIRE_FALSE(
+          llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s, badSig)));
+    }
+    const SockAddr attackerSample{198, 51, 100, 99, huint16_t{2000}};
+    const auto attackerCount =
+        LinkLayerTestPeer::RateBucketFor(*inbound, attackerSample, inbound->Now()).current;
+    REQUIRE(attackerCount == 10);
+
+    // Valid intro from a separate peer IP must still succeed (not rate-limited or replay-poisoned).
+    auto good =
+        std::make_shared<iwp::Session>(inbound.get(), SockAddr{203, 0, 113, 42, huint16_t{3000}});
+    REQUIRE(
+        llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*good, validIntro)));
+
+    inbound->actor().stop();
+  }
+
+  SECTION("empty, short, and oversized intros fail closed on replay filter and session handler")
+  {
+    const std::vector<byte_t> emptyBody{};
+    const std::vector<byte_t> shortBody(LinkLayerTestPeer::IntroReplayBodySize - 1, byte_t{0x11});
+    const std::vector<byte_t> bigBody(LinkLayerTestPeer::IntroReplayBodySize + 1, byte_t{0x22});
+    const std::vector<byte_t> hugeBody(4096, byte_t{0x33});
+
+    for (const auto& body : {emptyBody, shortBody, bigBody, hugeBody})
+    {
+      REQUIRE(link->IsIntroReplayed(attackerBase, body, t0));
+      REQUIRE_FALSE(link->RecordIntro(attackerBase, body, t0));
+    }
+
+    auto testLoop = std::make_shared<TestEventLoop>();
+    auto router = std::make_unique<mocks::HasherRouter>(testLoop, nullptr);
+    auto inbound = std::make_shared<iwp::LinkLayer>(keyManager, testLoop, events, workerActor, true);
+    inbound->Bind(router.get(), SockAddr{10, 0, 0, 1, huint16_t{1090}});
+    inbound->actor().start("dos-malformed-intro");
+    auto s = std::make_shared<iwp::Session>(inbound.get(), attackerBase);
+    // Empty and short packets are rejected by HandleGotIntro before touching rate/replay state.
+    REQUIRE_FALSE(
+        llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s, emptyBody)));
+    ILinkSession::Packet_t shortPkt(
+        iwp::PacketOverhead + LinkLayerTestPeer::IntroReplayBodySize - 1, byte_t{0x44});
+    REQUIRE_FALSE(
+        llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s, shortPkt)));
+    inbound->actor().stop();
+  }
 }

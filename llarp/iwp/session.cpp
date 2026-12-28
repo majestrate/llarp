@@ -1078,7 +1078,12 @@ namespace llarp::iwp
     }
     const auto now = m_Parent->Now();
     const std::span<const byte_t> introBody(pkt.data() + PacketOverhead, INTROSIZE);
-    if (m_Parent->IsIntroReplayed(introBody, now))
+    if (not m_Parent->AllowIntro(m_RemoteAddr, now))
+    {
+      log::debug(logcat, "{} rate-limiting intro from {}", m_Parent->PrintableName(), m_RemoteAddr);
+      co_return false;
+    }
+    if (m_Parent->IsIntroReplayed(m_RemoteAddr, introBody, now))
     {
       log::debug(
           logcat, "{} dropping replayed intro from {}", m_Parent->PrintableName(), m_RemoteAddr);
@@ -1101,7 +1106,7 @@ namespace llarp::iwp
       log::error(logcat, "{} intro verify failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
       co_return false;
     }
-    if (not m_Parent->RecordIntro(introBody, now))
+    if (not m_Parent->RecordIntro(m_RemoteAddr, introBody, now))
     {
       log::debug(
           logcat, "{} dropping replayed intro from {}", m_Parent->PrintableName(), m_RemoteAddr);

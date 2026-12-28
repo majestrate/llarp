@@ -1,0 +1,312 @@
+{
+  "commit": "c63feb6e5",
+  "date": "2026-12-28",
+  "workers": [
+    4,
+    6
+  ],
+  "max_clients": 4,
+  "duration_s": 10,
+  "runs": [
+    {
+      "workers": 4,
+      "direction": "forward",
+      "ready_s": 82.0,
+      "tcp_ecn": 2,
+      "tcp_cc": "cubic",
+      "n_clients": 4,
+      "aggregate_mbps": 243.6,
+      "per_client_mbps": [
+        68.5,
+        64.6,
+        70.1,
+        40.4
+      ],
+      "stream_details": [
+        {
+          "sent_mbps": 69.5,
+          "recv_mbps": 68.5,
+          "retransmits": 14,
+          "mean_rtt_ms": 25.19
+        },
+        {
+          "sent_mbps": 65.5,
+          "recv_mbps": 64.6,
+          "retransmits": 6,
+          "mean_rtt_ms": 23.23
+        },
+        {
+          "sent_mbps": 71.2,
+          "recv_mbps": 70.1,
+          "retransmits": 5,
+          "mean_rtt_ms": 26.33
+        },
+        {
+          "sent_mbps": 40.9,
+          "recv_mbps": 40.4,
+          "retransmits": 7,
+          "mean_rtt_ms": 20.55
+        }
+      ],
+      "jains_fairness_index": 0.9626,
+      "max_min_ratio": 1.74,
+      "host_cpu": 80.7,
+      "in_total_cpu": 284.1,
+      "ofo": 3019,
+      "dsack_recv": 13,
+      "fast_retrans": 32,
+      "sack_reorder": 19,
+      "ts_reorder": 9,
+      "delivered_ce": 0,
+      "retrans": 35,
+      "timeouts": 0,
+      "drops": 0,
+      "sweep_llarp_stats": {
+        "omh": {
+          "sent": 1292514,
+          "dropped": 0,
+          "tail": 0,
+          "codel_drop": 0,
+          "ecn_trig": 0,
+          "ecn_emit": 0,
+          "ecn_supp": 0,
+          "bp_stalls": 2636,
+          "small_prot": 0
+        },
+        "iwp": {
+          "drop_tx": 0,
+          "drop_rx": 0,
+          "retx_tx": 5
+        },
+        "ep": {
+          "pending_drops": 0
+        }
+      }
+    },
+    {
+      "workers": 4,
+      "direction": "reverse",
+      "ready_s": 185.3,
+      "tcp_ecn": 2,
+      "tcp_cc": "cubic",
+      "n_clients": 4,
+      "aggregate_mbps": 262.7,
+      "per_client_mbps": [
+        23.9,
+        88.2,
+        81.8,
+        68.8
+      ],
+      "stream_details": [
+        {
+          "sent_mbps": 24.6,
+          "recv_mbps": 23.9,
+          "retransmits": 5,
+          "mean_rtt_ms": 0.0
+        },
+        {
+          "sent_mbps": 90.6,
+          "recv_mbps": 88.2,
+          "retransmits": 11,
+          "mean_rtt_ms": 0.0
+        },
+        {
+          "sent_mbps": 83.9,
+          "recv_mbps": 81.8,
+          "retransmits": 8,
+          "mean_rtt_ms": 0.0
+        },
+        {
+          "sent_mbps": 70.0,
+          "recv_mbps": 68.8,
+          "retransmits": 2,
+          "mean_rtt_ms": 0.0
+        }
+      ],
+      "jains_fairness_index": 0.8725,
+      "max_min_ratio": 3.69,
+      "host_cpu": 81.7,
+      "in_total_cpu": 249.9,
+      "ofo": 6258,
+      "dsack_recv": 8,
+      "fast_retrans": 27,
+      "sack_reorder": 3,
+      "ts_reorder": 0,
+      "delivered_ce": 0,
+      "retrans": 30,
+      "timeouts": 0,
+      "drops": 0,
+      "sweep_llarp_stats": {
+        "omh": {
+          "sent": 1903594,
+          "dropped": 0,
+          "tail": 0,
+          "codel_drop": 0,
+          "ecn_trig": 0,
+          "ecn_emit": 0,
+          "ecn_supp": 0,
+          "bp_stalls": 11238,
+          "small_prot": 0
+        },
+        "iwp": {
+          "drop_tx": 0,
+          "drop_rx": 0,
+          "retx_tx": 17
+        },
+        "ep": {
+          "pending_drops": 0
+        }
+      }
+    },
+    {
+      "workers": 6,
+      "direction": "forward",
+      "ready_s": 16.2,
+      "tcp_ecn": 2,
+      "tcp_cc": "cubic",
+      "n_clients": 4,
+      "aggregate_mbps": 242.5,
+      "per_client_mbps": [
+        68.7,
+        46.6,
+        69.1,
+        58.1
+      ],
+      "stream_details": [
+        {
+          "sent_mbps": 70.1,
+          "recv_mbps": 68.7,
+          "retransmits": 11,
+          "mean_rtt_ms": 18.98
+        },
+        {
+          "sent_mbps": 47.6,
+          "recv_mbps": 46.6,
+          "retransmits": 11,
+          "mean_rtt_ms": 19.27
+        },
+        {
+          "sent_mbps": 70.9,
+          "recv_mbps": 69.1,
+          "retransmits": 9,
+          "mean_rtt_ms": 19.68
+        },
+        {
+          "sent_mbps": 58.9,
+          "recv_mbps": 58.1,
+          "retransmits": 9,
+          "mean_rtt_ms": 19.61
+        }
+      ],
+      "jains_fairness_index": 0.9774,
+      "max_min_ratio": 1.48,
+      "host_cpu": 79.7,
+      "in_total_cpu": 275.8,
+      "ofo": 4291,
+      "dsack_recv": 8,
+      "fast_retrans": 40,
+      "sack_reorder": 6,
+      "ts_reorder": 1,
+      "delivered_ce": 0,
+      "retrans": 41,
+      "timeouts": 0,
+      "drops": 0,
+      "sweep_llarp_stats": {
+        "omh": {
+          "sent": 1327055,
+          "dropped": 0,
+          "tail": 0,
+          "codel_drop": 0,
+          "ecn_trig": 0,
+          "ecn_emit": 0,
+          "ecn_supp": 0,
+          "bp_stalls": 2683,
+          "small_prot": 0
+        },
+        "iwp": {
+          "drop_tx": 0,
+          "drop_rx": 0,
+          "retx_tx": 13
+        },
+        "ep": {
+          "pending_drops": 0
+        }
+      }
+    },
+    {
+      "workers": 6,
+      "direction": "reverse",
+      "ready_s": 148.5,
+      "tcp_ecn": 2,
+      "tcp_cc": "cubic",
+      "n_clients": 4,
+      "aggregate_mbps": 268.4,
+      "per_client_mbps": [
+        64.6,
+        77.4,
+        71.5,
+        54.9
+      ],
+      "stream_details": [
+        {
+          "sent_mbps": 65.7,
+          "recv_mbps": 64.6,
+          "retransmits": 9,
+          "mean_rtt_ms": 0.0
+        },
+        {
+          "sent_mbps": 78.9,
+          "recv_mbps": 77.4,
+          "retransmits": 7,
+          "mean_rtt_ms": 0.0
+        },
+        {
+          "sent_mbps": 73.4,
+          "recv_mbps": 71.5,
+          "retransmits": 12,
+          "mean_rtt_ms": 0.0
+        },
+        {
+          "sent_mbps": 56.2,
+          "recv_mbps": 54.9,
+          "retransmits": 9,
+          "mean_rtt_ms": 0.0
+        }
+      ],
+      "jains_fairness_index": 0.9847,
+      "max_min_ratio": 1.41,
+      "host_cpu": 81.3,
+      "in_total_cpu": 247.8,
+      "ofo": 4617,
+      "dsack_recv": 10,
+      "fast_retrans": 37,
+      "sack_reorder": 43,
+      "ts_reorder": 5,
+      "delivered_ce": 0,
+      "retrans": 38,
+      "timeouts": 0,
+      "drops": 0,
+      "sweep_llarp_stats": {
+        "omh": {
+          "sent": 257710,
+          "dropped": 0,
+          "tail": 0,
+          "codel_drop": 0,
+          "ecn_trig": 0,
+          "ecn_emit": 0,
+          "ecn_supp": 0,
+          "bp_stalls": 257,
+          "small_prot": 0
+        },
+        "iwp": {
+          "drop_tx": 0,
+          "drop_rx": 0,
+          "retx_tx": 1
+        },
+        "ep": {
+          "pending_drops": 0
+        }
+      }
+    }
+  ]
+}
