@@ -136,8 +136,8 @@ namespace llarp
     /// Hop stats DHT messages are supported by routers advertising this version or higher.
     static constexpr RouterVersion::Version_t HopStatsMinVersion{{0, 13, 0}};
 
-    /// Relay v1 messages (last byte of TunnelNonce omitted from XOR and used as ECN/flags)
-    /// are supported by routers advertising this version or higher.
+    /// Relay v1 messages (trailing TunnelNonce bytes Y[24..31] normalized to 0 except MSB CE flag
+    /// in Y[31]) are supported by routers advertising this version or higher.
     static constexpr RouterVersion::Version_t RelayECNMinVersion{{0, 13, 0}};
 
     /// should we serialize the exit info?

@@ -95,7 +95,7 @@ namespace llarp::util
     /// - `incomingCE`: true if the frame arrived with CE set or local CoDel triggered on it.
     /// - `eligibleToEmit`: true if this frame may carry a deferred CE mark (e.g., bulk priority 0).
     /// - `rng`: callable returning a uniform uint64_t.
-    /// Returns true if this frame should be emitted with CE set (0xFF), false for unmarked (0x7F).
+    /// Returns true if this frame should be emitted with CE set (0x80), false for unmarked (0x00).
     bool
     Process(
         bool incomingCE,

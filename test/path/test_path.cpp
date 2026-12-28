@@ -253,7 +253,9 @@ TEST_CASE(
       up.pathid.Fill(0x33);
       up.Y.fill(0x44);
       llarp::SetTunnelNonceFlags(up.Y, llarp::ClearTunnelECNCE());
-      CHECK(up.Y[llarp::TUNNEL_NONCE_FLAGS_INDEX] == byte_t{0x7FU});
+      for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < llarp::TUNNEL_NONCE_FLAGS_INDEX; ++i)
+        CHECK(up.Y[i] == byte_t{0x00U});
+      CHECK(up.Y[llarp::TUNNEL_NONCE_FLAGS_INDEX] == byte_t{0x00U});
       std::vector<byte_t> payload(32, byte_t{0x55});
       up.X = payload;
 
@@ -261,7 +263,7 @@ TEST_CASE(
       llarp::serialize::Encode(out, up);
       auto encoded = llarp::span_consumed(std::span<byte_t>{buf}, out);
       REQUIRE(encoded.back() == byte_t{'e'});
-      CHECK(encoded[encoded.size() - 2] == byte_t{0x7FU});
+      CHECK(encoded[encoded.size() - 2] == byte_t{0x00U});
 
       llarp::RelayUpstreamMessage up_dec{};
       auto in = std::span<const byte_t>{encoded};
@@ -275,14 +277,16 @@ TEST_CASE(
       down.pathid.Fill(0x66);
       down.Y.fill(0x77);
       llarp::SetTunnelNonceFlags(down.Y, llarp::MarkTunnelECNCE());
-      CHECK(down.Y[llarp::TUNNEL_NONCE_FLAGS_INDEX] == byte_t{0xFFU});
+      for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < llarp::TUNNEL_NONCE_FLAGS_INDEX; ++i)
+        CHECK(down.Y[i] == byte_t{0x00U});
+      CHECK(down.Y[llarp::TUNNEL_NONCE_FLAGS_INDEX] == byte_t{0x80U});
       down.X = payload;
 
       out = std::span<byte_t>{buf};
       llarp::serialize::Encode(out, down);
       encoded = llarp::span_consumed(std::span<byte_t>{buf}, out);
       REQUIRE(encoded.back() == byte_t{'e'});
-      CHECK(encoded[encoded.size() - 2] == byte_t{0xFFU});
+      CHECK(encoded[encoded.size() - 2] == byte_t{0x80U});
 
       llarp::RelayDownstreamMessage down_dec{};
       in = std::span<const byte_t>{encoded};
@@ -346,21 +350,37 @@ TEST_CASE(
     }
   }
 
-  SECTION("CanonicalizeTunnelNonceFlags preserves only MSB CE bit and forces bits [6:0] set")
+  SECTION("CanonicalizeTunnelNonceFlags preserves only MSB CE bit and zeroes bits [6:0]")
   {
-    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x00U) == byte_t{0x7FU});
-    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x5AU) == byte_t{0x7FU});
-    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x7FU) == byte_t{0x7FU});
-    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x80U) == byte_t{0xFFU});
-    CHECK(llarp::CanonicalizeTunnelNonceFlags(0xA5U) == byte_t{0xFFU});
-    CHECK(llarp::CanonicalizeTunnelNonceFlags(0xFFU) == byte_t{0xFFU});
-    CHECK_FALSE(llarp::IsTunnelECNMarked(byte_t{0x7FU}));
-    CHECK(llarp::IsTunnelECNMarked(byte_t{0xFFU}));
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x00U) == byte_t{0x00U});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x5AU) == byte_t{0x00U});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x7FU) == byte_t{0x00U});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0x80U) == byte_t{0x80U});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0xA5U) == byte_t{0x80U});
+    CHECK(llarp::CanonicalizeTunnelNonceFlags(0xFFU) == byte_t{0x80U});
+    CHECK_FALSE(llarp::IsTunnelECNMarked(byte_t{0x00U}));
+    CHECK(llarp::IsTunnelECNMarked(byte_t{0x80U}));
+
+    llarp::TunnelNonce n{};
+    n.fill(0xABU);
+    llarp::NormalizeTunnelNonce(n, llarp::RELAY_VERSION_ECN);
+    for (size_t i = 0; i < llarp::TUNNEL_NONCE_TRAILING_OFFSET; ++i)
+      CHECK(n[i] == byte_t{0xABU});
+    for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < llarp::TUNNEL_NONCE_FLAGS_INDEX; ++i)
+      CHECK(n[i] == byte_t{0x00U});
+    CHECK(n[llarp::TUNNEL_NONCE_FLAGS_INDEX] == byte_t{0x80U});
+
+    n.fill(0xABU);
+    llarp::NormalizeTunnelNonce(n, llarp::RELAY_VERSION_LEGACY);
+    for (size_t i = 0; i < llarp::TUNNEL_NONCE_TRAILING_OFFSET; ++i)
+      CHECK(n[i] == byte_t{0xABU});
+    for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNONCESIZE; ++i)
+      CHECK(n[i] == byte_t{0x00U});
   }
 
   SECTION(
-      "TransitWorker preserves MSB CE bit in Y[31] and forces bits [6:0] set for v1, XORs Y[31] "
-      "for v0, and blocks Y[31]-flipped replays")
+      "TransitWorker normalizes trailing Y[24..31] to zero (preserving MSB CE on v1) and blocks "
+      "replays mutating any byte in Y[24..31]")
   {
     llarp::runtime::Actor actor;
     actor.start("test-transit-v1");
@@ -377,16 +397,26 @@ TEST_CASE(
 
       llarp::TunnelNonce v1_nonce{};
       v1_nonce.fill(0x55);
-      // Simulate a peer/relay clearing lower reserved bits [6:0] with MSB=0: TransitWorker must
-      // force bits [6:0] set (0x7F).
+      // Simulate a relay tagging Y[24..30] and lower reserved bits [6:0] with MSB=0:
+      // TransitWorker must zero Y[24..30] and Y[31][6:0] (leaving Y[31] == 0x00).
       v1_nonce[llarp::TUNNEL_NONCE_FLAGS_INDEX] = byte_t{0x12U};
 
       llarp::TunnelNonce v1_replay_flipped = v1_nonce;
       llarp::SetTunnelNonceFlags(v1_replay_flipped, llarp::MarkTunnelECNCE());
 
+      llarp::TunnelNonce v1_replay_tagged = v1_nonce;
+      v1_replay_tagged[llarp::TUNNEL_NONCE_TRAILING_OFFSET] ^= byte_t{0xFFU};
+
+      llarp::TunnelNonce v1_ce_nonce{};
+      v1_ce_nonce.fill(0x44);
+      v1_ce_nonce[llarp::TUNNEL_NONCE_FLAGS_INDEX] = byte_t{0xA5U};
+
       llarp::TunnelNonce v0_nonce{};
       v0_nonce.fill(0x66);
       v0_nonce[llarp::TUNNEL_NONCE_FLAGS_INDEX] = byte_t{0x92U};
+
+      llarp::TunnelNonce v0_replay_tagged = v0_nonce;
+      v0_replay_tagged[llarp::TUNNEL_NONCE_TRAILING_OFFSET + 3] ^= byte_t{0x3CU};
 
       const std::vector<byte_t> payload(64, byte_t{0x77});
 
@@ -396,21 +426,38 @@ TEST_CASE(
           hop,
           {.payload = payload, .nonce = v1_replay_flipped, .version = llarp::RELAY_VERSION_ECN});
       worker.SubmitUpstream(
+          hop,
+          {.payload = payload, .nonce = v1_replay_tagged, .version = llarp::RELAY_VERSION_ECN});
+      worker.SubmitUpstream(
+          hop, {.payload = payload, .nonce = v1_ce_nonce, .version = llarp::RELAY_VERSION_ECN});
+      worker.SubmitUpstream(
           hop, {.payload = payload, .nonce = v0_nonce, .version = llarp::RELAY_VERSION_LEGACY});
+      worker.SubmitUpstream(
+          hop,
+          {.payload = payload, .nonce = v0_replay_tagged, .version = llarp::RELAY_VERSION_LEGACY});
 
-      REQUIRE(WaitForCount(hop->upstream_count, 2));
-      REQUIRE(hop->upstream_nonces.size() == 2);
-      REQUIRE(hop->upstream_versions.size() == 2);
-      // v1: bytes [0..30] XORed, byte 31 preserves MSB CE=0 with bits [6:0] forced to 1 (0x7F);
-      // flipped replay was dropped!
+      REQUIRE(WaitForCount(hop->upstream_count, 3));
+      REQUIRE(hop->upstream_nonces.size() == 3);
+      REQUIRE(hop->upstream_versions.size() == 3);
+      // v1 CE=0: bytes [0..23] XORed, bytes [24..31] zeroed; both mutated replays dropped!
       CHECK(hop->upstream_versions[0] == llarp::RELAY_VERSION_ECN);
       CHECK(hop->upstream_nonces[0][0] == byte_t{0x55U ^ 0xAAU});
-      CHECK(hop->upstream_nonces[0][30] == byte_t{0x55U ^ 0xAAU});
-      CHECK(hop->upstream_nonces[0][31] == byte_t{0x7FU});
-      // v0: all 32 bytes XORed including byte 31.
-      CHECK(hop->upstream_versions[1] == llarp::RELAY_VERSION_LEGACY);
-      CHECK(hop->upstream_nonces[1][0] == byte_t{0x66U ^ 0xAAU});
-      CHECK(hop->upstream_nonces[1][31] == byte_t{0x92U ^ 0xAAU});
+      CHECK(hop->upstream_nonces[0][23] == byte_t{0x55U ^ 0xAAU});
+      for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNONCESIZE; ++i)
+        CHECK(hop->upstream_nonces[0][i] == byte_t{0x00U});
+      // v1 CE=1: bytes [0..23] XORed, bytes [24..30] zeroed, byte 31 == 0x80.
+      CHECK(hop->upstream_versions[1] == llarp::RELAY_VERSION_ECN);
+      CHECK(hop->upstream_nonces[1][0] == byte_t{0x44U ^ 0xAAU});
+      CHECK(hop->upstream_nonces[1][23] == byte_t{0x44U ^ 0xAAU});
+      for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < llarp::TUNNEL_NONCE_FLAGS_INDEX; ++i)
+        CHECK(hop->upstream_nonces[1][i] == byte_t{0x00U});
+      CHECK(hop->upstream_nonces[1][31] == byte_t{0x80U});
+      // v0: bytes [0..23] XORed, bytes [24..31] zeroed (blocks downgrade tagging); replay dropped!
+      CHECK(hop->upstream_versions[2] == llarp::RELAY_VERSION_LEGACY);
+      CHECK(hop->upstream_nonces[2][0] == byte_t{0x66U ^ 0xAAU});
+      CHECK(hop->upstream_nonces[2][23] == byte_t{0x66U ^ 0xAAU});
+      for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNONCESIZE; ++i)
+        CHECK(hop->upstream_nonces[2][i] == byte_t{0x00U});
 
       worker.SubmitDownstream(
           hop, {.payload = payload, .nonce = v1_nonce, .version = llarp::RELAY_VERSION_ECN});
@@ -418,15 +465,30 @@ TEST_CASE(
           hop,
           {.payload = payload, .nonce = v1_replay_flipped, .version = llarp::RELAY_VERSION_ECN});
       worker.SubmitDownstream(
+          hop,
+          {.payload = payload, .nonce = v1_replay_tagged, .version = llarp::RELAY_VERSION_ECN});
+      worker.SubmitDownstream(
+          hop, {.payload = payload, .nonce = v1_ce_nonce, .version = llarp::RELAY_VERSION_ECN});
+      worker.SubmitDownstream(
           hop, {.payload = payload, .nonce = v0_nonce, .version = llarp::RELAY_VERSION_LEGACY});
+      worker.SubmitDownstream(
+          hop,
+          {.payload = payload, .nonce = v0_replay_tagged, .version = llarp::RELAY_VERSION_LEGACY});
 
-      REQUIRE(WaitForCount(hop->downstream_count, 2));
-      REQUIRE(hop->downstream_nonces.size() == 2);
+      REQUIRE(WaitForCount(hop->downstream_count, 3));
+      REQUIRE(hop->downstream_nonces.size() == 3);
       CHECK(hop->downstream_versions[0] == llarp::RELAY_VERSION_ECN);
       CHECK(hop->downstream_nonces[0][0] == byte_t{0x55U ^ 0xAAU});
-      CHECK(hop->downstream_nonces[0][31] == byte_t{0x7FU});
-      CHECK(hop->downstream_versions[1] == llarp::RELAY_VERSION_LEGACY);
-      CHECK(hop->downstream_nonces[1][31] == byte_t{0x92U ^ 0xAAU});
+      CHECK(hop->downstream_nonces[0][23] == byte_t{0x55U ^ 0xAAU});
+      for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNONCESIZE; ++i)
+        CHECK(hop->downstream_nonces[0][i] == byte_t{0x00U});
+      CHECK(hop->downstream_versions[1] == llarp::RELAY_VERSION_ECN);
+      for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < llarp::TUNNEL_NONCE_FLAGS_INDEX; ++i)
+        CHECK(hop->downstream_nonces[1][i] == byte_t{0x00U});
+      CHECK(hop->downstream_nonces[1][31] == byte_t{0x80U});
+      CHECK(hop->downstream_versions[2] == llarp::RELAY_VERSION_LEGACY);
+      for (size_t i = llarp::TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNONCESIZE; ++i)
+        CHECK(hop->downstream_nonces[2][i] == byte_t{0x00U});
     }
     actor.stop();
   }

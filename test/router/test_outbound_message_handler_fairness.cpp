@@ -848,15 +848,15 @@ TEST_CASE_METHOD(
   OMHTestFixture fx;
   constexpr size_t kCount = 12;
 
-  // 1. v1 unmarked frames (0x7F) are marked CE (0xFF) via CoDel + TunnelCEMixer without dropping
-  //    when CoDel triggers below CODEL_ECN_DROP_CEILING, keeping reserved bits [6:0] forced set.
+  // 1. v1 unmarked frames (0x00) are marked CE (0x80) via CoDel + TunnelCEMixer without dropping
+  //    when CoDel triggers below CODEL_ECN_DROP_CEILING, keeping reserved bits [6:0] zeroed.
   fx.session->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
   llarp::PathID_t ecnPath{};
   llarp::Randomize(ecnPath);
   auto ecnMsg = MakeRelayMsg(ecnPath, 1400, 0);
   ecnMsg.version = llarp::RELAY_VERSION_ECN;
   llarp::SetTunnelNonceFlags(ecnMsg.Y, llarp::ClearTunnelECNCE());
-  REQUIRE(llarp::GetTunnelNonceFlags(ecnMsg.Y) == byte_t{0x7FU});
+  REQUIRE(llarp::GetTunnelNonceFlags(ecnMsg.Y) == byte_t{0x00U});
   for (size_t i = 0; i < kCount; ++i)
     REQUIRE(llarp::test::run_on(fx.omh.actor(), fx.omh.QueueMessageNoWait(fx.peer.id(), ecnMsg)));
 
@@ -880,15 +880,15 @@ TEST_CASE_METHOD(
     {
       ++ecnDelivered;
       CHECK(rec.version == llarp::RELAY_VERSION_ECN);
-      CHECK((rec.tunnelFlags & llarp::TUNNEL_FLAGS_MASK) == llarp::TUNNEL_FLAGS_MASK);
+      CHECK((rec.tunnelFlags & llarp::TUNNEL_FLAGS_MASK) == byte_t{0x00U});
       if (llarp::IsTunnelECNMarked(rec.tunnelFlags))
       {
-        CHECK(rec.tunnelFlags == byte_t{0xFFU});
+        CHECK(rec.tunnelFlags == byte_t{0x80U});
         ++ceMarked;
       }
       else
       {
-        CHECK(rec.tunnelFlags == byte_t{0x7FU});
+        CHECK(rec.tunnelFlags == byte_t{0x00U});
       }
     }
   }
@@ -913,15 +913,15 @@ TEST_CASE_METHOD(
     if (rec.pathid == burstPath)
     {
       ++burstDelivered;
-      CHECK((rec.tunnelFlags & llarp::TUNNEL_FLAGS_MASK) == llarp::TUNNEL_FLAGS_MASK);
+      CHECK((rec.tunnelFlags & llarp::TUNNEL_FLAGS_MASK) == byte_t{0x00U});
       if (llarp::IsTunnelECNMarked(rec.tunnelFlags))
       {
-        CHECK(rec.tunnelFlags == byte_t{0xFFU});
+        CHECK(rec.tunnelFlags == byte_t{0x80U});
         ++burstCE;
       }
       else
       {
-        CHECK(rec.tunnelFlags == byte_t{0x7FU});
+        CHECK(rec.tunnelFlags == byte_t{0x00U});
       }
     }
   }

@@ -604,6 +604,7 @@ namespace llarp::path
       msg.version = ev.version;
       msg.X = buf;
       msg.Y = ev.nonce;
+      NormalizeTunnelNonce(msg.Y, ev.version);
       msg.pathid = path->TXID();
       msg.priority = item.priority;
       msg.flow_key = item.flow_key;

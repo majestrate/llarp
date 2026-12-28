@@ -10,17 +10,20 @@ namespace llarp
   XorTunnelNonce(const TunnelNonce& nonce, const TunnelNonce& mask, uint64_t version) noexcept
   {
     TunnelNonce out = nonce ^ mask;
-    if (IsTunnelECNVersion(version))
-      out[TUNNEL_NONCE_FLAGS_INDEX] = CanonicalizeTunnelNonceFlags(nonce[TUNNEL_NONCE_FLAGS_INDEX]);
+    for (size_t i = TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNEL_NONCE_FLAGS_INDEX; ++i)
+      out[i] = byte_t{0};
+    out[TUNNEL_NONCE_FLAGS_INDEX] = IsTunnelECNVersion(version)
+        ? CanonicalizeTunnelNonceFlags(nonce[TUNNEL_NONCE_FLAGS_INDEX])
+        : byte_t{0};
     return out;
   }
 
   TunnelNonce
-  ReplayFilterNonce(const TunnelNonce& nonce, uint64_t version) noexcept
+  ReplayFilterNonce(const TunnelNonce& nonce, uint64_t /*version*/) noexcept
   {
     TunnelNonce out = nonce;
-    if (IsTunnelECNVersion(version))
-      out[TUNNEL_NONCE_FLAGS_INDEX] = 0;
+    for (size_t i = TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNONCESIZE; ++i)
+      out[i] = byte_t{0};
     return out;
   }
 

@@ -13,13 +13,18 @@ namespace llarp
   /// Sits above bulk relay data (0) and strictly below path-control messages (LRCM=5, LRSM=6).
   static constexpr uint16_t RELAY_ACK_PRIORITY = 1;
 
-  /// Legacy relay message version where all 32 bytes of TunnelNonce (Y) are XORed per hop.
+  /// Legacy relay message version where only the 24-byte XChaCha20 nonce (Y[0..23]) is XORed per
+  /// hop and trailing unused bytes (Y[24..31]) are normalized to 0.
   static constexpr uint64_t RELAY_VERSION_LEGACY = 0;
 
-  /// Relay v1 message version where the last byte of TunnelNonce (Y[31]) is omitted from
-  /// per-hop nonceXOR and used in-band for ECN and reserved relay flags.
+  /// Relay v1 message version where the 24-byte XChaCha20 nonce (Y[0..23]) is XORed per hop,
+  /// trailing unused bytes (Y[24..30]) and reserved flag bits Y[31][6:0] are normalized to 0, and
+  /// the MSB (bit 7) of Y[31] carries the in-band 1-bit ECN CE flag.
   /// Safe for XChaCha20 because libsodium only consumes the first 24 bytes (Y[0..23]).
   static constexpr uint64_t RELAY_VERSION_ECN = 1;
+
+  /// First byte index in TunnelNonce outside the 24-byte XChaCha20 nonce (Y[24..31]).
+  static constexpr size_t TUNNEL_NONCE_TRAILING_OFFSET = NONCESIZE;
 
   /// Index of the ECN/flags byte inside TunnelNonce (32-byte buffer, outside 24-byte XChaCha20
   /// nonce).
@@ -29,14 +34,13 @@ namespace llarp
   /// Y[TUNNEL_NONCE_FLAGS_INDEX].
   static constexpr byte_t TUNNEL_ECN_CE_MASK = 0x80U;
 
-  /// Lower 7 bits [6:0] of Y[TUNNEL_NONCE_FLAGS_INDEX] are reserved and forced to 1 (0x7F) on v1
-  /// relay messages so they cannot carry a cross-hop covert watermark.
+  /// Lower 7 bits [6:0] of Y[TUNNEL_NONCE_FLAGS_INDEX] are reserved and normalized to 0 so they
+  /// cannot carry a cross-hop covert watermark.
   static constexpr byte_t TUNNEL_FLAGS_MASK = 0x7FU;
 
-  /// Canonical v1 TunnelNonce flags byte values: unmarked (0x7F) and CE marked (0xFF).
-  static constexpr byte_t TUNNEL_NONCE_UNMARKED = TUNNEL_FLAGS_MASK;
-  static constexpr byte_t TUNNEL_NONCE_CE =
-      static_cast<byte_t>(static_cast<unsigned>(TUNNEL_ECN_CE_MASK) | TUNNEL_FLAGS_MASK);
+  /// Canonical v1 TunnelNonce flags byte values: unmarked (0x00) and CE marked (0x80).
+  static constexpr byte_t TUNNEL_NONCE_UNMARKED = 0x00U;
+  static constexpr byte_t TUNNEL_NONCE_CE = TUNNEL_ECN_CE_MASK;
 
   constexpr bool
   IsTunnelECNVersion(uint64_t version) noexcept
@@ -54,8 +58,19 @@ namespace llarp
   CanonicalizeTunnelNonceFlags(byte_t flags) noexcept
   {
     return static_cast<byte_t>(
-        static_cast<unsigned>(TUNNEL_FLAGS_MASK)
-        | (static_cast<unsigned>(flags) & static_cast<unsigned>(TUNNEL_ECN_CE_MASK)));
+        static_cast<unsigned>(flags) & static_cast<unsigned>(TUNNEL_ECN_CE_MASK));
+  }
+
+  /// Normalize trailing TunnelNonce bytes Y[24..31] outside the 24-byte XChaCha20 nonce to 0,
+  /// preserving only the MSB ECN CE bit in Y[31] when `version == RELAY_VERSION_ECN`.
+  constexpr void
+  NormalizeTunnelNonce(TunnelNonce& nonce, uint64_t version) noexcept
+  {
+    for (size_t i = TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNEL_NONCE_FLAGS_INDEX; ++i)
+      nonce[i] = byte_t{0};
+    nonce[TUNNEL_NONCE_FLAGS_INDEX] = IsTunnelECNVersion(version)
+        ? CanonicalizeTunnelNonceFlags(nonce[TUNNEL_NONCE_FLAGS_INDEX])
+        : byte_t{0};
   }
 
   /// Extract the canonicalized TunnelNonce flags byte for relay v1 messages, or 0 for legacy v0.
@@ -69,6 +84,8 @@ namespace llarp
   constexpr void
   SetTunnelNonceFlags(TunnelNonce& nonce, byte_t flags) noexcept
   {
+    for (size_t i = TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNEL_NONCE_FLAGS_INDEX; ++i)
+      nonce[i] = byte_t{0};
     nonce[TUNNEL_NONCE_FLAGS_INDEX] = CanonicalizeTunnelNonceFlags(flags);
   }
 
@@ -96,14 +113,13 @@ namespace llarp
     return TUNNEL_NONCE_UNMARKED;
   }
 
-  /// XOR `nonce` with `mask`. When `version == RELAY_VERSION_ECN`, omit the last byte
-  /// (Y[TUNNEL_NONCE_FLAGS_INDEX]) from the XOR so the CE flag survives hop-by-hop while
-  /// reserved bits [6:0] are forced set.
+  /// XOR the 24-byte XChaCha20 prefix of `nonce` with `mask`, and normalize trailing bytes
+  /// Y[24..31] to 0 (preserving only the MSB CE bit in Y[31] when `version == RELAY_VERSION_ECN`).
   TunnelNonce
   XorTunnelNonce(const TunnelNonce& nonce, const TunnelNonce& mask, uint64_t version) noexcept;
 
-  /// Canonicalize `nonce` for replay-filter insertion. When `version == RELAY_VERSION_ECN`,
-  /// zero the mutable ECN/flags byte so flipping Y[31] cannot bypass replay detection.
+  /// Canonicalize `nonce` for replay-filter insertion by zeroing all trailing bytes Y[24..31]
+  /// unused by XChaCha20, so mutating ECN or trailing bytes cannot bypass replay detection.
   TunnelNonce
   ReplayFilterNonce(const TunnelNonce& nonce, uint64_t version) noexcept;
 
