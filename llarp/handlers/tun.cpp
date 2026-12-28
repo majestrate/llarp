@@ -567,7 +567,17 @@ namespace llarp::handlers
       co_return replyMsg;
     };
 
-    if (msg.answers.size() > 0)
+    // Inbound packets on the DNS listener are queries. Do not follow CNAME
+    // answers supplied by the sender; those can force path builds to arbitrary
+    // .loki / .snode targets. CNAME chasing belongs only on matched replies to
+    // outbound queries this client originated.
+    if ((msg.hdr_fields & dns::flags_QR) == 0)
+    {
+      msg.answers.clear();
+      msg.authorities.clear();
+      msg.additional.clear();
+    }
+    else if (msg.answers.size() > 0)
     {
       const auto& answer = msg.answers[0];
       if (answer.HasCNameForTLD(".snode"))
@@ -885,6 +895,11 @@ namespace llarp::handlers
   bool
   TunEndpoint::ShouldHookDNSMessage(const dns::Message& msg) const
   {
+    // Only intercept queries. Responses (QR=1) and answer-only packets must not
+    // trigger .loki / .snode path builds from attacker-controlled CNAMEs.
+    if (msg.hdr_fields & dns::flags_QR)
+      return false;
+
     llarp::service::Address addr;
     if (msg.questions.size() == 1)
     {
@@ -904,13 +919,6 @@ namespace llarp::handlers
         }
         return false;
       }
-    }
-    for (const auto& answer : msg.answers)
-    {
-      if (answer.HasCNameForTLD(".loki"))
-        return true;
-      if (answer.HasCNameForTLD(".snode"))
-        return true;
     }
     return false;
   }

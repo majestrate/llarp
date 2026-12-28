@@ -56,9 +56,35 @@ namespace llarp::dns
   bool
   ResourceRecord::Decode(std::span<byte_t>& buf)
   {
-    uint16_t discard;
-    if (!llarp::span_read_uint16(buf, discard))
+    if (buf.empty())
       return false;
+
+    const auto lead = static_cast<unsigned>(buf.front());
+    if ((lead & 0xC0U) == 0xC0U)
+    {
+      // Compression pointer: consume the two-byte offset. Full pointer chasing
+      // needs the original packet; leave rr_name empty rather than skipping
+      // uncompressed names as if they were always pointers.
+      if (buf.size() < 2)
+        return false;
+      rr_name.clear();
+      buf = buf.subspan(2);
+    }
+    else if ((lead & 0xC0U) != 0)
+    {
+      log::debug(logcat, "invalid rr name label bits");
+      return false;
+    }
+    else if (auto name = DecodeName(buf))
+    {
+      rr_name = std::move(*name);
+    }
+    else
+    {
+      log::debug(logcat, "failed to decode rr name");
+      return false;
+    }
+
     if (!llarp::span_read_uint16(buf, rr_type))
     {
       log::debug(logcat, "failed to decode rr type");
@@ -102,7 +128,12 @@ namespace llarp::dns
     std::vector<byte_t> raw{rData.begin(), rData.end()};
     std::span<byte_t> buf{raw};
     if (auto name = DecodeName(buf))
-      return name->rfind(tld) == name->size() - tld.size() - 1;
+    {
+      if (name->size() <= tld.size())
+        return false;
+      return name->find(tld) != std::string::npos
+          and name->rfind(tld) == (name->size() - tld.size()) - 1;
+    }
     return false;
   }
 

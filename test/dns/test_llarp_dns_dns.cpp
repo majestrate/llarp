@@ -220,6 +220,70 @@ TEST_CASE("Test reserved names", "[dns]")
     CHECK_FALSE(NameIsReserved("alltheloki.loki."));
 }
 
+TEST_CASE("ResourceRecord decode and CNAME TLD matching", "[dns]")
+{
+  SECTION("Decode reads an uncompressed owner name")
+  {
+    llarp::dns::ResourceRecord rr{"whatever.tld.", llarp::dns::qTypeA, {1, 2, 3, 4}};
+    std::array<byte_t, 1500> data{};
+    std::span<byte_t> buf{data};
+    REQUIRE(rr.Encode(buf));
+
+    buf = std::span<byte_t>{data};
+    llarp::dns::ResourceRecord other;
+    REQUIRE(other.Decode(buf));
+    CHECK(other.rr_name == "whatever.tld.");
+    CHECK(other.rr_type == llarp::dns::qTypeA);
+    CHECK(other.rData == rr.rData);
+  }
+
+  SECTION("Decode accepts a compression pointer without treating it as a label")
+  {
+    std::array<byte_t, 16> raw{};
+    raw[0] = 0xC0;
+    raw[1] = 0x0C;
+    raw[2] = 0x00;
+    raw[3] = llarp::dns::qTypeCNAME;
+    raw[4] = 0x00;
+    raw[5] = llarp::dns::qClassIN;
+    raw[6] = 0;
+    raw[7] = 0;
+    raw[8] = 0;
+    raw[9] = 1;
+    raw[10] = 0;
+    raw[11] = 1;
+    raw[12] = 0;
+    std::span<byte_t> buf{raw};
+    llarp::dns::ResourceRecord rr;
+    REQUIRE(rr.Decode(buf));
+    CHECK(rr.rr_name.empty());
+    CHECK(rr.rr_type == llarp::dns::qTypeCNAME);
+    CHECK(rr.rData == llarp::dns::RR_RData_t{0});
+  }
+
+  SECTION("HasCNameForTLD matches a real .loki CNAME and rejects same-length misses")
+  {
+    auto encode_name = [](std::string_view name) {
+      std::array<byte_t, 256> tmp{};
+      std::span<byte_t> buf{tmp};
+      REQUIRE(llarp::dns::EncodeNameTo(buf, name));
+      auto used = llarp::span_consumed(std::span<byte_t>{tmp}, buf);
+      return llarp::dns::RR_RData_t{used.begin(), used.end()};
+    };
+
+    llarp::dns::ResourceRecord match{"q.example.", llarp::dns::qTypeCNAME, encode_name("abcd.loki")};
+    CHECK(match.HasCNameForTLD(".loki"));
+
+    // DecodeName yields "abcd." (size 5), same length as ".loki". The old check
+    // underflowed size - tld.size() - 1 to npos and matched npos == npos.
+    llarp::dns::ResourceRecord miss{"q.example.", llarp::dns::qTypeCNAME, encode_name("abcd")};
+    CHECK_FALSE(miss.HasCNameForTLD(".loki"));
+
+    llarp::dns::ResourceRecord other{"q.example.", llarp::dns::qTypeCNAME, encode_name("abcde")};
+    CHECK_FALSE(other.HasCNameForTLD(".snode"));
+  }
+}
+
 TEST_CASE("DNS bounds and malformed input safety", "[dns]")
 {
   SECTION("DecodeName handles root-only name with trimTrailingDot")
