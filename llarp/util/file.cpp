@@ -76,32 +76,32 @@ namespace llarp::util
     const auto str = pathname.string();
     if (fs::exists(pathname, ec))  // file exists
     {
-      auto st = fs::status(pathname);
-      auto perms = st.permissions();
-      if ((perms & fs::perms::others_exec) != fs::perms::none)
-        perms = perms ^ fs::perms::others_exec;
-      if ((perms & fs::perms::others_write) != fs::perms::none)
-        perms = perms ^ fs::perms::others_write;
-      if ((perms & fs::perms::others_write) != fs::perms::none)
-        perms = perms ^ fs::perms::others_write;
-      if ((perms & fs::perms::group_read) != fs::perms::none)
-        perms = perms ^ fs::perms::group_read;
-      if ((perms & fs::perms::others_read) != fs::perms::none)
-        perms = perms ^ fs::perms::others_read;
-      if ((perms & fs::perms::owner_exec) != fs::perms::none)
-        perms = perms ^ fs::perms::owner_exec;
-
-      fs::permissions(pathname, perms, ec);
-      if (ec)
-        log::error(logcat, "failed to set permissions on {}", pathname);
+      errno = 0;
+      int fd = ::open(str.c_str(), O_RDONLY | O_CLOEXEC);
+      ec = errno_error();
+      if (fd == -1)
+      {
+        log::error(logcat, "failed to open {} to tighten permissions", pathname);
+      }
+      else
+      {
+        if (::fchmod(fd, S_IRUSR | S_IWUSR) != 0)
+        {
+          ec = errno_error();
+          log::error(logcat, "failed to set permissions on {}", pathname);
+        }
+        ::close(fd);
+      }
     }
     else  // file is not there
     {
       errno = 0;
-      int fd = ::open(str.c_str(), O_RDWR | O_CREAT, 0600);
+      int fd = ::open(str.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR);
       ec = errno_error();
       if (fd != -1)
       {
+        if (::fchmod(fd, S_IRUSR | S_IWUSR) != 0)
+          ec = errno_error();
         ::close(fd);
       }
     }

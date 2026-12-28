@@ -41,6 +41,7 @@ add_executable(testAll
   util/thread/test_llarp_util_queue_manager.cpp
   util/thread/test_llarp_util_queue.cpp
   util/test_llarp_util_bits.cpp
+  util/test_llarp_util_file.cpp
   util/test_llarp_util_decaying_hashset.cpp
   util/test_llarp_util_codel.cpp
   util/test_llarp_util_fair_queue.cpp
