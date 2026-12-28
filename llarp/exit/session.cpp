@@ -3,6 +3,8 @@
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/endpoint_base.hpp>
+#include <llarp/messages/relay.hpp>
+#include <llarp/net/ip_packet.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/path.hpp>

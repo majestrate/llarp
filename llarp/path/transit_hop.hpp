@@ -12,6 +12,7 @@
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -165,6 +166,10 @@ namespace llarp::path
     runtime::Task<bool>
     SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
 
+    runtime::Task<bool>
+    SendRoutingMessageWithFlags(
+        const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags) override;
+
     // handle routing message when end of path
     bool
     HandleRoutingMessage(const routing::IMessage& msg, AbstractRouter* r);
@@ -217,9 +222,16 @@ namespace llarp::path
     QueueDestroySelf(AbstractRouter* r);
 
     runtime::Task<bool>
-    HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) override;
+    HandleUpstream(
+        std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r, uint64_t version) override;
     runtime::Task<bool>
-    HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r) override;
+    HandleDownstream(
+        std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r, uint64_t version) override;
+
+    /// Relay message version observed from this path's owner (defaults to legacy v0 until
+    /// a v1 upstream relay message is received on an endpoint hop).
+    uint64_t
+    RelayMessageVersion() const noexcept;
 
    protected:
     runtime::Task<void>
@@ -233,6 +245,10 @@ namespace llarp::path
     SetSelfDestruct();
 
     runtime::Actor& m_Actor;
+    std::atomic<uint64_t> m_RelayVersion{RELAY_VERSION_LEGACY};
+    static constexpr size_t UnassignedShard = std::numeric_limits<size_t>::max();
+    std::atomic<size_t> m_UpstreamShard{UnassignedShard};
+    std::atomic<size_t> m_DownstreamShard{UnassignedShard};
   };
 }  // namespace llarp::path
 

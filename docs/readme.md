@@ -23,3 +23,5 @@ This is where LLARP user documentation lives.
 [High level layout of the git repo](project-structure.md)
 
 [Build Doxygen Docs for internals](doxygen.md)
+
+[Client flow fairness audit and bottleneck report](testnet-benchmark/fairness-report.md)

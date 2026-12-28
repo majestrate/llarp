@@ -270,6 +270,12 @@ namespace llarp::path
     Path_ptr
     GetPathByRouter(RouterID router, PathRole roles = ePathRoleAny) const;
 
+    /// Deterministically select among all ready paths ending at `router` using `key` so
+    /// multiple flows hitting the same pivot router spread across all available paths without
+    /// per-packet reordering.
+    Path_ptr
+    GetPathByRouterForKey(RouterID router, uint64_t key, PathRole roles = ePathRoleAny) const;
+
     Path_ptr
     GetNewestPathByRouter(RouterID router, PathRole roles = ePathRoleAny) const;
 

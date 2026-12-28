@@ -431,7 +431,10 @@ namespace llarp
     /// return false
     runtime::Task<bool>
     ParseRoutingMessageBuffer(
-        std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid) override;
+        std::span<const byte_t> buf,
+        routing::IMessageHandler* h,
+        const PathID_t& rxid,
+        byte_t tunnel_flags = 0) override;
 
     runtime::Task<void>
     ConnectToRandomRouters(int N) override;

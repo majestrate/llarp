@@ -6,6 +6,27 @@
 
 namespace llarp
 {
+  TunnelNonce
+  XorTunnelNonce(const TunnelNonce& nonce, const TunnelNonce& mask, uint64_t version) noexcept
+  {
+    TunnelNonce out = nonce ^ mask;
+    for (size_t i = TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNEL_NONCE_FLAGS_INDEX; ++i)
+      out[i] = byte_t{0};
+    out[TUNNEL_NONCE_FLAGS_INDEX] = IsTunnelECNVersion(version)
+        ? CanonicalizeTunnelNonceFlags(nonce[TUNNEL_NONCE_FLAGS_INDEX])
+        : byte_t{0};
+    return out;
+  }
+
+  TunnelNonce
+  ReplayFilterNonce(const TunnelNonce& nonce, uint64_t /*version*/) noexcept
+  {
+    TunnelNonce out = nonce;
+    for (size_t i = TUNNEL_NONCE_TRAILING_OFFSET; i < TUNNONCESIZE; ++i)
+      out[i] = byte_t{0};
+    return out;
+  }
+
   void
   RelayUpstreamMessage::Clear()
   {
@@ -23,7 +44,7 @@ namespace llarp
     if (path)
     {
       std::vector<byte_t> payload(X.data(), X.data() + X.size());
-      co_await path->HandleUpstream(std::move(payload), Y, r);
+      co_await path->HandleUpstream(std::move(payload), Y, r, version);
     }
     co_return true;
   }
@@ -44,7 +65,7 @@ namespace llarp
     if (path)
     {
       std::vector<byte_t> payload(X.data(), X.data() + X.size());
-      co_await path->HandleDownstream(std::move(payload), Y, r);
+      co_await path->HandleDownstream(std::move(payload), Y, r, version);
     }
     co_return true;
   }

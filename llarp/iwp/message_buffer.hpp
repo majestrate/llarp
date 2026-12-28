@@ -125,6 +125,12 @@ namespace llarp::iwp
     bool
     ShouldSendACKS(llarp_time_t now) const;
 
+    bool
+    HasFragmentGap() const;
+
+    bool
+    ShouldSendGapACK(llarp_time_t now) const;
+
     void
     SendACKS(std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now);
 

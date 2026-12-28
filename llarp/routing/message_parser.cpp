@@ -25,7 +25,8 @@ namespace llarp::routing
         IMessageHandler* h,
         const PathID_t& from,
         AbstractRouter* r,
-        char msgType)
+        char msgType,
+        byte_t tunnel_flags)
     {
       MsgT msg{};
       try
@@ -39,6 +40,7 @@ namespace llarp::routing
       }
 
       msg.from = from;
+      msg.tunnel_flags = tunnel_flags;
       log::debug(logcat, "handle routing message {} from {}", msg.S, from.ToHex());
       const bool result = co_await msg.HandleMessage(h, r);
       if (not result)
@@ -55,7 +57,11 @@ namespace llarp::routing
 
   runtime::Task<bool>
   InboundMessageParser::ParseMessageBuffer(
-      std::span<const byte_t> buf, IMessageHandler* h, const PathID_t& from, AbstractRouter* r)
+      std::span<const byte_t> buf,
+      IMessageHandler* h,
+      const PathID_t& from,
+      AbstractRouter* r,
+      byte_t tunnel_flags)
   {
     bt_dict_consumer dict{buf};
     char msgType = '\0';
@@ -80,29 +86,40 @@ namespace llarp::routing
     switch (msgType)
     {
       case 'H':
-        co_return co_await DecodeAndHandle<service::ProtocolFrame>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<service::ProtocolFrame>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'T':
-        co_return co_await DecodeAndHandle<PathTransferMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<PathTransferMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'I':
-        co_return co_await DecodeAndHandle<TransferTrafficMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<TransferTrafficMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'L':
-        co_return co_await DecodeAndHandle<PathLatencyMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<PathLatencyMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'M':
-        co_return co_await DecodeAndHandle<DHTMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<DHTMessage>(dict, h, from, r, msgType, tunnel_flags);
       case 'P':
-        co_return co_await DecodeAndHandle<PathConfirmMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<PathConfirmMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'D':
-        co_return co_await DecodeAndHandle<DataDiscardMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<DataDiscardMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'G':
-        co_return co_await DecodeAndHandle<GrantExitMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<GrantExitMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'J':
-        co_return co_await DecodeAndHandle<RejectExitMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<RejectExitMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'O':
-        co_return co_await DecodeAndHandle<ObtainExitMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<ObtainExitMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'U':
-        co_return co_await DecodeAndHandle<UpdateExitMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<UpdateExitMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       case 'C':
-        co_return co_await DecodeAndHandle<CloseExitMessage>(dict, h, from, r, msgType);
+        co_return co_await DecodeAndHandle<CloseExitMessage>(
+            dict, h, from, r, msgType, tunnel_flags);
       default:
         log::error(logcat, "invalid routing message id: {}", msgType);
         co_return false;

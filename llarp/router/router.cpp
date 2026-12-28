@@ -790,9 +790,12 @@ namespace llarp
 
   runtime::Task<bool>
   Router::ParseRoutingMessageBuffer(
-      std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid)
+      std::span<const byte_t> buf,
+      routing::IMessageHandler* h,
+      const PathID_t& rxid,
+      byte_t tunnel_flags)
   {
-    return inbound_routing_msg_parser.ParseMessageBuffer(buf, h, rxid, this);
+    return inbound_routing_msg_parser.ParseMessageBuffer(buf, h, rxid, this, tunnel_flags);
   }
 
   bool

@@ -5,6 +5,7 @@
 #include <llarp/crypto/crypto_libsodium.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
+#include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/router/router.hpp>
 #include <mocks/mock_hasher.hpp>
 #include <llarp/util/compare_ptr.hpp>
@@ -551,6 +552,49 @@ namespace llarp::iwp
     {
       return s.DecryptMessageInPlace(pkt);
     }
+
+    static size_t
+    PriorityEncryptCount(const Session& s)
+    {
+      return s.m_EncryptPriorityNext.size();
+    }
+
+    static size_t
+    BulkMessageGroupCount(const Session& s)
+    {
+      return s.m_EncryptBulkMsgs.size();
+    }
+
+    static size_t
+    BulkMessageGroupSize(const Session& s, size_t idx)
+    {
+      return s.m_EncryptBulkMsgs.at(idx).size();
+    }
+
+    static std::vector<ILinkSession::Packet_t>
+    TakeBulkCryptoQueue(Session& s)
+    {
+      return s.TakeBulkCryptoQueue();
+    }
+
+    static bool
+    IsBackpressured(const Session& s)
+    {
+      return s.m_Backpressured.load(std::memory_order_acquire);
+    }
+
+    static void
+    FillTXToBulkLimit(Session& s)
+    {
+      const auto now = s.m_Parent->Now();
+      while (s.m_TXMsgs.size() < MaxSendQueueSize)
+      {
+        const auto id = s.m_TXID++;
+        s.m_TXMsgs.emplace(
+            id, OutboundMessage{id, ILinkSession::Message_t(64, byte_t{0x01}), now, nullptr, 0});
+      }
+      s.UpdateTXBacklog(false);
+    }
   };
 }  // namespace llarp::iwp
 
@@ -754,4 +798,130 @@ TEST_CASE("IWP decrypt rejects short packets", "[iwp]")
   IWPSessionTestFixture f;
   ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead - 1, byte_t{0});
   REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, pkt));
+}
+
+TEST_CASE(
+    "IWP Session separates priority lane, groups bulk fragments, and accounts drops",
+    "[iwp][fairness]")
+{
+  IWPSessionTestFixture f;
+  auto& linkActor = f.linkLayer->actor();
+
+  SECTION("priority frames route to priority lane while multi-fragment bulk stays grouped")
+  {
+    llarp::test::run_fn(linkActor, [&] {
+      auto bulk1 = ILinkSession::Message_t(FragmentSize * 3, byte_t{0x11});
+      auto bulk2 = ILinkSession::Message_t(FragmentSize * 2, byte_t{0x22});
+      auto prio = ILinkSession::Message_t(256, byte_t{0x33});
+      REQUIRE(f.session->QueueMessageBuffer(bulk1, 0));
+      REQUIRE(f.session->QueueMessageBuffer(bulk2, 0));
+      REQUIRE(f.session->QueueMessageBuffer(prio, llarp::RELAY_ACK_PRIORITY));
+    });
+
+    REQUIRE(SessionTestPeer::PriorityEncryptCount(*f.session) == 1);
+    REQUIRE(SessionTestPeer::BulkMessageGroupCount(*f.session) == 2);
+    REQUIRE(SessionTestPeer::BulkMessageGroupSize(*f.session, 0) == 3);
+    REQUIRE(SessionTestPeer::BulkMessageGroupSize(*f.session, 1) == 2);
+  }
+
+  SECTION("bulk queue full accounts drops and backpressure while priority uses headroom")
+  {
+    llarp::test::run_fn(linkActor, [&] { SessionTestPeer::FillTXToBulkLimit(*f.session); });
+    REQUIRE(f.session->SendQueueBacklog() == MaxSendQueueSize);
+    REQUIRE(f.session->GetSessionStats().totalDroppedTX == 0);
+    REQUIRE_FALSE(SessionTestPeer::IsBackpressured(*f.session));
+
+    // Priority-0 bulk message at MaxSendQueueSize must be dropped, accounted, and set backpressure.
+    llarp::test::run_fn(linkActor, [&] {
+      auto bulk = ILinkSession::Message_t(256, byte_t{0x44});
+      REQUIRE(f.session->QueueMessageBuffer(bulk, 0));
+    });
+    REQUIRE(f.session->SendQueueBacklog() == MaxSendQueueSize);
+    REQUIRE(f.session->GetSessionStats().totalDroppedTX == 1);
+    REQUIRE(SessionTestPeer::IsBackpressured(*f.session));
+
+    // Priority > 0 (e.g., RELAY_ACK_PRIORITY) still gets accepted via dedicated priority headroom.
+    llarp::test::run_fn(linkActor, [&] {
+      auto prio = ILinkSession::Message_t(256, byte_t{0x55});
+      REQUIRE(f.session->QueueMessageBuffer(prio, llarp::RELAY_ACK_PRIORITY));
+    });
+    REQUIRE(f.session->SendQueueBacklog() == MaxSendQueueSize + 1);
+    REQUIRE(f.session->GetSessionStats().totalDroppedTX == 1);
+  }
+
+  SECTION("bulk TX flushes fragments contiguously in TXID order without shorter messages overtaking")
+  {
+    std::vector<ILinkSession::Packet_t> wire;
+    llarp::test::run_fn(linkActor, [&] {
+      auto bulk0 = ILinkSession::Message_t(FragmentSize * 2 + 64, byte_t{0x10});
+      auto bulk1 = ILinkSession::Message_t(512, byte_t{0x20});
+      auto bulk2 = ILinkSession::Message_t(FragmentSize + 128, byte_t{0x30});
+      REQUIRE(f.session->QueueMessageBuffer(bulk0, 0));
+      REQUIRE(f.session->QueueMessageBuffer(bulk1, 0));
+      REQUIRE(f.session->QueueMessageBuffer(bulk2, 0));
+      wire = SessionTestPeer::TakeBulkCryptoQueue(*f.session);
+    });
+
+    auto pktMsgID = [](const ILinkSession::Packet_t& pkt) {
+      return llarp::load_big_to_host<uint64_t>(
+          pkt.data() + CommandOverhead + sizeof(uint16_t) + PacketOverhead);
+    };
+    REQUIRE(wire.size() == 6);
+    REQUIRE(wire[0][PacketOverhead + 1] == Command::eXMIT);
+    REQUIRE(pktMsgID(wire[0]) == 0);
+    REQUIRE(wire[1][PacketOverhead + 1] == Command::eDATA);
+    REQUIRE(pktMsgID(wire[1]) == 0);
+    REQUIRE(wire[2][PacketOverhead + 1] == Command::eDATA);
+    REQUIRE(pktMsgID(wire[2]) == 0);
+    REQUIRE(wire[3][PacketOverhead + 1] == Command::eXMIT);
+    REQUIRE(pktMsgID(wire[3]) == 1);
+    REQUIRE(wire[4][PacketOverhead + 1] == Command::eXMIT);
+    REQUIRE(pktMsgID(wire[4]) == 2);
+    REQUIRE(wire[5][PacketOverhead + 1] == Command::eDATA);
+    REQUIRE(pktMsgID(wire[5]) == 2);
+  }
+}
+
+TEST_CASE("IWP gap ACK detection and faster NACK cooldown", "[iwp][fairness]")
+{
+  const auto t0 = time_now_ms();
+
+  SECTION("InboundMessage detects missing lower fragments and rate-limits gap ACKs")
+  {
+    InboundMessage rx{7, static_cast<uint16_t>(FragmentSize * 3), ShortHash{}, t0};
+    REQUIRE_FALSE(rx.HasFragmentGap());
+    REQUIRE_FALSE(rx.ShouldSendGapACK(t0 + 100ms));
+
+    std::vector<byte_t> frag(FragmentSize, byte_t{0xAA});
+    // Receive fragment 2 before 0 and 1 -> gap exists.
+    rx.HandleData(static_cast<uint16_t>(FragmentSize * 2), frag, t0);
+    REQUIRE(rx.HasFragmentGap());
+    // Rate-limited right after construction (m_LastACKSent == t0).
+    REQUIRE_FALSE(rx.ShouldSendGapACK(t0 + 10ms));
+    REQUIRE(rx.ShouldSendGapACK(t0 + 25ms));
+
+    // Sending gap ACK resets cooldown.
+    size_t sent = 0;
+    rx.SendACKS([&](ILinkSession::Packet_t) { ++sent; }, t0 + 25ms);
+    REQUIRE(sent == 1);
+    REQUIRE_FALSE(rx.ShouldSendGapACK(t0 + 40ms));
+    REQUIRE(rx.ShouldSendGapACK(t0 + 50ms));
+
+    // Filling fragments 0 and 1 clears the gap.
+    rx.HandleData(0, frag, t0 + 30ms);
+    REQUIRE(rx.HasFragmentGap());
+    rx.HandleData(static_cast<uint16_t>(FragmentSize), frag, t0 + 31ms);
+    REQUIRE_FALSE(rx.HasFragmentGap());
+    REQUIRE(rx.IsCompleted());
+  }
+
+  SECTION("OutboundMessage responds to NACKs after 50ms cooldown instead of 300ms")
+  {
+    OutboundMessage tx{8, ILinkSession::Message_t(64, byte_t{0xBB}), t0, nullptr, 0};
+    tx.m_Digest[0] = byte_t{0x01};
+    REQUIRE(tx.ShouldRespondToNACK(t0));
+    tx.m_LastNACK = t0;
+    REQUIRE_FALSE(tx.ShouldRespondToNACK(t0 + 49ms));
+    REQUIRE(tx.ShouldRespondToNACK(t0 + 50ms));
+  }
 }

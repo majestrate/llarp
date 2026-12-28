@@ -412,6 +412,7 @@ namespace llarp::service
             {
               auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
               msg_ptr->handler = ctx->handler;
+              msg_ptr->tunnel_flags = ctx->frame.tunnel_flags;
               auto& ctxHandlerActor = ctx->handler->actor();
               ctxHandlerActor.dispatch(
                   [frame_ctx = ctx,
@@ -512,6 +513,7 @@ namespace llarp::service
           auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
           msg_ptr->handler = handler;
           msg_ptr->tag = frame.T;
+          msg_ptr->tunnel_flags = frame.tunnel_flags;
           result.push_back(std::move(msg_ptr));
         }
         if (auto alive = handlerAlive.lock())
@@ -634,6 +636,7 @@ namespace llarp::service
         auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
         msg_ptr->handler = handler;
         msg_ptr->tag = frame.T;
+        msg_ptr->tunnel_flags = frame.tunnel_flags;
         result.push_back(std::move(msg_ptr));
       }
     }

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <unordered_set>
 #include <vector>
@@ -72,6 +73,7 @@ namespace llarp::path
       Ptr_t path;
       IHopHandler::TrafficEvent_t ev;
       uint16_t priority = 0;
+      uint64_t flow_key = 0;
     };
     using UpstreamSubmitQueue_t = thread::Queue<UpstreamItem>;
     using DownstreamSubmitQueue_t = thread::Queue<std::pair<Ptr_t, IHopHandler::TrafficEvent_t>>;
@@ -113,7 +115,11 @@ namespace llarp::path
     void
     Start(size_t upstream_threads, size_t downstream_threads);
     void
-    SubmitUpstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev, uint16_t priority = 0);
+    SubmitUpstream(
+        std::weak_ptr<Path> path,
+        IHopHandler::TrafficEvent_t ev,
+        uint16_t priority = 0,
+        uint64_t flow_key = 0);
     void
     SubmitDownstream(std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev);
   };
@@ -202,11 +208,22 @@ namespace llarp::path
 
     // handle data in upstream direction
     runtime::Task<bool>
-    HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter*) override;
+    HandleUpstream(
+        std::vector<byte_t> X, TunnelNonce Y, AbstractRouter*, uint64_t version) override;
     // handle data in downstream direction
 
     runtime::Task<bool>
-    HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter*) override;
+    HandleDownstream(
+        std::vector<byte_t> X, TunnelNonce Y, AbstractRouter*, uint64_t version) override;
+
+    /// True when every hop in this path advertises router version >= 0.13.0 (supports relay v1).
+    bool
+    SupportsRelayECN() const noexcept;
+
+    /// Relay message version to use when originating upstream messages on this path
+    /// (RELAY_VERSION_ECN if SupportsRelayECN(), else RELAY_VERSION_LEGACY).
+    uint64_t
+    RelayMessageVersion() const noexcept;
 
     const std::string&
     ShortName() const;
@@ -252,7 +269,11 @@ namespace llarp::path
     /// Must be called on owningActor().
     bool
     SubmitEncodedUpstream(
-        std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r, uint16_t priority = 0);
+        std::vector<byte_t> payload,
+        TunnelNonce nonce,
+        AbstractRouter* r,
+        uint16_t priority = 0,
+        uint64_t flow_key = 0);
 
     /// Enqueue a downstream message chunk for ordered single-consumer processing on
     /// owningActor(), preserving per-path packet order across interleaved chunks.
@@ -262,6 +283,10 @@ namespace llarp::path
 
     runtime::Task<bool>
     SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
+
+    runtime::Task<bool>
+    SendRoutingMessageWithFlags(
+        const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags) override;
 
     runtime::Task<bool>
     HandleObtainExitMessage(const routing::ObtainExitMessage& msg, AbstractRouter* r) override;
@@ -309,7 +334,7 @@ namespace llarp::path
     HandleDHTMessage(const dht::IMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
-    HandleRoutingMessage(std::span<const byte_t> buf, AbstractRouter* r);
+    HandleRoutingMessage(std::span<const byte_t> buf, AbstractRouter* r, byte_t tunnel_flags = 0);
 
     bool
     IsReady() const;
@@ -384,6 +409,9 @@ namespace llarp::path
     uint64_t m_RXRate = 0;
     uint64_t m_LastTXRate = 0;
     std::atomic<uint64_t> m_TXRate{0};
+    static constexpr size_t UnassignedShard = std::numeric_limits<size_t>::max();
+    std::atomic<size_t> m_UpstreamShard{UnassignedShard};
+    std::atomic<size_t> m_DownstreamShard{UnassignedShard};
     std::deque<llarp_time_t> m_LatencySamples;
     const std::string m_shortName;
     runtime::Actor& m_Actor;

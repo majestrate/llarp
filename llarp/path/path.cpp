@@ -8,6 +8,7 @@
 #include <llarp/messages/discard.hpp>
 #include <llarp/messages/relay_commit.hpp>
 #include <llarp/messages/relay_status.hpp>
+#include <llarp/net/ip_packet.hpp>
 #include <llarp/serialize.hpp>
 #include <llarp/path/pathbuilder.hpp>
 #include <llarp/path/transit_hop.hpp>
@@ -592,18 +593,21 @@ namespace llarp::path
       if (not path)
         return false;
 
-      const std::span<byte_t> buf(ev.first);
-      TunnelNonce n = ev.second;
+      const std::span<byte_t> buf(ev.payload);
+      TunnelNonce n = ev.nonce;
       for (const auto& hop : path->hops)
       {
         CryptoManager::instance()->xchacha20(buf, hop.shared, n);
-        n ^= hop.nonceXOR;
+        n = XorTunnelNonce(n, hop.nonceXOR, ev.version);
       }
       RelayUpstreamMessage msg;
+      msg.version = ev.version;
       msg.X = buf;
-      msg.Y = ev.second;
+      msg.Y = ev.nonce;
+      NormalizeTunnelNonce(msg.Y, ev.version);
       msg.pathid = path->TXID();
       msg.priority = item.priority;
+      msg.flow_key = item.flow_key;
       return m_UpstreamGather.tryPushBack(std::make_pair(std::move(item.path), std::move(msg)))
           == thread::QueueReturn::Success;
     };
@@ -627,7 +631,10 @@ namespace llarp::path
 
   void
   PathWorker::SubmitUpstream(
-      std::weak_ptr<Path> path, IHopHandler::TrafficEvent_t ev, uint16_t priority)
+      std::weak_ptr<Path> path,
+      IHopHandler::TrafficEvent_t ev,
+      uint16_t priority,
+      uint64_t flow_key)
   {
     m_UpstreamInFlight.fetch_add(1, std::memory_order_seq_cst);
     const size_t num_shards = m_NumUpstreamShards.load(std::memory_order_seq_cst);
@@ -635,9 +642,25 @@ namespace llarp::path
     {
       if (auto locked = path.lock())
       {
-        auto& queue = *m_UpstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+        size_t shard = locked->m_UpstreamShard.load(std::memory_order_relaxed);
+        if (shard == Path::UnassignedShard)
+        {
+          static std::atomic<size_t> nextUpstreamShard{0};
+          const size_t picked = nextUpstreamShard.fetch_add(1, std::memory_order_relaxed);
+          size_t expected = Path::UnassignedShard;
+          if (locked->m_UpstreamShard.compare_exchange_strong(
+                  expected, picked, std::memory_order_relaxed))
+            shard = picked;
+          else
+            shard = expected;
+        }
+        auto& queue = *m_UpstreamShards[shard % num_shards];
         queue.tryPushBack(
-            UpstreamItem{.path = std::move(path), .ev = std::move(ev), .priority = priority});
+            UpstreamItem{
+                .path = std::move(path),
+                .ev = std::move(ev),
+                .priority = priority,
+                .flow_key = flow_key});
       }
     }
     m_UpstreamInFlight.fetch_sub(1, std::memory_order_release);
@@ -652,7 +675,19 @@ namespace llarp::path
     {
       if (auto locked = path.lock())
       {
-        auto& queue = *m_DownstreamShards[thread::ShardForPointer(locked.get(), num_shards)];
+        size_t shard = locked->m_DownstreamShard.load(std::memory_order_relaxed);
+        if (shard == Path::UnassignedShard)
+        {
+          static std::atomic<size_t> nextDownstreamShard{0};
+          const size_t picked = nextDownstreamShard.fetch_add(1, std::memory_order_relaxed);
+          size_t expected = Path::UnassignedShard;
+          if (locked->m_DownstreamShard.compare_exchange_strong(
+                  expected, picked, std::memory_order_relaxed))
+            shard = picked;
+          else
+            shard = expected;
+        }
+        auto& queue = *m_DownstreamShards[shard % num_shards];
         queue.tryPushBack(std::make_pair(std::move(path), std::move(ev)));
       }
     }
@@ -755,30 +790,44 @@ namespace llarp::path
     m_DownstreamReplayFilter.Decay(now);
   }
 
+  bool
+  Path::SupportsRelayECN() const noexcept
+  {
+    if (hops.empty())
+      return false;
+    return std::ranges::all_of(hops, [](const auto& hop) { return hop.rc.SupportsRelayECN(); });
+  }
+
+  uint64_t
+  Path::RelayMessageVersion() const noexcept
+  {
+    return SupportsRelayECN() ? RELAY_VERSION_ECN : RELAY_VERSION_LEGACY;
+  }
+
   runtime::Task<bool>
-  Path::HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
+  Path::HandleUpstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r, uint64_t version)
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
     co_await actor.schedule();
-    if (not m_UpstreamReplayFilter.Insert(Y))
+    if (not m_UpstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
       co_return false;
-    TrafficEvent_t pkt{std::move(X), Y};
+    TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
     r->pathWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
     co_return true;
   }
 
   // handle data in downstream direction
   runtime::Task<bool>
-  Path::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r)
+  Path::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r, uint64_t version)
   {
     auto self = shared_from_this();
     auto& logicActor = r->logicActor();
     if (not logicActor.on_actor())
       co_await logicActor.schedule();
-    if (not m_DownstreamReplayFilter.Insert(Y))
+    if (not m_DownstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
       co_return false;
-    TrafficEvent_t pkt{std::move(X), Y};
+    TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
     r->pathWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
     co_return true;
   }
@@ -826,14 +875,15 @@ namespace llarp::path
       if (not path)
         return false;
 
-      const std::span<byte_t> buf(ev.first);
+      const std::span<byte_t> buf(ev.payload);
 
       auto pair = std::make_pair(std::move(item.first), RelayDownstreamMessage{});
       auto& msg = pair.second;
-      msg.Y = ev.second;
+      msg.version = ev.version;
+      msg.Y = ev.nonce;
       for (const auto& hop : path->hops)
       {
-        msg.Y ^= hop.nonceXOR;
+        msg.Y = XorTunnelNonce(msg.Y, hop.nonceXOR, ev.version);
         CryptoManager::instance()->xchacha20(buf, hop.shared, msg.Y);
       }
       msg.X = buf;
@@ -860,7 +910,7 @@ namespace llarp::path
   runtime::Task<void>
   PathWorker::Wakeup()
   {
-    static constexpr size_t MaxBatchQuantum = 8;
+    static constexpr size_t MaxBatchQuantum = 4;
 
     std::unordered_map<Path_ptr, std::vector<RelayUpstreamMessage>> upstreams;
     while (auto maybe = m_UpstreamGather.tryPopFront())
@@ -1036,8 +1086,9 @@ namespace llarp::path
     for (const auto& msg : msgs)
     {
       const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
+      const byte_t tunnel_flags = ExtractTunnelNonceFlags(msg.Y, msg.version);
       m_RXRate += buf.size();
-      if (co_await HandleRoutingMessage(buf, r))
+      if (co_await HandleRoutingMessage(buf, r, tunnel_flags))
       {
         handled_any = true;
         m_LastRecvMessage = r->Now();
@@ -1052,9 +1103,9 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  Path::HandleRoutingMessage(std::span<const byte_t> buf, AbstractRouter* r)
+  Path::HandleRoutingMessage(std::span<const byte_t> buf, AbstractRouter* r, byte_t tunnel_flags)
   {
-    if (not co_await r->ParseRoutingMessageBuffer(buf, this, RXID()))
+    if (not co_await r->ParseRoutingMessageBuffer(buf, this, RXID(), tunnel_flags))
     {
       log::warning(logcat, "Failed to parse inbound routing message");
       co_return false;
@@ -1121,31 +1172,49 @@ namespace llarp::path
 
   bool
   Path::SubmitEncodedUpstream(
-      std::vector<byte_t> payload, TunnelNonce nonce, AbstractRouter* r, uint16_t priority)
+      std::vector<byte_t> payload,
+      TunnelNonce nonce,
+      AbstractRouter* r,
+      uint16_t priority,
+      uint64_t flow_key)
   {
     if (not IsReady())
       return false;
-    if (not m_UpstreamReplayFilter.Insert(nonce))
+    const uint64_t relay_ver = RelayMessageVersion();
+    if (not m_UpstreamReplayFilter.Insert(ReplayFilterNonce(nonce, relay_ver)))
       return false;
     r->pathWorker().SubmitUpstream(
-        weak_from_this(), TrafficEvent_t{std::move(payload), nonce}, priority);
+        weak_from_this(),
+        TrafficEvent_t{.payload = std::move(payload), .nonce = nonce, .version = relay_ver},
+        priority,
+        flow_key);
     return true;
   }
 
   runtime::Task<bool>
   Path::SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r)
   {
+    return SendRoutingMessageWithFlags(msg, r, 0);
+  }
+
+  runtime::Task<bool>
+  Path::SendRoutingMessageWithFlags(
+      const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags)
+  {
     std::vector<byte_t> payload;
     TunnelNonce N{};
     if (not EncodeRoutingMessage(msg, payload, N))
       return runtime::make_ready_task(false);
+    const uint64_t relay_ver = RelayMessageVersion();
+    if (IsTunnelECNVersion(relay_ver))
+      SetTunnelNonceFlags(N, tunnel_flags);
     log::debug(
         logcat,
         "send routing message {} with {} bytes to endpoint {}",
         msg.S,
         payload.size(),
         Endpoint());
-    return HandleUpstream(std::move(payload), N, r);
+    return HandleUpstream(std::move(payload), N, r, relay_ver);
   }
 
   runtime::Task<bool>
@@ -1432,8 +1501,15 @@ namespace llarp::path
       if (pkt.size() <= 8)
         continue;
       auto counter = llarp::load_big_to_host<uint64_t>(pkt.data());
-      if (parent->HandlePathExitTraffic(
-              self, std::span<const byte_t>(pkt.data() + 8, pkt.size() - 8), counter, msg.protocol))
+      std::span<const byte_t> ip_span{pkt.data() + 8, pkt.size() - 8};
+      net::IPPacket marked_pkt;
+      if (IsTunnelECNMarked(msg.tunnel_flags))
+      {
+        if (not marked_pkt.Load(ip_span) or not marked_pkt.ApplyTunnelECN(true))
+          continue;
+        ip_span = marked_pkt.ConstBuffer();
+      }
+      if (parent->HandlePathExitTraffic(self, ip_span, counter, msg.protocol))
       {
         MarkActive(r->Now());
         EnterState(ePathEstablished, r->Now());

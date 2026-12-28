@@ -62,9 +62,10 @@ namespace llarp::iwp
   bool
   OutboundMessage::ShouldRespondToNACK(llarp_time_t now) const
   {
+    static constexpr llarp_time_t NACKCooldown = 50ms;
     if (IsZero(m_Digest))
       return false;
-    return m_LastNACK == 0s || now - m_LastNACK >= TXFlushInterval;
+    return m_LastNACK == 0s || now - m_LastNACK >= NACKCooldown;
   }
 
   void
@@ -194,6 +195,31 @@ namespace llarp::iwp
   InboundMessage::ShouldSendACKS(llarp_time_t now) const
   {
     return now > m_LastACKSent + ACKResendInterval;
+  }
+
+  bool
+  InboundMessage::HasFragmentGap() const
+  {
+    const auto sz = m_Data.size();
+    bool sawMissing = false;
+    for (size_t idx = 0; idx < sz; idx += FragmentSize)
+    {
+      const size_t frag_idx = idx / FragmentSize;
+      if (frag_idx >= m_Acks.size())
+        break;
+      if (not m_Acks.test(frag_idx))
+        sawMissing = true;
+      else if (sawMissing)
+        return true;
+    }
+    return false;
+  }
+
+  bool
+  InboundMessage::ShouldSendGapACK(llarp_time_t now) const
+  {
+    static constexpr llarp_time_t GapACKInterval = 25ms;
+    return HasFragmentGap() and now >= m_LastACKSent + GapACKInterval;
   }
 
   bool

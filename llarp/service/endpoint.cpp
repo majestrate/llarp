@@ -513,14 +513,22 @@ namespace llarp::service
     // expire convotags
     EndpointUtil::ExpireConvoSessions(now, Sessions());
     m_OrderedRecv.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
+    m_OrderedAckSend.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
     m_OrderedSend.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
+    std::erase_if(
+        m_InFlightAckBatches, [this](const auto& kv) { return not Sessions().contains(kv.first); });
     std::erase_if(m_InFlightSendBatches, [this](const auto& kv) {
       return not Sessions().contains(kv.first);
     });
     if (m_OrderedRecv.HasStalledGap())
       FlushOrderedRecv();
-    if (m_OrderedSend.HasStalledGap())
+    if (m_OrderedAckSend.HasStalledGap() or m_OrderedSend.HasStalledGap())
       FlushOrderedSend();
+    if (m_PendingTrafficDrops != m_LastLoggedPendingTrafficDrops)
+    {
+      m_LastLoggedPendingTrafficDrops = m_PendingTrafficDrops;
+      log::info(logcat, "[EP_STATS] name={} pending_drops={}", Name(), m_PendingTrafficDrops);
+    }
 
     if (NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
     {
@@ -1680,6 +1688,16 @@ namespace llarp::service
          && (m_state->m_ExitEnabled || m_ExitMap.ContainsValue(msg->sender.Addr())))
         || msg->proto == ProtocolType::TrafficV4 || msg->proto == ProtocolType::TrafficV6)
     {
+      if (IsTunnelECNMarked(msg->tunnel_flags))
+      {
+        // 1-bit tunnel egress ECN decapsulation: mark ECN-capable inner IP packets CE and drop
+        // Not-ECT inner packets so non-ECN flows still get loss-based congestion backoff.
+        net::IPPacket ip{std::move(msg->payload)};
+        if (not ip.ApplyTunnelECN(true))
+          return true;
+        msg->payload = ip.steal();
+        msg->tunnel_flags = 0;
+      }
       if (m_Actor.on_actor() and m_InboundTrafficQueue.empty())
       {
         if (HandleInboundPacket(msg->tag, msg->payload, msg->proto, msg->seqno))
@@ -1774,7 +1792,10 @@ namespace llarp::service
   {
     Sessions().erase(t);
     m_OrderedRecv.EraseKey(t);
+    m_OrderedAckSend.EraseKey(t);
     m_OrderedSend.EraseKey(t);
+    m_InFlightAckBatches.erase(t);
+    m_InFlightSendBatches.erase(t);
   }
 
   void
@@ -2623,8 +2644,9 @@ namespace llarp::service
             logcat, "{} no reply intro for inbound session from {} T={}", Name(), remote, tag);
         continue;
       }
-      // get path for intro
-      p = GetPathByRouter(replyIntro.router);
+      // spread return conversations across all ready paths ending at replyIntro.router
+      p = GetPathByRouterForKey(
+          replyIntro.router, static_cast<uint64_t>(std::hash<ConvoTag>{}(tag)));
 
       if (not p)
       {
@@ -2668,16 +2690,16 @@ namespace llarp::service
     static constexpr size_t MaxAckRawBytes = 192;
 
     auto dispatchNextChunk = [&](PendingRemote& item) -> bool {
-      const bool useAck = not item.ackPending.empty();
-      auto& src = useAck ? item.ackPending : item.dataPending;
-      if (src.empty())
+      const bool canAck = not item.ackPending.empty()
+          and m_InFlightAckBatches[item.tag] < MaxInFlightAckBatchesPerConvo;
+      const bool canData = not item.dataPending.empty()
+          and m_InFlightSendBatches[item.tag] < MaxInFlightSendBatchesPerConvo;
+      if (not canAck and not canData)
         return false;
 
-      const size_t limit = useAck ? (MaxInFlightSendBatchesPerConvo + MaxInFlightAckBatchesExtra)
-                                  : MaxInFlightSendBatchesPerConvo;
-      auto& inFlight = m_InFlightSendBatches[item.tag];
-      if (inFlight >= limit)
-        return false;
+      const bool useAck = canAck;
+      auto& src = useAck ? item.ackPending : item.dataPending;
+      auto& inFlight = useAck ? m_InFlightAckBatches[item.tag] : m_InFlightSendBatches[item.tag];
 
       std::deque<ProtocolMessage> chunk;
       size_t approx_bytes = 0;
@@ -2710,7 +2732,8 @@ namespace llarp::service
         return false;
 
       ++inFlight;
-      auto ticket = m_OrderedSend.AllocateTicket(item.tag);
+      auto ticket = useAck ? m_OrderedAckSend.AllocateTicket(item.tag)
+                           : m_OrderedSend.AllocateTicket(item.tag);
       Loop()->spawn(FlushPendingTrafficBatchAsync(
           GetSelf(),
           std::move(ticket),
@@ -2719,8 +2742,13 @@ namespace llarp::service
           item.key,
           item.replyIntro,
           item.tag,
-          useAck ? RELAY_ACK_PRIORITY : uint16_t{0}));
-      return (not item.ackPending.empty()) or (not item.dataPending.empty());
+          useAck ? RELAY_ACK_PRIORITY : uint16_t{0},
+          useAck));
+      const bool moreAck = not item.ackPending.empty()
+          and m_InFlightAckBatches[item.tag] < MaxInFlightAckBatchesPerConvo;
+      const bool moreData = not item.dataPending.empty()
+          and m_InFlightSendBatches[item.tag] < MaxInFlightSendBatchesPerConvo;
+      return moreAck or moreData;
     };
 
     util::DrainRoundRobinBuckets(
@@ -2748,6 +2776,7 @@ namespace llarp::service
   {
     if (not m_Actor.running())
     {
+      m_OrderedAckSend.CancelScheduledFlush();
       m_OrderedSend.CancelScheduledFlush();
       return;
     }
@@ -2764,11 +2793,13 @@ namespace llarp::service
   {
     auto* r = Router();
     bool freedInFlight = false;
-    const auto deadline = m_OrderedSend.Drain([this, r, &freedInFlight](EncodedSendBatch&& batch) {
-      if (auto itr = m_InFlightSendBatches.find(batch.tag); itr != m_InFlightSendBatches.end())
+    auto deliverBatch = [this, r, &freedInFlight](
+                            std::unordered_map<ConvoTag, size_t>& inFlightMap,
+                            EncodedSendBatch&& batch) {
+      if (auto itr = inFlightMap.find(batch.tag); itr != inFlightMap.end())
       {
         if (itr->second <= 1)
-          m_InFlightSendBatches.erase(itr);
+          inFlightMap.erase(itr);
         else
           --itr->second;
         freedInFlight = true;
@@ -2781,10 +2812,12 @@ namespace llarp::service
         const auto total_size = ev.total_size;
         const auto tag = ev.tag;
         const auto priority = ev.priority;
+        const uint64_t rawHash = static_cast<uint64_t>(std::hash<ConvoTag>{}(tag));
+        const uint64_t flowKey = rawHash ? rawHash : uint64_t{1};
         auto& pathActor = ev.path->owningActor();
         if (&pathActor == &m_Actor)
         {
-          if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r, priority))
+          if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r, priority, flowKey))
           {
             m_Overhead.RecordOverhead(overhead, total_size);
             ConvoTagTX(tag);
@@ -2793,15 +2826,31 @@ namespace llarp::service
         else
         {
           auto path = std::move(ev.path);
-          pathActor.dispatch(
-              [p = path, payload = std::move(ev.payload), nonce = ev.nonce, r, priority]() mutable {
-                p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority);
-              });
+          pathActor.dispatch([p = path,
+                              payload = std::move(ev.payload),
+                              nonce = ev.nonce,
+                              r,
+                              priority,
+                              flowKey]() mutable {
+            p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority, flowKey);
+          });
           m_Overhead.RecordOverhead(overhead, total_size);
           ConvoTagTX(tag);
         }
       }
-    });
+    };
+
+    // Drain pure TCP ACK batches ahead of bulk data batches so ACKs never wait behind bulk
+    // encryption completions.
+    const auto ackDeadline = m_OrderedAckSend.Drain(
+        [&](EncodedSendBatch&& batch) { deliverBatch(m_InFlightAckBatches, std::move(batch)); });
+    const auto dataDeadline = m_OrderedSend.Drain(
+        [&](EncodedSendBatch&& batch) { deliverBatch(m_InFlightSendBatches, std::move(batch)); });
+
+    std::optional<decltype(m_OrderedSend)::TimePoint> deadline = ackDeadline;
+    if (dataDeadline and (not deadline or *dataDeadline < *deadline))
+      deadline = dataDeadline;
+
     if (freedInFlight and not m_state->m_PendingTraffic.empty())
       TriggerTrafficFlush();
     if (deadline and not m_OrderedSendRetryArmed and m_Actor.running())
@@ -2838,7 +2887,8 @@ namespace llarp::service
       SharedSecret K,
       Introduction replyIntro,
       ConvoTag tag,
-      uint16_t priority)
+      uint16_t priority,
+      bool isAck)
   {
     const auto origin_path_id = p->intro.pathID;
     co_await Router()->ScheduleWork();
@@ -2874,12 +2924,15 @@ namespace llarp::service
       ev.total_size = total_size_for(transfer);
       if (not path::Path::EncodeRoutingMessage(transfer, ev.payload, ev.nonce))
         continue;
+      if (p->SupportsRelayECN())
+        SetTunnelNonceFlags(ev.nonce, ClearTunnelECNCE());
       ev.path = p;
       ev.tag = tag;
       ev.priority = priority;
       events.emplace_back(std::move(ev));
     }
-    m_OrderedSend.Complete(
+    auto& queue = isAck ? m_OrderedAckSend : m_OrderedSend;
+    queue.Complete(
         tag,
         std::move(ticket),
         EncodedSendBatch{.tag = tag, .events = std::move(events)},
@@ -2918,9 +2971,19 @@ namespace llarp::service
     }
     if (HasInboundConvo(remote))
     {
-      // inbound conversation
+      // inbound conversation: bound per-remote bulk buffering while preserving ACK headroom
       log::trace(logcat, "Have inbound convo");
-      m_state->m_PendingTraffic[remote].emplace_back(data, t);
+      auto& pending = m_state->m_PendingTraffic[remote];
+      const bool isAck = net::IsSmallTCPControlPacket(data);
+      const size_t limit = isAck ? (MaxPendingDataPacketsPerRemote + MaxPendingAckPacketsPerRemote)
+                                 : MaxPendingDataPacketsPerRemote;
+      if (pending.size() >= limit)
+      {
+        ++m_PendingTrafficDrops;
+        TriggerTrafficFlush();
+        return false;
+      }
+      pending.emplace_back(data, t);
       TriggerTrafficFlush();
       return true;
     }
@@ -2949,9 +3012,17 @@ namespace llarp::service
       }
     }
     log::trace(logcat, "Making an outbound session and queuing the data");
-    // add pending traffic
-    auto& traffic = m_state->m_PendingTraffic;
-    traffic[remote].emplace_back(data, t);
+    // add pending traffic (bounded so slow session establishment cannot grow unbounded)
+    auto& pending = m_state->m_PendingTraffic[remote];
+    const bool isAck = net::IsSmallTCPControlPacket(data);
+    const size_t limit = isAck ? (MaxPendingDataPacketsPerRemote + MaxPendingAckPacketsPerRemote)
+                               : MaxPendingDataPacketsPerRemote;
+    if (pending.size() >= limit)
+    {
+      ++m_PendingTrafficDrops;
+      return false;
+    }
+    pending.emplace_back(data, t);
     m_Actor.dispatch([this, remote] { return FlushPendingTrafficForService(remote); });
     return true;
   }

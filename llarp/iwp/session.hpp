@@ -114,7 +114,7 @@ namespace llarp::iwp
     EncryptAndSend(std::span<const byte_t> data);
 
     void
-    QueueEncryptPacket(std::span<const byte_t> data);
+    QueueEncryptPacket(std::span<const byte_t> data, bool highPriority = false);
 
     runtime::Task<void>
     Start() override;
@@ -248,6 +248,7 @@ namespace llarp::iwp
       std::atomic<uint64_t> totalPacketsRX{0};
       std::atomic<uint64_t> totalAckedTX{0};
       std::atomic<uint64_t> totalDroppedTX{0};
+      std::atomic<uint64_t> totalDroppedRX{0};
       std::atomic<uint64_t> totalInFlightTX{0};
       std::atomic<uint64_t> totalRetransmitsTX{0};
 
@@ -260,6 +261,7 @@ namespace llarp::iwp
             .totalPacketsRX = totalPacketsRX.load(std::memory_order_relaxed),
             .totalAckedTX = totalAckedTX.load(std::memory_order_relaxed),
             .totalDroppedTX = totalDroppedTX.load(std::memory_order_relaxed),
+            .totalDroppedRX = totalDroppedRX.load(std::memory_order_relaxed),
             .totalInFlightTX = totalInFlightTX.load(std::memory_order_relaxed),
             .totalRetransmitsTX = totalRetransmitsTX.load(std::memory_order_relaxed),
         };
@@ -278,6 +280,9 @@ namespace llarp::iwp
 
     llarp_time_t m_ResetRatesAt = 0s;
     llarp_time_t m_LastResendScan = 0s;
+    uint64_t m_LastLoggedDroppedTX = 0;
+    uint64_t m_LastLoggedDroppedRX = 0;
+    uint64_t m_LastLoggedRetransmitsTX = 0;
 
     uint64_t m_TXID = 0;
     bool
@@ -290,6 +295,7 @@ namespace llarp::iwp
     std::unordered_map<uint64_t, OutboundMessage> m_TXMsgs;
     std::atomic<size_t> m_TXBacklog{0};
     std::atomic<bool> m_Backpressured{false};
+    std::atomic<uint64_t> m_DeferredUDPCount{0};
 
     void
     UpdateTXBacklog(bool notifyOnDrain) noexcept;
@@ -301,7 +307,19 @@ namespace llarp::iwp
 
     using CryptoQueue_t = std::vector<Packet_t>;
 
+    /// Extra TX queue slots reserved for priority > 0 (control / return ACK) frames so bulk
+    /// saturation cannot force high-priority drops.
+    static constexpr size_t MaxPrioritySendQueueHeadroom = 128;
+
+    void
+    QueueEncryptBulkMessage(CryptoQueue_t pkts);
+
+    CryptoQueue_t
+    TakeBulkCryptoQueue();
+
+    CryptoQueue_t m_EncryptPriorityNext;
     CryptoQueue_t m_EncryptNext;
+    std::vector<CryptoQueue_t> m_EncryptBulkMsgs;
     CryptoQueue_t m_DecryptNext;
 
     std::set<uint64_t> m_ToHash;

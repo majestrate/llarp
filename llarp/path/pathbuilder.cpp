@@ -20,6 +20,7 @@
 #include <limits>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace llarp
 {
@@ -331,12 +332,34 @@ namespace llarp::path
   runtime::Task<std::optional<std::vector<RouterContact>>>
   Builder::GetHopsForBuild()
   {
-    auto filter = [r = m_router](const auto& rc) -> runtime::Task<bool> {
+    std::unordered_set<RouterID> usedEndpoints;
+    ForEachPath([&usedEndpoints](const Path_ptr& p) {
+      if (not p)
+        return;
+      const auto st = p->Status();
+      if (st == ePathEstablished or st == ePathBuilding)
+        usedEndpoints.insert(p->Endpoint());
+    });
+
+    auto uniqueFilter = [r = m_router,
+                         used = std::move(usedEndpoints)](const auto& rc) -> runtime::Task<bool> {
+      if (used.contains(rc.pubkey))
+        co_return false;
       if (co_await r->routerProfiling().IsBadForPath(rc.pubkey))
         co_return false;
       co_return not co_await r->IsInvalidRelay(rc.pubkey);
     };
-    if (const auto maybe = co_await m_router->nodedb()->GetRandom(filter))
+    if (const auto maybe = co_await m_router->nodedb()->GetRandom(uniqueFilter))
+    {
+      co_return co_await GetHopsAlignedToForBuild(maybe->pubkey);
+    }
+
+    auto fallbackFilter = [r = m_router](const auto& rc) -> runtime::Task<bool> {
+      if (co_await r->routerProfiling().IsBadForPath(rc.pubkey))
+        co_return false;
+      co_return not co_await r->IsInvalidRelay(rc.pubkey);
+    };
+    if (const auto maybe = co_await m_router->nodedb()->GetRandom(fallbackFilter))
     {
       co_return co_await GetHopsAlignedToForBuild(maybe->pubkey);
     }

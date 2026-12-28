@@ -163,6 +163,70 @@ All **40 `iperf3` tests** across both sweeps completed with **`0` UDP/TUN/`eth0`
 
 ---
 
+## Client Fairness Fixes 1–3: Per-Path BQL Isolation, Byte-Fair DRR, and IWP Priority TX
+
+Full audit, bottleneck status, and remaining work: [`fairness-report.md`](fairness-report.md).
+
+Rebuilt `llarp:testnet` with Fixes 1–3 (`30cba0267` on top of Milestone 1 `4e9b2c4e5`) and ran **`n = 2` independent multi-client fairness sweeps** (`contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse`, `fairness-fixes-1-3-s1.json` and `fairness-fixes-1-3-s2.json`) on `2026-12-27`. `T1`–`T4` spot regression was **not** re-run in these sweeps.
+
+All **32 `iperf3` tests** across `S1` + `S2` completed with **`0` UDP/TUN/`eth0` drops** and **`0` `TCPTimeouts`**.
+
+![Multi-client fairness after OMH BQL isolation, byte-fair DRR, and IWP priority TX](fairness-fixes-1-3.svg)
+
+### Headline vs Milestone 1 (`n = 2` Mean, `S1 / S2`)
+
+- **Mean `N=3..4` JFI**: **`0.6081 → 0.7813`** (`+0.1732`; `S1 = 0.8241`, `S2 = 0.7385`).
+- **Mean `N=4` JFI**: **`0.5762 → 0.7828`** (`+0.2066`; `S1 = 0.8037`, `S2 = 0.7618`, peaking at `0.8988` on `S2` `W=6` reverse).
+- **Mean `N=3..4` `max/min` ratio**: **`7.57× → 4.70×`** (`S1 = 3.71×`, `S2 = 5.69×`; worst case `10.30× → 7.63×`).
+- **Mean `N=4` `RetransSegs` / sweep**: **`917.0 → 153.0`** (`−83.3%`; `S1 = 203`, `S2 = 103`); all 16 runs / sweep: **`1,140.0 → 496.5`** (`−56.4%`).
+- **Mean `TCPOFOQueue` / sweep**: **`48,131 → 43,140`** (`−10.4%`; `S1 = 33,412`, `S2 = 52,867`).
+
+### Multi-Client Fairness (`CLIENT_OUTBOUND_COUNT=4`, Forward & Reverse, `n = 2` Mean + `S1 / S2`)
+
+| Workers | Direction | Active (`N`) | Mean Agg (Mbps) | `S1 / S2` Agg | Milestone 1 | Mean JFI (`S1 / S2`) | M1 JFI | Mean Max/Min (`S1 / S2`) | Mean Retx (`S1 / S2`) | TO / Drops |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | forward | 1 | **211.0** | 215.2 / 206.8 | 223.0 | **1.0000** (1.0000 / 1.0000) | 1.0000 | 1.00× (1.00 / 1.00) | 7.0 (7 / 7) | 0 / 0 |
+| 4 | forward | 2 | **235.8** | 249.1 / 222.4 | 244.0 | **0.8764** (0.8215 / 0.9313) | 0.8650 | 2.25× (2.75 / 1.75) | 9.5 (10 / 9) | 0 / 0 |
+| 4 | forward | 3 | **240.5** | 239.9 / 241.1 | 255.6 | **0.7863** (0.8068 / 0.7657) | 0.5834 | 5.56× (4.54 / 6.58) | 19.5 (27 / 12) | 0 / 0 |
+| 4 | forward | 4 | **198.1** | 182.8 / 213.4 | 260.2 | **0.7648** (0.8065 / 0.7230) | 0.5172 | 4.25× (3.72 / 4.77) | 11.5 (19 / 4) | 0 / 0 |
+| 4 | reverse | 1 | **204.6** | 209.9 / 199.2 | 240.6 | **1.0000** (1.0000 / 1.0000) | 1.0000 | 1.00× (1.00 / 1.00) | 34.5 (62 / 7) | 0 / 0 |
+| 4 | reverse | 2 | **220.3** | 222.6 / 218.0 | 237.2 | **0.9324** (0.9711 / 0.8937) | 0.8833 | 1.73× (1.42 / 2.05) | 23.0 (14 / 32) | 0 / 0 |
+| 4 | reverse | 3 | **263.7** | 254.5 / 272.9 | 277.0 | **0.7727** (0.7753 / 0.7700) | 0.5492 | 5.13× (4.47 / 5.80) | 149.5 (189 / 110) | 0 / 0 |
+| 4 | reverse | 4 | **278.0** | 268.7 / 287.3 | 270.1 | **0.7669** (0.7305 / 0.8032) | 0.4797 | 4.51× (4.22 / 4.80) | 26.0 (23 / 29) | 0 / 0 |
+| 6 | forward | 1 | **228.6** | 207.8 / 249.3 | 225.2 | **1.0000** (1.0000 / 1.0000) | 1.0000 | 1.00× (1.00 / 1.00) | 7.5 (5 / 10) | 0 / 0 |
+| 6 | forward | 2 | **252.9** | 239.9 / 266.0 | 239.2 | **0.8108** (0.8522 / 0.7695) | 0.8846 | 2.92× (2.43 / 3.42) | 36.0 (53 / 19) | 0 / 0 |
+| 6 | forward | 3 | **254.8** | 226.6 / 282.9 | 272.7 | **0.8063** (0.9200 / 0.6925) | 0.6190 | 4.18× (2.16 / 6.20) | 16.5 (9 / 24) | 0 / 0 |
+| 6 | forward | 4 | **252.9** | 244.1 / 261.6 | 252.7 | **0.7391** (0.8560 / 0.6223) | 0.5512 | 5.06× (3.30 / 6.83) | 32.5 (46 / 19) | 0 / 0 |
+| 6 | reverse | 1 | **226.9** | 217.9 / 236.0 | 222.1 | **1.0000** (1.0000 / 1.0000) | 1.0000 | 1.00× (1.00 / 1.00) | 3.5 (4 / 3) | 0 / 0 |
+| 6 | reverse | 2 | **252.1** | 244.2 / 260.0 | 233.7 | **0.8842** (0.8785 / 0.8900) | 0.9700 | 2.13× (2.18 / 2.08) | 14.5 (10 / 19) | 0 / 0 |
+| 6 | reverse | 3 | **259.9** | 247.3 / 272.4 | 261.2 | **0.7541** (0.8755 / 0.6328) | 0.8086 | 5.16× (2.69 / 7.63) | 22.5 (29 / 16) | 0 / 0 |
+| 6 | reverse | 4 | **268.1** | 258.3 / 277.9 | 259.7 | **0.8604** (0.8220 / 0.8988) | 0.7568 | 3.75× (4.60 / 2.91) | 83.0 (115 / 51) | 0 / 0 |
+
+### Key Diagnostic Takeaways (`n = 2`)
+
+- **Every `N=4` run across `S1` and `S2` beat Milestone 1** in JFI, `max/min`, and retransmits (`N=4` retransmits dropped `917 → 153.0`, `−83.3%`).
+- **`W=6` showed no throughput regression** across `n = 2` (`N=1` fwd `228.6` vs `225.2`, `N=1` rev `226.9` vs `222.1`, `N=4` fwd `252.9` vs `252.7`, `N=4` rev `268.1` vs `259.7`), and `W=4` reverse `N=4` beat Milestone 1 (`278.0` vs `270.1 Mbps`, peaking at `287.3 Mbps` in `S2`).
+- **`W=4` forward `N=4` (`198.1` vs `260.2 Mbps`) and `W=4` `N=1` dipped consistently**, consistent with the over-share BQL soft cap (`LINK_BACKPRESSURE_LOW_WATER = 96`) under-filling when worker headroom is tighter.
+- **Run-to-run variance (`S1` vs `S2` at `W=6` fwd `N=4`: `0.8560` vs `0.6223`)** isolates the remaining bottlenecks: `Endpoint` ACK HOL (`#4`) and birthday-paradox intro collisions (`#5`). `T1`–`T4` should still be re-run before finalizing single-stream throughput conclusions.
+
+### Follow-Up: Tuning + Fixes 4–6 (`fairness-fixes-4-6-s1.json`)
+
+- Relaxing the over-share BQL ceiling to `MAX_LINK_INFLIGHT_OVERSHARE = 112` (restoring 16-message hysteresis above `LINK_BACKPRESSURE_LOW_WATER = 96`), splitting TCP ACKs onto a dedicated `m_OrderedAckSend` lane, spreading pivots/return paths + per-`(PathID_t, flowKey)` queueing, and reducing `Gather`/`Wakeup` `MaxBatchQuantum` to `4` recovered `W=4` `N=4` forward from **`198.1 → 263.8 Mbps`** (`+33.2%`), pushed mean `N=4` aggregate to an all-time high of **`267.1 Mbps`**, and cut `N=4` `RetransSegs` to **`96`** (`−89.5%` vs Milestone 1) at mean `N=4` JFI **`0.7848`** with `0` drops and `0` timeouts.
+- New `TcpExt` reordering telemetry in `fairness-bench.py` revealed that **`476 / 712` (`66.9%`)** of `TCPFastRetrans` across the sweep were spurious reordering (`TCPDSACKRecv`, up to `261/266` on `W=6` reverse `N=2`), isolating IWP TX fragment-interleaving and out-of-`rxid` RX delivery as the next target. See [`fairness-report.md`](fairness-report.md#6-tuning--fixes-46-fairness-fixes-4-6-s1json--tcpext-reordering-audit).
+
+### Follow-Up: HEAD `cdc5ac3fb` Contiguous IWP TX + 1-bit Tunnel CE (`n = 2`)
+
+Rebuilt `llarp:testnet` from HEAD `cdc5ac3fb` and ran **`n = 2` independent multi-client fairness sweeps** (`fairness-ecn-s1.json`, `fairness-ecn-s2.json`) on `2026-12-27`. Full tables: [`fairness-report.md`](fairness-report.md#7-head-cdc5ac3fb-contiguous-iwp-tx--1-bit-tunnel-ce-n--2).
+
+All **32 `iperf3` tests** completed with **`0` UDP/TUN/`eth0` drops** and **`0` `TCPTimeouts`**.
+
+- **Throughput recovered vs IWP-order `n=2`**: mean `N=1` **`185.7 → 215.1 Mbps`**, mean `N=4` **`236.2 → 258.0 Mbps`** (`S1 = 254.1`, `S2 = 261.9`). Versus Fixes 4–6, `N=1` matched (`215.1` vs `215.8`) and `N=4` sat `3.4%` lower (`258.0` vs `267.1`).
+- **Mean total `RetransSegs` / sweep**: **`511.5`** (`S1 = 308`, `S2 = 715`), down from Fixes 4–6 `740` and IWP-order `1,225`. Mean `N=4` `RetransSegs` / sweep rose to **`307.5`** (`105 / 510`), driven by `S2` `W=6` reverse `N=4` (`329` retransmits, `315` DSACK).
+- **Mean `N=4` JFI**: **`0.6731`** (`S1 = 0.6849`, `S2 = 0.6613`) vs Fixes 4–6 `0.7848` and IWP-order `0.7420`. Mean `N=4` `max/min` **`6.73×`**. Best HEAD `N=4` JFI is `0.8123` (`S1` `W=4` forward).
+- **Spurious reordering remains**: **`650 / 962` (`67.6%`)** of HEAD `TCPFastRetrans` were `TCPDSACKRecv`. `S1` `W=6` reverse `N=1` recorded `92` retransmits with `83` DSACK / `82` TS-reorder on a single stream.
+
+---
+
 ## Raw Per-Run Data (16 Runs)
 
 | Sample | Workers | Ready (s) | T1 (Mbps) | T2 (Mbps) | T3 (Mbps) | T4 (Mbps) | wCPU T1/T4 (%) | Host CPU T1/T4 (%) | `in` `vctx/s` | `out1` `vctx/s` | OOO | Retx | TO | Drops |
@@ -204,5 +268,5 @@ podman exec testnet-client-outbound-1 iperf3 -c "$ADDR" -p 5201 -t 10
 podman compose -f contrib/docker/testnet/docker-compose.yml down -v
 
 # Run the multi-client fairness harness (forward + reverse, N=1..4, W=4 and W=6)
-python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-intro-ack.json
+python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-ecn-s2.json
 ```

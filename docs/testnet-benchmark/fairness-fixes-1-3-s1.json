@@ -1,0 +1,324 @@
+{
+  "commit": "4e9b2c4e5",
+  "date": "2026-12-27",
+  "workers": [
+    4,
+    6
+  ],
+  "max_clients": 4,
+  "duration_s": 10,
+  "runs": [
+    {
+      "workers": 4,
+      "direction": "forward",
+      "ready_s": 33.2,
+      "n_clients": 1,
+      "aggregate_mbps": 215.2,
+      "per_client_mbps": [
+        215.2
+      ],
+      "jains_fairness_index": 1.0,
+      "max_min_ratio": 1.0,
+      "host_cpu": 68.3,
+      "in_total_cpu": 243.4,
+      "ofo": 1874,
+      "retrans": 7,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "direction": "forward",
+      "ready_s": 33.2,
+      "n_clients": 2,
+      "aggregate_mbps": 249.1,
+      "per_client_mbps": [
+        182.6,
+        66.5
+      ],
+      "jains_fairness_index": 0.8215,
+      "max_min_ratio": 2.75,
+      "host_cpu": 74.6,
+      "in_total_cpu": 278.7,
+      "ofo": 2572,
+      "retrans": 10,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "direction": "forward",
+      "ready_s": 33.2,
+      "n_clients": 3,
+      "aggregate_mbps": 239.9,
+      "per_client_mbps": [
+        115.7,
+        98.7,
+        25.5
+      ],
+      "jains_fairness_index": 0.8068,
+      "max_min_ratio": 4.54,
+      "host_cpu": 79.6,
+      "in_total_cpu": 262.2,
+      "ofo": 1421,
+      "retrans": 27,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "direction": "forward",
+      "ready_s": 33.2,
+      "n_clients": 4,
+      "aggregate_mbps": 182.8,
+      "per_client_mbps": [
+        22.2,
+        82.6,
+        39.6,
+        38.4
+      ],
+      "jains_fairness_index": 0.8065,
+      "max_min_ratio": 3.72,
+      "host_cpu": 84.4,
+      "in_total_cpu": 194.7,
+      "ofo": 1309,
+      "retrans": 19,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "direction": "reverse",
+      "ready_s": 32.5,
+      "n_clients": 1,
+      "aggregate_mbps": 209.9,
+      "per_client_mbps": [
+        209.9
+      ],
+      "jains_fairness_index": 1.0,
+      "max_min_ratio": 1.0,
+      "host_cpu": 71.5,
+      "in_total_cpu": 206.9,
+      "ofo": 2411,
+      "retrans": 62,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "direction": "reverse",
+      "ready_s": 32.5,
+      "n_clients": 2,
+      "aggregate_mbps": 222.6,
+      "per_client_mbps": [
+        92.1,
+        130.5
+      ],
+      "jains_fairness_index": 0.9711,
+      "max_min_ratio": 1.42,
+      "host_cpu": 78.6,
+      "in_total_cpu": 219.7,
+      "ofo": 1013,
+      "retrans": 14,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "direction": "reverse",
+      "ready_s": 32.5,
+      "n_clients": 3,
+      "aggregate_mbps": 254.5,
+      "per_client_mbps": [
+        143.5,
+        78.9,
+        32.1
+      ],
+      "jains_fairness_index": 0.7753,
+      "max_min_ratio": 4.47,
+      "host_cpu": 82.5,
+      "in_total_cpu": 245.1,
+      "ofo": 3758,
+      "retrans": 189,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 4,
+      "direction": "reverse",
+      "ready_s": 32.5,
+      "n_clients": 4,
+      "aggregate_mbps": 268.7,
+      "per_client_mbps": [
+        26.5,
+        111.5,
+        104.3,
+        26.4
+      ],
+      "jains_fairness_index": 0.7305,
+      "max_min_ratio": 4.22,
+      "host_cpu": 82.4,
+      "in_total_cpu": 252.7,
+      "ofo": 6470,
+      "retrans": 23,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "direction": "forward",
+      "ready_s": 48.2,
+      "n_clients": 1,
+      "aggregate_mbps": 207.8,
+      "per_client_mbps": [
+        207.8
+      ],
+      "jains_fairness_index": 1.0,
+      "max_min_ratio": 1.0,
+      "host_cpu": 72.9,
+      "in_total_cpu": 236.1,
+      "ofo": 1378,
+      "retrans": 5,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "direction": "forward",
+      "ready_s": 48.2,
+      "n_clients": 2,
+      "aggregate_mbps": 239.9,
+      "per_client_mbps": [
+        70.0,
+        169.9
+      ],
+      "jains_fairness_index": 0.8522,
+      "max_min_ratio": 2.43,
+      "host_cpu": 78.3,
+      "in_total_cpu": 265.9,
+      "ofo": 2192,
+      "retrans": 53,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "direction": "forward",
+      "ready_s": 48.2,
+      "n_clients": 3,
+      "aggregate_mbps": 226.6,
+      "per_client_mbps": [
+        101.2,
+        78.5,
+        46.9
+      ],
+      "jains_fairness_index": 0.92,
+      "max_min_ratio": 2.16,
+      "host_cpu": 81.3,
+      "in_total_cpu": 249.4,
+      "ofo": 817,
+      "retrans": 9,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "direction": "forward",
+      "ready_s": 48.2,
+      "n_clients": 4,
+      "aggregate_mbps": 244.1,
+      "per_client_mbps": [
+        82.2,
+        87.4,
+        48.0,
+        26.5
+      ],
+      "jains_fairness_index": 0.856,
+      "max_min_ratio": 3.3,
+      "host_cpu": 82.3,
+      "in_total_cpu": 262.1,
+      "ofo": 1210,
+      "retrans": 46,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "direction": "reverse",
+      "ready_s": 32.7,
+      "n_clients": 1,
+      "aggregate_mbps": 217.9,
+      "per_client_mbps": [
+        217.9
+      ],
+      "jains_fairness_index": 1.0,
+      "max_min_ratio": 1.0,
+      "host_cpu": 74.2,
+      "in_total_cpu": 205.6,
+      "ofo": 1197,
+      "retrans": 4,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "direction": "reverse",
+      "ready_s": 32.7,
+      "n_clients": 2,
+      "aggregate_mbps": 244.2,
+      "per_client_mbps": [
+        167.5,
+        76.7
+      ],
+      "jains_fairness_index": 0.8785,
+      "max_min_ratio": 2.18,
+      "host_cpu": 78.9,
+      "in_total_cpu": 235.0,
+      "ofo": 3170,
+      "retrans": 10,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "direction": "reverse",
+      "ready_s": 32.7,
+      "n_clients": 3,
+      "aggregate_mbps": 247.3,
+      "per_client_mbps": [
+        45.1,
+        81.0,
+        121.2
+      ],
+      "jains_fairness_index": 0.8755,
+      "max_min_ratio": 2.69,
+      "host_cpu": 80.4,
+      "in_total_cpu": 238.1,
+      "ofo": 1650,
+      "retrans": 29,
+      "timeouts": 0,
+      "drops": 0
+    },
+    {
+      "workers": 6,
+      "direction": "reverse",
+      "ready_s": 32.7,
+      "n_clients": 4,
+      "aggregate_mbps": 258.3,
+      "per_client_mbps": [
+        22.8,
+        54.2,
+        104.8,
+        76.5
+      ],
+      "jains_fairness_index": 0.822,
+      "max_min_ratio": 4.6,
+      "host_cpu": 82.4,
+      "in_total_cpu": 242.8,
+      "ofo": 970,
+      "retrans": 115,
+      "timeouts": 0,
+      "drops": 0
+    }
+  ]
+}

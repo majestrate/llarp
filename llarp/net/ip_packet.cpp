@@ -1105,6 +1105,85 @@ namespace llarp::net
     return make_udp(src.getIP(), src.port(), dst.getIP(), dst.port(), udp_body);
   }
 
+  uint8_t
+  ExtractPacketECN(std::span<const byte_t> pkt) noexcept
+  {
+    if (pkt.empty())
+      return 0;
+    const auto version = static_cast<uint8_t>(static_cast<unsigned>(pkt[0]) >> 4U);
+    if (version == 4U)
+    {
+      if (pkt.size() < sizeof(ip_header))
+        return 0;
+      return static_cast<uint8_t>(static_cast<unsigned>(pkt[1]) & 0x03U);
+    }
+    if (version == 6U)
+    {
+      if (pkt.size() < sizeof(ipv6_header))
+        return 0;
+      // IPv6 Traffic Class spans bits [4..11] of the first 32-bit word; its lower 2 ECN bits
+      // occupy bits [5:4] of byte 1.
+      return static_cast<uint8_t>((static_cast<unsigned>(pkt[1]) >> 4U) & 0x03U);
+    }
+    return 0;
+  }
+
+  uint8_t
+  IPPacket::ECN() const noexcept
+  {
+    return ExtractPacketECN(ConstBuffer());
+  }
+
+  bool
+  IPPacket::MarkECNCE() noexcept
+  {
+    if (IsV4())
+    {
+      const uint8_t oldTos = _buf[1];
+      const auto ecn = static_cast<uint8_t>(static_cast<unsigned>(oldTos) & 0x03U);
+      if (ecn == 0x00U)
+        return false;
+      if (ecn == 0x03U)
+        return true;
+
+      const auto newTos = static_cast<uint8_t>((static_cast<unsigned>(oldTos) & 0xFCU) | 0x03U);
+      // RFC 1624 Eq. 3 incremental IPv4 header checksum update for the first 16-bit header word
+      // [byte0, tos] in network byte order.
+      ip_header hdr = read_v4_header(*this);
+      const uint32_t oldWord =
+          (static_cast<uint32_t>(_buf[0]) << 8U) | static_cast<uint32_t>(oldTos);
+      const uint32_t newWord =
+          (static_cast<uint32_t>(_buf[0]) << 8U) | static_cast<uint32_t>(newTos);
+      uint32_t sum = (static_cast<uint32_t>(~ntohs(hdr.check)) & 0xFFFFU)
+          + (static_cast<uint32_t>(~oldWord) & 0xFFFFU) + newWord;
+      sum = (sum & 0xFFFFU) + (sum >> 16U);
+      sum = (sum & 0xFFFFU) + (sum >> 16U);
+      hdr.tos = newTos;
+      hdr.check = htons(static_cast<uint16_t>(~sum & 0xFFFFU));
+      write_v4_header(*this, hdr);
+      return true;
+    }
+    if (IsV6())
+    {
+      const auto ecn = static_cast<uint8_t>((static_cast<unsigned>(_buf[1]) >> 4U) & 0x03U);
+      if (ecn == 0x00U)
+        return false;
+      if (ecn == 0x03U)
+        return true;
+      _buf[1] = static_cast<byte_t>((static_cast<unsigned>(_buf[1]) & 0xCFU) | 0x30U);
+      return true;
+    }
+    return false;
+  }
+
+  bool
+  IPPacket::ApplyTunnelECN(bool ce_marked) noexcept
+  {
+    if (not ce_marked)
+      return true;
+    return MarkECNCE();
+  }
+
   bool
   IsSmallTCPControlPacket(std::span<const byte_t> pkt) noexcept
   {

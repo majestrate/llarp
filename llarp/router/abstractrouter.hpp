@@ -299,7 +299,10 @@ namespace llarp
 
     virtual runtime::Task<bool>
     ParseRoutingMessageBuffer(
-        std::span<const byte_t> buf, routing::IMessageHandler* h, const PathID_t& rxid) = 0;
+        std::span<const byte_t> buf,
+        routing::IMessageHandler* h,
+        const PathID_t& rxid,
+        byte_t tunnel_flags = 0) = 0;
 
     /// count the number of service nodes we are connected to
     virtual size_t

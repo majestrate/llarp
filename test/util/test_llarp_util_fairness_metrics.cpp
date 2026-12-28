@@ -52,4 +52,15 @@ TEST_CASE("Fairness metrics evaluate equal and skewed allocations accurately", "
   const std::array<double, 2> starved{0.0, 250.0};
   REQUIRE(JainsFairnessIndex(starved) == Approx(0.5));
   REQUIRE(MaxMinRatio(starved) == 0.0);
+
+  // Negative samples are clamped to 0.0 in JFI and summary, and yield 0.0 MaxMinRatio.
+  const std::array<double, 2> withNeg{-10.0, 100.0};
+  CHECK(JainsFairnessIndex(withNeg) == Approx(0.5));
+  CHECK(MaxMinRatio(withNeg) == 0.0);
+  const auto negSummary = ComputeFairnessSummary(withNeg);
+  CHECK(negSummary.jainsIndex == Approx(0.5));
+  CHECK(negSummary.maxMinRatio == 0.0);
+  CHECK(negSummary.min == 0.0);
+  CHECK(negSummary.max == 100.0);
+  CHECK(negSummary.sum == 100.0);
 }

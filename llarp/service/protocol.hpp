@@ -41,6 +41,8 @@ namespace llarp::service
     ConvoTag tag{};
     uint64_t seqno = 0;
     uint64_t version = llarp::constants::proto_version;
+    /// Local-only inbound TunnelNonce ECN/flags byte propagated from the outer relay v1 frame.
+    byte_t tunnel_flags = 0;
 
     /// encode metainfo for lmq endpoint auth
     std::vector<char>

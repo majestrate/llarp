@@ -26,6 +26,7 @@ namespace llarp::routing
         std::span<const byte_t> buf,
         IMessageHandler* handler,
         const PathID_t& from,
-        AbstractRouter* r);
+        AbstractRouter* r,
+        byte_t tunnel_flags = 0);
   };
 }  // namespace llarp::routing

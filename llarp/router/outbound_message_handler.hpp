@@ -118,16 +118,35 @@ namespace llarp
     struct MessageQueueEntry
     {
       uint16_t priority;
+      /// Byte offset of Y[TUNNEL_NONCE_FLAGS_INDEX] inside `message` for relay v1 frames (0 =
+      /// none), enabling O(1) in-place ECN CE marking on CoDel congestion without re-encoding.
+      uint32_t tunnelFlagsOffset = 0;
       uint64_t seqno = 0;
       std::vector<byte_t> message;
       SendWaiter* waiter = nullptr;
       PathID_t pathid;
+      uint64_t flowKey = 0;
       RouterID router;
       LinkLayer_ptr link;
       util::CoDelState::TimePoint enqueuedAt{};
 
       bool
       operator>(const MessageQueueEntry& other) const;
+    };
+
+    struct QueueKey
+    {
+      PathID_t pathid{};
+      uint64_t flowKey{0};
+
+      bool
+      operator==(const QueueKey& other) const noexcept = default;
+    };
+
+    struct QueueKeyHash
+    {
+      size_t
+      operator()(const QueueKey& key) const noexcept;
     };
 
     using MessageQueueStats = OutboundQueueStats;
@@ -235,11 +254,24 @@ namespace llarp
 
     std::unordered_map<RouterID, MessageQueue> pendingSessionMessageQueues GUARDED_BY(_mutex);
 
-    std::unordered_map<PathID_t, MessageQueue> outboundMessageQueues;
+    std::unordered_map<QueueKey, MessageQueue, QueueKeyHash> outboundMessageQueues;
 
-    std::unordered_map<PathID_t, util::CoDelState> m_PathCoDel;
+    std::unordered_map<QueueKey, util::CoDelState, QueueKeyHash> m_PathCoDel;
+    std::unordered_map<QueueKey, util::TunnelCEMixer, QueueKeyHash> m_PathCEMixer;
+    std::unordered_map<QueueKey, size_t, QueueKeyHash> m_PathDeficit;
 
-    std::queue<PathID_t> roundRobinOrder;
+    struct PathLoadState
+    {
+      RouterID peer{};
+      double bytes{0.0};
+      util::CoDelState::TimePoint lastUpdate{};
+    };
+    std::unordered_map<QueueKey, PathLoadState, QueueKeyHash> m_PathLoad;
+
+    static void
+    DecayPathLoad(PathLoadState& state, util::CoDelState::TimePoint now) noexcept;
+
+    std::queue<QueueKey> roundRobinOrder;
 
     struct CachedSession
     {
@@ -249,10 +281,20 @@ namespace llarp
     };
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
     std::unordered_set<RouterID> m_RefreshingSessions;
+    std::unordered_map<RouterID, util::CoDelState::TimePoint> m_SessionRefreshRetryAt;
     std::unordered_map<RouterID, size_t> m_PendingDispatched;
     std::unordered_set<RouterID> m_DeferredPeers;
 
     MessageQueueStats m_queueStats;
+    util::CoDelState::TimePoint m_LastStatsLogAt{};
+    uint64_t m_LastLoggedDropped{0};
+    uint64_t m_LastLoggedTailDropped{0};
+    uint64_t m_LastLoggedCodelDropped{0};
+    uint64_t m_LastLoggedCodelEcnMarked{0};
+    uint64_t m_LastLoggedCodelEcnEmitted{0};
+    uint64_t m_LastLoggedCodelEcnSuppressed{0};
+    uint64_t m_LastLoggedBackpressureStalls{0};
+    uint64_t m_LastLoggedSmallProtected{0};
     util::ContentionKiller m_Killer;
     AbstractRouter* _router;
     std::atomic<uint64_t> m_NextSeqNo{0};
@@ -266,7 +308,7 @@ namespace llarp
 
     // paths cannot have pathid "0", so it can be used as the "pathid"
     // for non-traffic (control) messages, so they can be prioritized.
-    static const PathID_t zeroID;
+    static const QueueKey zeroKey;
   };
 
 }  // namespace llarp

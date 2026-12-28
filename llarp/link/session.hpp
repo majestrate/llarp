@@ -27,6 +27,7 @@ namespace llarp
 
     uint64_t totalAckedTX = 0;
     uint64_t totalDroppedTX = 0;
+    uint64_t totalDroppedRX = 0;
     uint64_t totalInFlightTX = 0;
     uint64_t totalRetransmitsTX = 0;
   };
