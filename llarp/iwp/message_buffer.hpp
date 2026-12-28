@@ -5,6 +5,7 @@
 #include <llarp/util/aligned.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/types.hpp>
+#include <optional>
 
 namespace llarp::iwp
 {
@@ -71,7 +72,8 @@ namespace llarp::iwp
     FlushUnAcked(
         std::function<void(ILinkSession::Packet_t)> sendpkt,
         llarp_time_t now,
-        bool resend_xmit = false);
+        bool resend_xmit = false,
+        std::optional<size_t> max_frag_idx = std::nullopt);
 
     bool
     ShouldFlush(llarp_time_t now) const;

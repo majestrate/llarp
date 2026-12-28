@@ -125,17 +125,20 @@ namespace llarp
     void
     UnmapAddr(const SockAddr& addr);
 
+    void
+    UnmapAddr(const SockAddr& addr, const RouterID& expected);
+
     runtime::Task<void>
     SendTo_LL(const SockAddr& to, std::span<const byte_t> pkt);
 
-    runtime::Task<void>
+    runtime::Task<bool>
     SendManyTo_LL(const SockAddr& to, std::span<const std::span<const byte_t>> pkts);
 
     template <std::ranges::input_range Range>
       requires(
           not std::same_as<std::remove_cvref_t<Range>, std::span<const std::span<const byte_t>>>
           and std::convertible_to<std::ranges::range_reference_t<Range>, std::span<const byte_t>>)
-    runtime::Task<void>
+    runtime::Task<bool>
     SendManyTo_LL(const SockAddr& to, Range&& pkts)
     {
       if constexpr (
@@ -143,7 +146,7 @@ namespace llarp
           and std::
               same_as<std::remove_cv_t<std::ranges::range_value_t<Range>>, std::span<const byte_t>>)
       {
-        co_await SendManyTo_LL(to, std::span<const std::span<const byte_t>>{pkts});
+        co_return co_await SendManyTo_LL(to, std::span<const std::span<const byte_t>>{pkts});
       }
       else
       {
@@ -152,7 +155,7 @@ namespace llarp
           batch.reserve(std::ranges::size(pkts));
         for (const auto& pkt : pkts)
           batch.emplace_back(pkt);
-        co_await SendManyTo_LL(to, std::span<const std::span<const byte_t>>{batch});
+        co_return co_await SendManyTo_LL(to, std::span<const std::span<const byte_t>>{batch});
       }
     }
 

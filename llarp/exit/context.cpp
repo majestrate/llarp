@@ -99,7 +99,7 @@ namespace llarp::exit
     if (m_Exits.find(name) != m_Exits.end())
       throw std::invalid_argument{fmt::format("An exit with name {} already exists", name)};
 
-    auto endpoint = std::make_unique<handlers::ExitEndpoint>(name, m_Router);
+    auto endpoint = std::make_shared<handlers::ExitEndpoint>(name, m_Router);
     endpoint->Configure(networkConfig, dnsConfig);
 
     // add endpoint

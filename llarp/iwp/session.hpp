@@ -10,10 +10,10 @@
 #include <set>
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 
 #include <llarp/util/priority_queue.hpp>
 #include <llarp/util/replay_filter.hpp>
+#include <llarp/util/rotating_bloom_filter.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/runtime/actor.hpp>
 
@@ -79,17 +79,14 @@ namespace llarp::iwp
     void
     FlushQueuedMessages() override;
 
-    runtime::Task<void>
-    Send_LL(std::span<const byte_t> pkt);
-
-    runtime::Task<void>
+    runtime::Task<bool>
     SendMany_LL(std::span<const std::span<const byte_t>> pkts);
 
     template <std::ranges::input_range Range>
       requires(
           not std::same_as<std::remove_cvref_t<Range>, std::span<const std::span<const byte_t>>>
           and std::convertible_to<std::ranges::range_reference_t<Range>, std::span<const byte_t>>)
-    runtime::Task<void>
+    runtime::Task<bool>
     SendMany_LL(Range&& pkts)
     {
       if constexpr (
@@ -97,7 +94,7 @@ namespace llarp::iwp
           and std::
               same_as<std::remove_cv_t<std::ranges::range_value_t<Range>>, std::span<const byte_t>>)
       {
-        co_await SendMany_LL(std::span<const std::span<const byte_t>>{pkts});
+        co_return co_await SendMany_LL(std::span<const std::span<const byte_t>>{pkts});
       }
       else
       {
@@ -106,7 +103,7 @@ namespace llarp::iwp
           batch.reserve(std::ranges::size(pkts));
         for (const auto& pkt : pkts)
           batch.emplace_back(pkt);
-        co_await SendMany_LL(std::span<const std::span<const byte_t>>{batch});
+        co_return co_await SendMany_LL(std::span<const std::span<const byte_t>>{batch});
       }
     }
 
@@ -135,6 +132,9 @@ namespace llarp::iwp
 
     void
     ClearPlaintextQueued();
+
+    bool
+    HasPendingPlaintext() const noexcept;
 
     runtime::Task<bool>
     SendKeepAlive() override;
@@ -187,12 +187,6 @@ namespace llarp::iwp
     HandleLIM(const LinkIntroMessage& msg) override;
 
     runtime::Task<void>
-    VerifiedMessage(uint64_t msgid);
-
-    void
-    DropMessage(uint64_t msgid);
-
-    runtime::Task<void>
     TriggerHashGen();
 
     runtime::Task<void>
@@ -203,9 +197,6 @@ namespace llarp::iwp
 
     void
     QueueHashedMessage(OutboundMessage& msg);
-
-    void
-    RecvHashed(const OutboundMessage& msg);
     using PlaintextEvent_t = std::pair<uint64_t, Packet_t>;
 
    private:
@@ -249,6 +240,8 @@ namespace llarp::iwp
       std::atomic<uint64_t> totalAckedTX{0};
       std::atomic<uint64_t> totalDroppedTX{0};
       std::atomic<uint64_t> totalDroppedRX{0};
+      std::atomic<uint64_t> totalDroppedTXPackets{0};
+      std::atomic<uint64_t> totalDroppedRXPackets{0};
       std::atomic<uint64_t> totalInFlightTX{0};
       std::atomic<uint64_t> totalRetransmitsTX{0};
 
@@ -262,6 +255,8 @@ namespace llarp::iwp
             .totalAckedTX = totalAckedTX.load(std::memory_order_relaxed),
             .totalDroppedTX = totalDroppedTX.load(std::memory_order_relaxed),
             .totalDroppedRX = totalDroppedRX.load(std::memory_order_relaxed),
+            .totalDroppedTXPackets = totalDroppedTXPackets.load(std::memory_order_relaxed),
+            .totalDroppedRXPackets = totalDroppedRXPackets.load(std::memory_order_relaxed),
             .totalInFlightTX = totalInFlightTX.load(std::memory_order_relaxed),
             .totalRetransmitsTX = totalRetransmitsTX.load(std::memory_order_relaxed),
         };
@@ -295,13 +290,27 @@ namespace llarp::iwp
     std::unordered_map<uint64_t, OutboundMessage> m_TXMsgs;
     std::atomic<size_t> m_TXBacklog{0};
     std::atomic<bool> m_Backpressured{false};
+    static constexpr size_t DeferredTXQueueSize = 512;
+    static constexpr llarp_time_t PacketReplayRotateInterval = 30s;
+    static constexpr size_t PacketReplayNumWords = 4096;
+    static constexpr size_t PacketReplayNumHashes = 7;
+    static constexpr size_t PacketReplayMaxItems = 5500;
+
     std::atomic<uint64_t> m_DeferredUDPCount{0};
+    std::atomic<bool> m_DeferredDrainScheduled{false};
+    thread::Queue<std::vector<Packet_t>> m_DeferredTX;
 
     void
     UpdateTXBacklog(bool notifyOnDrain) noexcept;
 
     /// sliding-window replay filter for completed/timed-out rxids
     util::ReplayFilter m_ReplayFilter;
+    /// bounded 2-generation Bloom filter rejecting replayed packet nonces/HMAC tags
+    util::RotatingBloomFilter m_PacketReplayFilter{
+        PacketReplayRotateInterval,
+        PacketReplayNumWords,
+        PacketReplayNumHashes,
+        PacketReplayMaxItems};
     /// rx messages to send in next round of multiacks
     util::descending_priority_queue<uint64_t> m_SendMACKs;
 
@@ -323,9 +332,7 @@ namespace llarp::iwp
     CryptoQueue_t m_DecryptNext;
 
     std::set<uint64_t> m_ToHash;
-    std::unordered_set<uint64_t> m_PendingHash;
     std::vector<ILinkSession::Message_t> m_VerifiedDeliverBatch;
-    std::vector<std::pair<uint64_t, InboundMessage>> m_PendingVerifyBatch;
 
     const SockAddr m_RemoteAddr;
     uint32_t m_ConsecutiveTXTimeouts = 0;
@@ -350,9 +357,6 @@ namespace llarp::iwp
     void
     maybe_queue_verify(Iter_t itr);
 
-    void
-    HandleGeneratedHash(const OutboundMessage&);
-
     runtime::Task<bool>
     HandleGotIntro(Packet_t pkt);
 
@@ -367,12 +371,6 @@ namespace llarp::iwp
 
     bool
     DecryptMessageInPlace(Packet_t& pkt);
-
-    runtime::Task<void>
-    HandleRecvMsgCompleted(InboundMessage& msg);
-
-    runtime::Task<void>
-    DeliverMessage(ILinkSession::Message_t data);
 
     runtime::Task<void>
     GenerateAndSendIntro();
@@ -412,15 +410,6 @@ namespace llarp::iwp
 
     void
     HandleMACK(const Packet_t& msg);
-
-    runtime::Task<void>
-    HashManyAsync(std::vector<OutboundMessage> msgs);
-
-    runtime::Task<void>
-    VerifyHashAsync(uint64_t msgid, InboundMessage msg);
-
-    runtime::Task<void>
-    VerifyManyAsync(std::vector<std::pair<uint64_t, InboundMessage>> batch);
   };
 
 }  // namespace llarp::iwp

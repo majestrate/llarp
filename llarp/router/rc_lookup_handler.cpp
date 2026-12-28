@@ -89,7 +89,7 @@ namespace llarp
   bool
   RCLookupHandler::LookupWaiter::await_suspend(std::coroutine_handle<> h)
   {
-    if (not owner._logicActor.on_actor() and not owner._logicActor.running())
+    if (not owner._logicActor.running())
     {
       outcome = RCRequestOutcome{std::nullopt, RCRequestResult::RouterNotFound};
       return false;
@@ -147,6 +147,25 @@ namespace llarp
   runtime::Task<void>
   RCLookupHandler::DoLookup(RouterID router)
   {
+    if (not _logicActor.running())
+    {
+      FinalizeRequest(router, nullptr, RCRequestResult::RouterNotFound);
+      co_return;
+    }
+    try
+    {
+      if (not co_await _logicActor.defer())
+      {
+        FinalizeRequest(router, nullptr, RCRequestResult::RouterNotFound);
+        co_return;
+      }
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      FinalizeRequest(router, nullptr, RCRequestResult::RouterNotFound);
+      co_return;
+    }
+
     // if we are a client try using the hidden service endpoints
     if (!isServiceNode)
     {
@@ -161,18 +180,30 @@ namespace llarp
       {
         if (auto res = co_await ep->LookupRouterAnon(router))
         {
-          co_await _logicActor.schedule();
+          if (not _logicActor.running() or not co_await _logicActor.schedule())
+          {
+            FinalizeRequest(router, nullptr, RCRequestResult::RouterNotFound);
+            co_return;
+          }
           co_await HandleDHTLookupResult(router, std::move(*res));
           co_return;
         }
       }
-      co_await _logicActor.schedule();
+      if (not _logicActor.running() or not co_await _logicActor.schedule())
+      {
+        FinalizeRequest(router, nullptr, RCRequestResult::RouterNotFound);
+        co_return;
+      }
       log::warning(logcat, "cannot lookup {} anonymously", router);
     }
 
     _routerLookupTimes[router] = std::chrono::steady_clock::now();
     auto res = co_await _dht->impl->LookupRouter(router);
-    co_await _logicActor.schedule();
+    if (not _logicActor.running() or not co_await _logicActor.schedule())
+    {
+      FinalizeRequest(router, nullptr, RCRequestResult::RouterNotFound);
+      co_return;
+    }
     if (not res)
     {
       _routerLookupTimes.erase(router);
@@ -541,7 +572,8 @@ namespace llarp
     for (auto* waiter : movedWaiters)
     {
       waiter->outcome = outcome;
-      waiter->handle.resume();
+      if (auto h = std::exchange(waiter->handle, {}))
+        h.resume();
     }
   }
 

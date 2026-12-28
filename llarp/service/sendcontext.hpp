@@ -10,6 +10,9 @@
 #include <llarp/util/thread/ordered_completion_queue.hpp>
 #include <llarp/util/thread/queue.hpp>
 
+#include <optional>
+#include <vector>
+
 namespace llarp::runtime
 {
   class Actor;
@@ -48,24 +51,35 @@ namespace llarp::service
     path::PathSet* const m_PathSet;
     IDataHandler* const m_DataHandler;
     Endpoint* const m_Endpoint;
+    enum class AuthState : uint8_t
+    {
+      None,
+      Pending,
+      Accepted,
+      Rejected,
+    };
+
     struct AuthWaiter
     {
       SendContext& owner;
       std::span<const byte_t> authdata{};
       AuthResult result{.code = AuthResultCode::eAuthFailed, .reason = "unknown reason"};
       std::coroutine_handle<> handle{};
+      bool resolved = false;
 
       bool
       await_ready() const noexcept;
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h);
 
       AuthResult
       await_resume() noexcept;
     };
 
-    AuthWaiter* m_AuthWaiter = nullptr;
+    AuthState m_AuthState = AuthState::None;
+    std::optional<AuthResult> m_AuthResult;
+    std::vector<AuthWaiter*> m_AuthWaiters;
     std::atomic<uint64_t> sequenceNo{0};
     llarp_time_t lastGoodSend = 0s;
     const llarp_time_t createdAt;
@@ -102,8 +116,17 @@ namespace llarp::service
     ConvoTag currentConvoTag;
     bool markedBad = false;
 
+    bool
+    AwaitingAuth() const noexcept
+    {
+      return m_AuthState == AuthState::Pending or not m_AuthWaiters.empty();
+    }
+
     void
     ResolveAuth(AuthResult result);
+
+    void
+    FailPendingAuth(AuthResult result);
 
     virtual bool
     ShiftIntroduction(bool rebuild = true);

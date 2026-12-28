@@ -65,3 +65,20 @@ TEST_CASE("established session decrypt still accepts same-sender lists")
   REQUIRE(decoded.size() == 2);
   CHECK(service::ProtocolMessage::MessagesFromSender(decoded, alice.pub));
 }
+
+TEST_CASE("ProtocolFrame::EncryptAndSign rejects empty message batches", "[service][protocol]")
+{
+  sodium::CryptoLibSodium crypto_impl;
+  CryptoManager manager(&crypto_impl);
+
+  service::Identity alice;
+  alice.RegenerateKeys();
+
+  SharedSecret sessionKey{};
+  Randomize(sessionKey);
+
+  std::deque<service::ProtocolMessage> empty;
+  service::ProtocolFrame frame;
+  Randomize(frame.N);
+  CHECK_FALSE(frame.EncryptAndSign(empty, sessionKey, alice));
+}

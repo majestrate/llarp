@@ -141,12 +141,20 @@ namespace llarp
     // Ensures execution continues on the event loop thread. If already invoked from within the
     // event loop thread this completes immediately without suspending; otherwise it suspends via
     // `schedule_soon()` to resume on the next event loop iteration.
+    //
+    // Best-effort hop: if the loop is stopping or its logic queue is full/disabled, execution may
+    // resume inline on the caller's thread. Callers that mutate event-loop-owned state after
+    // `co_await schedule()` MUST check `inEventLoop()` and abort cleanly if false.
     runtime::Task<void>
     schedule();
 
     // Suspends the calling coroutine and resumes it on the next event loop cycle; can be called
     // from any thread. Unlike `schedule()`, this always suspends even when called from the event
     // loop thread itself.
+    //
+    // Best-effort hop: if the loop is stopping or its logic queue is full/disabled, execution may
+    // resume inline on the caller's thread. Callers that mutate event-loop-owned state after
+    // `co_await schedule_soon()` MUST check `inEventLoop()` and abort cleanly if false.
     virtual runtime::Task<void>
     schedule_soon() = 0;
 

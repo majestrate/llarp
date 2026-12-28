@@ -11,12 +11,83 @@ namespace llarp::iwp
 {
   static auto logcat = log::Cat("iwp");
 
-  runtime::Task<void>
-  EncryptWorker::SendRemainingAsync(
-      std::shared_ptr<Session> session, std::vector<EncryptWorker::Packet_t> pkts)
+  void
+  EncryptWorker::EnqueueDeferredTX(
+      std::shared_ptr<Session> session, const EventLoop_ptr& loop, std::vector<Packet_t> pkts)
   {
-    co_await session->SendMany_LL(pkts);
-    session->m_DeferredUDPCount.fetch_sub(1, std::memory_order_release);
+    if (pkts.empty())
+      return;
+    const size_t pkt_count = pkts.size();
+    if (not loop or not loop->running())
+    {
+      session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+      session->m_Stats.totalDroppedTXPackets.fetch_add(pkt_count, std::memory_order_relaxed);
+      session->MarkBackpressured();
+      return;
+    }
+    session->m_DeferredUDPCount.fetch_add(1, std::memory_order_seq_cst);
+    if (session->m_DeferredTX.tryPushBack(std::move(pkts)) != thread::QueueReturn::Success)
+    {
+      session->m_DeferredUDPCount.fetch_sub(1, std::memory_order_seq_cst);
+      session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+      session->m_Stats.totalDroppedTXPackets.fetch_add(pkt_count, std::memory_order_relaxed);
+      session->MarkBackpressured();
+      static std::atomic<uint64_t> drops{0};
+      const auto n = drops.fetch_add(1, std::memory_order_relaxed) + 1;
+      if (n == 1 or (n % 100) == 0)
+        log::warning(
+            logcat,
+            "deferred udp tx queue full for {}, dropped batch of {} packets (total drops={})",
+            session->m_RemoteAddr,
+            pkt_count,
+            n);
+      return;
+    }
+    if (not session->m_DeferredDrainScheduled.exchange(true, std::memory_order_seq_cst))
+    {
+      loop->spawn(DrainDeferredTXAsync(std::move(session), loop));
+    }
+  }
+
+  runtime::Task<void>
+  EncryptWorker::DrainDeferredTXAsync(std::shared_ptr<Session> session, EventLoop_ptr loop)
+  {
+    // EventLoop::spawn runs synchronously up to the first suspension on the caller thread;
+    // always hop onto the event loop thread before draining or touching m_udp so deferred
+    // batches remain strictly FIFO.
+    co_await loop->schedule();
+    while (true)
+    {
+      while (auto maybe = session->m_DeferredTX.tryPopFront())
+      {
+        if (not loop->running())
+        {
+          session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+          session->m_Stats.totalDroppedTXPackets.fetch_add(
+              maybe->size(), std::memory_order_relaxed);
+          session->MarkBackpressured();
+          session->m_DeferredUDPCount.fetch_sub(1, std::memory_order_seq_cst);
+          continue;
+        }
+        const bool ok = co_await session->SendMany_LL(*maybe);
+        if (not ok)
+        {
+          session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+          session->m_Stats.totalDroppedTXPackets.fetch_add(
+              maybe->size(), std::memory_order_relaxed);
+          session->MarkBackpressured();
+        }
+        session->m_DeferredUDPCount.fetch_sub(1, std::memory_order_seq_cst);
+        if (not loop->inEventLoop() and loop->running())
+          co_await loop->schedule();
+      }
+      session->m_DeferredDrainScheduled.store(false, std::memory_order_seq_cst);
+      if (session->m_DeferredTX.empty()
+          or session->m_DeferredDrainScheduled.exchange(true, std::memory_order_seq_cst))
+      {
+        co_return;
+      }
+    }
   }
 
   void
@@ -63,7 +134,12 @@ namespace llarp::iwp
           const auto res = detail::udp_sendmmsg(*maybe_fd, session->m_RemoteAddr, spans);
           if (res.error)
           {
-            session->m_Stats.totalDroppedTX.fetch_add(pkts.size(), std::memory_order_relaxed);
+            // Count 1 dropped TX batch in totalDroppedTX to stay consistent with message-level
+            // accounting in Session, while tracking exact UDP packet drops in
+            // totalDroppedTXPackets.
+            session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+            session->m_Stats.totalDroppedTXPackets.fetch_add(
+                pkts.size(), std::memory_order_relaxed);
             session->MarkBackpressured();
             log::error(logcat, "could not send udp packets to {}", session->m_RemoteAddr);
             return;
@@ -89,11 +165,8 @@ namespace llarp::iwp
 
     if (not pkts.empty())
     {
-      if (auto loop = session->m_Parent->Loop(); loop and loop->running())
-      {
-        session->m_DeferredUDPCount.fetch_add(1, std::memory_order_release);
-        loop->spawn(SendRemainingAsync(std::move(session), std::move(pkts)));
-      }
+      auto loop = session->m_Parent->Loop();
+      EnqueueDeferredTX(std::move(session), std::move(loop), std::move(pkts));
     }
   }
 
@@ -125,8 +198,24 @@ namespace llarp::iwp
     auto& queue = *m_Shards[thread::ShardForPointer(session.get(), num_shards)];
     if (not queue.enabled())
       return;
-    queue.tryPushBack(
-        WorkItem{.session = std::move(ptr), .key = std::move(key), .pkts = std::move(pkts)});
+    const size_t pkt_count = pkts.size();
+    if (queue.tryPushBack(
+            WorkItem{.session = std::move(ptr), .key = std::move(key), .pkts = std::move(pkts)})
+        != thread::QueueReturn::Success)
+    {
+      session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+      session->m_Stats.totalDroppedTXPackets.fetch_add(pkt_count, std::memory_order_relaxed);
+      session->MarkBackpressured();
+      static std::atomic<uint64_t> drops{0};
+      const auto n = drops.fetch_add(1, std::memory_order_relaxed) + 1;
+      if (n == 1 or (n % 100) == 0)
+        log::warning(
+            logcat,
+            "encrypt worker queue full for {}, dropped batch of {} packets (total drops={})",
+            session->m_RemoteAddr,
+            pkt_count,
+            n);
+    }
   }
 
   void
@@ -147,6 +236,7 @@ namespace llarp::iwp
       {
       }
     }
+    m_Shards.clear();
   }
 
   EncryptWorker::~EncryptWorker()
@@ -192,7 +282,22 @@ namespace llarp::iwp
         log::debug(logcat, "decrypted from {}", session->m_RemoteAddr);
         if (session->m_PlaintextRecv.tryPushBack(Event_t{cur_seq, std::move(pkt)})
             == thread::QueueReturn::Success)
+        {
           decrypted_any = true;
+        }
+        else
+        {
+          session->m_Stats.totalDroppedRX.fetch_add(1, std::memory_order_relaxed);
+          session->m_Stats.totalDroppedRXPackets.fetch_add(1, std::memory_order_relaxed);
+          static std::atomic<uint64_t> drops{0};
+          const auto n = drops.fetch_add(1, std::memory_order_relaxed) + 1;
+          if (n == 1 or (n % 100) == 0)
+            log::warning(
+                logcat,
+                "plaintext recv queue full for {}, dropped packet (total drops={})",
+                session->m_RemoteAddr,
+                n);
+        }
       }
       if (decrypted_any)
       {
@@ -231,8 +336,23 @@ namespace llarp::iwp
     if (not queue.enabled())
       return;
     const auto seq_base = m_Seq.fetch_add(pkts.size(), std::memory_order_relaxed);
-    queue.tryPushBack(
-        WorkItem{.session = std::move(ptr), .pkts = std::move(pkts), .seq_base = seq_base});
+    const size_t pkt_count = pkts.size();
+    if (queue.tryPushBack(
+            WorkItem{.session = std::move(ptr), .pkts = std::move(pkts), .seq_base = seq_base})
+        != thread::QueueReturn::Success)
+    {
+      session->m_Stats.totalDroppedRX.fetch_add(1, std::memory_order_relaxed);
+      session->m_Stats.totalDroppedRXPackets.fetch_add(pkt_count, std::memory_order_relaxed);
+      static std::atomic<uint64_t> drops{0};
+      const auto n = drops.fetch_add(1, std::memory_order_relaxed) + 1;
+      if (n == 1 or (n % 100) == 0)
+        log::warning(
+            logcat,
+            "decrypt worker queue full for {}, dropped batch of {} packets (total drops={})",
+            session->m_RemoteAddr,
+            pkt_count,
+            n);
+    }
   }
 
   void
@@ -253,6 +373,7 @@ namespace llarp::iwp
       {
       }
     }
+    m_Shards.clear();
   }
 
   DecryptWorker::~DecryptWorker()

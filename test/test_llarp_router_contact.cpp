@@ -181,4 +181,21 @@ namespace llarp
     CHECK_THROWS(serialize::Decode(empty, bl));
   }
 
+  TEST_CASE("RouterContact::Clear clears signed_bt_dict", "[RC][RouterContact]")
+  {
+    RouterContact rc;
+    SecretKey sign;
+    cmanager.instance()->identity_keygen(sign);
+    SecretKey encr;
+    cmanager.instance()->encryption_keygen(encr);
+    rc.enckey = encr.toPublic();
+    rc.pubkey = sign.toPublic();
+    REQUIRE(rc.Sign(sign));
+    rc.signed_bt_dict = "d4:testi1ee";
+    REQUIRE_FALSE(rc.signed_bt_dict.empty());
+
+    rc.Clear();
+    REQUIRE(rc.signed_bt_dict.empty());
+  }
+
 }  // namespace llarp

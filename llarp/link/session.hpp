@@ -26,8 +26,14 @@ namespace llarp
     uint64_t totalPacketsRX = 0;
 
     uint64_t totalAckedTX = 0;
+    /// Dropped outbound messages / TX work items.
     uint64_t totalDroppedTX = 0;
+    /// Dropped inbound messages / RX work items.
     uint64_t totalDroppedRX = 0;
+    /// Dropped outbound UDP packets (e.g. sendmmsg error or TX queue overflow).
+    uint64_t totalDroppedTXPackets = 0;
+    /// Dropped inbound UDP packets (e.g. decrypt/plaintext queue overflow).
+    uint64_t totalDroppedRXPackets = 0;
     uint64_t totalInFlightTX = 0;
     uint64_t totalRetransmitsTX = 0;
   };

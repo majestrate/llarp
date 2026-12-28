@@ -138,6 +138,9 @@ namespace llarp::service
     void
     KeepAlive();
 
+    void
+    MarkInboundTrafficVerified(llarp_time_t now);
+
     bool
     ShouldKeepAlive(llarp_time_t now) const;
 

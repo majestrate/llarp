@@ -492,12 +492,21 @@ namespace llarp::sodium
     (void)challenge;
     bool ret = false;
 #ifdef HAVE_CRYPT
-    auto pos = pwhash.find_last_of('$');
-    auto settings = pwhash.substr(0, pos);
+    if (pwhash.size() < 2)
+      return false;
+    const auto pos = pwhash.find_last_of('$');
+    if (pos == 0)
+      return false;
+    // For modular crypt hashes ($id$salt$hash), strip the digest; for legacy DES, use the
+    // 2-char salt.
+    const auto settings = (pos == std::string::npos) ? pwhash.substr(0, 2) : pwhash.substr(0, pos);
     crypt_data data{};
-    if (char* ptr = crypt_r(challenge.c_str(), settings.c_str(), data))
+    if (char* ptr = crypt_r(challenge.c_str(), settings.c_str(), &data);
+        ptr != nullptr and ptr[0] != '*')
     {
-      ret = ptr == pwhash;
+      const std::string_view out{ptr};
+      ret = out.size() == pwhash.size()
+          and sodium_memcmp(out.data(), pwhash.data(), pwhash.size()) == 0;
     }
     llarp::Zero(std::span<byte_t>{reinterpret_cast<byte_t*>(&data), sizeof(data)});
 #endif

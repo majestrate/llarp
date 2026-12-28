@@ -89,7 +89,11 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_list_consumer& in, service::Capability& capability)
   {
-    capability = service::StringToCapability(in.consume_string());
+    const auto str = in.consume_string();
+    const auto maybe = service::MaybeStringToCapability(str);
+    if (not maybe)
+      throw bt_deserialize_invalid{fmt::format("unknown service capability: {}", str)};
+    capability = *maybe;
   }
 
   void
@@ -159,7 +163,10 @@ namespace llarp::serialize
     {
       auto list = in.consume_list_consumer();
       while (not list.is_finished())
-        decode(list, intro.capabilities.emplace_back());
+      {
+        if (auto cap = service::MaybeStringToCapability(list.consume_string()))
+          intro.capabilities.push_back(*cap);
+      }
     }
     if (in.skip_until("e"))
     {

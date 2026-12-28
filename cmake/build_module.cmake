@@ -76,8 +76,10 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND NOT ANDROID)
   if(DEPS_LLVM_RANLIB)
     set(deps_ranlib "${DEPS_LLVM_RANLIB}")
   endif()
-  # Keep vendored C programs off the GNU linker and libgcc.
-  set(deps_LDFLAGS "-fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind")
+  if(STATIC_LINK AND NOT APPLE)
+    # Keep vendored C programs off the GNU linker and libgcc.
+    set(deps_LDFLAGS "-fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind")
+  endif()
 endif()
 
 if(WITH_LTO)

@@ -15,10 +15,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <coroutine>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -1244,5 +1247,396 @@ TEST_CASE_METHOD(
     CHECK((st == llarp::SendStatus::Success or st == llarp::SendStatus::NoLink
            or st == llarp::SendStatus::Congestion));
     smallOmh.stopActor();
+  }
+}
+
+namespace
+{
+  struct FakePendingSessionMaker final : public llarp::IOutboundSessionMaker
+  {
+    std::mutex mutex;
+    std::atomic<size_t> createCalls{0};
+    struct PendingWaiter
+    {
+      llarp::RouterID router;
+      llarp::SessionResult result{llarp::SessionResult::Timeout};
+      std::coroutine_handle<> handle{};
+    };
+    std::vector<PendingWaiter*> waiters;
+
+    struct WaitAwaiter
+    {
+      FakePendingSessionMaker& owner;
+      PendingWaiter waiter;
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      void
+      await_suspend(std::coroutine_handle<> h)
+      {
+        std::scoped_lock lock{owner.mutex};
+        waiter.handle = h;
+        owner.waiters.push_back(&waiter);
+      }
+
+      llarp::SessionResult
+      await_resume() const noexcept
+      {
+        return waiter.result;
+      }
+    };
+
+    bool
+    OnSessionEstablished(llarp::ILinkSession*) override
+    {
+      return true;
+    }
+
+    void
+    OnConnectTimeout(llarp::ILinkSession*) override
+    {}
+
+    llarp::runtime::Task<llarp::SessionResult>
+    CreateSessionTo(llarp::RouterID router) override
+    {
+      createCalls.fetch_add(1, std::memory_order_seq_cst);
+      co_return co_await WaitAwaiter{.owner = *this, .waiter = {.router = router}};
+    }
+
+    llarp::runtime::Task<llarp::SessionResult>
+    CreateSessionTo(llarp::RouterContact rc) override
+    {
+      return CreateSessionTo(llarp::RouterID{rc.pubkey});
+    }
+
+    void
+    MakeSessionTo(llarp::RouterID) override
+    {}
+
+    llarp::runtime::Task<bool>
+    HavePendingSessionTo(const llarp::RouterID&) const override
+    {
+      co_return true;
+    }
+
+    llarp::runtime::Task<void>
+    ConnectToRandomRouters(int) override
+    {
+      co_return;
+    }
+
+    llarp::runtime::Task<bool>
+    ShouldConnectTo(llarp::RouterID) const override
+    {
+      co_return true;
+    }
+
+    size_t
+    WaiterCount()
+    {
+      std::scoped_lock lock{mutex};
+      return waiters.size();
+    }
+
+    void
+    ResolveAll(llarp::SessionResult result)
+    {
+      std::vector<PendingWaiter*> moved;
+      {
+        std::scoped_lock lock{mutex};
+        moved.swap(waiters);
+      }
+      for (auto* w : moved)
+      {
+        w->result = result;
+        if (auto h = std::exchange(w->handle, {}))
+          h.resume();
+      }
+    }
+  };
+}  // namespace
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler::QueueMessage returns NoLink when actor stops in flight",
+    "[router][omh][m4]")
+{
+  OMHTestFixture fx;
+  llarp::PathID_t path{};
+  llarp::Randomize(path);
+  const auto msg = MakeRelayMsg(path, 256, 0);
+
+  SECTION("Actor stops before initial schedule completes")
+  {
+    llarp::OutboundMessageHandler localOmh;
+    localOmh.Init(&fx.router);
+    localOmh.startActor();
+    auto& localActor = localOmh.actor();
+
+    llarp::runtime::Actor callerActor;
+    callerActor.start("m4-caller");
+
+    std::promise<void> entered;
+    auto enteredFut = entered.get_future();
+    std::promise<void> release;
+    auto releaseFut = release.get_future().share();
+    localActor.dispatch([&entered, releaseFut]() mutable -> llarp::runtime::Task<void> {
+      entered.set_value();
+      releaseFut.wait();
+      co_return;
+    });
+    enteredFut.wait();
+
+    std::promise<llarp::SendStatus> statusPromise;
+    auto statusFut = statusPromise.get_future();
+    callerActor.dispatch([&]() -> llarp::runtime::Task<void> {
+      try
+      {
+        statusPromise.set_value(co_await localOmh.QueueMessage(fx.peer.id(), msg));
+      }
+      catch (...)
+      {
+        statusPromise.set_exception(std::current_exception());
+      }
+    });
+    std::this_thread::sleep_for(20ms);
+
+    std::thread stopper([&localOmh] { localOmh.stopActor(); });
+    while (localActor.running())
+      std::this_thread::yield();
+    std::this_thread::sleep_for(5ms);
+    release.set_value();
+    stopper.join();
+
+    REQUIRE(statusFut.get() == llarp::SendStatus::NoLink);
+    callerActor.stop();
+  }
+
+  SECTION("Actor stops while LookupSession is in flight")
+  {
+    llarp::OutboundMessageHandler localOmh;
+    localOmh.Init(&fx.router);
+    localOmh.startActor();
+    auto& localActor = localOmh.actor();
+    auto& linkActor = fx.link->actor();
+
+    llarp::runtime::Actor callerActor;
+    callerActor.start("m4-caller-2");
+
+    std::promise<void> linkEntered;
+    auto linkEnteredFut = linkEntered.get_future();
+    std::promise<void> linkRelease;
+    auto linkReleaseFut = linkRelease.get_future().share();
+    linkActor.dispatch([&linkEntered, linkReleaseFut]() mutable -> llarp::runtime::Task<void> {
+      linkEntered.set_value();
+      linkReleaseFut.wait();
+      co_return;
+    });
+    linkEnteredFut.wait();
+
+    std::promise<llarp::SendStatus> statusPromise;
+    auto statusFut = statusPromise.get_future();
+    callerActor.dispatch([&]() -> llarp::runtime::Task<void> {
+      try
+      {
+        statusPromise.set_value(co_await localOmh.QueueMessage(fx.peer.id(), msg));
+      }
+      catch (...)
+      {
+        statusPromise.set_exception(std::current_exception());
+      }
+    });
+    std::this_thread::sleep_for(20ms);
+
+    std::promise<void> omhEntered;
+    auto omhEnteredFut = omhEntered.get_future();
+    std::promise<void> omhRelease;
+    auto omhReleaseFut = omhRelease.get_future().share();
+    localActor.dispatch([&omhEntered, omhReleaseFut]() mutable -> llarp::runtime::Task<void> {
+      omhEntered.set_value();
+      omhReleaseFut.wait();
+      co_return;
+    });
+    omhEnteredFut.wait();
+
+    linkRelease.set_value();
+    llarp::test::wait_idle(linkActor);
+
+    std::thread stopper([&localOmh] { localOmh.stopActor(); });
+    while (localActor.running())
+      std::this_thread::yield();
+    std::this_thread::sleep_for(5ms);
+    omhRelease.set_value();
+    stopper.join();
+
+    REQUIRE(statusFut.get() == llarp::SendStatus::NoLink);
+    callerActor.stop();
+  }
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler enforces SessionIsAllowed for established relay sessions",
+    "[router][omh][m5]")
+{
+  OMHTestFixture fx;
+  // Make peer.rc look like a public relay so ILinkSession::IsRelay() is true and LookupSession
+  // returns is_client = std::optional<bool>{false}.
+  llarp::test::KeyedRC relayPeer = llarp::test::MakeKeyedRC();
+  llarp::AddressInfo ai;
+  ai.dialect = "fake";
+  ai.fromSockAddr(llarp::SockAddr{1, 2, 3, 4, llarp::huint16_t{1090}});
+  ai.rank = 1;
+  ai.pubkey = relayPeer.encryption.toPublic();
+  relayPeer.rc.addrs.push_back(ai);
+  REQUIRE(relayPeer.rc.IsPublicRouter());
+  auto relaySession = std::make_shared<FakeLinkSession>(relayPeer.rc, fx.link.get());
+  REQUIRE(relaySession->IsRelay());
+  fx.link->RegisterSession(relayPeer.id(), relaySession);
+
+  // Enable whitelist mode without adding relayPeer.id().
+  fx.router._rcLookupHandler.Init(
+      fx.router.dht(),
+      fx.router.nodedb(),
+      &fx.router.hiddenServiceContext(),
+      {},
+      {},
+      true,
+      false);
+  REQUIRE_FALSE(fx.router.rcLookupHandler().SessionIsAllowed(relayPeer.id()));
+
+  auto& omhActor = fx.omh.actor();
+  llarp::PathID_t path{};
+  llarp::Randomize(path);
+  const auto msg = MakeRelayMsg(path, 256, 0);
+
+  REQUIRE_FALSE(
+      llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(relayPeer.id(), msg)));
+  REQUIRE(
+      llarp::test::run_on(omhActor, fx.omh.QueueMessage(relayPeer.id(), msg))
+      == llarp::SendStatus::InvalidRouter);
+
+  fx.router.rcLookupHandler().AddValidRouter(relayPeer.id());
+  REQUIRE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(relayPeer.id(), msg)));
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler caps pendingSessionMessageQueues, filters removed paths, and routes "
+    "flush through BQL",
+    "[router][omh][m6]")
+{
+  OMHTestFixture fx;
+  FakePendingSessionMaker sessionMaker;
+  static_cast<llarp::LinkManager&>(fx.router.linkManager()).Init(&sessionMaker);
+
+  auto newPeer = llarp::test::MakeKeyedRC();
+  auto& omhActor = fx.omh.actor();
+
+  SECTION("Per-peer pending session queue cap drops overflow and resolves waiter with Congestion")
+  {
+    llarp::PathID_t path{};
+    llarp::Randomize(path);
+    const auto msg = MakeRelayMsg(path, 256, 0);
+
+    for (size_t i = 0; i < llarp::MAX_PENDING_SESSION_QUEUE_SIZE; ++i)
+      REQUIRE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(newPeer.id(), msg)));
+
+    REQUIRE_FALSE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(newPeer.id(), msg)));
+    auto statsAfterNoWait = fx.omh.GetQueueStats();
+    CHECK(statsAfterNoWait.dropped == 1);
+    CHECK(statsAfterNoWait.tailDropped == 1);
+
+    REQUIRE(
+        llarp::test::run_on(omhActor, fx.omh.QueueMessage(newPeer.id(), msg))
+        == llarp::SendStatus::Congestion);
+    auto statsAfterWaiter = fx.omh.GetQueueStats();
+    CHECK(statsAfterWaiter.dropped == 2);
+    CHECK(statsAfterWaiter.tailDropped == 2);
+
+    sessionMaker.ResolveAll(llarp::SessionResult::Timeout);
+    llarp::test::wait_idle(omhActor);
+  }
+
+  SECTION("Removed paths are filtered before pending enqueue and before flush")
+  {
+    llarp::PathID_t alreadyDead{};
+    llarp::Randomize(alreadyDead);
+    llarp::test::run_on(omhActor, fx.omh.RemovePath(alreadyDead));
+    const auto deadMsg = MakeRelayMsg(alreadyDead, 256, 0);
+    REQUIRE_FALSE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(newPeer.id(), deadMsg)));
+    CHECK(sessionMaker.createCalls.load(std::memory_order_seq_cst) == 0);
+
+    llarp::PathID_t removedWhilePending{};
+    llarp::Randomize(removedWhilePending);
+    const auto pendingMsg = MakeRelayMsg(removedWhilePending, 256, 0);
+    std::promise<llarp::SendStatus> waiterStatus;
+    auto waiterFut = waiterStatus.get_future();
+    llarp::runtime::Actor callerActor;
+    callerActor.start("m6-caller");
+    callerActor.dispatch([&]() -> llarp::runtime::Task<void> {
+      waiterStatus.set_value(co_await fx.omh.QueueMessage(newPeer.id(), pendingMsg));
+    });
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (sessionMaker.WaiterCount() == 0 and std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(1ms);
+    REQUIRE(sessionMaker.WaiterCount() == 1);
+
+    REQUIRE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(newPeer.id(), pendingMsg)));
+    llarp::test::run_on(omhActor, fx.omh.RemovePath(removedWhilePending));
+
+    auto newSession = std::make_shared<FakeLinkSession>(newPeer.rc, fx.link.get());
+    fx.link->trackedSession = newSession;
+    fx.link->RegisterSession(newPeer.id(), newSession);
+    sessionMaker.ResolveAll(llarp::SessionResult::Establish);
+    REQUIRE(waiterFut.get() == llarp::SendStatus::NoLink);
+
+    fx.FlushOMH();
+    llarp::test::wait_idle(fx.link->actor());
+    fx.FlushOMH();
+    REQUIRE(fx.link->SnapshotSent().empty());
+    callerActor.stop();
+  }
+
+  SECTION("Flushed pending no-wait items flow through BQL instead of bursting directly")
+  {
+    llarp::PathID_t path{};
+    llarp::Randomize(path);
+    const auto msg = MakeRelayMsg(path, 256, 0);
+    const size_t total = llarp::MAX_LINK_INFLIGHT_MESSAGES + 10;
+    for (size_t i = 0; i < total; ++i)
+      REQUIRE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(newPeer.id(), msg)));
+
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (sessionMaker.WaiterCount() == 0 and std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(1ms);
+    REQUIRE(sessionMaker.WaiterCount() == 1);
+
+    auto newSession = std::make_shared<FakeLinkSession>(newPeer.rc, fx.link.get());
+    newSession->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES, std::memory_order_seq_cst);
+    fx.link->trackedSession = newSession;
+    fx.link->RegisterSession(newPeer.id(), newSession);
+    sessionMaker.ResolveAll(llarp::SessionResult::Establish);
+
+    // Drain FinalizeSessionRequest, initial Pump, RefreshSessionCache, and follow-up Pump.
+    for (int i = 0; i < 4; ++i)
+    {
+      fx.FlushOMH();
+      llarp::test::wait_idle(fx.link->actor());
+    }
+    REQUIRE(fx.link->SnapshotSent().empty());
+
+    // Free exactly 20 BQL slots and verify only 20 messages are dispatched.
+    newSession->backlog.store(llarp::MAX_LINK_INFLIGHT_MESSAGES - 20, std::memory_order_seq_cst);
+    for (int i = 0; i < 3; ++i)
+    {
+      fx.FlushOMH();
+      llarp::test::wait_idle(fx.link->actor());
+    }
+    REQUIRE(fx.link->SnapshotSent().size() == 20);
   }
 }

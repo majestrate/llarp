@@ -12,6 +12,8 @@
 #include <llarp/routing/transfer_traffic_message.hpp>
 #include <llarp/util/logging.hpp>
 
+#include <optional>
+
 namespace llarp::routing
 {
   static auto logcat = log::Cat("routing");
@@ -63,12 +65,13 @@ namespace llarp::routing
       AbstractRouter* r,
       byte_t tunnel_flags)
   {
-    bt_dict_consumer dict{buf};
+    std::optional<bt_dict_consumer> dict;
     char msgType = '\0';
 
     try
     {
-      auto [key, type] = bt_dict_consumer{dict}.next_string();
+      dict.emplace(buf);
+      auto [key, type] = bt_dict_consumer{*dict}.next_string();
       if (key != "A" or type.size() != 1)
       {
         log::error(logcat, "invalid routing message header");
@@ -87,39 +90,42 @@ namespace llarp::routing
     {
       case 'H':
         co_return co_await DecodeAndHandle<service::ProtocolFrame>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'T':
         co_return co_await DecodeAndHandle<PathTransferMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'I':
         co_return co_await DecodeAndHandle<TransferTrafficMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'L':
         co_return co_await DecodeAndHandle<PathLatencyMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'M':
-        co_return co_await DecodeAndHandle<DHTMessage>(dict, h, from, r, msgType, tunnel_flags);
+        co_return co_await DecodeAndHandle<DHTMessage>(*dict, h, from, r, msgType, tunnel_flags);
       case 'P':
         co_return co_await DecodeAndHandle<PathConfirmMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'D':
         co_return co_await DecodeAndHandle<DataDiscardMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'G':
         co_return co_await DecodeAndHandle<GrantExitMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'J':
         co_return co_await DecodeAndHandle<RejectExitMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'O':
         co_return co_await DecodeAndHandle<ObtainExitMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'U':
         co_return co_await DecodeAndHandle<UpdateExitMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
+      case 'V':
+        co_return co_await DecodeAndHandle<UpdateExitVerifyMessage>(
+            *dict, h, from, r, msgType, tunnel_flags);
       case 'C':
         co_return co_await DecodeAndHandle<CloseExitMessage>(
-            dict, h, from, r, msgType, tunnel_flags);
+            *dict, h, from, r, msgType, tunnel_flags);
       default:
         log::error(logcat, "invalid routing message id: {}", msgType);
         co_return false;

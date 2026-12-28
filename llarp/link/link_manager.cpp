@@ -71,16 +71,15 @@ namespace llarp
     if (stopping)
       co_return res;
 
+    bool has_outbound = false;
     for (const auto& link : outboundLinks)
     {
       auto lookup = co_await link->LookupSession(remote);
       if (lookup.has_session)
       {
+        has_outbound = true;
         if (not res.link)
-        {
           res.link = link;
-          res.is_client = false;
-        }
         res.sessions.insert(
             res.sessions.end(),
             std::make_move_iterator(lookup.sessions.begin()),
@@ -95,17 +94,15 @@ namespace llarp
       if (lookup.has_session)
       {
         if (not res.link)
-        {
           res.link = link;
-          if (not res.is_client.has_value())
-            res.is_client = false;
-        }
         res.sessions.insert(
             res.sessions.end(),
             std::make_move_iterator(lookup.sessions.begin()),
             std::make_move_iterator(lookup.sessions.end()));
       }
     }
+    if (not res.is_client.has_value() and has_outbound)
+      res.is_client = false;
     co_return res;
   }
 

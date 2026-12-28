@@ -5,7 +5,7 @@ This is a high level map of the current code structure.
 ## Top-level layout
 
 * `/daemon`: `llarpd` executable
-* `/include`: public and semi-internal headers (`llarp.hpp`, `lokinet.h`, `lokinet/`)
+* `/include`: public and semi-internal headers (`llarp.hpp`)
 * `/llarp`: core protocol and platform library
 * `/crypto`: NTRU / libntrup sources used by the cryptography library
 * `/jni`: Android JNI bindings
@@ -22,7 +22,6 @@ This is a high level map of the current code structure.
 ## LLARP public headers `(/include)`
 
 * `llarp.hpp`: semi-internal C++ header for LLARP executables
-* `lokinet.h` and `lokinet/`: C API headers left from the earlier liblokinet interface
 
 ## LLARP core library `(/llarp)`
 
@@ -50,8 +49,6 @@ This is a high level map of the current code structure.
 * `/llarp/runtime`: coroutine actor and task helpers
 * `/llarp/serialize`: message serialization helpers
 * `/llarp/service`: `.loki` endpoint backend
-* `/llarp/simulation`: simulation context sources; the default CMake build does not compile them
-* `/llarp/tooling`: leftover simulation tooling sources; CMake currently exposes an empty `lokinet-tooling` interface library
 * `/llarp/util`: utility functions
 * `/llarp/vpn`: tunnel implementation for each wired platform
 

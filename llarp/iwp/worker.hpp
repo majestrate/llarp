@@ -20,9 +20,12 @@ namespace llarp::iwp
   static constexpr size_t worker_queue_size = 4096;
 
   struct Session;
+  struct SessionTestPeer;
 
   class EncryptWorker
   {
+    friend struct SessionTestPeer;
+
    public:
     using Packet_t = std::vector<byte_t>;
     EncryptWorker() = default;
@@ -56,12 +59,18 @@ namespace llarp::iwp
     EncryptAndSendPackets(
         std::shared_ptr<Session> session, const SharedSecret& key, std::vector<Packet_t> pkts);
 
+    static void
+    EnqueueDeferredTX(
+        std::shared_ptr<Session> session, const EventLoop_ptr& loop, std::vector<Packet_t> pkts);
+
     static runtime::Task<void>
-    SendRemainingAsync(std::shared_ptr<Session> session, std::vector<Packet_t> pkts);
+    DrainDeferredTXAsync(std::shared_ptr<Session> session, EventLoop_ptr loop);
   };
 
   class DecryptWorker
   {
+    friend struct SessionTestPeer;
+
    public:
     using Packet_t = std::vector<byte_t>;
     DecryptWorker() = default;

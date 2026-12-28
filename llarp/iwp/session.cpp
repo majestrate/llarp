@@ -12,6 +12,7 @@
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/util/mem.hpp>
+#include <cstring>
 #include <queue>
 #include <utility>
 
@@ -47,6 +48,7 @@ namespace llarp::iwp
       , m_PlaintextRecv{PlaintextQueueSize}
       , m_ChosenAI(ai)
       , m_RemoteRC(rc)
+      , m_DeferredTX{DeferredTXQueueSize}
       , m_RemoteAddr{ai}
       , m_Inbound{false}
   {
@@ -67,6 +69,7 @@ namespace llarp::iwp
       , m_LastTX{m_CreatedAt.count()}
       , m_State{State::Initial}
       , m_PlaintextRecv{PlaintextQueueSize}
+      , m_DeferredTX{DeferredTXQueueSize}
       , m_RemoteAddr{from}
       , m_Inbound{true}
   {
@@ -104,27 +107,20 @@ namespace llarp::iwp
     co_return true;
   }
 
-  runtime::Task<void>
-  Session::Send_LL(std::span<const byte_t> pkt)
-  {
-    log::debug(logcat, "send {} bytes to {}", pkt.size(), m_RemoteAddr);
-    co_await m_Parent->SendTo_LL(m_RemoteAddr, pkt);
-    m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
-    m_TXRate.fetch_add(pkt.size(), std::memory_order_relaxed);
-  }
-
-  runtime::Task<void>
+  runtime::Task<bool>
   Session::SendMany_LL(std::span<const std::span<const byte_t>> pkts)
   {
     if (pkts.empty())
-      co_return;
+      co_return true;
     size_t total_bytes = 0;
     for (const auto& pkt : pkts)
       total_bytes += pkt.size();
     log::debug(logcat, "send {} packets ({} bytes) to {}", pkts.size(), total_bytes, m_RemoteAddr);
-    co_await m_Parent->SendManyTo_LL(m_RemoteAddr, pkts);
+    if (not co_await m_Parent->SendManyTo_LL(m_RemoteAddr, pkts))
+      co_return false;
     m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
     m_TXRate.fetch_add(total_bytes, std::memory_order_relaxed);
+    co_return true;
   }
 
   runtime::Task<void>
@@ -319,7 +315,8 @@ namespace llarp::iwp
       co_return;
     auto keepalive = weak_from_this().lock();
     auto close_msg = CreatePacket(Command::eCLOS, 0, 16, 16);
-    m_Parent->UnmapAddr(m_RemoteAddr);
+    if (m_State == State::Ready and not m_RemoteRC.pubkey.IsZero())
+      m_Parent->UnmapAddr(m_RemoteAddr, m_RemoteRC.pubkey);
     m_State = State::Closed;
     m_ToHash.clear();
     m_EncryptPriorityNext.clear();
@@ -480,6 +477,13 @@ namespace llarp::iwp
     m_PlaintextQueued.store(false, std::memory_order_release);
   }
 
+  bool
+  Session::HasPendingPlaintext() const noexcept
+  {
+    return not m_PlaintextEmpty.test(std::memory_order_acquire) or not m_PlaintextRecv.empty()
+        or not m_PlaintextQueue.empty();
+  }
+
   PubKey
   Session::GetPubKey() const
   {
@@ -563,100 +567,6 @@ namespace llarp::iwp
       FlushCryptoQueues();
   }
 
-  runtime::Task<void>
-  Session::HashManyAsync(std::vector<OutboundMessage> msgs)
-  {
-    auto weak = weak_from_this();
-    auto* link = m_Parent;
-    auto hashed = co_await link->hasher()->async_hash_many(std::move(msgs));
-    if (not co_await link->actor().schedule())
-      co_return;
-    auto self = weak.lock();
-    if (not self)
-      co_return;
-    for (const auto& msg : hashed)
-    {
-      self->RecvHashed(msg);
-    }
-    self->FlushCryptoQueues();
-  }
-
-  runtime::Task<void>
-  Session::VerifyHashAsync(uint64_t msgid, InboundMessage msg)
-  {
-    auto weak = weak_from_this();
-    auto* link = m_Parent;
-    const bool ok = co_await link->hasher()->async_verify_hash(msg);
-    if (not co_await link->actor().schedule())
-      co_return;
-    auto self = weak.lock();
-    if (not self)
-      co_return;
-    if (ok)
-    {
-      co_await self->VerifiedMessage(msgid);
-    }
-    else
-    {
-      self->DropMessage(msgid);
-    }
-  }
-
-  runtime::Task<void>
-  Session::VerifyManyAsync(std::vector<std::pair<uint64_t, InboundMessage>> batch)
-  {
-    if (batch.empty())
-      co_return;
-    auto weak = weak_from_this();
-    auto* link = m_Parent;
-    auto results = co_await link->hasher()->async_verify_many(std::move(batch));
-    if (not co_await link->actor().schedule())
-      co_return;
-    auto self = weak.lock();
-    if (not self)
-      co_return;
-
-    std::vector<ILinkSession::Message_t> toDeliver;
-    toDeliver.reserve(results.size());
-    for (const auto& [msgid, ok] : results)
-    {
-      if (ok)
-      {
-        log::debug(logcat, "got verified message {} from {}", msgid, self->m_RemoteAddr);
-        if (auto itr = self->m_RXMsgs.find(msgid); itr != self->m_RXMsgs.end())
-        {
-          if (self->m_ReplayFilter.Insert(msgid))
-          {
-            toDeliver.emplace_back(std::move(itr->second.m_Data));
-            self->m_SendMACKs.emplace(msgid);
-          }
-          self->m_RXMsgs.erase(itr);
-        }
-        self->m_PendingHash.erase(msgid);
-      }
-      else
-      {
-        self->DropMessage(msgid);
-      }
-    }
-
-    if (not self->m_SendMACKs.empty())
-    {
-      self->QueueMACKs();
-      self->FlushCryptoQueues();
-    }
-
-    if (not toDeliver.empty())
-      co_await link->Events().HandleLinkMessages(self, std::move(toDeliver));
-  }
-
-  void
-  Session::RecvHashed(const OutboundMessage& msg)
-  {
-    log::trace(logcat, "got message {} ready to send to {}", msg.m_MsgID, m_RemoteAddr);
-    HandleGeneratedHash(msg);
-  }
-
   void
   Session::QueueHashedMessage(OutboundMessage& msg)
   {
@@ -699,40 +609,6 @@ namespace llarp::iwp
         m_RemoteAddr,
         msg.m_Digest,
         bufsz);
-  }
-
-  void
-  Session::HandleGeneratedHash(const OutboundMessage& m)
-  {
-    uint64_t msgid = m.m_MsgID;
-    auto itr = m_TXMsgs.find(msgid);
-    if (itr == m_TXMsgs.end())
-      return;
-    itr->second.m_Digest = m.m_Digest;
-    QueueHashedMessage(itr->second);
-  }
-
-  runtime::Task<void>
-  Session::VerifiedMessage(uint64_t msgid)
-  {
-    log::debug(logcat, "got verified message {} from {}", msgid, m_RemoteAddr);
-    if (m_RXMsgs.count(msgid))
-    {
-      co_await HandleRecvMsgCompleted(m_RXMsgs[msgid]);
-      if (not co_await m_Parent->actor().schedule())
-        co_return;
-    }
-    if (auto itr = m_PendingHash.find(msgid); itr != m_PendingHash.end())
-      m_PendingHash.erase(itr);
-  }
-
-  void
-  Session::DropMessage(uint64_t msgid)
-  {
-    if (auto itr = m_RXMsgs.find(msgid); itr != m_RXMsgs.end())
-      m_RXMsgs.erase(itr);
-    if (auto itr = m_PendingHash.find(msgid); itr != m_PendingHash.end())
-      m_PendingHash.erase(itr);
   }
 
   void
@@ -926,12 +802,26 @@ namespace llarp::iwp
   Session::HandleRenegLIM(LinkIntroMessage lim)
   {
     auto self = shared_from_this();
+    auto& linkActor = m_Parent->actor();
     const bool valid = co_await lim.Verify(m_Parent->Worker());
-    if (not co_await m_Parent->actor().schedule())
+    if (not co_await linkActor.schedule())
+      co_return;
+    if (m_State != State::Ready)
       co_return;
     if (not valid)
     {
       log::error(logcat, "Regen LIM verify failure from {}", m_RemoteAddr);
+      co_await Close();
+      co_return;
+    }
+    if (lim.rc.pubkey != m_RemoteRC.pubkey)
+    {
+      log::error(
+          logcat,
+          "Reneg LIM ident key mismatch from {} {} != {}",
+          m_RemoteAddr,
+          lim.rc.pubkey,
+          m_RemoteRC.pubkey);
       co_await Close();
       co_return;
     }
@@ -1186,6 +1076,14 @@ namespace llarp::iwp
       log::warning(logcat, "{} intro too small from {}", m_Parent->PrintableName(), m_RemoteAddr);
       co_return false;
     }
+    const auto now = m_Parent->Now();
+    const std::span<const byte_t> introBody(pkt.data() + PacketOverhead, INTROSIZE);
+    if (m_Parent->IsIntroReplayed(introBody, now))
+    {
+      log::debug(
+          logcat, "{} dropping replayed intro from {}", m_Parent->PrintableName(), m_RemoteAddr);
+      co_return false;
+    }
     byte_t* ptr = pkt.data() + PacketOverhead;
     TunnelNonce N;
     std::ranges::copy(std::span{ptr, PubKey::SIZE}, m_ExpectedIdent.data());
@@ -1201,6 +1099,12 @@ namespace llarp::iwp
     if (!CryptoManager::instance()->verify(m_ExpectedIdent, verifybuf, Z))
     {
       log::error(logcat, "{} intro verify failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
+      co_return false;
+    }
+    if (not m_Parent->RecordIntro(introBody, now))
+    {
+      log::debug(
+          logcat, "{} dropping replayed intro from {}", m_Parent->PrintableName(), m_RemoteAddr);
       co_return false;
     }
     const PubKey pk = m_Parent->TransportSecretKey().toPublic();
@@ -1297,6 +1201,23 @@ namespace llarp::iwp
           buf.size());
       return false;
     }
+    uint64_t h1 = 0;
+    uint64_t h2 = 0;
+    std::memcpy(&h1, H.data(), sizeof(h1));
+    std::memcpy(&h2, H.data() + sizeof(h1), sizeof(h2));
+    if (not m_PacketReplayFilter.Insert(h1, h2, time_now_ms()))
+    {
+      static std::atomic<uint64_t> replays{0};
+      const auto n = replays.fetch_add(1, std::memory_order_relaxed) + 1;
+      if (n == 1 or (n % 100) == 0)
+        log::warning(
+            logcat,
+            "{} dropping replayed packet from {} (total replays={})",
+            m_Parent->PrintableName(),
+            m_RemoteAddr,
+            n);
+      return false;
+    }
     TunnelNonce N{};
     std::ranges::copy(curbuf.first(N.size()), N.begin());
     curbuf = curbuf.subspan(32);
@@ -1355,6 +1276,29 @@ namespace llarp::iwp
         node.key() = seq;
         node.mapped() = std::move(pkt);
         m_PlaintextQueue.insert(std::move(node));
+        m_Stats.totalDroppedRX.fetch_add(1, std::memory_order_relaxed);
+        m_Stats.totalDroppedRXPackets.fetch_add(1, std::memory_order_relaxed);
+        static std::atomic<uint64_t> drops{0};
+        const auto n = drops.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n == 1 or (n % 100) == 0)
+          log::warning(
+              logcat,
+              "plaintext reorder queue full for {}, evicted newest packet (total drops={})",
+              m_RemoteAddr,
+              n);
+      }
+      else
+      {
+        m_Stats.totalDroppedRX.fetch_add(1, std::memory_order_relaxed);
+        m_Stats.totalDroppedRXPackets.fetch_add(1, std::memory_order_relaxed);
+        static std::atomic<uint64_t> drops{0};
+        const auto n = drops.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n == 1 or (n % 100) == 0)
+          log::warning(
+              logcat,
+              "plaintext reorder queue full for {}, dropped packet (total drops={})",
+              m_RemoteAddr,
+              n);
       }
     }
     size_t processed = 0;
@@ -1442,13 +1386,6 @@ namespace llarp::iwp
             [self = shared_from_this(), link, batch = std::move(toDeliver)]() mutable {
               return link->Events().HandleLinkMessages(self, std::move(batch));
             });
-      }
-      if (not m_PendingVerifyBatch.empty())
-      {
-        auto batch = std::exchange(m_PendingVerifyBatch, {});
-        linkActor.dispatch([self = shared_from_this(), batch = std::move(batch)]() mutable {
-          return self->VerifyManyAsync(std::move(batch));
-        });
       }
       if (not m_PlaintextQueue.empty() or not m_PlaintextRecv.empty())
       {
@@ -1649,35 +1586,6 @@ namespace llarp::iwp
   }
 
   runtime::Task<void>
-  Session::DeliverMessage(ILinkSession::Message_t data)
-  {
-    auto self = shared_from_this();
-    co_await m_Parent->Events().HandleLinkMessage(self, data);
-  }
-
-  runtime::Task<void>
-  Session::HandleRecvMsgCompleted(InboundMessage& msg)
-  {
-    const auto rxid = msg.m_MsgID;
-    std::optional<ILinkSession::Message_t> toDeliver;
-    if (m_ReplayFilter.Insert(rxid))
-    {
-      toDeliver = std::move(msg.m_Data);
-      m_SendMACKs.emplace(rxid);
-    }
-    m_RXMsgs.erase(rxid);
-    if (auto itr = m_PendingHash.find(rxid); itr != m_PendingHash.end())
-      m_PendingHash.erase(itr);
-    if (not m_SendMACKs.empty())
-    {
-      QueueMACKs();
-      FlushCryptoQueues();
-    }
-    if (toDeliver)
-      co_await DeliverMessage(std::move(*toDeliver));
-  }
-
-  runtime::Task<void>
   Session::HandleACKS(const Packet_t& data)
   {
     auto keepalive = weak_from_this().lock();
@@ -1709,20 +1617,38 @@ namespace llarp::iwp
       UpdateTXBacklog(true);
       msg.Completed();
     }
-    else if (first_ack || itr->second.ShouldFlush(now))
+    else if (not IsZero(itr->second.m_Digest) && (first_ack || itr->second.ShouldFlush(now)))
     {
+      std::optional<size_t> max_frag_idx;
+      if (first_ack && not itr->second.ShouldFlush(now))
+      {
+        size_t highest = 0;
+        for (size_t bit = 0; bit < itr->second.m_Acks.size(); ++bit)
+        {
+          if (itr->second.m_Acks.test(bit))
+            highest = bit;
+        }
+        max_frag_idx = highest;
+      }
       std::vector<ILinkSession::Packet_t> pkts;
       itr->second.FlushUnAcked(
-          [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now, true);
-      const bool highPriority = (itr->second.m_ResendPriority > 0);
-      if (highPriority)
+          [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); },
+          now,
+          true,
+          max_frag_idx);
+      if (not pkts.empty())
       {
-        for (const auto& pkt : pkts)
-          QueueEncryptPacket(pkt, true);
-      }
-      else
-      {
-        QueueEncryptBulkMessage(std::move(pkts));
+        m_Stats.totalRetransmitsTX.fetch_add(1, std::memory_order_relaxed);
+        const bool highPriority = (itr->second.m_ResendPriority > 0);
+        if (highPriority)
+        {
+          for (const auto& pkt : pkts)
+            QueueEncryptPacket(pkt, true);
+        }
+        else
+        {
+          QueueEncryptBulkMessage(std::move(pkts));
+        }
       }
     }
     co_return;

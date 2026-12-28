@@ -28,6 +28,7 @@ namespace llarp::service
     {
       vanity = *nonce;
     }
+    m_CachedAddr.Zero();
     return UpdateAddr();
   }
 

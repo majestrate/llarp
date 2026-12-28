@@ -97,9 +97,12 @@ namespace llarp
   void
   RoutePoker::DeleteAllRoutes()
   {
-    // DelRoute will check enabled, so no need here
-    for (const auto& item : m_PokedRoutes)
-      DelRoute(item.first);
+    auto routes = std::exchange(m_PokedRoutes, {});
+    for (const auto& [ip, gateway] : routes)
+    {
+      log::info(logcat, "del route {} via {}", ip, gateway);
+      DisableRoute(ip, gateway);
+    }
   }
 
   void

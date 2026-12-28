@@ -4,6 +4,7 @@
 #include <llarp/exit/session.hpp>
 #include <llarp/handlers/tun.hpp>
 #include <llarp/dns/server.hpp>
+#include <memory>
 #include <unordered_map>
 
 namespace llarp
@@ -13,7 +14,9 @@ namespace llarp
 
 namespace llarp::handlers
 {
-  struct ExitEndpoint : public dns::Resolver_Base, public EndpointBase
+  struct ExitEndpoint : public dns::Resolver_Base,
+                        public EndpointBase,
+                        public std::enable_shared_from_this<ExitEndpoint>
   {
     int
     Rank() const override;
@@ -160,16 +163,14 @@ namespace llarp::handlers
         EventLoop_ptr loop,
         runtime::AsyncGenerator<net::IPPacket> packets,
         runtime::Actor& logic,
-        ExitEndpoint& self,
-        std::weak_ptr<bool> alive);
+        std::weak_ptr<ExitEndpoint> weak_self);
 
     static runtime::Task<void>
     RunFlushLoop(
         EventLoop_ptr loop,
         std::shared_ptr<EventLoopTicker> t,
         runtime::Actor& logic,
-        ExitEndpoint& self,
-        std::weak_ptr<bool> alive);
+        std::weak_ptr<ExitEndpoint> weak_self);
 
     runtime::Task<void>
     DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query);
@@ -236,7 +237,6 @@ namespace llarp::handlers
     /// internet to llarp packet queue
     PacketQueue_t m_InetToNetwork;
     DnsConfig m_DNSConf;
-    std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
     bool m_ShouldInitTun;
     bool m_PermitExit;
     bool m_UseV6;

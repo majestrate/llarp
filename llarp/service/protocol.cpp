@@ -227,6 +227,8 @@ namespace llarp::service
             std::string_view{reinterpret_cast<const char*>(encoded.data()), encoded.size()});
         msgs.pop_front();
       }
+      if (out.view().size() <= 2)
+        return false;
       auto buf = std::span<byte_t>{tmp.data(), out.view().size()};
       // encrypt
       {
@@ -268,6 +270,48 @@ namespace llarp::service
     return true;
   }
 
+  struct IntroAuthGuard
+  {
+    Endpoint* endpoint = nullptr;
+    std::shared_ptr<path::PathSet> epRef;
+    std::weak_ptr<bool> alive;
+    ConvoTag tag{};
+
+    IntroAuthGuard(
+        Endpoint* ep,
+        std::shared_ptr<path::PathSet> ref,
+        std::weak_ptr<bool> a,
+        ConvoTag t) noexcept
+        : endpoint{ep}, epRef{std::move(ref)}, alive{std::move(a)}, tag{t}
+    {}
+
+    IntroAuthGuard(const IntroAuthGuard&) = delete;
+    IntroAuthGuard&
+    operator=(const IntroAuthGuard&) = delete;
+
+    ~IntroAuthGuard()
+    {
+      if (not endpoint or tag.IsZero())
+        return;
+      auto a = alive.lock();
+      if (not a)
+        return;
+      auto& actor = endpoint->actor();
+      if (actor.on_actor())
+      {
+        endpoint->EndIntroAuth(tag);
+      }
+      else if (actor.running())
+      {
+        actor.dispatch([ep = endpoint, ref = std::move(epRef), w = alive, t = tag]() {
+          (void)ref;
+          if (auto still = w.lock())
+            ep->EndIntroAuth(t);
+        });
+      }
+    }
+  };
+
   struct AsyncFrameDecrypt
   {
     path::Path_ptr path;
@@ -275,6 +319,7 @@ namespace llarp::service
     std::vector<ProtocolMessage> msgs;
     const Identity m_LocalIdentity;
     Endpoint* handler;
+    std::shared_ptr<path::PathSet> epRef;
     std::weak_ptr<bool> handlerAlive;
     const ProtocolFrame frame;
     const Introduction fromIntro;
@@ -288,6 +333,7 @@ namespace llarp::service
         : loop(std::move(l))
         , m_LocalIdentity(localIdent)
         , handler(h)
+        , epRef(h->GetSelf())
         , handlerAlive(h->AliveToken())
         , frame(f)
         , fromIntro(recvIntro)
@@ -355,6 +401,11 @@ namespace llarp::service
         log::error(logcat, "intro frame inner sender does not match verified signer");
         return;
       }
+      if (self->msgs[0].tag.IsZero())
+      {
+        log::error(logcat, "dropping intro frame with zero convo tag from {}", sender.Addr());
+        return;
+      }
       // KEX (pure crypto on worker thread)
       {
         // PKE (A, B, N)
@@ -389,28 +440,38 @@ namespace llarp::service
       }
 
       // Dispatch Endpoint session lookup and auth handling onto the endpoint actor.
+      if (not self->epRef or not self->handlerAlive.lock())
+        return;
       auto* handler = self->handler;
       auto& handlerActor = handler->actor();
       handlerActor.dispatch(
           [ctx = std::move(self), key = sharedKey]() mutable -> runtime::Task<void> {
             auto alive = ctx->handlerAlive.lock();
-            if (not alive)
+            if (not alive or ctx->msgs.empty())
               co_return;
-            if (ctx->msgs.empty())
-              co_return;
+            std::vector<std::shared_ptr<IntroAuthGuard>> guards;
+            guards.reserve(ctx->msgs.size());
             for (const auto& intro_msg : ctx->msgs)
             {
-              if (ctx->handler->HasConvoTag(intro_msg.tag))
+              if (intro_msg.tag.IsZero())
               {
-                log::error(logcat, "dropping duplicate convo tag T={}", intro_msg.tag);
+                log::error(logcat, "dropping intro frame with zero convo tag");
                 co_return;
               }
+              if (not ctx->handler->BeginIntroAuth(intro_msg.tag))
+              {
+                log::error(logcat, "dropping duplicate or in-flight convo tag T={}", intro_msg.tag);
+                co_return;
+              }
+              guards.push_back(
+                  std::make_shared<IntroAuthGuard>(
+                      ctx->handler, ctx->epRef, ctx->handlerAlive, intro_msg.tag));
             }
 
             const PathID_t from = ctx->frame.F;
-            for (auto& msg : ctx->msgs)
+            for (size_t i = 0; i < ctx->msgs.size(); ++i)
             {
-              auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
+              auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(ctx->msgs[i]));
               msg_ptr->handler = ctx->handler;
               msg_ptr->tunnel_flags = ctx->frame.tunnel_flags;
               auto& ctxHandlerActor = ctx->handler->actor();
@@ -419,7 +480,11 @@ namespace llarp::service
                    &ctxHandlerActor,
                    m = std::move(msg_ptr),
                    reply_from = from,
-                   sharedKey = key]() -> runtime::Task<void> {
+                   sharedKey = key,
+                   auth_guard = std::move(guards[i])]() mutable -> runtime::Task<void> {
+                    auto alive_before = frame_ctx->handlerAlive.lock();
+                    if (not alive_before)
+                      co_return;
                     auto maybe_result = co_await frame_ctx->handler->AsyncProcessAuthMessage(m);
                     if (not maybe_result)
                       co_return;
@@ -432,9 +497,14 @@ namespace llarp::service
                     auto* h = frame_ctx->handler;
                     if (result.code == AuthResultCode::eAuthAccepted)
                     {
-                      h->PutSenderFor(m->tag, m->sender, true);
-                      h->PutReplyIntroFor(m->tag, m->introReply);
-                      h->PutCachedSessionKeyFor(m->tag, sharedKey);
+                      if (h->HasConvoTag(m->tag)
+                          or not h->InsertSessionIfAbsent(
+                              m->tag, m->sender, true, m->introReply, sharedKey))
+                      {
+                        log::error(logcat, "dropping duplicate convo tag after auth T={}", m->tag);
+                        co_return;
+                      }
+                      auth_guard.reset();
                       h->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);
                       log::info(logcat, "auth okay for T={} from {}", m->tag, m->sender.Addr());
                       ProtocolMessage::ProcessAsync(frame_ctx->path, reply_from, m);
@@ -526,12 +596,6 @@ namespace llarp::service
       if (auto alive = handlerAlive.lock())
       {
         handler->EnqueueOrderedRecv(frame.T, std::move(ticket), recvPath, frame.F, {});
-        auto& handlerActor = handler->actor();
-        if (co_await handlerActor.schedule())
-        {
-          if (auto still_alive = handlerAlive.lock())
-            handler->ResetConvoTag(frame.T, std::move(recvPath), frame.F);
-        }
       }
       (void)epRef;
     }

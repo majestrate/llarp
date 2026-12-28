@@ -16,7 +16,7 @@ namespace llarp
   {
     if (data.empty())
       throw std::runtime_error{"Cannot create a bt_list_consumer with an empty span"};
-    if (static_cast<char>(data[0]) != 'l')
+    if (data.size() < 2 || static_cast<char>(data[0]) != 'l')
       throw std::runtime_error{"Cannot create a bt_list_consumer with non-list data"};
     data = data.subspan(1);
   }
@@ -24,12 +24,14 @@ namespace llarp
   bool
   bt_list_consumer::is_finished() const
   {
-    return static_cast<char>(data.front()) == 'e';
+    return !data.empty() && static_cast<char>(data.front()) == 'e';
   }
 
   bool
   bt_list_consumer::is_string() const
   {
+    if (data.empty())
+      return false;
     const auto c = static_cast<char>(data.front());
     return c >= '0' && c <= '9';
   }
@@ -37,7 +39,7 @@ namespace llarp
   bool
   bt_list_consumer::is_integer() const
   {
-    return static_cast<char>(data.front()) == 'i';
+    return !data.empty() && static_cast<char>(data.front()) == 'i';
   }
 
   bool
@@ -58,13 +60,13 @@ namespace llarp
   bool
   bt_list_consumer::is_list() const
   {
-    return static_cast<char>(data.front()) == 'l';
+    return !data.empty() && static_cast<char>(data.front()) == 'l';
   }
 
   bool
   bt_list_consumer::is_dict() const
   {
-    return static_cast<char>(data.front()) == 'd';
+    return !data.empty() && static_cast<char>(data.front()) == 'd';
   }
 
   std::span<const byte_t>
@@ -102,37 +104,51 @@ namespace llarp
   bt_list_consumer::consume_end()
   {
     while (not is_finished())
+    {
+      if (data.empty())
+        throw bt_deserialize_invalid{"missing list terminator"};
       skip_value();
-    if (data.empty() or static_cast<char>(data.front()) != 'e')
-      throw bt_deserialize_invalid{"missing list terminator"};
+    }
     data = data.subspan(1);
   }
 
   void
-  bt_list_consumer::skip_value()
+  bt_list_consumer::skip_value_impl(size_t depth)
   {
+    if (depth > bt_max_recursion_depth)
+      throw bt_deserialize_invalid{"bt deserialization exceeded maximum recursion depth"};
     if (is_string())
       consume_bytespan();
     else if (is_integer())
       detail::bt_deserialize_integer(data);
     else if (is_list())
-      consume_list_data();
+      consume_list_data_impl<byte_t>(depth);
     else if (is_dict())
-      consume_dict_data();
+      consume_dict_data_impl<byte_t>(depth);
     else
       throw bt_deserialize_invalid_type{"next bt value has unknown type"};
+  }
+
+  void
+  bt_list_consumer::skip_value()
+  {
+    skip_value_impl(0);
   }
 
   void
   bt_list_consumer::finish()
   {
     while (!is_finished())
+    {
+      if (data.empty())
+        throw bt_deserialize_invalid{"missing list terminator"};
       skip_value();
+    }
 
     // If we consumed the entire buffer we should have only the terminating 'e' left (and
     // `is_finished()` already checked that it is in fact an `e`).
     if (data.size() != 1)
-      throw bt_deserialize_invalid{"Dict finished without consuming the entire buffer"};
+      throw bt_deserialize_invalid{"List finished without consuming the entire buffer"};
   }
 
   bool
@@ -172,7 +188,7 @@ namespace llarp
   bool
   bt_dict_consumer::is_finished()
   {
-    return !consume_key() && static_cast<char>(data.front()) == 'e';
+    return !consume_key() && !data.empty() && static_cast<char>(data.front()) == 'e';
   }
 
   bt_dict_consumer::
@@ -348,15 +364,20 @@ namespace llarp::detail
   {
     uint64_t uval = 0;
     bool once = false;
+    bool leading_zero = false;
     while (!s.empty() && (static_cast<char>(s[0]) >= '0' && static_cast<char>(s[0]) <= '9'))
     {
+      if (leading_zero)
+        throw bt_deserialize_invalid{"Integer deserialization failed: leading zero not allowed"};
+      const auto digit = static_cast<uint64_t>(static_cast<char>(s[0]) - '0');
+      if (!once && digit == 0)
+        leading_zero = true;
       once = true;
-      uint64_t bigger = uval * 10 + (static_cast<char>(s[0]) - '0');
-      s = s.subspan(1);
-      if (bigger < uval)  // overflow
+      if (uval > (std::numeric_limits<uint64_t>::max() - digit) / 10)
         throw bt_deserialize_invalid(
             "Integer deserialization failed: value is too large for a 64-bit int");
-      uval = bigger;
+      uval = uval * 10 + digit;
+      s = s.subspan(1);
     }
     if (!once)
       throw bt_deserialize_invalid{"Expected 0-9 was not found"};
@@ -442,6 +463,9 @@ namespace llarp::detail
       negative = true;
       s = s.subspan(1);
       val.u64 = extract_unsigned(s);
+      if (val.u64 == 0)
+        throw bt_deserialize_invalid(
+            "Deserialization of integer failed: negative zero is not allowed");
       if (val.u64 > (uint64_t{1} << 63u))
         throw bt_deserialize_invalid(
             "Deserialization of integer failed: negative integer value is too large "
@@ -468,8 +492,10 @@ namespace llarp::detail
   }
 
   void
-  bt_deserialize<bt_value>::operator()(std::span<const byte_t>& s, bt_value& val)
+  bt_deserialize<bt_value>::operator()(std::span<const byte_t>& s, bt_value& val, size_t depth)
   {
+    if (depth > bt_max_recursion_depth)
+      throw bt_deserialize_invalid{"bt deserialization exceeded maximum recursion depth"};
     if (s.size() < 2)
       throw bt_deserialize_invalid(
           "Deserialization failed: end of string found where bt-encoded value expected");
@@ -479,14 +505,14 @@ namespace llarp::detail
       case 'd':
       {
         bt_dict dict;
-        bt_deserialize<bt_dict>{}(s, dict);
+        bt_deserialize<bt_dict>{}(s, dict, depth);
         val = std::move(dict);
         break;
       }
       case 'l':
       {
         bt_list list;
-        bt_deserialize<bt_list>{}(s, list);
+        bt_deserialize<bt_list>{}(s, list, depth);
         val = std::move(list);
         break;
       }

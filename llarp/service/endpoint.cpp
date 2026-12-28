@@ -534,9 +534,14 @@ namespace llarp::service
     {
       for (const auto& item : m_StartupLNSMappings)
       {
-        m_Actor.dispatch([this, name = item.first, info = item.second] {
-          return ResolveStartupLNSMapping(name, info);
-        });
+        m_Actor.dispatch(
+            [weak = GetWeak(), this, name = item.first, info = item.second]()
+                -> runtime::Task<void> {
+              auto keepalive = weak.lock();
+              if (not keepalive)
+                co_return;
+              co_await ResolveStartupLNSMapping(name, info);
+            });
       }
     }
     if (m_Overhead.ShouldReport())
@@ -679,6 +684,55 @@ namespace llarp::service
         return true;
     }
     return false;
+  }
+
+  bool
+  Endpoint::BeginIntroAuth(const ConvoTag& tag)
+  {
+    if (tag.IsZero() or HasConvoTag(tag))
+      return false;
+    return m_InFlightIntroTags.insert(tag).second;
+  }
+
+  void
+  Endpoint::EndIntroAuth(const ConvoTag& tag)
+  {
+    m_InFlightIntroTags.erase(tag);
+  }
+
+  bool
+  Endpoint::InsertSessionIfAbsent(
+      const ConvoTag& tag,
+      const ServiceInfo& info,
+      bool inbound,
+      const Introduction& replyIntro,
+      const SharedSecret& sharedKey)
+  {
+    if (tag.IsZero() or info.Addr().IsZero())
+    {
+      log::error(logcat, "{} cannot insert invalid session {} T={}", Name(), info, tag);
+      return false;
+    }
+    Session session{};
+    session.remote = info;
+    session.inbound = inbound;
+    session.replyIntro = replyIntro;
+    session.sharedKey = sharedKey;
+    return Sessions().try_emplace(tag, std::move(session)).second;
+  }
+
+  void
+  Endpoint::NotifyVerifiedInboundTraffic(const ConvoTag& tag, const Address& remote)
+  {
+    auto [first, last] = m_state->m_RemoteSessions.equal_range(remote);
+    for (auto itr = first; itr != last; ++itr)
+    {
+      if (itr->second and itr->second->currentConvoTag == tag)
+      {
+        itr->second->MarkInboundTrafficVerified(Now());
+        break;
+      }
+    }
   }
 
   void
@@ -1149,7 +1203,12 @@ namespace llarp::service
     {
       for (auto& rc : msg->foundRCs)
       {
-        m_Actor.dispatch([this, rc, msg] { return VerifyGotRouterAsync(rc, msg); });
+        m_Actor.dispatch([weak = GetWeak(), this, rc, msg]() -> runtime::Task<void> {
+          auto keepalive = weak.lock();
+          if (not keepalive)
+            co_return;
+          co_await VerifyGotRouterAsync(rc, msg);
+        });
       }
     }
     else
@@ -1479,7 +1538,8 @@ namespace llarp::service
     if (not GetCachedSessionKeyFor(frame.T, shared) or shared.IsZero()
         or not GetSenderFor(frame.T, si) or si.Addr().IsZero())
     {
-      ResetConvoTag(frame.T, std::move(p), frame.F);
+      if (not HasConvoTag(frame.T))
+        SendResetConvoTag(frame.T, std::move(p), frame.F);
       return true;
     }
 
@@ -1618,22 +1678,30 @@ namespace llarp::service
   Endpoint::HandleDataMessage(
       path::Path_ptr p, const PathID_t from, std::shared_ptr<ProtocolMessage> msg)
   {
-    ServiceInfo sessionSender{};
-    if (GetSenderFor(msg->tag, sessionSender) and not sessionSender.Addr().IsZero()
-        and msg->sender != sessionSender)
+    auto itr = Sessions().find(msg->tag);
+    if (itr == Sessions().end())
+    {
+      log::warning(logcat, "dropping message for unknown session T={}", msg->tag);
+      return false;
+    }
+    const auto& sessionSender = itr->second.remote;
+    if (sessionSender.Addr().IsZero() or msg->sender != sessionSender)
     {
       log::warning(logcat, "dropping message whose sender does not match session T={}", msg->tag);
       return false;
     }
-    PutSenderFor(msg->tag, msg->sender, true);
     Introduction intro = msg->introReply;
-    if (HasInboundConvo(msg->sender.Addr()))
+    if (itr->second.inbound and p)
     {
       intro.pathID = from;
       intro.router = p->Endpoint();
     }
-    PutReplyIntroFor(msg->tag, intro);
-    ConvoTagRX(msg->tag);
+    else if (not itr->second.inbound)
+    {
+      NotifyVerifiedInboundTraffic(msg->tag, msg->sender.Addr());
+    }
+    itr->second.replyIntro = intro;
+    itr->second.RX();
     return ProcessDataMessage(std::move(msg));
   }
 
@@ -1799,20 +1867,29 @@ namespace llarp::service
   }
 
   void
-  Endpoint::ResetConvoTag(ConvoTag tag, path::Path_ptr p, PathID_t from)
+  Endpoint::SendResetConvoTag(ConvoTag tag, path::Path_ptr p, PathID_t from)
   {
-    // send reset convo tag message
+    if (not p or tag.IsZero() or from.IsZero())
+      return;
     ProtocolFrame f{};
     f.R = 1;
     f.T = tag;
     f.F = p->intro.pathID;
-    f.Sign(m_Identity);
+    if (not f.Sign(m_Identity))
     {
-      log::warning(logcat, "invalidating convotag T={}", tag);
-      RemoveConvoTag(tag);
-      m_SendQueue.tryPushBack(
-          SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, from), std::move(p)});
+      log::error(logcat, "failed to sign reset convotag T={}", tag);
+      return;
     }
+    m_SendQueue.tryPushBack(
+        SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, from), std::move(p)});
+  }
+
+  void
+  Endpoint::ResetConvoTag(ConvoTag tag, path::Path_ptr p, PathID_t from)
+  {
+    log::warning(logcat, "invalidating convotag T={}", tag);
+    RemoveConvoTag(tag);
+    SendResetConvoTag(tag, std::move(p), from);
   }
 
   runtime::Task<void>
@@ -1836,7 +1913,8 @@ namespace llarp::service
     }
     if (not co_await frame.AsyncDecryptAndVerify(Router()->loop(), p, m_Identity, this, false))
     {
-      ResetConvoTag(frame.T, p, frame.F);
+      if (not frame.T.IsZero() and not HasConvoTag(frame.T))
+        SendResetConvoTag(frame.T, std::move(p), frame.F);
     }
   }
 
@@ -1998,6 +2076,25 @@ namespace llarp::service
         return Awaiter{*this};
       }
     };
+
+    struct IntrosetLookupJoinGuard
+    {
+      std::shared_ptr<IntrosetLookupJoin> join;
+
+      explicit IntrosetLookupJoinGuard(std::shared_ptr<IntrosetLookupJoin> j) noexcept
+          : join{std::move(j)}
+      {}
+
+      IntrosetLookupJoinGuard(const IntrosetLookupJoinGuard&) = delete;
+      IntrosetLookupJoinGuard&
+      operator=(const IntrosetLookupJoinGuard&) = delete;
+
+      ~IntrosetLookupJoinGuard()
+      {
+        if (join)
+          join->arrive();
+      }
+    };
   }  // namespace
 
   runtime::Task<void>
@@ -2042,38 +2139,51 @@ namespace llarp::service
   Endpoint::SendIntrosetLookups(Address remote, llarp_time_t timeout)
   {
     auto self = GetSelf();
-    std::vector<IntroSetLookup> found;
     if (not co_await m_Actor.schedule())
-      co_return found;
+      co_return {};
 
     static constexpr size_t NumParallelLookups = 2;
     static constexpr size_t RequestsPerLookup = 2;
 
     const auto paths = GetManyPathsWithUniqueEndpoints(this, NumParallelLookups);
     if (paths.empty())
-      co_return found;
+      co_return {};
     if (not m_IntrosetLookupFilter.Insert(remote))
-      co_return found;
+      co_return {};
 
-    IntrosetLookupJoin join;
-    join.remaining.store(paths.size(), std::memory_order_release);
+    auto join = std::make_shared<IntrosetLookupJoin>();
+    auto foundPtr = std::make_shared<std::vector<IntroSetLookup>>();
+    join->remaining.store(paths.size(), std::memory_order_release);
     uint64_t order = 0;
     for (const auto& path : paths)
     {
       const auto startOrder = order;
       order += RequestsPerLookup;
+      auto guard = std::make_shared<IntrosetLookupJoinGuard>(join);
       m_Actor.dispatch(
-          [this, remote, path, startOrder, timeout, &found, &join]() -> runtime::Task<void> {
-            co_await CollectIntrosetLookupsOnPath(remote, path, startOrder, timeout, found);
-            join.arrive();
+          [weak = GetWeak(),
+           this,
+           remote,
+           path,
+           startOrder,
+           timeout,
+           foundPtr,
+           g = std::move(guard)]() mutable -> runtime::Task<void> {
+            (void)g;
+            auto keepalive = weak.lock();
+            if (not keepalive)
+              co_return;
+            co_await CollectIntrosetLookupsOnPath(remote, path, startOrder, timeout, *foundPtr);
           });
     }
-    co_await join;
+    co_await *join;
+    if (not m_Actor.on_actor() and not m_Actor.running())
+      co_return *foundPtr;
     if (not co_await m_Actor.schedule())
-      co_return found;
-    if (found.empty())
+      co_return *foundPtr;
+    if (foundPtr->empty())
       m_IntrosetLookupFilter.Remove(remote);
-    co_return found;
+    co_return std::move(*foundPtr);
   }
 
   runtime::Task<OutboundContext*>
@@ -2618,8 +2728,6 @@ namespace llarp::service
       if (not HasInboundConvo(remote))
         continue;
 
-      sent.emplace(remote);
-
       std::shared_ptr<path::Path> p;
       ConvoTag tag{};
       // the remote guy's intro
@@ -2672,6 +2780,7 @@ namespace llarp::service
       if (ackPending.empty() and dataPending.empty())
         continue;
 
+      sent.emplace(remote);
       ready.push_back(
           PendingRemote{
               .remote = remote,
@@ -2917,7 +3026,7 @@ namespace llarp::service
       if (not transfer.T.EncryptAndSign(msgs, K, m_Identity))
       {
         log::error(logcat, "failed to encrypt and sign for session T={}", transfer.T.T);
-        continue;
+        break;
       }
       EncodedSendEvent ev;
       ev.overhead = overhead_for(transfer);
@@ -2945,12 +3054,16 @@ namespace llarp::service
   {
     auto self = GetSelf();
     auto* ctx = co_await EnsurePathToService(remote, PathAlignmentTimeout());
-    co_await m_Actor.schedule();
+    if (not m_Actor.on_actor() and not m_Actor.running())
+      co_return;
+    if (not co_await m_Actor.schedule())
+      co_return;
     if (ctx)
     {
-      for (auto& pending : m_state->m_PendingTraffic[remote])
+      if (auto itr = m_state->m_PendingTraffic.find(remote); itr != m_state->m_PendingTraffic.end())
       {
-        ctx->SendPacketToRemote(pending.Buffer(), pending.protocol);
+        for (auto& pending : itr->second)
+          ctx->SendPacketToRemote(pending.Buffer(), pending.protocol);
       }
     }
     else
@@ -3023,7 +3136,49 @@ namespace llarp::service
       return false;
     }
     pending.emplace_back(data, t);
-    m_Actor.dispatch([this, remote] { return FlushPendingTrafficForService(remote); });
+    if ((m_Actor.on_actor() or m_Actor.running())
+        and m_PendingOutboundFlushes.insert(remote).second)
+    {
+      struct OutboundFlushGuard
+      {
+        std::weak_ptr<path::PathSet> weak;
+        Endpoint* ep;
+        Address addr;
+
+        OutboundFlushGuard(std::weak_ptr<path::PathSet> w, Endpoint* e, Address a) noexcept
+            : weak{std::move(w)}, ep{e}, addr{a}
+        {}
+
+        OutboundFlushGuard(const OutboundFlushGuard&) = delete;
+        OutboundFlushGuard&
+        operator=(const OutboundFlushGuard&) = delete;
+
+        ~OutboundFlushGuard()
+        {
+          auto keepalive = weak.lock();
+          if (not keepalive)
+            return;
+          if (ep->m_Actor.on_actor())
+            ep->m_PendingOutboundFlushes.erase(addr);
+          else if (ep->m_Actor.running())
+          {
+            ep->m_Actor.dispatch([w = weak, e = ep, a = addr]() {
+              if (auto k = w.lock())
+                e->m_PendingOutboundFlushes.erase(a);
+            });
+          }
+        }
+      };
+      auto guard = std::make_shared<OutboundFlushGuard>(GetWeak(), this, remote);
+      m_Actor.dispatch(
+          [weak = GetWeak(), this, remote, g = std::move(guard)]() mutable -> runtime::Task<void> {
+            (void)g;
+            auto keepalive = weak.lock();
+            if (not keepalive)
+              co_return;
+            co_await FlushPendingTrafficForService(remote);
+          });
+    }
     return true;
   }
 

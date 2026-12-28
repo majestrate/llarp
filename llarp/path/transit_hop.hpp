@@ -12,6 +12,7 @@
 #include <llarp/util/thread/queue.hpp>
 
 #include <atomic>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -63,17 +64,13 @@ namespace llarp::path
     using Hop_ptr = std::weak_ptr<TransitHop>;
     using Traffic_t = IHopHandler::TrafficEvent_t;
     using SubmitQueue_t = thread::Queue<std::pair<Hop_ptr, Traffic_t>>;
-    using ReplayFilter_t = util::RotatingBloomFilter;
 
     static constexpr size_t queue_length = 2048;
-    static constexpr llarp_time_t replay_rotate_interval = 10s;
 
     thread::Queue<std::pair<Hop_ptr, RelayUpstreamMessage>> m_UpstreamGather;
     thread::Queue<std::pair<Hop_ptr, RelayDownstreamMessage>> m_DownstreamGather;
     std::vector<std::unique_ptr<SubmitQueue_t>> m_UpstreamShards;
     std::vector<std::unique_ptr<SubmitQueue_t>> m_DownstreamShards;
-    std::vector<std::unique_ptr<ReplayFilter_t>> m_UpstreamReplayFilters;
-    std::vector<std::unique_ptr<ReplayFilter_t>> m_DownstreamReplayFilters;
     std::vector<std::jthread> m_Threads;
     std::atomic<size_t> m_NumUpstreamShards{0};
     std::atomic<size_t> m_NumDownstreamShards{0};
@@ -233,6 +230,20 @@ namespace llarp::path
     uint64_t
     RelayMessageVersion() const noexcept;
 
+    /// Per-hop replay filter parameters (8 KiB per direction, 16 KiB per TransitHop;
+    /// p_gen ~ 9.7e-6 at ReplayFilterMaxItems = 1000).
+    static constexpr llarp_time_t ReplayRotateInterval = 10s;
+    static constexpr size_t ReplayFilterWords = 512;
+    static constexpr size_t ReplayFilterHashes = 7;
+    static constexpr size_t ReplayFilterMaxItems = 1000;
+    static constexpr size_t MaxPendingUpstreamChunks = 256;
+
+    /// Enqueue an upstream message chunk for ordered single-consumer processing on
+    /// owningActor(), preserving per-hop packet order without blocking TransitWorker::Gather().
+    /// Must be called on owningActor().
+    void
+    EnqueueUpstreamChunk(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r);
+
    protected:
     runtime::Task<void>
     HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r) override;
@@ -249,6 +260,17 @@ namespace llarp::path
     static constexpr size_t UnassignedShard = std::numeric_limits<size_t>::max();
     std::atomic<size_t> m_UpstreamShard{UnassignedShard};
     std::atomic<size_t> m_DownstreamShard{UnassignedShard};
+    util::RotatingBloomFilter m_UpstreamReplayFilter{
+        ReplayRotateInterval, ReplayFilterWords, ReplayFilterHashes, ReplayFilterMaxItems};
+    util::RotatingBloomFilter m_DownstreamReplayFilter{
+        ReplayRotateInterval, ReplayFilterWords, ReplayFilterHashes, ReplayFilterMaxItems};
+    std::deque<std::vector<RelayUpstreamMessage>> m_PendingUpstreamChunks;
+    bool m_DrainingUpstream{false};
+    uint64_t m_DroppedUpstreamChunks{0};
+    llarp_time_t m_LastUpstreamDropWarn{0s};
+
+    runtime::Task<void>
+    DrainUpstreamChunks(AbstractRouter* r);
   };
 }  // namespace llarp::path
 

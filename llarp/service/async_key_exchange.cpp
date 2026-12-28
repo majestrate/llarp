@@ -57,6 +57,7 @@ namespace llarp::service
     if (!self->m_LocalIdentity.KeyExchange(dh_client, sharedSecret, self->m_remote, frame->N))
     {
       log::error(logcat, "failed to derive x25519 shared key component");
+      co_return nullptr;
     }
     std::array<byte_t, 64> tmp = {{0}};
     // K

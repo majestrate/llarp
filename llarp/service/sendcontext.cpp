@@ -399,17 +399,54 @@ namespace llarp::service
     (void)epRef;
   }
 
-  void
+  bool
   SendContext::AuthWaiter::await_suspend(std::coroutine_handle<> h)
   {
     handle = h;
-    owner.m_AuthWaiter = this;
-    owner.AsyncGenIntro(authdata, ProtocolType::Auth);
+    if (owner.m_AuthState == AuthState::None)
+    {
+      if (owner.IntroGenerated())
+      {
+        result = AuthResult{
+            .code = AuthResultCode::eAuthFailed, .reason = "intro already generated without auth"};
+        resolved = true;
+        return false;
+      }
+      // Initiate auth before registering this waiter so a synchronous completion updates
+      // m_AuthState/m_AuthResult without re-entrantly resuming this coroutine frame.
+      owner.AsyncGenIntro(authdata, ProtocolType::Auth);
+      if (owner.m_AuthState == AuthState::Accepted or owner.m_AuthState == AuthState::Rejected)
+      {
+        if (owner.m_AuthResult)
+          result = *owner.m_AuthResult;
+        resolved = true;
+        return false;
+      }
+      if (owner.m_AuthState == AuthState::None)
+      {
+        result = AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "failed to send auth"};
+        resolved = true;
+        return false;
+      }
+    }
+    owner.m_AuthWaiters.push_back(this);
+    return true;
   }
 
   runtime::Task<AuthResult>
   SendContext::AsyncSendAuth()
   {
+    if (m_AuthState == AuthState::Accepted or m_AuthState == AuthState::Rejected)
+    {
+      if (m_AuthResult)
+        co_return *m_AuthResult;
+      co_return AuthResult{
+          .code = m_AuthState == AuthState::Accepted ? AuthResultCode::eAuthAccepted
+                                                     : AuthResultCode::eAuthRejected,
+          .reason = "auth completed"};
+    }
+    if (m_AuthState == AuthState::Pending)
+      co_return co_await AuthWaiter{.owner = *this, .authdata = {}};
     if (const auto maybe = m_Endpoint->MaybeGetAuthInfoForEndpoint(remoteIdent.Addr()))
     {
       const std::span<const byte_t> authdata{
@@ -457,7 +494,8 @@ namespace llarp::service
 
   SendContext::~SendContext()
   {
-    ResolveAuth(AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "context destroyed"});
+    if (not m_AuthWaiters.empty())
+      ResolveAuth(AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "context destroyed"});
   }
 
   std::shared_ptr<void>
@@ -469,22 +507,65 @@ namespace llarp::service
   bool
   SendContext::AuthWaiter::await_ready() const noexcept
   {
-    return false;
+    return owner.m_AuthState == AuthState::Accepted or owner.m_AuthState == AuthState::Rejected;
   }
 
   AuthResult
   SendContext::AuthWaiter::await_resume() noexcept
   {
+    if (resolved)
+      return std::move(result);
+    if (owner.m_AuthResult)
+      return *owner.m_AuthResult;
     return std::move(result);
   }
 
   void
   SendContext::ResolveAuth(AuthResult result)
   {
-    if (auto* w = std::exchange(m_AuthWaiter, nullptr))
+    if (m_AuthState != AuthState::Accepted and m_AuthState != AuthState::Rejected)
     {
-      w->result = std::move(result);
-      w->handle.resume();
+      m_AuthState = (result.code == AuthResultCode::eAuthAccepted) ? AuthState::Accepted
+                                                                   : AuthState::Rejected;
+      m_AuthResult = std::move(result);
+    }
+    auto waiters = std::move(m_AuthWaiters);
+    m_AuthWaiters.clear();
+    const AuthResult cached = m_AuthResult.value_or(
+        AuthResult{
+            .code = m_AuthState == AuthState::Accepted ? AuthResultCode::eAuthAccepted
+                                                       : AuthResultCode::eAuthRejected,
+            .reason = "auth completed"});
+    for (auto* w : waiters)
+    {
+      if (w and not w->resolved)
+      {
+        w->result = cached;
+        w->resolved = true;
+        if (w->handle)
+          w->handle.resume();
+      }
+    }
+  }
+
+  void
+  SendContext::FailPendingAuth(AuthResult result)
+  {
+    if (m_AuthState == AuthState::Accepted or m_AuthState == AuthState::Rejected)
+      return;
+    m_AuthState = AuthState::None;
+    m_AuthResult.reset();
+    auto waiters = std::move(m_AuthWaiters);
+    m_AuthWaiters.clear();
+    for (auto* w : waiters)
+    {
+      if (w and not w->resolved)
+      {
+        w->result = result;
+        w->resolved = true;
+        if (w->handle)
+          w->handle.resume();
+      }
     }
   }
 

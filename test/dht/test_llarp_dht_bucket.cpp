@@ -103,3 +103,20 @@ TEST_CASE("DHT Bucket FindCloseExcluding handles maximal XOR distance")
   REQUIRE(bucket.FindCloseExcluding(target, closest, {}));
   REQUIRE(closest == opposite);
 }
+
+TEST_CASE("DHT Bucket FindClosest handles empty bucket and maximal XOR distance")
+{
+  llarp::dht::Key_t target{};
+  target.Fill(0x00);
+  llarp::dht::Key_t opposite{};
+  opposite.Fill(0xff);
+
+  llarp::dht::Bucket<TestNode> bucket{target, []() -> uint64_t { return 0; }};
+  llarp::dht::Key_t closest{};
+  closest.Fill(0x42);
+  REQUIRE_FALSE(bucket.FindClosest(target, closest));
+
+  bucket.PutNode(TestNode{opposite});
+  REQUIRE(bucket.FindClosest(target, closest));
+  REQUIRE(closest == opposite);
+}

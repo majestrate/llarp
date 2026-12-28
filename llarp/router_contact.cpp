@@ -95,6 +95,7 @@ namespace llarp
     pubkey.Zero();
     routerVersion = std::nullopt;
     last_updated = 0s;
+    signed_bt_dict.clear();
     srvRecords.clear();
     version = constants::proto_version;
   }

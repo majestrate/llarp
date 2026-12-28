@@ -4,6 +4,7 @@
 #include <coroutine>
 #include <memory>
 #include <llarp/ev/ev.hpp>
+#include <llarp/util/atomic_shared_ptr.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <liburing.h>
 namespace llarp::io_uring
@@ -27,7 +28,7 @@ namespace llarp::io_uring
     std::vector<std::shared_ptr<Resource>> m_Handles;
     std::vector<std::weak_ptr<Resource>> m_Timers;
     llarp_time_t m_Now;
-    std::shared_ptr<EventLoopWakeup> m_LogicWaker;
+    util::AtomicSharedPtr<EventLoopWakeup> m_LogicWaker;
     std::atomic<bool> m_LogicWakerReady{false};
     std::shared_ptr<EventLoopWakeup> m_TickerWaker;
     std::vector<std::weak_ptr<Ticker>> m_Tickers;

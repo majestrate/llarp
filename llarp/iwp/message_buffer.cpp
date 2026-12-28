@@ -84,17 +84,24 @@ namespace llarp::iwp
 
   void
   OutboundMessage::FlushUnAcked(
-      std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now, bool resend_xmit)
+      std::function<void(ILinkSession::Packet_t)> sendpkt,
+      llarp_time_t now,
+      bool resend_xmit,
+      std::optional<size_t> max_frag_idx)
   {
+    bool sent_any = false;
     if (resend_xmit && (not m_ReceivedACK || not m_Acks.test(0)))
+    {
       sendpkt(XMIT());
+      sent_any = true;
+    }
     /// overhead for a data packet in plaintext
     static constexpr size_t Overhead = 10;
     const auto datasz = m_Data.size();
     for (size_t idx = 0; idx < datasz; idx += FragmentSize)
     {
       const size_t frag_idx = idx / FragmentSize;
-      if (frag_idx >= m_Acks.size())
+      if (frag_idx >= m_Acks.size() || (max_frag_idx.has_value() && frag_idx >= *max_frag_idx))
         break;
       if (not m_Acks.test(frag_idx))
       {
@@ -105,9 +112,11 @@ namespace llarp::iwp
         std::ranges::copy(
             std::span{m_Data}.subspan(idx, fragsz), frag.data() + PacketOverhead + Overhead + 2);
         sendpkt(std::move(frag));
+        sent_any = true;
       }
     }
-    m_LastFlush = now;
+    if (sent_any || not max_frag_idx.has_value())
+      m_LastFlush = now;
   }
 
   bool
@@ -151,7 +160,8 @@ namespace llarp::iwp
   InboundMessage::HandleData(uint16_t idx, std::span<const byte_t> buf, llarp_time_t now)
   {
     const size_t frag_idx = size_t{idx} / FragmentSize;
-    if (frag_idx >= m_Acks.size() || size_t{idx} + buf.size() > m_Data.size())
+    if (idx % FragmentSize != 0 || frag_idx >= m_Acks.size()
+        || size_t{idx} + buf.size() > m_Data.size())
     {
       log::warning(logcat, "invalid fragment offset {}", idx);
       return;

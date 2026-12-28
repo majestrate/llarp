@@ -39,7 +39,7 @@ namespace llarp::dht
       RouterContact found;
       for (const auto& rc : valuesFound)
       {
-        if (rc.OtherIsNewer(found))
+        if (found.OtherIsNewer(rc))
           found = rc;
       }
       valuesFound.clear();

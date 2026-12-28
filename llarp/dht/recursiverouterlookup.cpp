@@ -24,6 +24,11 @@ namespace llarp::dht
   bool
   RecursiveRouterLookup::Validate(const RouterContact& rc) const
   {
+    if (rc.pubkey != target)
+    {
+      log::warning(logcat, "rc from lookup result does not match target");
+      return false;
+    }
     if (!rc.Verify(parent->Now()))
     {
       log::warning(logcat, "rc from lookup result is invalid");
@@ -50,7 +55,8 @@ namespace llarp::dht
           found = rc;
       }
       valuesFound.clear();
-      valuesFound.emplace_back(found);
+      if (not found.pubkey.IsZero())
+        valuesFound.emplace_back(found);
     }
     if (whoasked.node != parent->OurKey())
     {

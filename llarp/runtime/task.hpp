@@ -6,6 +6,7 @@
 #include <exception>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -18,6 +19,9 @@ namespace llarp::runtime
 
 namespace llarp::runtime::detail
 {
+  void
+  log_unhandled_task_exception(std::exception_ptr ex) noexcept;
+
   template <typename T>
   struct TaskPromiseBase
   {
@@ -101,6 +105,8 @@ namespace llarp::runtime::detail
           return cont;
         if (auto active = std::move(h.promise().owner_active))
         {
+          if (auto ex = std::move(h.promise().exception))
+            log_unhandled_task_exception(std::move(ex));
           h.destroy();
           active->fetch_sub(1, std::memory_order_release);
         }
@@ -227,6 +233,8 @@ namespace llarp::runtime
       if (auto* v = std::get_if<1>(&m_State))
         return std::move(*v);
       auto h = std::get<0>(m_State);
+      if (not h)
+        throw std::logic_error{"cannot await empty Task"};
       h.promise().rethrow_if_needed();
       auto& val = h.promise().value;
       if (not val.has_value())

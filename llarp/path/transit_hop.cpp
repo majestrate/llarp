@@ -32,6 +32,7 @@ namespace llarp::path
   namespace
   {
     auto logcat = log::Cat("path");
+    constexpr llarp_time_t UpstreamDropWarnInterval = 5s;
 
     /// Keyed SipHash-2-4-128 of `nonce` using the hop's `pathKey` and `pathID`.
     std::pair<uint64_t, uint64_t>
@@ -205,8 +206,7 @@ namespace llarp::path
   {
     util::SetThreadName("llarp-down");
     auto& queue = *m_DownstreamShards[shard_idx];
-    auto& replay_filter = *m_DownstreamReplayFilters[shard_idx];
-    auto process = [this, &replay_filter](auto& item, llarp_time_t now) -> bool {
+    auto process = [this](auto& item, llarp_time_t now) -> bool {
       auto& ev = item.second;
       auto transit_hop_ptr = item.first.lock();
       if (not transit_hop_ptr)
@@ -214,7 +214,7 @@ namespace llarp::path
       const auto replay_nonce = ReplayFilterNonce(ev.nonce, ev.version);
       const auto [h1, h2] =
           HashTransitNonce(transit_hop_ptr->pathKey, transit_hop_ptr->info.rxID, replay_nonce);
-      if (not replay_filter.Insert(h1, h2, now))
+      if (not transit_hop_ptr->m_DownstreamReplayFilter.Insert(h1, h2, now))
       {
         log::debug(logcat, "dropping replayed downstream packet on {}", transit_hop_ptr->info);
         return false;
@@ -253,8 +253,7 @@ namespace llarp::path
   {
     util::SetThreadName("llarp-up");
     auto& queue = *m_UpstreamShards[shard_idx];
-    auto& replay_filter = *m_UpstreamReplayFilters[shard_idx];
-    auto process = [this, &replay_filter](auto& item, llarp_time_t now) -> bool {
+    auto process = [this](auto& item, llarp_time_t now) -> bool {
       auto transit_hop_ptr = item.first.lock();
       if (not transit_hop_ptr)
         return false;
@@ -262,7 +261,7 @@ namespace llarp::path
       const auto replay_nonce = ReplayFilterNonce(ev.nonce, ev.version);
       const auto [h1, h2] =
           HashTransitNonce(transit_hop_ptr->pathKey, transit_hop_ptr->info.txID, replay_nonce);
-      if (not replay_filter.Insert(h1, h2, now))
+      if (not transit_hop_ptr->m_UpstreamReplayFilter.Insert(h1, h2, now))
       {
         log::debug(logcat, "dropping replayed upstream packet on {}", transit_hop_ptr->info);
         return false;
@@ -314,7 +313,15 @@ namespace llarp::path
     if (upstream.size() == 1)
     {
       auto& [ptr, msgs] = *upstream.begin();
-      co_await ptr->HandleAllUpstream(std::move(msgs), r);
+      if (r and ptr->IsEndpoint(r->PublicKey()))
+      {
+        auto& hopActor = ptr->owningActor();
+        hopActor.dispatch([p = ptr, batch = std::move(msgs), r]() mutable {
+          p->EnqueueUpstreamChunk(std::move(batch), r);
+        });
+      }
+      else
+        co_await ptr->HandleAllUpstream(std::move(msgs), r);
     }
     else if (upstream.size() > 1)
     {
@@ -348,7 +355,17 @@ namespace llarp::path
             return b.idx < b.msgs.size();
           });
       for (auto& [ptr, chunk] : slices)
-        co_await ptr->HandleAllUpstream(std::move(chunk), r);
+      {
+        if (r and ptr->IsEndpoint(r->PublicKey()))
+        {
+          auto& hopActor = ptr->owningActor();
+          hopActor.dispatch([p = ptr, batch = std::move(chunk), r]() mutable {
+            p->EnqueueUpstreamChunk(std::move(batch), r);
+          });
+        }
+        else
+          co_await ptr->HandleAllUpstream(std::move(chunk), r);
+      }
     }
 
     std::unordered_map<TransitHop_ptr, std::vector<RelayDownstreamMessage>> downstream;
@@ -489,22 +506,12 @@ namespace llarp::path
       downstream_threads = 1;
 
     m_UpstreamShards.reserve(upstream_threads);
-    m_UpstreamReplayFilters.reserve(upstream_threads);
     for (size_t i = 0; i < upstream_threads; ++i)
-    {
       m_UpstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_length));
-      m_UpstreamReplayFilters.emplace_back(
-          std::make_unique<ReplayFilter_t>(replay_rotate_interval));
-    }
 
     m_DownstreamShards.reserve(downstream_threads);
-    m_DownstreamReplayFilters.reserve(downstream_threads);
     for (size_t i = 0; i < downstream_threads; ++i)
-    {
       m_DownstreamShards.emplace_back(std::make_unique<SubmitQueue_t>(queue_length));
-      m_DownstreamReplayFilters.emplace_back(
-          std::make_unique<ReplayFilter_t>(replay_rotate_interval));
-    }
 
     m_NumUpstreamShards.store(m_UpstreamShards.size(), std::memory_order_release);
     m_NumDownstreamShards.store(m_DownstreamShards.size(), std::memory_order_release);
@@ -533,19 +540,40 @@ namespace llarp::path
   runtime::Task<void>
   TransitWorker::GatherLoop()
   {
-    if (not co_await m_Actor.defer())
+    struct GatherGuard
     {
-      m_GatherScheduled.store(false, std::memory_order_seq_cst);
+      std::atomic<bool>& flag;
+      bool active{true};
+      ~GatherGuard() noexcept
+      {
+        if (active)
+          flag.store(false, std::memory_order_seq_cst);
+      }
+    } guard{.flag = m_GatherScheduled};
+
+    if (not co_await m_Actor.defer())
       co_return;
-    }
     while (true)
     {
-      co_await Gather();
+      try
+      {
+        co_await Gather();
+      }
+      catch (const std::exception& e)
+      {
+        log::error(logcat, "transit gather loop failed: {}", e.what());
+      }
+      catch (...)
+      {
+        log::error(logcat, "transit gather loop failed with non-standard exception");
+      }
       m_GatherScheduled.store(false, std::memory_order_seq_cst);
-      if (m_UpstreamGather.empty() and m_DownstreamGather.empty())
+      guard.active = false;
+      if (not m_Actor.running() or (m_UpstreamGather.empty() and m_DownstreamGather.empty()))
         co_return;
       if (m_GatherScheduled.exchange(true, std::memory_order_seq_cst))
         co_return;
+      guard.active = true;
     }
   }
 
@@ -566,6 +594,110 @@ namespace llarp::path
       th.join();
   }
 
+  void
+  TransitHop::EnqueueUpstreamChunk(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r)
+  {
+    auto& actor = owningActor();
+    if (msgs.empty() or not actor.running())
+      return;
+    if (m_PendingUpstreamChunks.size() >= MaxPendingUpstreamChunks)
+    {
+      m_PendingUpstreamChunks.pop_front();
+      ++m_DroppedUpstreamChunks;
+      const auto now = r ? r->Now() : time_now_ms();
+      if (m_LastUpstreamDropWarn == 0s or now >= m_LastUpstreamDropWarn + UpstreamDropWarnInterval)
+      {
+        log::warning(
+            logcat,
+            "{} pending upstream queue full ({}), dropped {} oldest chunk(s)",
+            info,
+            MaxPendingUpstreamChunks,
+            m_DroppedUpstreamChunks);
+        m_DroppedUpstreamChunks = 0;
+        m_LastUpstreamDropWarn = now;
+      }
+    }
+    m_PendingUpstreamChunks.emplace_back(std::move(msgs));
+    if (m_DrainingUpstream)
+      return;
+    m_DrainingUpstream = true;
+    actor.dispatch([self = shared_from_this(), r]() { return self->DrainUpstreamChunks(r); });
+  }
+
+  runtime::Task<void>
+  TransitHop::DrainUpstreamChunks(AbstractRouter* r)
+  {
+    auto self = shared_from_this();
+    struct DrainGuard
+    {
+      bool& flag;
+      ~DrainGuard() noexcept
+      {
+        flag = false;
+      }
+    } guard{m_DrainingUpstream};
+
+    auto& actor = owningActor();
+    if (not actor.running())
+      co_return;
+    try
+    {
+      // Defer onto the back of owningActor()'s mailbox before handling the first chunk so
+      // TransitWorker::Gather() finishes dispatching sibling hops without running endpoint work
+      // inline.
+      if (not co_await actor.defer())
+        co_return;
+    }
+    catch (const std::exception&)
+    {
+      co_return;
+    }
+
+    while (not m_PendingUpstreamChunks.empty())
+    {
+      auto chunk = std::move(m_PendingUpstreamChunks.front());
+      m_PendingUpstreamChunks.pop_front();
+      try
+      {
+        co_await HandleAllUpstream(std::move(chunk), r);
+      }
+      catch (const std::exception& e)
+      {
+        log::error(logcat, "{} failed to handle upstream chunk: {}", info, e.what());
+      }
+      catch (...)
+      {
+        log::error(logcat, "{} failed to handle upstream chunk with non-standard exception", info);
+      }
+      if (not actor.running())
+        break;
+      try
+      {
+        if (not co_await actor.schedule())
+          break;
+      }
+      catch (const std::exception&)
+      {
+        break;
+      }
+      if (not m_PendingUpstreamChunks.empty() and actor.running())
+      {
+        try
+        {
+          // Yield to the back of owningActor()'s mailbox between chunks so sibling hops sharing
+          // the same actor get fair round-robin turns while preserving strict per-hop FIFO order.
+          if (not co_await actor.defer())
+            break;
+        }
+        catch (const std::exception&)
+        {
+          if (not actor.running())
+            break;
+        }
+      }
+    }
+  }
+
   runtime::Task<void>
   TransitHop::HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r)
   {
@@ -579,8 +711,19 @@ namespace llarp::path
       {
         const byte_t inbound_flags = ExtractTunnelNonceFlags(msg.Y, msg.version);
         const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
-        const bool parsed =
-            co_await r->ParseRoutingMessageBuffer(buf, this, info.rxID, inbound_flags);
+        bool parsed = false;
+        try
+        {
+          parsed = co_await r->ParseRoutingMessageBuffer(buf, this, info.rxID, inbound_flags);
+        }
+        catch (const std::exception& e)
+        {
+          log::error(logcat, "exception parsing upstream data on endpoint {}: {}", info, e.what());
+        }
+        catch (...)
+        {
+          log::error(logcat, "non-standard exception parsing upstream data on endpoint {}", info);
+        }
         if (parsed)
         {
           if (IsTunnelECNVersion(msg.version)
@@ -591,6 +734,8 @@ namespace llarp::path
         {
           log::warning(logcat, "invalid upstream data on endpoint {}", info);
         }
+        if (not actor.running())
+          co_return;
         if (not co_await actor.schedule())
           co_return;
         m_LastActivity = r->Now();
@@ -714,7 +859,8 @@ namespace llarp::path
         if (co_await SendRoutingMessage(reply, r))
         {
           auto& logicActor = r->logicActor();
-          co_await logicActor.schedule();
+          if (not co_await logicActor.schedule())
+            co_return false;
           ep->Close();
           co_return true;
         }

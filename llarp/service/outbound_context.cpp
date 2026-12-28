@@ -58,7 +58,7 @@ namespace llarp::service
     {
       log::warning(
           logcat, "{} message {} dropped by endpoint {} via {}", Name(), seq, p->Endpoint(), dst);
-      markedBad = remoteIntro.IsExpired(Now());
+      markedBad = markedBad or remoteIntro.IsExpired(Now());
       MarkCurrentIntroBad(Now());
       ShiftIntroRouter(p->Endpoint());
       UpdateIntroSet();
@@ -235,13 +235,14 @@ namespace llarp::service
   {
     if (not IsStopped())
       return false;
-    if (not frame.R and not frame.T.IsZero() and not frame.F.IsZero() and m_Endpoint)
+    if (not frame.R and not currentConvoTag.IsZero() and frame.T == currentConvoTag
+        and not frame.F.IsZero() and m_Endpoint)
     {
       const auto now = m_Endpoint->Now();
       if (m_LastDeadResetAt == 0s or now >= m_LastDeadResetAt + 250ms)
       {
         m_LastDeadResetAt = now;
-        m_Endpoint->ResetConvoTag(frame.T, std::move(p), frame.F);
+        m_Endpoint->SendResetConvoTag(frame.T, std::move(p), frame.F);
         if (auto* r = m_Endpoint->Router())
           r->TriggerPump();
       }
@@ -269,9 +270,7 @@ namespace llarp::service
       return false;
     if (HandleStoppedHiddenServiceFrame(p, frame))
       return true;
-    m_LastInboundTraffic = m_Endpoint->Now();
-    m_GotInboundTraffic = true;
-    if (m_AuthWaiter == nullptr and m_Endpoint->TryFastHiddenServiceFrame(p, frame))
+    if (not AwaitingAuth() and m_Endpoint->TryFastHiddenServiceFrame(p, frame))
       return true;
     epActor.dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
       return self->HandleHiddenServiceFrame(std::move(p), std::move(frame));
@@ -349,20 +348,35 @@ namespace llarp::service
     frame->F = ex->msg.introReply.pathID;
     frame->R = 0;
     generatedIntro = true;
+    if (t == ProtocolType::Auth)
+      m_AuthState = AuthState::Pending;
     // ensure we have a sender put for this convo tag
     m_DataHandler->PutSenderFor(currentConvoTag, currentIntroSet.addressKeys, false);
     // encrypt frame async
     auto& epActor = m_Endpoint->actor();
+    auto epRef = m_Endpoint->GetSelf();
     epActor.dispatch(
         [self = shared_from_this(),
+         ep = std::move(epRef),
          &epActor,
          p = std::move(path),
          keyex = std::move(ex),
-         f = std::move(frame)]() mutable -> runtime::Task<void> {
+         f = std::move(frame),
+         proto = t]() mutable -> runtime::Task<void> {
+          (void)ep;
           auto encrypted = co_await keyex->EncryptAsync(self->m_Endpoint->Router(), std::move(f));
+          if (not epActor.on_actor())
+          {
+            if (not epActor.running() or not co_await epActor.schedule())
+              co_return;
+          }
           if (not encrypted or not self->Send(std::move(encrypted), p))
           {
             self->generatedIntro = false;
+            if (proto == ProtocolType::Auth)
+              self->FailPendingAuth(
+                  AuthResult{
+                      .code = AuthResultCode::eAuthFailed, .reason = "failed to send auth intro"});
             co_return;
           }
           co_await self->m_Endpoint->Loop()->sleep(self->remoteIntro.latency, epActor);
@@ -391,6 +405,8 @@ namespace llarp::service
     // does not implement path::PathSet::HandleGotIntroMessage
     const auto paths = GetManyPathsWithUniqueEndpoints(m_Endpoint, 2, location);
     uint64_t relayOrder = 0;
+    auto& epActor = m_Endpoint->actor();
+    auto epRef = m_Endpoint->GetSelf();
     for (const auto& path : paths)
     {
       auto* job = new HiddenServiceAddressLookup(
@@ -403,10 +419,16 @@ namespace llarp::service
           (IntrosetUpdateInterval / 2) + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
       relayOrder++;
       updatingIntroSet = true;
-      auto& epActor = m_Endpoint->actor();
       epActor.dispatch(
-          [self = shared_from_this(), lookup = job, p = path]() mutable -> runtime::Task<void> {
+          [self = shared_from_this(), ep = epRef, &epActor, lookup = job, p = path]() mutable
+              -> runtime::Task<void> {
+            (void)ep;
             auto res = co_await lookup->Run(std::move(p), self->m_Endpoint->Router());
+            if (not epActor.on_actor())
+            {
+              if (not epActor.running() or not co_await epActor.schedule())
+                co_return;
+            }
             if (not res)
             {
               self->updatingIntroSet = false;
@@ -853,6 +875,13 @@ namespace llarp::service
     }
   }
 
+  void
+  OutboundContext::MarkInboundTrafficVerified(llarp_time_t now)
+  {
+    m_LastInboundTraffic = now;
+    m_GotInboundTraffic = true;
+  }
+
   bool
   OutboundContext::ShouldKeepAlive(llarp_time_t now) const
   {
@@ -884,8 +913,7 @@ namespace llarp::service
     co_await epActor.schedule();
     if (HandleStoppedHiddenServiceFrame(p, frame))
       co_return;
-    m_LastInboundTraffic = m_Endpoint->Now();
-    m_GotInboundTraffic = true;
+    const bool matchesCurrent = not currentConvoTag.IsZero() and frame.T == currentConvoTag;
     if (frame.R)
     {
       // handle discard
@@ -901,6 +929,8 @@ namespace llarp::service
         log::warning(logcat, "signature verification failed, T={}", frame.T);
         co_return;
       }
+      if (matchesCurrent)
+        MarkInboundTrafficVerified(m_Endpoint->Now());
       // remove convotag it doesn't exist
       log::warning(logcat, "remove convotag T={} R={}", frame.T, frame.R);
 
@@ -926,41 +956,40 @@ namespace llarp::service
       }
 
       m_Endpoint->RemoveConvoTag(frame.T);
-      ResolveAuth(std::move(result));
+      if (matchesCurrent)
+        ResolveAuth(std::move(result));
       co_return;
     }
     const auto& ident = m_Endpoint->GetIdentity();
-    const bool need_auth_result = m_AuthWaiter != nullptr;
+    const bool need_auth_result = matchesCurrent and AwaitingAuth();
     auto msgs = co_await frame.AsyncDecryptAndVerify(
         m_Endpoint->Loop(), p, ident, m_Endpoint, need_auth_result);
     if (not msgs)
     {
-      // send reset convo tag message
       log::error(logcat, "failed to decrypt and verify frame");
-      ProtocolFrame f{};
-      f.R = 1;
-      f.T = frame.T;
-      f.F = p->intro.pathID;
-
-      f.Sign(ident);
+      if (not frame.T.IsZero() and not m_Endpoint->HasConvoTag(frame.T))
       {
-        log::warning(logcat, "invalidating convotag T={}", frame.T);
-        m_Endpoint->RemoveConvoTag(frame.T);
-        m_Endpoint->m_SendQueue.tryPushBack(
-            SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, frame.F), std::move(p)});
+        log::warning(logcat, "resetting unknown convotag T={}", frame.T);
+        m_Endpoint->SendResetConvoTag(frame.T, std::move(p), frame.F);
       }
+      co_return;
     }
-    else if (m_AuthWaiter)
+    if (matchesCurrent)
+      MarkInboundTrafficVerified(m_Endpoint->Now());
+    if (need_auth_result and AwaitingAuth())
     {
       for (const auto& msg : *msgs)
       {
+        if (msg->proto != ProtocolType::Auth)
+          continue;
         AuthResult result{.code = AuthResultCode::eAuthAccepted, .reason = "OK"};
-        if (msg->proto == ProtocolType::Auth and not msg->payload.empty())
+        if (not msg->payload.empty())
         {
           result.reason =
               std::string{reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()};
         }
         ResolveAuth(std::move(result));
+        break;
       }
     }
   }

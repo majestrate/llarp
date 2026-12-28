@@ -1,11 +1,27 @@
+#include <llarp/constants/proto.hpp>
+#include <llarp/crypto/crypto.hpp>
+#include <llarp/crypto/crypto_libsodium.hpp>
+#include <llarp/dht/messages/findhopstats.hpp>
+#include <llarp/dht/messages/findrouter.hpp>
+#include <llarp/dht/messages/gothopstats.hpp>
+#include <llarp/dht/messages/gotrouter.hpp>
+#include <llarp/dns/srv_data.hpp>
 #include <llarp/encoding/base32z.hpp>
 #include <llarp/encoding/bt.hpp>
 #include <llarp/encoding/endian.hpp>
 #include <llarp/encoding/hex.hpp>
+#include <llarp/exit/exit_messages.hpp>
+#include <llarp/messages/discard.hpp>
+#include <llarp/router_contact.hpp>
+#include <llarp/router_version.hpp>
+#include <llarp/serialize.hpp>
+#include <llarp/service/intro_set.hpp>
+#include <llarp/service/protocol.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -123,4 +139,328 @@ TEST_CASE("encoding endian and byte_type helpers", "[encoding]")
 
   const auto b32 = llarp::to_base32z(llarp::to_const_span(std::string_view{"hello"}));
   REQUIRE(llarp::from_base32z(b32) == "hello");
+}
+
+TEST_CASE("bt_list_consumer rejects short input, guards empty is_* checks, and throws on missing terminator", "[encoding][bt]")
+{
+  using namespace std::string_view_literals;
+
+  REQUIRE_THROWS_AS(llarp::bt_list_consumer{std::span<const byte_t>{}}, std::runtime_error);
+  REQUIRE_THROWS_AS(
+      llarp::bt_list_consumer{llarp::to_const_span("l"sv)}, std::runtime_error);
+
+  llarp::bt_list_consumer c1{llarp::to_const_span("l1:a"sv)};
+  REQUIRE(c1.consume_string() == "a");
+  REQUIRE_FALSE(c1.is_finished());
+  REQUIRE_FALSE(c1.is_string());
+  REQUIRE_FALSE(c1.is_integer());
+  REQUIRE_FALSE(c1.is_negative_integer());
+  REQUIRE_FALSE(c1.is_unsigned_integer());
+  REQUIRE_FALSE(c1.is_list());
+  REQUIRE_FALSE(c1.is_dict());
+  REQUIRE_THROWS_AS(c1.consume_end(), llarp::bt_deserialize_invalid);
+
+  llarp::bt_list_consumer c2{llarp::to_const_span("l1:a"sv)};
+  REQUIRE(c2.consume_string() == "a");
+  REQUIRE_THROWS_AS(c2.finish(), llarp::bt_deserialize_invalid);
+}
+
+TEST_CASE("bt integer deserialization rejects uint64 overflow", "[encoding][bt]")
+{
+  using namespace std::string_view_literals;
+
+  REQUIRE(
+      llarp::bt_deserialize<uint64_t>(llarp::to_const_span("i18446744073709551615e"sv))
+      == std::numeric_limits<uint64_t>::max());
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<uint64_t>(llarp::to_const_span("i18446744073709551616e"sv)),
+      llarp::bt_deserialize_invalid);
+  // Specifically catches wrap-around where (uval * 10 + digit) mod 2^64 >= uval
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<uint64_t>(llarp::to_const_span("i20496382304121724020e"sv)),
+      llarp::bt_deserialize_invalid);
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<uint64_t>(llarp::to_const_span("i99999999999999999999e"sv)),
+      llarp::bt_deserialize_invalid);
+  REQUIRE(
+      llarp::bt_deserialize<int64_t>(llarp::to_const_span("i-9223372036854775808e"sv))
+      == std::numeric_limits<int64_t>::min());
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<int64_t>(llarp::to_const_span("i-9223372036854775809e"sv)),
+      llarp::bt_deserialize_invalid);
+}
+
+TEST_CASE("bt integer and string length deserialization reject leading zeros and negative zero", "[encoding][bt]")
+{
+  using namespace std::string_view_literals;
+
+  REQUIRE(llarp::bt_deserialize<std::string>(llarp::to_const_span("0:"sv)).empty());
+  REQUIRE(llarp::bt_deserialize<uint64_t>(llarp::to_const_span("i0e"sv)) == 0);
+  REQUIRE(llarp::bt_deserialize<uint64_t>(llarp::to_const_span("i10e"sv)) == 10);
+  REQUIRE(llarp::bt_deserialize<int64_t>(llarp::to_const_span("i-1e"sv)) == -1);
+
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<std::string>(llarp::to_const_span("00:"sv)),
+      llarp::bt_deserialize_invalid);
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<std::string>(llarp::to_const_span("003:abc"sv)),
+      llarp::bt_deserialize_invalid);
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<std::string>(llarp::to_const_span("01:a"sv)),
+      llarp::bt_deserialize_invalid);
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<uint64_t>(llarp::to_const_span("i00e"sv)),
+      llarp::bt_deserialize_invalid);
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<uint64_t>(llarp::to_const_span("i01e"sv)),
+      llarp::bt_deserialize_invalid);
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<int64_t>(llarp::to_const_span("i-0e"sv)),
+      llarp::bt_deserialize_invalid);
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<int64_t>(llarp::to_const_span("i-01e"sv)),
+      llarp::bt_deserialize_invalid);
+}
+
+TEST_CASE("bt deserialization and consumer skipping enforce recursion depth limit", "[encoding][bt]")
+{
+  const auto make_nested_lists = [](size_t depth) {
+    return std::string(depth, 'l') + std::string(depth, 'e');
+  };
+  const auto make_nested_dicts = [](size_t depth) {
+    std::string out;
+    out.reserve(depth * 5 + 3);
+    for (size_t i = 0; i < depth; ++i)
+      out += "d1:a";
+    out += "i1e";
+    out.append(depth, 'e');
+    return out;
+  };
+
+  REQUIRE_NOTHROW(llarp::bt_get(llarp::to_const_span(make_nested_lists(llarp::bt_max_recursion_depth))));
+  REQUIRE_THROWS_AS(
+      llarp::bt_get(llarp::to_const_span(make_nested_lists(llarp::bt_max_recursion_depth + 1))),
+      llarp::bt_deserialize_invalid);
+
+  REQUIRE_NOTHROW(llarp::bt_get(llarp::to_const_span(make_nested_dicts(llarp::bt_max_recursion_depth))));
+  REQUIRE_THROWS_AS(
+      llarp::bt_get(llarp::to_const_span(make_nested_dicts(llarp::bt_max_recursion_depth + 1))),
+      llarp::bt_deserialize_invalid);
+
+  const auto deep_list = "l" + make_nested_lists(llarp::bt_max_recursion_depth + 1) + "e";
+  {
+    llarp::bt_list_consumer c{llarp::to_const_span(deep_list)};
+    REQUIRE_THROWS_AS(c.consume_list_data(), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::bt_list_consumer c{llarp::to_const_span(deep_list)};
+    REQUIRE_THROWS_AS(c.skip_value(), llarp::bt_deserialize_invalid);
+  }
+
+  const auto deep_dict = "l" + make_nested_dicts(llarp::bt_max_recursion_depth + 1) + "e";
+  {
+    llarp::bt_list_consumer c{llarp::to_const_span(deep_dict)};
+    REQUIRE_THROWS_AS(c.consume_dict_data(), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::bt_list_consumer c{llarp::to_const_span(deep_dict)};
+    REQUIRE_THROWS_AS(c.skip_value(), llarp::bt_deserialize_invalid);
+  }
+}
+
+TEST_CASE("get_tuple converts nested tuples and rejects non-list sub-tuples", "[encoding][bt]")
+{
+  llarp::bt_list inner;
+  inner.emplace_back(std::string{"hi"});
+  inner.emplace_back(int64_t{7});
+  llarp::bt_list outer;
+  outer.emplace_back(int64_t{3});
+  outer.emplace_back(std::move(inner));
+
+  using Nested = std::tuple<int, std::pair<std::string, int>>;
+  const auto parsed = llarp::get_tuple<Nested>(outer);
+  REQUIRE(std::get<0>(parsed) == 3);
+  REQUIRE(std::get<1>(parsed).first == "hi");
+  REQUIRE(std::get<1>(parsed).second == 7);
+
+  llarp::bt_list bad;
+  bad.emplace_back(int64_t{3});
+  bad.emplace_back(int64_t{99});
+  REQUIRE_THROWS_AS(llarp::get_tuple<Nested>(bad), std::invalid_argument);
+}
+
+TEST_CASE("bt_deserialize into std::variant throws bt_deserialize_invalid on empty input", "[encoding][bt]")
+{
+  using Var = std::variant<int64_t, std::string>;
+  REQUIRE_THROWS_AS(
+      llarp::bt_deserialize<Var>(std::span<const byte_t>{}), llarp::bt_deserialize_invalid);
+}
+
+TEST_CASE("SRVData BEncode decode rejects invalid target", "[encoding][serialize]")
+{
+  llarp::dns::SRVData valid;
+  valid.service_proto = "_http._tcp";
+  valid.priority = 10;
+  valid.weight = 5;
+  valid.port = 80;
+  valid.target = "example.loki";
+
+  std::array<char, 256> buf{};
+  llarp::bt_list_producer out{buf.data(), buf.size()};
+  llarp::serialize::BEncode::encode(out, valid);
+  llarp::bt_list_consumer in{out.view<byte_t>()};
+  llarp::dns::SRVData decoded;
+  REQUIRE_NOTHROW(llarp::serialize::BEncode::decode(in, decoded));
+  REQUIRE(decoded == valid);
+
+  llarp::dns::SRVData invalid = valid;
+  invalid.target = "evil.com";
+  llarp::bt_list_producer bad_out{buf.data(), buf.size()};
+  llarp::serialize::BEncode::encode(bad_out, invalid);
+  llarp::bt_list_consumer bad_in{bad_out.view<byte_t>()};
+  REQUIRE_THROWS_AS(
+      llarp::serialize::BEncode::decode(bad_in, decoded), llarp::bt_deserialize_invalid);
+}
+
+TEST_CASE("RouterContact v1 decode rejects inner version mismatch", "[encoding][serialize]")
+{
+  llarp::sodium::CryptoLibSodium crypto_impl;
+  llarp::CryptoManager manager(&crypto_impl);
+
+  llarp::RouterContact rc;
+  rc.version = 0;  // inner dict has v=0 while outer list claims v=1
+  llarp::SecretKey sk;
+  llarp::SecretKey ek;
+  manager.instance()->identity_keygen(sk);
+  manager.instance()->encryption_keygen(ek);
+  rc.pubkey = sk.toPublic();
+  rc.enckey = ek.toPublic();
+
+  std::array<char, 1024> inner_buf{};
+  llarp::bt_dict_producer inner_out{inner_buf.data(), inner_buf.size()};
+  llarp::serialize::BEncode::encode(inner_out, rc);
+
+  std::array<char, 2048> outer_buf{};
+  llarp::bt_list_producer outer_out{outer_buf.data(), outer_buf.size()};
+  outer_out.append(1);
+  llarp::Signature sig{};
+  outer_out.append(std::span<const byte_t>{sig});
+  outer_out.append_encoded(inner_out.view());
+
+  llarp::RouterContact decoded;
+  auto view = outer_out.view<byte_t>();
+  REQUIRE_THROWS_AS(llarp::serialize::Decode(view, decoded), llarp::bt_deserialize_invalid);
+}
+
+TEST_CASE("RouterVersion BEncode decode rejects out-of-range uint16 components", "[encoding][serialize]")
+{
+  using namespace std::string_view_literals;
+
+  llarp::RouterVersion rv;
+  {
+    llarp::bt_list_consumer ok{llarp::to_const_span("li0ei0ei13ei0ee"sv)};
+    REQUIRE_NOTHROW(llarp::serialize::BEncode::decode(ok, rv));
+  }
+  {
+    llarp::bt_list_consumer bad{llarp::to_const_span("li0ei65536ei0ei0ee"sv)};
+    REQUIRE_THROWS_AS(
+        llarp::serialize::BEncode::decode(bad, rv), llarp::bt_deserialize_invalid);
+  }
+}
+
+TEST_CASE("Routing decode rejects bad ProtocolFrame version and wrong UpdateExit type tags", "[encoding][serialize]")
+{
+  using namespace std::string_view_literals;
+
+  {
+    llarp::service::ProtocolFrame frame;
+    llarp::bt_dict_consumer bad_ver{llarp::to_const_span("d1:A1:H1:Vi1ee"sv)};
+    REQUIRE_THROWS_AS(
+        llarp::serialize::BEncode::decode(bad_ver, frame), llarp::bt_deserialize_invalid);
+    llarp::bt_dict_consumer ok_ver{llarp::to_const_span("d1:A1:H1:Vi0ee"sv)};
+    REQUIRE_NOTHROW(llarp::serialize::BEncode::decode(ok_ver, frame));
+  }
+
+  {
+    llarp::routing::UpdateExitMessage msg;
+    llarp::bt_dict_consumer bad_type{llarp::to_const_span("d1:A1:V1:Si1ee"sv)};
+    REQUIRE_THROWS_AS(
+        llarp::serialize::BEncode::decode(bad_type, msg), llarp::bt_deserialize_invalid);
+    llarp::bt_dict_consumer ok_type{llarp::to_const_span("d1:A1:U1:Si1ee"sv)};
+    REQUIRE_NOTHROW(llarp::serialize::BEncode::decode(ok_type, msg));
+  }
+
+  {
+    llarp::routing::UpdateExitVerifyMessage msg;
+    llarp::bt_dict_consumer bad_type{llarp::to_const_span("d1:A1:X1:Si1ee"sv)};
+    REQUIRE_THROWS_AS(
+        llarp::serialize::BEncode::decode(bad_type, msg), llarp::bt_deserialize_invalid);
+    llarp::bt_dict_consumer ok_type{llarp::to_const_span("d1:A1:V1:Si1ee"sv)};
+    REQUIRE_NOTHROW(llarp::serialize::BEncode::decode(ok_type, msg));
+  }
+}
+
+TEST_CASE("DHT and routing BEncode::decode require type tag A", "[encoding][serialize]")
+{
+  using namespace std::string_view_literals;
+  const auto no_type = llarp::to_const_span("d1:Ti1ee"sv);
+
+  {
+    llarp::dht::FindRouterMessage msg{llarp::dht::Key_t{}};
+    llarp::bt_dict_consumer in{no_type};
+    REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(in, msg), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::dht::GotRouterMessage msg{llarp::dht::Key_t{}, false};
+    llarp::bt_dict_consumer in{no_type};
+    REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(in, msg), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::dht::FindHopStatsMessage msg{llarp::dht::Key_t{}};
+    llarp::bt_dict_consumer in{no_type};
+    REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(in, msg), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::dht::GotHopStatsMessage msg{llarp::dht::Key_t{}};
+    llarp::bt_dict_consumer in{no_type};
+    REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(in, msg), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::routing::DataDiscardMessage msg{};
+    llarp::bt_dict_consumer in{no_type};
+    REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(in, msg), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::routing::UpdateExitMessage msg{};
+    llarp::bt_dict_consumer in{no_type};
+    REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(in, msg), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::routing::UpdateExitVerifyMessage msg{};
+    llarp::bt_dict_consumer in{no_type};
+    REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(in, msg), llarp::bt_deserialize_invalid);
+  }
+  {
+    llarp::service::ProtocolFrame frame{};
+    llarp::bt_dict_consumer in{no_type};
+    REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(in, frame), llarp::bt_deserialize_invalid);
+  }
+}
+
+TEST_CASE("IntroSet ignores unknown capabilities while direct Capability decode rejects them")
+{
+  auto to_bytes = [](std::string_view s) {
+    return std::span<const byte_t>{reinterpret_cast<const byte_t*>(s.data()), s.size()};
+  };
+  const auto encoded_intro = to_bytes("d1:cl8:poly130511:future_cap1ee");
+  llarp::service::IntroSet intro{};
+  llarp::bt_dict_consumer dict_in{encoded_intro};
+  REQUIRE_NOTHROW(llarp::serialize::BEncode::decode(dict_in, intro));
+  REQUIRE(intro.capabilities.size() == 1);
+  REQUIRE(intro.capabilities[0] == llarp::service::Capability::eCapPoly1305);
+
+  const auto encoded_cap = to_bytes("l11:future_cap1e");
+  llarp::service::Capability cap{};
+  llarp::bt_list_consumer list_in{encoded_cap};
+  REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(list_in, cap), llarp::bt_deserialize_invalid);
 }

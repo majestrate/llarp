@@ -47,8 +47,8 @@ namespace llarp::service
     throw std::invalid_argument{"invalid capability"};
   }
 
-  constexpr Capability
-  StringToCapability(std::string_view str)
+  constexpr std::optional<Capability>
+  MaybeStringToCapability(std::string_view str) noexcept
   {
     if (str == "poly1305")
       return Capability::eCapPoly1305;
@@ -56,6 +56,14 @@ namespace llarp::service
       return Capability::eCapPolySNTRUP761;
     if (str == "ospfv3")
       return Capability::eCapPolyOSPFv3;
+    return std::nullopt;
+  }
+
+  constexpr Capability
+  StringToCapability(std::string_view str)
+  {
+    if (const auto cap = MaybeStringToCapability(str))
+      return *cap;
     throw std::invalid_argument{"invalid capability string"};
   }
 

@@ -78,7 +78,10 @@ namespace llarp
   inline constexpr size_t aligned_buffer_size_v = aligned_buffer_size<T>::value;
 
   template <typename T>
-    requires is_aligned_buffer<T>
+  inline constexpr bool allow_raw_randomize = true;
+
+  template <typename T>
+    requires is_aligned_buffer<T> && allow_raw_randomize<T>
   void
   Randomize(T& t)
   {

@@ -3,12 +3,20 @@
 #include <sodium/crypto_scalarmult_ed25519.h>
 #include <llarp/path/path.hpp>
 #include <llarp/service/address.hpp>
+#include <llarp/service/auth.hpp>
 #include <llarp/service/identity.hpp>
 #include <llarp/service/intro_set.hpp>
+#include <llarp/service/protocol.hpp>
+#include <llarp/service/tag.hpp>
 #include <llarp/util/time.hpp>
 
+#include <actor_test_util.hpp>
+#include <llarp_test.hpp>
+#include <test_router_harness.hpp>
 #include <test_util.hpp>
 #include <catch2/catch.hpp>
+
+#include <fstream>
 
 using namespace llarp;
 
@@ -278,4 +286,131 @@ TEST_CASE("Test sign and encrypt introset", "[crypto]")
   smallOrderPub.derivedSigningKey.Zero();
   smallOrderPub.derivedSigningKey.data()[0] = 1;
   CHECK_FALSE(smallOrderPub.Verify(now));
+}
+
+TEST_CASE("ServiceInfo::Update clears cached address", "[service]")
+{
+  sodium::CryptoLibSodium crypto_impl;
+  CryptoManager manager(&crypto_impl);
+
+  service::Identity first;
+  service::Identity second;
+  first.RegenerateKeys();
+  second.RegenerateKeys();
+
+  service::ServiceInfo info = first.pub;
+  const auto firstAddr = info.Addr();
+  REQUIRE(firstAddr == first.pub.Addr());
+
+  REQUIRE(info.Update(
+      PubKey{second.pub.Addr().as_array()}, second.pub.EncryptionPublicKey()));
+  CHECK(info.Addr() == second.pub.Addr());
+  CHECK(info.Addr() != firstAddr);
+}
+
+TEST_CASE("Tag string assignment zeroes trailing bytes", "[service]")
+{
+  service::Tag tag{std::string{"0123456789abcdef"}};
+  tag = std::string{"abc"};
+  CHECK(tag.ToView().substr(0, 3) == "abc");
+  for (size_t i = 3; i < service::Tag::SIZE; ++i)
+    CHECK(tag.as_array()[i] == 0);
+}
+
+TEST_CASE(
+    "MaybeStringToCapability handles unknown strings and IntroSet equality compares all fields",
+    "[service]")
+{
+  CHECK(service::MaybeStringToCapability("poly1305") == service::Capability::eCapPoly1305);
+  CHECK(service::MaybeStringToCapability("sntrup761") == service::Capability::eCapPolySNTRUP761);
+  CHECK(service::MaybeStringToCapability("ospfv3") == service::Capability::eCapPolyOSPFv3);
+  CHECK_FALSE(service::MaybeStringToCapability("unknown_future_cap").has_value());
+  CHECK_FALSE(service::MaybeStringToCapability("").has_value());
+  CHECK_THROWS_AS(service::StringToCapability("unknown_future_cap"), std::invalid_argument);
+
+  service::Identity ident;
+  ident.RegenerateKeys();
+
+  service::IntroSet base{};
+  base.addressKeys = ident.pub;
+  base.timestampSignedAt = 100s;
+  base.capabilities.push_back(service::Capability::eCapPoly1305);
+  base.supportedProtocols.push_back(service::ProtocolType::TrafficV4);
+  IPRange range{};
+  REQUIRE(range.FromString("10.0.0.0/8"));
+  base.ownedRanges.insert(range);
+  base.SRVs.emplace_back("_http._tcp", uint16_t{1}, uint16_t{2}, uint16_t{80}, "");
+  net::TrafficPolicy policy{};
+  policy.ranges.insert(range);
+  policy.protocols.emplace("tcp/80");
+  base.exitTrafficPolicy = policy;
+
+  service::IntroSet copy = base;
+  CHECK(base == copy);
+
+  auto diffCap = base;
+  diffCap.capabilities.push_back(service::Capability::eCapPolySNTRUP761);
+  CHECK(base != diffCap);
+
+  auto diffProto = base;
+  diffProto.supportedProtocols.push_back(service::ProtocolType::Exit);
+  CHECK(base != diffProto);
+
+  auto diffRange = base;
+  IPRange range2{};
+  REQUIRE(range2.FromString("192.168.0.0/16"));
+  diffRange.ownedRanges.insert(range2);
+  CHECK(base != diffRange);
+
+  auto diffSrv = base;
+  diffSrv.SRVs.emplace_back("_dns._udp", uint16_t{1}, uint16_t{1}, uint16_t{53}, "");
+  CHECK(base != diffSrv);
+
+  auto diffPolicy = base;
+  diffPolicy.exitTrafficPolicy->protocols.emplace("udp/53");
+  CHECK(base != diffPolicy);
+
+  auto noPolicy = base;
+  noPolicy.exitTrafficPolicy.reset();
+  CHECK(base != noPolicy);
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "FileAuthPolicy skips empty and comment-only lines safely",
+    "[service][auth]")
+{
+  const fs::path authFile = test::randFilename();
+  test::FileGuard guard(authFile);
+  {
+    std::ofstream out(authFile);
+    REQUIRE(out.is_open());
+    out << "\n"
+        << "# full comment line\n"
+        << "; semicolon comment line\n"
+        << "#\n"
+        << ";\n"
+        << "  secret-token  # inline comment\n";
+  }
+
+  llarp::test::TestRouter router;
+  auto policy = llarp::service::MakeFileAuthPolicy(
+      &router, {authFile}, llarp::service::AuthFileType::eAuthFilePlain);
+
+  auto makeAuthMsg = [](std::string_view token) {
+    auto msg = std::make_shared<service::ProtocolMessage>();
+    Randomize(msg->tag);
+    msg->proto = service::ProtocolType::Auth;
+    msg->PutBuffer(
+        std::span<const byte_t>{reinterpret_cast<const byte_t*>(token.data()), token.size()});
+    return msg;
+  };
+
+  const auto accepted =
+      test::run_on(router.nodeDBActor, policy->AuthenticateAsync(makeAuthMsg("secret-token")));
+  CHECK(accepted.code == service::AuthResultCode::eAuthAccepted);
+
+  const auto rejected =
+      test::run_on(router.nodeDBActor, policy->AuthenticateAsync(makeAuthMsg("wrong-token")));
+  CHECK(rejected.code == service::AuthResultCode::eAuthRejected);
 }

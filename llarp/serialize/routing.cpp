@@ -29,7 +29,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::DataDiscardMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "D")
+    if (not in.skip_until("A") or in.consume_string() != "D")
       throw bt_deserialize_invalid{"unexpected data discard type"};
     if (in.skip_until("P"))
       load_fixed(msg.P, in.consume_bytespan());
@@ -52,7 +52,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::PathConfirmMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "P")
+    if (not in.skip_until("A") or in.consume_string() != "P")
       throw bt_deserialize_invalid{"unexpected path confirm type"};
     if (in.skip_until("L"))
       msg.pathLifetime = llarp_time_t{in.consume_integer<uint64_t>()};
@@ -78,7 +78,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::PathLatencyMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "L")
+    if (not in.skip_until("A") or in.consume_string() != "L")
       throw bt_deserialize_invalid{"unexpected path latency type"};
     if (in.skip_until("L"))
       msg.L = in.consume_integer<uint64_t>();
@@ -105,7 +105,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::PathTransferMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "T")
+    if (not in.skip_until("A") or in.consume_string() != "T")
       throw bt_deserialize_invalid{"unexpected path transfer type"};
     if (in.skip_until("P"))
       load_fixed(msg.P, in.consume_bytespan());
@@ -139,7 +139,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::TransferTrafficMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "I")
+    if (not in.skip_until("A") or in.consume_string() != "I")
       throw bt_deserialize_invalid{"unexpected transfer traffic type"};
     if (in.skip_until("P"))
       msg.protocol = static_cast<service::ProtocolType>(in.consume_integer<uint64_t>());
@@ -180,7 +180,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::DHTMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "M")
+    if (not in.skip_until("A") or in.consume_string() != "M")
       throw bt_deserialize_invalid{"unexpected dht routing type"};
     if (in.skip_until("M"))
     {
@@ -228,7 +228,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::ObtainExitMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "O")
+    if (not in.skip_until("A") or in.consume_string() != "O")
       throw bt_deserialize_invalid{"unexpected obtain exit type"};
     if (in.skip_until("B"))
     {
@@ -278,7 +278,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::GrantExitMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "G")
+    if (not in.skip_until("A") or in.consume_string() != "G")
       throw bt_deserialize_invalid{"unexpected grant exit type"};
     if (in.skip_until("S"))
       msg.S = in.consume_integer<uint64_t>();
@@ -315,7 +315,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::RejectExitMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "J")
+    if (not in.skip_until("A") or in.consume_string() != "J")
       throw bt_deserialize_invalid{"unexpected reject exit type"};
     if (in.skip_until("B"))
       msg.B = in.consume_integer<uint64_t>();
@@ -343,7 +343,7 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const routing::UpdateExitMessage& msg)
   {
-    out.append("A", "V");
+    out.append("A", "U");
     out.append("P", msg.P);
     out.append("S", msg.S);
     out.append("T", msg.T);
@@ -354,8 +354,8 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::UpdateExitMessage& msg)
   {
-    if (in.skip_until("A"))
-      in.consume_string();
+    if (not in.skip_until("A") or in.consume_string() != "U")
+      throw bt_deserialize_invalid{"unexpected update exit type"};
     if (in.skip_until("P"))
       load_fixed(msg.P, in.consume_bytespan());
     if (in.skip_until("S"))
@@ -380,8 +380,8 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::UpdateExitVerifyMessage& msg)
   {
-    if (in.skip_until("A"))
-      in.consume_string();
+    if (not in.skip_until("A") or in.consume_string() != "V")
+      throw bt_deserialize_invalid{"unexpected update exit verify type"};
     if (in.skip_until("S"))
       msg.S = in.consume_integer<uint64_t>();
     if (in.skip_until("T"))
@@ -403,7 +403,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, routing::CloseExitMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "C")
+    if (not in.skip_until("A") or in.consume_string() != "C")
       throw bt_deserialize_invalid{"unexpected close exit type"};
     if (in.skip_until("S"))
       msg.S = in.consume_integer<uint64_t>();
@@ -437,7 +437,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, service::ProtocolFrame& frame)
   {
-    if (in.skip_until("A") and in.consume_string() != "H")
+    if (not in.skip_until("A") or in.consume_string() != "H")
       throw bt_deserialize_invalid{"unexpected protocol frame type"};
     if (in.skip_until("C"))
       load_fixed(frame.C, in.consume_bytespan());
@@ -459,7 +459,11 @@ namespace llarp::serialize
     if (in.skip_until("T"))
       load_fixed(frame.T, in.consume_bytespan());
     if (in.skip_until("V"))
+    {
       frame.version = in.consume_integer<uint64_t>();
+      if (frame.version != llarp::constants::proto_version)
+        throw bt_deserialize_invalid{"unsupported protocol frame version"};
+    }
     if (in.skip_until("Z"))
       load_fixed(frame.Z, in.consume_bytespan());
   }

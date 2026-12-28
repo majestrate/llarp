@@ -1,6 +1,7 @@
 #include <llarp/crypto/crypto_libsodium.hpp>
 
 #include <iostream>
+#include <set>
 
 #include <catch2/catch.hpp>
 #include <algorithm>
@@ -101,6 +102,10 @@ TEST_CASE("passwd hash malformed")
   llarp::sodium::CryptoLibSodium crypto;
 
   std::set<std::string> invalid_hashes = {
+      "",
+      "$",
+      "*0",
+      "*1",
       "stevejobs",
       "$JKEDbzgzym1N6",  // crypt() for "stevejobs" with a $ at the begining
       "$0$zero$AAAAAAAAAAA",
@@ -108,6 +113,15 @@ TEST_CASE("passwd hash malformed")
       "$LIGMA$BALLS$LMAOOOOOOOOOOOOOOOOOOOOOOOOOOOOOO."};
   for (const auto& hash : invalid_hashes)
     REQUIRE(not crypto.check_passwd_hash(hash, "stevejobs"));
+
+  // Valid salt with altered digest (same length, different content) must fail.
+  REQUIRE(not crypto.check_passwd_hash(
+      "$5$cIghotiBGjfPC7Fu$TXXxPhpUcEiF9tMnjhEVJFi9AlNDSkNRQFTrXPQTKS8", "poggers"));
+  // Valid hash with trailing extra character must fail.
+  REQUIRE(not crypto.check_passwd_hash(
+      "$5$cIghotiBGjfPC7Fu$TXXxPhpUcEiF9tMnjhEVJFi9AlNDSkNRQFTrXPQTKS9x", "poggers"));
+  // Legacy DES hash with altered digest must fail.
+  REQUIRE(not crypto.check_passwd_hash("CVu85Ms694POx", "poggers"));
 }
 
 #endif

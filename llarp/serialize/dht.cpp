@@ -203,7 +203,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::FindIntroMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "F")
+    if (not in.skip_until("A") or in.consume_string() != "F")
       throw bt_deserialize_invalid{"unexpected find intro type"};
     if (in.skip_until("N"))
       load_fixed(msg.tagName, in.consume_bytespan());
@@ -224,7 +224,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::FindRouterMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "R")
+    if (not in.skip_until("A") or in.consume_string() != "R")
       throw bt_deserialize_invalid{"unexpected find router type"};
     if (in.skip_until("E"))
       msg.exploritory = in.consume_integer<uint64_t>() != 0;
@@ -241,7 +241,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::FindHopStatsMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "H")
+    if (not in.skip_until("A") or in.consume_string() != "H")
       throw bt_deserialize_invalid{"unexpected find hop stats type"};
     if (in.skip_until("K"))
     {
@@ -268,7 +268,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::GotHopStatsMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "Q")
+    if (not in.skip_until("A") or in.consume_string() != "Q")
       throw bt_deserialize_invalid{"unexpected got hop stats type"};
     if (in.skip_until("K"))
       load_fixed(msg.answerer, in.consume_bytespan());
@@ -311,7 +311,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::GotIntroMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "G")
+    if (not in.skip_until("A") or in.consume_string() != "G")
       throw bt_deserialize_invalid{"unexpected got intro type"};
     if (in.skip_until("I"))
     {
@@ -337,7 +337,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::GotRouterMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "S")
+    if (not in.skip_until("A") or in.consume_string() != "S")
       throw bt_deserialize_invalid{"unexpected got router type"};
     if (in.skip_until("K"))
     {
@@ -387,7 +387,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::PublishIntroMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "I")
+    if (not in.skip_until("A") or in.consume_string() != "I")
       throw bt_deserialize_invalid{"unexpected publish intro type"};
     if (in.skip_until("I"))
     {
@@ -407,7 +407,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::FindNameMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "N")
+    if (not in.skip_until("A") or in.consume_string() != "N")
       throw bt_deserialize_invalid{"unexpected find name type"};
     if (in.skip_until("H"))
       load_fixed(msg.NameHash, in.consume_bytespan());
@@ -418,7 +418,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, dht::GotNameMessage& msg)
   {
-    if (in.skip_until("A") and in.consume_string() != "M")
+    if (not in.skip_until("A") or in.consume_string() != "M")
       throw bt_deserialize_invalid{"unexpected got name type"};
     if (in.skip_until("D"))
     {

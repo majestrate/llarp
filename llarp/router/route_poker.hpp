@@ -39,6 +39,15 @@ namespace llarp
     void
     SetDNSMode(bool using_exit_mode) const;
 
+    void
+    DeleteAllRoutes();
+
+    size_t
+    PokedRouteCount() const noexcept
+    {
+      return m_PokedRoutes.size();
+    }
+
    private:
     static runtime::Task<void>
     RunLoop(EventLoop_ptr loop, runtime::Actor& logic, std::weak_ptr<RoutePoker> self);
@@ -48,9 +57,6 @@ namespace llarp
 
     bool
     IsEnabled() const;
-
-    void
-    DeleteAllRoutes();
 
     void
     DisableAllRoutes();

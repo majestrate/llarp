@@ -126,13 +126,13 @@ jobs:
       contents: read
     steps:
       - name: Prepare Alpine for GitHub Actions
-        run: apk add --no-cache gcompat bash git
+        run: apk add --no-cache gcompat libc++ bash git
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
           ref: dev
           submodules: recursive
-      - name: Build static musl binary
+      - name: Install build dependencies
         run: |
           apk add --no-cache \
             autoconf \

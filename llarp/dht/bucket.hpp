@@ -53,18 +53,19 @@ namespace llarp::dht
     bool
     FindClosest(const Key_t& target, Key_t& result) const
     {
+      bool found = false;
       Key_t mindist{};
-      mindist.Fill(0xff);
       for (const auto& item : nodes)
       {
         auto curDist = item.first ^ target;
-        if (curDist < mindist)
+        if (!found || curDist < mindist)
         {
+          found = true;
           mindist = curDist;
           result = item.first;
         }
       }
-      return nodes.size() > 0;
+      return found;
     }
 
     bool
