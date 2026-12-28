@@ -42,6 +42,7 @@ namespace llarp
   struct RouterID;
 
   static constexpr size_t MAX_PATH_QUEUE_SIZE = 512;
+  static constexpr size_t MAX_PENDING_SESSION_QUEUE_SIZE = MAX_PATH_QUEUE_SIZE;
   static constexpr size_t MAX_OUTBOUND_QUEUE_SIZE = 8192;
   static constexpr size_t MAX_OUTBOUND_MESSAGES_PER_TICK = 2048;
   /// Per-peer IWP link backlog ceiling (BQL) keeping queueing inside per-path fair queues.

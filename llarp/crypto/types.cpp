@@ -34,6 +34,8 @@ namespace llarp
   {
     if (str.size() != 2 * size())
       return false;
+    if (not llarp::is_hex(str.begin(), str.end()))
+      return false;
     llarp::from_hex(str.begin(), str.end(), begin());
     return true;
   }
@@ -179,6 +181,7 @@ namespace llarp
   {
     size_t sz;
     std::array<byte_t, 128> tmp{};
+    MemWipe wipe{&tmp};
     try
     {
       sz = util::slurp_file(fname, tmp.data(), tmp.size());
@@ -302,6 +305,7 @@ namespace llarp
   SecretKey::SaveToFile(const fs::path& fname) const
   {
     std::array<byte_t, 128> raw{};
+    MemWipe wipe{&raw};
     auto storage = std::span<byte_t>{raw};
     auto buf = storage;
     try
@@ -325,7 +329,8 @@ namespace llarp
   bool
   IdentitySecret::LoadFromFile(const fs::path& fname)
   {
-    std::array<byte_t, SIZE> buf;
+    std::array<byte_t, SIZE> buf{};
+    MemWipe wipe{&buf};
     size_t sz;
     try
     {
@@ -477,6 +482,12 @@ namespace llarp
   PQKeyPair::operator=(const byte_t* ptr) noexcept
   {
     return AssignPtr{*this} = ptr;
+  }
+
+  std::string_view
+  PQKeyPair::ToString() const
+  {
+    return "[PQKeyPair]";
   }
 
   std::string

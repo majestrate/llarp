@@ -64,6 +64,8 @@ namespace llarp
   {
     using bt_deserialize_invalid::bt_deserialize_invalid;
   };
+  /// Maximum nesting depth allowed during recursive bt deserialization / skipping.
+  inline constexpr size_t bt_max_recursion_depth = 64;
 }  // namespace llarp
 
 namespace llarp::detail
@@ -91,6 +93,17 @@ namespace llarp::detail
     static_assert(
         !std::is_same_v<T, T>, "Cannot deserialize T: unsupported type for bt deserialization");
   };
+
+  template <typename T>
+  void
+  bt_deserialize_value(std::span<const byte_t>& s, T& val, size_t depth)
+  {
+    bt_deserialize<T> deserializer;
+    if constexpr (requires { deserializer(s, val, depth); })
+      deserializer(s, val, depth);
+    else
+      deserializer(s, val);
+  }
 
   /// Checks that we aren't at the end of a span and throws if we are.
   void
@@ -311,8 +324,10 @@ namespace llarp::detail
   {
     using second_type = typename T::value_type::second_type;
     void
-    operator()(std::span<const byte_t>& s, T& dict)
+    operator()(std::span<const byte_t>& s, T& dict, size_t depth = 0)
     {
+      if (depth >= bt_max_recursion_depth)
+        throw bt_deserialize_invalid{"bt deserialization exceeded maximum recursion depth"};
       // Smallest dict is 2 bytes "de", for an empty dict.
       if (s.size() < 2)
         throw bt_deserialize_invalid(
@@ -323,14 +338,13 @@ namespace llarp::detail
       s = s.subspan(1);
       dict.clear();
       bt_deserialize<std::string> key_deserializer;
-      bt_deserialize<second_type> val_deserializer;
 
       while (!s.empty() && static_cast<char>(s[0]) != 'e')
       {
         std::string key;
         second_type val;
         key_deserializer(s, key);
-        val_deserializer(s, val);
+        bt_deserialize_value(s, val, depth + 1);
         dict.insert(dict.end(), typename T::value_type{std::move(key), std::move(val)});
       }
       if (s.empty())
@@ -377,8 +391,10 @@ namespace llarp::detail
   {
     using value_type = typename T::value_type;
     void
-    operator()(std::span<const byte_t>& s, T& list)
+    operator()(std::span<const byte_t>& s, T& list, size_t depth = 0)
     {
+      if (depth >= bt_max_recursion_depth)
+        throw bt_deserialize_invalid{"bt deserialization exceeded maximum recursion depth"};
       // Smallest list is 2 bytes "le", for an empty list.
       if (s.size() < 2)
         throw bt_deserialize_invalid(
@@ -388,11 +404,10 @@ namespace llarp::detail
             "Deserialization failed: expected 'l', found '"s + static_cast<char>(s[0]) + "'"s);
       s = s.subspan(1);
       list.clear();
-      bt_deserialize<value_type> deserializer;
       while (!s.empty() && static_cast<char>(s[0]) != 'e')
       {
         value_type v;
-        deserializer(s, v);
+        bt_deserialize_value(s, v, depth + 1);
         list.insert(list.end(), std::move(v));
       }
       if (s.empty())
@@ -432,8 +447,11 @@ namespace llarp::detail
    private:
     template <size_t... Is>
     void
-    operator()(std::span<const byte_t>& s, Tuple<T...>& elems, std::index_sequence<Is...>)
+    operator()(
+        std::span<const byte_t>& s, Tuple<T...>& elems, std::index_sequence<Is...>, size_t depth)
     {
+      if (depth >= bt_max_recursion_depth)
+        throw bt_deserialize_invalid{"bt deserialization exceeded maximum recursion depth"};
       // Smallest list is 2 bytes "le", for an empty list.
       if (s.size() < 2)
         throw bt_deserialize_invalid(
@@ -443,7 +461,7 @@ namespace llarp::detail
             "Deserialization of tuple failed: expected 'l', found '"s + static_cast<char>(s[0])
             + "'"s);
       s = s.subspan(1);
-      (bt_deserialize<T>{}(s, std::get<Is>(elems)), ...);
+      (bt_deserialize_value(s, std::get<Is>(elems), depth + 1), ...);
       if (s.empty())
         throw bt_deserialize_invalid(
             "Deserialization failed: encountered end of string before tuple was "
@@ -456,9 +474,9 @@ namespace llarp::detail
 
    public:
     void
-    operator()(std::span<const byte_t>& s, Tuple<T...>& elems)
+    operator()(std::span<const byte_t>& s, Tuple<T...>& elems, size_t depth = 0)
     {
-      operator()(s, elems, std::index_sequence_for<T...>{});
+      operator()(s, elems, std::index_sequence_for<T...>{}, depth);
     }
   };
   template <typename... T>
@@ -495,7 +513,7 @@ namespace llarp::detail
   struct bt_deserialize_try_variant_impl
   {
     void
-    operator()(std::span<const byte_t>&, Variant&)
+    operator()(std::span<const byte_t>&, Variant&, size_t = 0)
     {
       throw bt_deserialize_invalid(
           "Deserialization failed: could not deserialize value into any variant type");
@@ -504,17 +522,21 @@ namespace llarp::detail
 
   template <typename... Ts, typename Variant>
   void
-  bt_deserialize_try_variant(std::span<const byte_t>& s, Variant& variant)
+  bt_deserialize_try_variant(std::span<const byte_t>& s, Variant& variant, size_t depth = 0)
   {
-    bt_deserialize_try_variant_impl<Variant, Ts...>{}(s, variant);
+    if (s.empty())
+      throw bt_deserialize_invalid{"Deserialization failed: empty input for variant"};
+    bt_deserialize_try_variant_impl<Variant, Ts...>{}(s, variant, depth);
   }
 
   template <typename Variant, is_bt_deserializable T, typename... Ts>
   struct bt_deserialize_try_variant_impl<Variant, T, Ts...>
   {
     void
-    operator()(std::span<const byte_t>& s, Variant& variant)
+    operator()(std::span<const byte_t>& s, Variant& variant, size_t depth = 0)
     {
+      if (s.empty())
+        throw bt_deserialize_invalid{"Deserialization failed: empty input for variant"};
       const auto first = static_cast<char>(s[0]);
       if (is_bt_output_list_container<T>                              ? first == 'l'
               : is_bt_tuple<T>                                        ? first == 'l'
@@ -524,12 +546,12 @@ namespace llarp::detail
                                                                       : false)
       {
         T val;
-        bt_deserialize<T>{}(s, val);
+        bt_deserialize_value(s, val, depth);
         variant = std::move(val);
       }
       else
       {
-        bt_deserialize_try_variant<Ts...>(s, variant);
+        bt_deserialize_try_variant<Ts...>(s, variant, depth);
       }
     }
   };
@@ -539,10 +561,10 @@ namespace llarp::detail
   struct bt_deserialize_try_variant_impl<Variant, T, Ts...>
   {
     void
-    operator()(std::span<const byte_t>& s, Variant& variant)
+    operator()(std::span<const byte_t>& s, Variant& variant, size_t depth = 0)
     {
       // Unsupported deserialization type, skip it
-      bt_deserialize_try_variant<Ts...>(s, variant);
+      bt_deserialize_try_variant<Ts...>(s, variant, depth);
     }
   };
 
@@ -568,9 +590,9 @@ namespace llarp::detail
   struct bt_deserialize<std::variant<Ts...>>
   {
     void
-    operator()(std::span<const byte_t>& s, std::variant<Ts...>& val)
+    operator()(std::span<const byte_t>& s, std::variant<Ts...>& val, size_t depth = 0)
     {
-      bt_deserialize_try_variant<Ts...>(s, val);
+      bt_deserialize_try_variant<Ts...>(s, val, depth);
     }
   };
 
@@ -582,7 +604,7 @@ namespace llarp::detail
   struct bt_deserialize<bt_value>
   {
     void
-    operator()(std::span<const byte_t>& s, bt_value& val);
+    operator()(std::span<const byte_t>& s, bt_value& val, size_t depth = 0);
   };
 
   template <typename T>
@@ -816,7 +838,7 @@ namespace llarp::detail
     }
     else if constexpr (is_bt_tuple<T>)
     {
-      if (std::holds_alternative<bt_list>(v))
+      if (!std::holds_alternative<bt_list>(v))
         throw std::invalid_argument{
             "Unable to convert tuple: cannot create sub-tuple from non-bt_list"};
       t = get_tuple<T>(var::get<bt_list>(v));
@@ -893,6 +915,55 @@ namespace llarp
     struct load_tag
     {};
     bt_list_consumer(std::span<const byte_t> data, load_tag);
+
+    void
+    skip_value_impl(size_t depth);
+
+    template <detail::byte_like Char = byte_t>
+    std::span<const Char>
+    consume_list_data_impl(size_t depth)
+    {
+      if (depth >= bt_max_recursion_depth)
+        throw bt_deserialize_invalid{"bt deserialization exceeded maximum recursion depth"};
+      std::span<const Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
+      if (data.size() < 2 || !is_list())
+        throw bt_deserialize_invalid_type{"next bt value is not a list"};
+      data = data.subspan(1);  // Descend into the sublist, consume the "l"
+      while (!is_finished())
+      {
+        skip_value_impl(depth + 1);
+        if (data.empty())
+          throw bt_deserialize_invalid{
+              "bt list consumption failed: hit the end of string before the list was "
+              "done"};
+      }
+      data = data.subspan(1);  // Back out from the sublist, consume the "e"
+      return orig.subspan(0, orig.size() - data.size());
+    }
+
+    template <detail::byte_like Char = byte_t>
+    std::span<const Char>
+    consume_dict_data_impl(size_t depth)
+    {
+      if (depth >= bt_max_recursion_depth)
+        throw bt_deserialize_invalid{"bt deserialization exceeded maximum recursion depth"};
+      std::span<const Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
+      if (data.size() < 2 || !is_dict())
+        throw bt_deserialize_invalid_type{"next bt value is not a dict"};
+      data = data.subspan(1);  // Descent into the dict, consumer the "d"
+      while (!is_finished())
+      {
+        consume_bytespan();  // Key is always a string
+        if (!data.empty())
+          skip_value_impl(depth + 1);
+        if (data.empty())
+          throw bt_deserialize_invalid{
+              "bt dict consumption failed: hit the end of string before the dict was "
+              "done"};
+      }
+      data = data.subspan(1);  // Back out of the dict, consume the "e"
+      return orig.subspan(0, orig.size() - data.size());
+    }
 
    public:
     bt_list_consumer(std::span<const byte_t> data_);
@@ -1025,20 +1096,7 @@ namespace llarp
     std::span<const Char>
     consume_list_data()
     {
-      std::span<const Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
-      if (data.size() < 2 || !is_list())
-        throw bt_deserialize_invalid_type{"next bt value is not a list"};
-      data = data.subspan(1);  // Descend into the sublist, consume the "l"
-      while (!is_finished())
-      {
-        skip_value();
-        if (data.empty())
-          throw bt_deserialize_invalid{
-              "bt list consumption failed: hit the end of string before the list was "
-              "done"};
-      }
-      data = data.subspan(1);  // Back out from the sublist, consume the "e"
-      return orig.subspan(0, orig.size() - data.size());
+      return consume_list_data_impl<Char>(0);
     }
 
     /// Attempts to parse the next value as a dict and returns a const span containing the entire
@@ -1049,22 +1107,7 @@ namespace llarp
     std::span<const Char>
     consume_dict_data()
     {
-      std::span<const Char> orig{reinterpret_cast<const Char*>(data.data()), data.size()};
-      if (data.size() < 2 || !is_dict())
-        throw bt_deserialize_invalid_type{"next bt value is not a dict"};
-      data = data.subspan(1);  // Descent into the dict, consumer the "d"
-      while (!is_finished())
-      {
-        consume_bytespan();  // Key is always a string
-        if (!data.empty())
-          skip_value();
-        if (data.empty())
-          throw bt_deserialize_invalid{
-              "bt dict consumption failed: hit the end of string before the dict was "
-              "done"};
-      }
-      data = data.subspan(1);  // Back out of the dict, consume the "e"
-      return orig.subspan(0, orig.size() - data.size());
+      return consume_dict_data_impl<Char>(0);
     }
 
     /// Shortcut for wrapping `consume_list_data()` in a new list consumer

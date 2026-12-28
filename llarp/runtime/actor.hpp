@@ -8,6 +8,8 @@
 #include <atomic>
 #include <chrono>
 #include <coroutine>
+#include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -195,22 +197,18 @@ namespace llarp::runtime
     size_t
     active_tasks() const noexcept;
 
-    /// RAII scope wrapper for entering and exiting an actor's scope.
-    struct ActorScopeGuard
+   private:
+    enum class State : uint8_t
     {
-      Actor& m_PreviousActor;
-      Actor& m_CurrentActor;
-      ActorScopeGuard(Actor& prev, Actor& curr);
-
-      ~ActorScopeGuard() noexcept;
-
-      operator bool() const noexcept;
+      Stopped,
+      Starting,
+      Running,
+      Stopping,
     };
 
-    ActorScopeGuard
-    EnterScope(Actor& actor);
+    static void
+    resume_coro(const std::string& name, std::coroutine_handle<> handle) noexcept;
 
-   private:
     void
     throw_if_not_running() const;
 
@@ -224,15 +222,17 @@ namespace llarp::runtime
     spawn(Task<void> task, bool throw_on_failure = false);
 
     void
-    run();
+    run(std::shared_ptr<std::atomic<State>> state);
 
     thread::Queue<std::coroutine_handle<>> m_Queue;
     util::AtomicSharedPtr<const std::string> m_Name;
     std::shared_ptr<std::atomic<size_t>> m_ActiveTasks = std::make_shared<std::atomic<size_t>>(0);
+    std::shared_ptr<std::atomic<State>> m_State =
+        std::make_shared<std::atomic<State>>(State::Stopped);
     std::atomic<std::thread::id> m_ThreadId{};
     std::atomic<std::chrono::microseconds::rep> m_WaitIntervalUs{DefaultWaitInterval.count()};
     std::jthread m_Thread;
     std::atomic<bool> m_Started{false};
-    std::atomic<bool> m_Running{false};
+    std::atomic<bool> m_SelfStopped{false};
   };
 }  // namespace llarp::runtime

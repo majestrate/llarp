@@ -191,6 +191,14 @@ namespace llarp
     if (not co_await ownActor.schedule())
       co_return false;
 
+    const size_t origCount = entries.size();
+    std::erase_if(entries, [this](const MessageQueueEntry& ent) {
+      return recentlyRemovedPaths.Contains(ent.pathid);
+    });
+    if (entries.empty())
+      co_return false;
+    bool all_queued = (entries.size() == origCount);
+
     LinkLayer_ptr link;
     std::optional<bool> is_client;
     if (auto itr = m_SessionCache.find(remote); itr != m_SessionCache.end())
@@ -213,13 +221,12 @@ namespace llarp
       }
     }
 
-    if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
+    if (not is_client.value_or(false) and not _router->rcLookupHandler().SessionIsAllowed(remote))
       co_return false;
 
     if (link)
     {
       bool queued_any = false;
-      bool all_queued = true;
       for (auto& ent : entries)
       {
         ent.link = link;
@@ -241,26 +248,57 @@ namespace llarp
     }
 
     bool shouldCreateSession = false;
+    size_t dropped = 0;
     {
       util::Lock l{_mutex};
       auto [queue_itr, is_new] = pendingSessionMessageQueues.emplace(remote, MessageQueue());
       for (auto& ent : entries)
+      {
+        if (queue_itr->second.size() >= MAX_PENDING_SESSION_QUEUE_SIZE)
+        {
+          ++dropped;
+          all_queued = false;
+          continue;
+        }
+        if (ent.enqueuedAt == util::CoDelState::TimePoint{})
+          ent.enqueuedAt = util::CoDelState::Clock::now();
         queue_itr->second.push(std::move(ent));
-      shouldCreateSession = is_new;
+      }
+      if (is_new and queue_itr->second.empty())
+      {
+        pendingSessionMessageQueues.erase(queue_itr);
+      }
+      else
+      {
+        shouldCreateSession = is_new;
+      }
+    }
+    if (dropped > 0)
+    {
+      m_queueStats.dropped += dropped;
+      m_queueStats.tailDropped += dropped;
     }
 
     if (shouldCreateSession)
     {
       ownActor.dispatch([this, remote] { return QueueSessionCreation(remote); });
     }
-    co_return true;
+    co_return all_queued;
   }
 
   runtime::Task<SendStatus>
   OutboundMessageHandler::QueueEncodedMessage(MessageQueueEntry ent)
   {
     auto& ownActor = actor();
-    co_await ownActor.schedule();
+    try
+    {
+      if (not ownActor.running() or not co_await ownActor.schedule() or not ownActor.running())
+        co_return SendStatus::NoLink;
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      co_return SendStatus::NoLink;
+    }
     const auto remote = ent.router;
     LinkLayer_ptr link;
     std::optional<bool> is_client;
@@ -272,7 +310,15 @@ namespace llarp
     else
     {
       const auto lookup = co_await _router->linkManager().LookupSession(remote);
-      co_await ownActor.schedule();
+      try
+      {
+        if (not ownActor.running() or not co_await ownActor.schedule() or not ownActor.running())
+          co_return SendStatus::NoLink;
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return SendStatus::NoLink;
+      }
       link = lookup.link;
       is_client = lookup.is_client;
       if (link)
@@ -283,11 +329,18 @@ namespace llarp
       }
     }
     // if the destination is invalid, return failure on the router event loop
-    if (not is_client and not _router->rcLookupHandler().SessionIsAllowed(remote))
+    if (not is_client.value_or(false) and not _router->rcLookupHandler().SessionIsAllowed(remote))
     {
       if (auto loop = _router->loop())
         co_await loop->schedule();
       co_return SendStatus::InvalidRouter;
+    }
+
+    if (recentlyRemovedPaths.Contains(ent.pathid))
+    {
+      if (auto loop = _router->loop())
+        co_await loop->schedule();
+      co_return SendStatus::NoLink;
     }
 
     const bool has_session = link != nullptr;
@@ -306,7 +359,7 @@ namespace llarp
         return false;
       }
 
-      void
+      bool
       await_suspend(std::coroutine_handle<> h)
       {
         waiter.handle = h;
@@ -316,7 +369,7 @@ namespace llarp
         if (has_session)
         {
           self.QueueOutboundMessage(std::move(ent));
-          return;
+          return true;
         }
 
         // if we don't have a session to the destination, queue the message onto
@@ -324,15 +377,35 @@ namespace llarp
         // that pending session if there is not already a session establish attempt
         // in progress.
         bool shouldCreateSession = false;
+        bool dropped = false;
         const auto dst = ent.router;
         {
           util::Lock l{self._mutex};
 
           // create queue for <remote> if it doesn't exist, and get iterator
           auto [queue_itr, is_new] = self.pendingSessionMessageQueues.emplace(dst, MessageQueue());
-          queue_itr->second.push(std::move(ent));
+          if (queue_itr->second.size() >= MAX_PENDING_SESSION_QUEUE_SIZE)
+          {
+            dropped = true;
+            if (is_new)
+              self.pendingSessionMessageQueues.erase(queue_itr);
+          }
+          else
+          {
+            if (ent.enqueuedAt == util::CoDelState::TimePoint{})
+              ent.enqueuedAt = util::CoDelState::Clock::now();
+            queue_itr->second.push(std::move(ent));
+            shouldCreateSession = is_new;
+          }
+        }
 
-          shouldCreateSession = is_new;
+        if (dropped)
+        {
+          self.m_queueStats.dropped++;
+          self.m_queueStats.tailDropped++;
+          waiter.handle = {};
+          waiter.status = SendStatus::Congestion;
+          return false;
         }
 
         if (shouldCreateSession)
@@ -340,6 +413,7 @@ namespace llarp
           auto& selfActor = self.actor();
           selfActor.dispatch([&s = self, dst] { return s.QueueSessionCreation(dst); });
         }
+        return true;
       }
 
       SendStatus
@@ -917,11 +991,31 @@ namespace llarp
         if (auto blk = peerBlockedLimit.find(remote);
             blk != peerBlockedLimit.end() and limit <= blk->second)
           return false;
+        auto liveSessions = collectLiveSessions(remote);
+        if (liveSessions.empty())
+        {
+          // Session cache entry is missing or all cached weak_ptrs expired, so we cannot observe
+          // backlog or arm a drain notification on any session. Refresh the cache asynchronously
+          // (with backoff if a prior lookup found no session) instead of treating backlog as 0.
+          m_SessionCache.erase(remote);
+          const auto retryItr = m_SessionRefreshRetryAt.find(remote);
+          const bool backoffActive =
+              (retryItr != m_SessionRefreshRetryAt.end() and now < retryItr->second);
+          if (not backoffActive and m_RefreshingSessions.insert(remote).second)
+          {
+            ownActor.dispatch([this, remote] { return RefreshSessionCache(remote); });
+          }
+          if (stalledPeers.insert(remote).second)
+            m_queueStats.backpressureStalls++;
+          auto& blocked = peerBlockedLimit[remote];
+          blocked = std::max(blocked, limit);
+          return false;
+        }
         auto [itr, inserted] = peerInflight.try_emplace(remote, 0);
         if (inserted)
         {
           size_t initial = batchedForPeer(remote) + pendingDispatchedForPeer(remote);
-          for (const auto& sess : collectLiveSessions(remote))
+          for (const auto& sess : liveSessions)
             initial += sess->SendQueueBacklog();
           itr->second = initial;
         }
@@ -931,46 +1025,25 @@ namespace llarp
         // Dekker handshake across all live sessions for this peer: mark backpressured then
         // re-check aggregate atomic backlog so a drain wakeup cannot be lost between our check
         // and returning from SendRoundRobin().
-        auto liveSessions = collectLiveSessions(remote);
-        if (not liveSessions.empty())
+        for (const auto& sess : liveSessions)
+          sess->MarkBackpressured();
+        size_t current = 0;
+        for (const auto& sess : liveSessions)
+          current += sess->SendQueueBacklog();
+        const size_t batched = batchedForPeer(remote);
+        const size_t pending = pendingDispatchedForPeer(remote);
+        itr->second = current + batched + pending;
+        if (itr->second < limit)
         {
-          for (const auto& sess : liveSessions)
-            sess->MarkBackpressured();
-          size_t current = 0;
-          for (const auto& sess : liveSessions)
-            current += sess->SendQueueBacklog();
-          const size_t batched = batchedForPeer(remote);
-          const size_t pending = pendingDispatchedForPeer(remote);
-          itr->second = current + batched + pending;
-          if (itr->second < limit)
+          if (not stalledPeers.contains(remote))
           {
-            if (not stalledPeers.contains(remote))
-            {
-              for (const auto& sess : liveSessions)
-                sess->ClearBackpressured();
-            }
-            return true;
+            for (const auto& sess : liveSessions)
+              sess->ClearBackpressured();
           }
-          if (pending > 0 or batched > 0)
-            m_DeferredPeers.insert(remote);
-          if (stalledPeers.insert(remote).second)
-            m_queueStats.backpressureStalls++;
-          auto& blocked = peerBlockedLimit[remote];
-          blocked = std::max(blocked, limit);
-          return false;
+          return true;
         }
-
-        // Session cache entry is missing or all cached weak_ptrs expired, so we cannot arm a
-        // drain notification on any session. Refresh the cache asynchronously (with backoff if a
-        // prior lookup found no session) so queued packets neither stall permanently nor spin.
-        m_SessionCache.erase(remote);
-        const auto retryItr = m_SessionRefreshRetryAt.find(remote);
-        const bool backoffActive =
-            (retryItr != m_SessionRefreshRetryAt.end() and now < retryItr->second);
-        if (not backoffActive and m_RefreshingSessions.insert(remote).second)
-        {
-          ownActor.dispatch([this, remote] { return RefreshSessionCache(remote); });
-        }
+        if (pending > 0 or batched > 0)
+          m_DeferredPeers.insert(remote);
         if (stalledPeers.insert(remote).second)
           m_queueStats.backpressureStalls++;
         auto& blocked = peerBlockedLimit[remote];
@@ -1211,7 +1284,7 @@ namespace llarp
     }
 
     auto& ownActor = actor();
-    std::vector<ILinkLayer::OutboundMessageItem> noWaitBatch;
+    bool queued_any = false;
     while (!movedMessages.empty())
     {
       auto entry = std::move(const_cast<MessageQueueEntry&>(movedMessages.top()));
@@ -1219,6 +1292,12 @@ namespace llarp
 
       if (status == SendStatus::Success)
       {
+        if (recentlyRemovedPaths.Contains(entry.pathid))
+        {
+          if (entry.waiter)
+            entry.waiter->Resolve(SendStatus::NoLink);
+          continue;
+        }
         if (entry.waiter)
         {
           ownActor.dispatch(
@@ -1226,10 +1305,11 @@ namespace llarp
         }
         else
         {
-          m_queueStats.sent++;
-          noWaitBatch.emplace_back(
-              ILinkLayer::OutboundMessageItem{
-                  .message = std::move(entry.message), .priority = entry.priority});
+          if (EnqueueIntoPathQueue(std::move(entry)))
+          {
+            m_queueStats.queued++;
+            queued_any = true;
+          }
         }
       }
       else
@@ -1238,11 +1318,10 @@ namespace llarp
           entry.waiter->Resolve(status);
       }
     }
-    if (not noWaitBatch.empty())
+    if (queued_any)
     {
-      ownActor.dispatch([this, router, items = std::move(noWaitBatch)]() mutable {
-        return SendBatchNoWait(router, nullptr, std::move(items));
-      });
+      m_SessionRefreshRetryAt.erase(router);
+      TriggerPump();
     }
   }
 

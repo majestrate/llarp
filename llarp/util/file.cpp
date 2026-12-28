@@ -71,25 +71,24 @@ namespace llarp::util
   error_code_t
   EnsurePrivateFile(const fs::path& pathname)
   {
-    errno = 0;
-    error_code_t ec = errno_error();
+    error_code_t ec;
     const auto str = pathname.string();
-    if (fs::exists(pathname, ec))  // file exists
+    const bool exists = fs::exists(pathname, ec);
+    if (ec)
     {
-      auto st = fs::status(pathname);
+      log::error(logcat, "failed to ensure {}, {}", str, ec.message());
+      return ec;
+    }
+    if (exists)  // file exists
+    {
+      auto st = fs::status(pathname, ec);
+      if (ec)
+      {
+        log::error(logcat, "failed to stat {}, {}", str, ec.message());
+        return ec;
+      }
       auto perms = st.permissions();
-      if ((perms & fs::perms::others_exec) != fs::perms::none)
-        perms = perms ^ fs::perms::others_exec;
-      if ((perms & fs::perms::others_write) != fs::perms::none)
-        perms = perms ^ fs::perms::others_write;
-      if ((perms & fs::perms::others_write) != fs::perms::none)
-        perms = perms ^ fs::perms::others_write;
-      if ((perms & fs::perms::group_read) != fs::perms::none)
-        perms = perms ^ fs::perms::group_read;
-      if ((perms & fs::perms::others_read) != fs::perms::none)
-        perms = perms ^ fs::perms::others_read;
-      if ((perms & fs::perms::owner_exec) != fs::perms::none)
-        perms = perms ^ fs::perms::owner_exec;
+      perms &= (fs::perms::owner_read | fs::perms::owner_write);
 
       fs::permissions(pathname, perms, ec);
       if (ec)
@@ -99,11 +98,10 @@ namespace llarp::util
     {
       errno = 0;
       int fd = ::open(str.c_str(), O_RDWR | O_CREAT, 0600);
-      ec = errno_error();
-      if (fd != -1)
-      {
+      if (fd == -1)
+        ec = errno_error();
+      else
         ::close(fd);
-      }
     }
 
     if (ec)

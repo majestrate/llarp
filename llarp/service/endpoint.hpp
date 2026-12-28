@@ -23,6 +23,7 @@
 
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -229,6 +230,12 @@ namespace llarp::service
     HasPendingPathToService(const Address& remote) const;
 
     bool
+    HasPendingOutboundFlush(const Address& remote) const
+    {
+      return m_PendingOutboundFlushes.contains(remote);
+    }
+
+    bool
     HandleDataMessage(
         path::Path_ptr path, const PathID_t from, std::shared_ptr<ProtocolMessage> msg) override;
 
@@ -348,6 +355,23 @@ namespace llarp::service
     bool
     HasFlowToService(const Address remote) const;
 
+    bool
+    BeginIntroAuth(const ConvoTag& tag);
+
+    void
+    EndIntroAuth(const ConvoTag& tag);
+
+    bool
+    InsertSessionIfAbsent(
+        const ConvoTag& tag,
+        const ServiceInfo& info,
+        bool inbound,
+        const Introduction& replyIntro,
+        const SharedSecret& sharedKey);
+
+    void
+    NotifyVerifiedInboundTraffic(const ConvoTag& tag, const Address& remote);
+
     void
     PutSenderFor(const ConvoTag& tag, const ServiceInfo& info, bool inbound) override;
 
@@ -424,6 +448,9 @@ namespace llarp::service
 
     uint64_t
     GenTXID();
+
+    void
+    SendResetConvoTag(ConvoTag tag, path::Path_ptr path, PathID_t from);
 
     void
     ResetConvoTag(ConvoTag tag, path::Path_ptr path, PathID_t from);
@@ -563,6 +590,8 @@ namespace llarp::service
     thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> m_OrderedSend;
     std::unordered_map<ConvoTag, size_t> m_InFlightAckBatches;
     std::unordered_map<ConvoTag, size_t> m_InFlightSendBatches;
+    std::unordered_set<ConvoTag> m_InFlightIntroTags;
+    std::unordered_set<Address> m_PendingOutboundFlushes;
     bool m_OrderedRecvRetryArmed{false};
     bool m_OrderedSendRetryArmed{false};
     size_t m_InboundDrainCursor{0};

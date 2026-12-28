@@ -45,7 +45,7 @@ namespace llarp
     std::shared_ptr<NodeDB> nodedb = nullptr;
 
     Context();
-    virtual ~Context() = default;
+    virtual ~Context();
 
     void
     Setup(const RuntimeOptions& opts);

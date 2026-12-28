@@ -96,6 +96,7 @@ namespace llarp
     if (this == &other)
       return *this;
     *this = other.m_addr;
+    m_empty = other.m_empty;
     return *this;
   }
 
@@ -246,8 +247,20 @@ namespace llarp
     if (splits.size() > 2)
     {
       std::string data{str};
-      if (inet_pton(AF_INET6, data.c_str(), m_addr.sin6_addr.s6_addr) == -1)
+      in6_addr addr6{};
+      if (inet_pton(AF_INET6, data.c_str(), &addr6) != 1)
         throw std::runtime_error{"invalid ip6 address: " + data};
+      std::memcpy(&m_addr.sin6_addr, &addr6, sizeof(addr6));
+      if (isIPv4())
+      {
+        setIPv4(
+            m_addr.sin6_addr.s6_addr[12],
+            m_addr.sin6_addr.s6_addr[13],
+            m_addr.sin6_addr.s6_addr[14],
+            m_addr.sin6_addr.s6_addr[15]);
+        m_addr4.sin_port = m_addr.sin6_port;
+      }
+      m_empty = false;
       return;
     }
 
@@ -403,6 +416,7 @@ namespace llarp
           m_addr.sin6_addr.s6_addr[15]);
       m_addr4.sin_port = m_addr.sin6_port;
     }
+    m_empty = false;
   }
 
   void

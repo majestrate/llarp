@@ -11,6 +11,9 @@
 
 #include <llarp/util/logging.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <sodium/crypto_shorthash_siphash24.h>
+#include <sodium/randombytes.h>
+#include <cstring>
 
 namespace llarp::iwp
 {
@@ -23,7 +26,43 @@ namespace llarp::iwp
       runtime::Actor& worker,
       bool allowInbound)
       : ILinkLayer{keyManager, ev, events, worker}, m_Inbound{allowInbound}
-  {}
+  {
+    static_assert(
+        std::tuple_size_v<decltype(m_IntroReplayKey)> == crypto_shorthash_siphashx24_KEYBYTES);
+    randombytes_buf(m_IntroReplayKey.data(), m_IntroReplayKey.size());
+  }
+
+  std::pair<uint64_t, uint64_t>
+  LinkLayer::HashIntroBody(std::span<const byte_t> introBody) const noexcept
+  {
+    static_assert(crypto_shorthash_siphashx24_BYTES == 2 * sizeof(uint64_t));
+    std::array<unsigned char, crypto_shorthash_siphashx24_BYTES> out{};
+    crypto_shorthash_siphashx24(
+        out.data(),
+        reinterpret_cast<const unsigned char*>(introBody.data()),
+        introBody.size(),
+        m_IntroReplayKey.data());
+    uint64_t h1 = 0;
+    uint64_t h2 = 0;
+    std::memcpy(&h1, out.data(), sizeof(h1));
+    std::memcpy(&h2, out.data() + sizeof(h1), sizeof(h2));
+    return {h1, h2};
+  }
+
+  bool
+  LinkLayer::IsIntroReplayed(std::span<const byte_t> introBody, llarp_time_t now)
+  {
+    const auto [h1, h2] = HashIntroBody(introBody);
+    m_IntroReplayFilter.MaybeRotate(now);
+    return m_IntroReplayFilter.Contains(h1, h2);
+  }
+
+  bool
+  LinkLayer::RecordIntro(std::span<const byte_t> introBody, llarp_time_t now)
+  {
+    const auto [h1, h2] = HashIntroBody(introBody);
+    return m_IntroReplayFilter.Insert(h1, h2, now);
+  }
 
   std::shared_ptr<Session>
   LinkLayer::SessionForAddr(const SockAddr& addr) const
@@ -54,8 +93,7 @@ namespace llarp::iwp
   {
     if (m_Inbound)
       return "inbound iwp link";
-    else
-      return "outbound iwp link";
+    return "outbound iwp link";
   }
 
   uint16_t
@@ -78,7 +116,7 @@ namespace llarp::iwp
     auto& ownActor = actor();
     if (not co_await ownActor.schedule())
       co_return;
-    std::vector<Session*> touched;
+    std::vector<std::shared_ptr<Session>> touched;
     touched.reserve(8);
     while (true)
     {
@@ -134,12 +172,12 @@ namespace llarp::iwp
         }
         if (session)
         {
-          auto* iwp_session = static_cast<Session*>(session.get());
+          auto iwp_session = std::static_pointer_cast<Session>(session);
           if (iwp_session->IsEstablished())
           {
             iwp_session->RecvEstablished(std::move(pkt));
             if (std::ranges::find(touched, iwp_session) == touched.end())
-              touched.push_back(iwp_session);
+              touched.push_back(std::move(iwp_session));
           }
           else
           {
@@ -151,13 +189,18 @@ namespace llarp::iwp
               if (auto pending = m_Pending.find(from);
                   pending != m_Pending.end() and pending->second == session)
                 m_Pending.erase(pending);
+              if (has_last and last_session == session)
+              {
+                has_last = false;
+                last_session.reset();
+              }
             }
             else if (std::ranges::find(touched, iwp_session) == touched.end())
-              touched.push_back(iwp_session);
+              touched.push_back(std::move(iwp_session));
           }
         }
       }
-      for (auto* s : touched)
+      for (auto& s : touched)
         s->FlushCryptoQueues();
     }
   }
@@ -178,7 +221,17 @@ namespace llarp::iwp
       if (locked->TryMarkPlaintextQueued())
       {
         if (m_PlaintextReady.tryPushBack(std::move(session)) != thread::QueueReturn::Success)
+        {
           locked->ClearPlaintextQueued();
+          m_PlaintextOverflow.store(true, std::memory_order_release);
+          static std::atomic<uint64_t> overflows{0};
+          const auto n = overflows.fetch_add(1, std::memory_order_relaxed) + 1;
+          if (n == 1 or (n % 100) == 0)
+            log::warning(
+                logcat,
+                "plaintext ready queue full, falling back to session scan (total overflows={})",
+                n);
+        }
       }
     }
     WakeupPlaintext();
@@ -296,6 +349,32 @@ namespace llarp::iwp
       {
         session->ClearPlaintextQueued();
         co_await session->HandlePlaintext();
+        if (not co_await ownActor.schedule())
+          co_return;
+      }
+    }
+    if (m_PlaintextOverflow.exchange(false, std::memory_order_acq_rel))
+    {
+      std::vector<std::shared_ptr<Session>> overflowSessions;
+      {
+        Lock_t l(m_AuthedLinksMutex);
+        for (const auto& [id, link] : m_AuthedLinks)
+        {
+          if (auto s = std::dynamic_pointer_cast<Session>(link); s and s->HasPendingPlaintext())
+            overflowSessions.emplace_back(std::move(s));
+        }
+      }
+      {
+        Lock_t l(m_PendingMutex);
+        for (const auto& [addr, link] : m_Pending)
+        {
+          if (auto s = std::dynamic_pointer_cast<Session>(link); s and s->HasPendingPlaintext())
+            overflowSessions.emplace_back(std::move(s));
+        }
+      }
+      for (auto& s : overflowSessions)
+      {
+        co_await s->HandlePlaintext();
         if (not co_await ownActor.schedule())
           co_return;
       }

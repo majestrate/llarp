@@ -33,6 +33,7 @@
 namespace llarp::path
 {
   static auto logcat = log::Cat("path");
+  static constexpr llarp_time_t DownstreamDropWarnInterval = 5s;
 
   static void
   QueryPairHopStats(AbstractRouter* r, const RouterID& from, const RouterID& to)
@@ -308,10 +309,6 @@ namespace llarp::path
           else
             co_await r->routerProfiling().MarkPairFail(prev, *failedAt);
         }
-        else if (failedIndex and hops.size() > 1)
-        {
-          co_await r->routerProfiling().MarkPairFail(hops[0].rc.pubkey, hops[1].rc.pubkey);
-        }
         else
           co_await r->routerProfiling().MarkHopFail(*failedAt);
       }
@@ -330,9 +327,10 @@ namespace llarp::path
         {
           QueryPairHopStats(r, hops[*failedIndex - 1].rc.pubkey, hops[*failedIndex].rc.pubkey);
         }
-        else if (failedIndex and hops.size() > 1)
+        else if (failedIndex and *failedIndex == 0 and failedAt)
         {
-          QueryPairHopStats(r, hops[0].rc.pubkey, hops[1].rc.pubkey);
+          auto& logicActor = r->logicActor();
+          logicActor.dispatch([r, id = *failedAt] { return r->QueryHopStats(id); });
         }
         else
         {
@@ -711,14 +709,38 @@ namespace llarp::path
   runtime::Task<void>
   PathWorker::WakeupLoop()
   {
+    struct WakeupGuard
+    {
+      std::atomic<bool>& flag;
+      bool active{true};
+      ~WakeupGuard() noexcept
+      {
+        if (active)
+          flag.store(false, std::memory_order_seq_cst);
+      }
+    } guard{.flag = m_WakeupScheduled};
+
     while (true)
     {
-      co_await Wakeup();
+      try
+      {
+        co_await Wakeup();
+      }
+      catch (const std::exception& e)
+      {
+        log::error(logcat, "path wakeup loop failed: {}", e.what());
+      }
+      catch (...)
+      {
+        log::error(logcat, "path wakeup loop failed with non-standard exception");
+      }
       m_WakeupScheduled.store(false, std::memory_order_seq_cst);
-      if (m_UpstreamGather.empty() and m_DownstreamGather.empty())
+      guard.active = false;
+      if (not m_Actor.running() or (m_UpstreamGather.empty() and m_DownstreamGather.empty()))
         co_return;
       if (m_WakeupScheduled.exchange(true, std::memory_order_seq_cst))
         co_return;
+      guard.active = true;
     }
   }
 
@@ -809,7 +831,8 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    co_await actor.schedule();
+    if (not co_await actor.schedule())
+      co_return false;
     if (not m_UpstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
       co_return false;
     TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
@@ -823,8 +846,8 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& logicActor = r->logicActor();
-    if (not logicActor.on_actor())
-      co_await logicActor.schedule();
+    if (not logicActor.on_actor() and not co_await logicActor.schedule())
+      co_return false;
     if (not m_DownstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
       co_return false;
     TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
@@ -1023,6 +1046,24 @@ namespace llarp::path
     auto& actor = owningActor();
     if (msgs.empty() or not actor.running())
       return;
+    if (m_PendingDownstreamChunks.size() >= MaxPendingDownstreamChunks)
+    {
+      m_PendingDownstreamChunks.pop_front();
+      ++m_DroppedDownstreamChunks;
+      const auto now = r ? r->Now() : time_now_ms();
+      if (m_LastDownstreamDropWarn == 0s
+          or now >= m_LastDownstreamDropWarn + DownstreamDropWarnInterval)
+      {
+        log::warning(
+            logcat,
+            "{} pending downstream queue full ({}), dropped {} oldest chunk(s)",
+            Name(),
+            MaxPendingDownstreamChunks,
+            m_DroppedDownstreamChunks);
+        m_DroppedDownstreamChunks = 0;
+        m_LastDownstreamDropWarn = now;
+      }
+    }
     m_PendingDownstreamChunks.emplace_back(std::move(msgs));
     if (m_DrainingDownstream)
       return;
@@ -1037,7 +1078,7 @@ namespace llarp::path
     struct DrainGuard
     {
       bool& flag;
-      ~DrainGuard()
+      ~DrainGuard() noexcept
       {
         flag = false;
       }
@@ -1051,7 +1092,19 @@ namespace llarp::path
     {
       auto chunk = std::move(m_PendingDownstreamChunks.front());
       m_PendingDownstreamChunks.pop_front();
-      co_await HandleAllDownstream(std::move(chunk), r);
+      try
+      {
+        co_await HandleAllDownstream(std::move(chunk), r);
+      }
+      catch (const std::exception& e)
+      {
+        log::error(logcat, "{} failed to handle downstream chunk: {}", Name(), e.what());
+      }
+      catch (...)
+      {
+        log::error(
+            logcat, "{} failed to handle downstream chunk with non-standard exception", Name());
+      }
       if (not actor.running())
         break;
       if (not co_await actor.schedule())
@@ -1088,13 +1141,28 @@ namespace llarp::path
       const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
       const byte_t tunnel_flags = ExtractTunnelNonceFlags(msg.Y, msg.version);
       m_RXRate += buf.size();
-      if (co_await HandleRoutingMessage(buf, r, tunnel_flags))
+      bool handled = false;
+      try
+      {
+        handled = co_await HandleRoutingMessage(buf, r, tunnel_flags);
+      }
+      catch (const std::exception& e)
+      {
+        log::error(logcat, "{} exception handling inbound routing message: {}", Name(), e.what());
+      }
+      catch (...)
+      {
+        log::error(logcat, "{} non-standard exception handling inbound routing message", Name());
+      }
+      if (handled)
       {
         handled_any = true;
         m_LastRecvMessage = r->Now();
       }
       else
         DumpBuffer(buf);
+      if (not actor.running())
+        co_return;
       if (not co_await actor.schedule())
         co_return;
     }
@@ -1370,12 +1438,14 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    co_await actor.schedule();
+    if (not co_await actor.schedule())
+      co_return std::nullopt;
     log::info(logcat, "{} sending exit request to {}", Name(), Endpoint());
     m_ExitObtainTX = msg.T;
     if (not co_await SendRoutingMessage(msg, r))
       co_return std::nullopt;
-    co_await actor.schedule();
+    if (not co_await actor.schedule())
+      co_return std::nullopt;
     if (_status == ePathFailed || _status == ePathExpired)
       co_return std::nullopt;
 

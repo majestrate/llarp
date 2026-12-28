@@ -40,7 +40,7 @@ namespace llarp::dht
       co_return true;
     }
     // not explore lookup
-    if (dht.pendingRouterLookups().HasPendingLookupFrom(owner))
+    if (const auto* lookup = dht.pendingRouterLookups().GetPendingLookupFrom(owner))
     {
       log::debug(logcat, "got {} results in GRM for lookup", foundRCs.size());
       if (foundRCs.empty())
@@ -48,7 +48,10 @@ namespace llarp::dht
       else if (foundRCs[0].pubkey.IsZero())
         co_return false;
       else
-        dht.pendingRouterLookups().Found(owner, foundRCs[0].pubkey, foundRCs);
+      {
+        const auto target = lookup->target;
+        dht.pendingRouterLookups().Found(owner, target, foundRCs);
+      }
       co_return true;
     }
     // store if valid

@@ -1,0 +1,575 @@
+#include <catch2/catch.hpp>
+
+#include <llarp.hpp>
+#include <llarp/ev/ev.hpp>
+#include <llarp/ev/tcp_handle.hpp>
+#include <llarp/ev/udp_handle.hpp>
+#include <llarp/net/ip_packet.hpp>
+#include <llarp/net/sock_addr.hpp>
+#include <llarp/runtime/actor.hpp>
+#include <llarp/util/buffer.hpp>
+
+#ifdef WITH_LIBUV
+#include <llarp/ev/libuv.hpp>
+#include <uv.h>
+#endif
+
+#ifdef WITH_IO_URING
+#include <llarp/ev/io_uring.hpp>
+#endif
+
+#include <unistd.h>
+
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <functional>
+#include <future>
+#include <memory>
+#include <stdexcept>
+#include <string_view>
+#include <system_error>
+#include <thread>
+#include <tuple>
+#include <vector>
+
+namespace
+{
+  using namespace std::chrono_literals;
+
+  template <typename T>
+  T
+  run_on_loop(const llarp::EventLoop_ptr& loop, llarp::runtime::Task<T> task)
+  {
+    std::promise<T> done;
+    auto ftr = done.get_future();
+    loop->spawn([](llarp::EventLoop_ptr ev,
+                   std::promise<T>& p,
+                   llarp::runtime::Task<T> work) -> llarp::runtime::Task<void> {
+      try
+      {
+        co_await ev->schedule();
+        if constexpr (std::is_void_v<T>)
+        {
+          co_await std::move(work);
+          p.set_value();
+        }
+        else
+        {
+          p.set_value(co_await std::move(work));
+        }
+      }
+      catch (...)
+      {
+        p.set_exception(std::current_exception());
+      }
+    }(loop, done, std::move(task)));
+    return ftr.get();
+  }
+
+  struct LoopRunner
+  {
+    llarp::EventLoop_ptr loop;
+    std::thread thread;
+
+    explicit LoopRunner(llarp::EventLoop_ptr l) : loop{std::move(l)}
+    {
+      thread = std::thread([this]() { loop->run(); });
+      // Wait for an actual event loop tick so m_EventLoopThreadID is published.
+      std::promise<void> started;
+      auto ftr = started.get_future();
+      loop->spawn([](llarp::EventLoop_ptr ev, std::promise<void>& p) -> llarp::runtime::Task<void> {
+        co_await ev->schedule_soon();
+        p.set_value();
+      }(loop, started));
+      ftr.wait();
+    }
+
+    ~LoopRunner()
+    {
+      stop();
+    }
+
+    void
+    stop()
+    {
+      if (loop)
+        loop->stop();
+      if (thread.joinable())
+        thread.join();
+    }
+  };
+
+  class CloseAsyncTestLoop final : public llarp::EventLoop
+  {
+   public:
+    std::function<void()> on_wakeup;
+    std::atomic<bool> stop_called{false};
+
+    void
+    run() override
+    {}
+    bool
+    running() const override
+    {
+      return not stop_called.load(std::memory_order_acquire);
+    }
+    llarp_time_t
+    time_now() const override
+    {
+      return llarp::time_now_ms();
+    }
+    llarp::runtime::Task<void>
+    schedule_soon() override
+    {
+      co_return;
+    }
+    llarp::runtime::Task<void>
+    sleep(llarp_time_t, llarp::runtime::Actor& resume_on) override
+    {
+      co_await resume_on.schedule();
+    }
+    std::shared_ptr<llarp::EventLoopPoller>
+    add_poller(int) override
+    {
+      return nullptr;
+    }
+    llarp::runtime::AsyncGenerator<llarp::net::IPPacket>
+    add_network_interface(std::shared_ptr<llarp::vpn::NetworkInterface>) override
+    {
+      co_return;
+    }
+    std::shared_ptr<llarp::EventLoopTicker>
+    make_ticker() override
+    {
+      return nullptr;
+    }
+    void
+    stop() override
+    {
+      stop_called.store(true, std::memory_order_release);
+    }
+    std::shared_ptr<llarp::UDPHandle>
+    make_udp() override
+    {
+      return nullptr;
+    }
+    std::shared_ptr<llarp::EventLoopWakeup>
+    make_waker() override
+    {
+      return nullptr;
+    }
+    std::shared_ptr<llarp::EventLoopRepeater>
+    make_repeater() override
+    {
+      return nullptr;
+    }
+    bool
+    inEventLoop() const override
+    {
+      return true;
+    }
+    void
+    wakeup() override
+    {
+      if (on_wakeup)
+        on_wakeup();
+    }
+    llarp::runtime::Task<void>
+    schedule_work() override
+    {
+      co_return;
+    }
+    llarp::runtime::Task<void>
+    schedule_slow_work() override
+    {
+      co_return;
+    }
+    size_t
+    num_worker_threads() const override
+    {
+      return 0;
+    }
+    llarp::TCPConnectionPool&
+    connection_pool() override
+    {
+      throw std::logic_error{"CloseAsyncTestLoop::connection_pool unused"};
+    }
+  };
+}  // namespace
+
+TEST_CASE("C2: EventLoop::connection_pool() is initialized and usable", "[ev]")
+{
+  auto loop = llarp::EventLoop::create(1, 64);
+  LoopRunner runner{loop};
+
+  auto& pool = loop->connection_pool();
+#ifdef WITH_IO_URING
+  auto [conn, ec] = run_on_loop(
+      loop,
+      [](llarp::TCPConnectionPool& p) -> llarp::runtime::Task<llarp::TCPConnectionPool::ConnectResult> {
+        co_return co_await p.Connect(llarp::SockAddr{"127.0.0.1:9"});
+      }(pool));
+  CHECK(conn == nullptr);
+  CHECK(ec == std::make_error_code(std::errc::operation_not_supported));
+  CHECK(pool.CreateAcceptor() == nullptr);
+  REQUIRE_NOTHROW(pool.CloseAll());
+#else
+  auto acceptor = run_on_loop(
+      loop,
+      [](llarp::TCPConnectionPool& p) -> llarp::runtime::Task<std::shared_ptr<llarp::TCPAcceptor>> {
+        co_return p.CreateAcceptor();
+      }(pool));
+  CHECK(acceptor != nullptr);
+  if (acceptor)
+    run_on_loop(
+        loop,
+        [](std::shared_ptr<llarp::TCPAcceptor> a) -> llarp::runtime::Task<void> {
+          a->Close();
+          co_return;
+        }(std::move(acceptor)));
+  run_on_loop(
+      loop,
+      [](llarp::TCPConnectionPool& p) -> llarp::runtime::Task<void> {
+        p.CloseAll();
+        co_return;
+      }(pool));
+#endif
+}
+
+TEST_CASE("H3: Context::CloseAsync publishes closeWaiter before spawn and is idempotent", "[ev]")
+{
+  llarp::Context ctx;
+  auto test_loop = std::make_shared<CloseAsyncTestLoop>();
+  bool saw_stopping_during_spawn = false;
+  test_loop->on_wakeup = [&]() {
+    saw_stopping_during_spawn = ctx.IsStopping();
+    test_loop->stop();
+  };
+  ctx.loop = test_loop;
+
+  REQUIRE(not ctx.IsStopping());
+  ctx.CloseAsync();
+  CHECK(saw_stopping_during_spawn);
+  CHECK(ctx.IsStopping());
+  // Second CloseAsync() must be a no-op and leave state intact.
+  ctx.CloseAsync();
+  CHECK(ctx.IsStopping());
+  CHECK(not ctx.IsUp());
+  CHECK(not ctx.LooksAlive());
+}
+
+TEST_CASE("H5: Wakeup and UDPHandle Wait/Stop stress without waiter UAF", "[ev]")
+{
+  auto loop = llarp::EventLoop::create(1, 128);
+  LoopRunner runner{loop};
+
+  for (int i = 0; i < 40; ++i)
+  {
+    auto waker = run_on_loop(
+        loop,
+        [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::EventLoopWakeup>> {
+          co_return ev->make_waker();
+        }(loop));
+
+    std::atomic<bool> wait_done{false};
+    loop->spawn([](std::shared_ptr<llarp::EventLoopWakeup> w,
+                   std::atomic<bool>& done) -> llarp::runtime::Task<void> {
+      (void)co_await w->Wait();
+      done.store(true, std::memory_order_release);
+      done.notify_all();
+    }(waker, wait_done));
+
+    std::thread stopper([waker]() {
+      waker->Trigger();
+      waker->Stop();
+    });
+    stopper.join();
+    wait_done.wait(false, std::memory_order_acquire);
+    waker.reset();
+  }
+
+  auto udp = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::UDPHandle>> {
+        auto h = ev->make_udp();
+        REQUIRE(h->listen(llarp::SockAddr{"127.0.0.1:0"}));
+        co_return h;
+      }(loop));
+
+  std::atomic<bool> recv_done{false};
+  loop->spawn([](llarp::EventLoop_ptr ev,
+                 std::shared_ptr<llarp::UDPHandle> h,
+                 std::atomic<bool>& done) -> llarp::runtime::Task<void> {
+    co_await ev->schedule();
+    (void)co_await h->recv();
+    done.store(true, std::memory_order_release);
+    done.notify_all();
+  }(loop, udp, recv_done));
+
+  std::thread closer([udp]() { udp->close(); });
+  closer.join();
+  recv_done.wait(false, std::memory_order_acquire);
+}
+
+TEST_CASE("H6: concurrent Loop::stop, Wakeup Trigger/Stop, and UDP close/recv", "[ev]")
+{
+  auto loop = llarp::EventLoop::create(1, 128);
+  LoopRunner runner{loop};
+
+  auto waker = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::EventLoopWakeup>> {
+        co_return ev->make_waker();
+      }(loop));
+  auto repeater = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::EventLoopRepeater>> {
+        auto r = ev->make_repeater();
+        r->start(500ms);
+        co_return r;
+      }(loop));
+  auto udp = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::UDPHandle>> {
+        auto h = ev->make_udp();
+        REQUIRE(h->listen(llarp::SockAddr{"127.0.0.1:0"}));
+        co_return h;
+      }(loop));
+
+  std::thread t1([waker]() {
+    for (int i = 0; i < 100; ++i)
+      waker->Trigger();
+    waker->Stop();
+  });
+  std::thread t2([repeater, udp]() {
+    repeater->stop();
+    udp->close();
+  });
+  std::thread t3([loop]() { loop->stop(); });
+
+  t1.join();
+  t2.join();
+  t3.join();
+  runner.stop();
+  SUCCEED();
+}
+
+TEST_CASE("M21: UDP socket sends and receives full 1500-byte payload", "[ev]")
+{
+  auto loop = llarp::EventLoop::create(1, 128);
+  LoopRunner runner{loop};
+
+  auto [sock_a, sock_b] = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<
+              std::pair<std::shared_ptr<llarp::UDPHandle>, std::shared_ptr<llarp::UDPHandle>>> {
+        auto a = ev->make_udp();
+        auto b = ev->make_udp();
+        REQUIRE(a->listen(llarp::SockAddr{"127.0.0.1:0"}));
+        REQUIRE(b->listen(llarp::SockAddr{"127.0.0.1:0"}));
+        co_return {std::move(a), std::move(b)};
+      }(loop));
+
+  auto dst = sock_b->LocalAddr();
+  REQUIRE(dst.has_value());
+
+  std::vector<byte_t> payload(1500);
+  for (size_t i = 0; i < payload.size(); ++i)
+    payload[i] = static_cast<byte_t>(i & 0xffu);
+
+  std::promise<std::vector<llarp::UDPPacket>> recvd;
+  auto recvd_ftr = recvd.get_future();
+  loop->spawn([](llarp::EventLoop_ptr ev,
+                 std::shared_ptr<llarp::UDPHandle> b,
+                 std::promise<std::vector<llarp::UDPPacket>>& out) -> llarp::runtime::Task<void> {
+    co_await ev->schedule();
+    out.set_value(co_await b->recv());
+  }(loop, sock_b, recvd));
+
+  const bool sent = run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::UDPHandle> a,
+         llarp::SockAddr to,
+         std::vector<byte_t> buf) -> llarp::runtime::Task<bool> {
+        co_return co_await a->send(to, buf);
+      }(sock_a, *dst, payload));
+  CHECK(sent);
+
+  REQUIRE(recvd_ftr.wait_for(2s) == std::future_status::ready);
+  const auto packets = recvd_ftr.get();
+  REQUIRE(not packets.empty());
+  CHECK(packets.front().buf.sz == payload.size());
+  CHECK(std::memcmp(packets.front().buf.buf.get(), payload.data(), payload.size()) == 0);
+
+  sock_a->close();
+  sock_b->close();
+}
+
+TEST_CASE("M22: EventLoop::sleep with zero or negative delay resumes on actor", "[ev]")
+{
+  auto loop = llarp::EventLoop::create(1, 128);
+  LoopRunner runner{loop};
+  llarp::runtime::Actor actor;
+  actor.start("test-sleep-zero");
+
+  const bool zero_ok = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev, llarp::runtime::Actor& a) -> llarp::runtime::Task<bool> {
+        co_await ev->sleep(0ms, a);
+        co_return a.on_actor();
+      }(loop, actor));
+  CHECK(zero_ok);
+
+  const bool neg_ok = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev, llarp::runtime::Actor& a) -> llarp::runtime::Task<bool> {
+        co_await ev->sleep(-10ms, a);
+        co_return a.on_actor();
+      }(loop, actor));
+  CHECK(neg_ok);
+
+  actor.stop();
+}
+
+#ifdef WITH_LIBUV
+TEST_CASE("H4: libuv off-loop handle close and Loop::stop wakeup drain", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  int fds[2]{-1, -1};
+  REQUIRE(::pipe(fds) == 0);
+
+  const int read_fd = fds[0];
+  auto [waker, repeater, poller] = run_on_loop(
+      loop,
+      [read_fd](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<std::tuple<
+              std::shared_ptr<llarp::EventLoopWakeup>,
+              std::shared_ptr<llarp::EventLoopRepeater>,
+              std::shared_ptr<llarp::EventLoopPoller>>> {
+        auto w = ev->make_waker();
+        auto r = ev->make_repeater();
+        r->start(250ms);
+        auto p = ev->add_poller(read_fd);
+        co_return {std::move(w), std::move(r), std::move(p)};
+      }(loop));
+
+  std::atomic<bool> stop_hammer{false};
+  std::weak_ptr<llarp::EventLoopWakeup> weak_waker = waker;
+  std::thread hammer([loop, weak_waker, &stop_hammer]() {
+    while (not stop_hammer.load(std::memory_order_acquire))
+    {
+      if (auto w = weak_waker.lock())
+        w->Trigger();
+      static_cast<llarp::EventLoop&>(*loop).wakeup();
+    }
+  });
+
+  std::this_thread::sleep_for(10ms);
+  waker.reset();
+  repeater->stop();
+  repeater.reset();
+  poller->close();
+  poller.reset();
+  loop->stop();
+  stop_hammer.store(true, std::memory_order_release);
+  hammer.join();
+  runner.stop();
+
+  ::close(fds[0]);
+  ::close(fds[1]);
+  SUCCEED();
+}
+
+TEST_CASE("M25: libuv TCP errors use libuv error category instead of negative errno", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  struct ConnectOutcome
+  {
+    llarp::TCPConnectionPool::ConnectResult res;
+    int loop_errno;
+  };
+
+  auto outcome = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<ConnectOutcome> {
+        errno = 0;
+        // 192.0.2.1 (TEST-NET-1) is not assigned locally, so Bind() fails with UV_EADDRNOTAVAIL.
+        auto res = co_await ev->connection_pool().Connect(
+            llarp::SockAddr{"127.0.0.1:1"}, llarp::SockAddr{"192.0.2.1:12345"});
+        co_return ConnectOutcome{.res = std::move(res), .loop_errno = errno};
+      }(loop));
+
+  const auto& [conn, ec] = outcome.res;
+  CHECK(outcome.loop_errno >= 0);
+  CHECK(conn == nullptr);
+  CHECK(ec);
+  CHECK(ec.value() < 0);
+  CHECK(std::string_view{ec.category().name()} == "libuv");
+  CHECK(ec.message() == uv_strerror(ec.value()));
+}
+
+TEST_CASE("libuv Loop clamps m_WorkCalls capacity when worker_threads is 0", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 0);
+  LoopRunner runner{loop};
+  CHECK(loop->num_worker_threads() == 0);
+  runner.stop();
+}
+
+TEST_CASE("H7: libuv UDPHandle::send returns false when logic queue is full off-loop", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(1, 1);
+  LoopRunner runner{loop};
+
+  auto udp = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::UDPHandle>> {
+        auto h = ev->make_udp();
+        REQUIRE(h->listen(llarp::SockAddr{"127.0.0.1:0"}));
+        co_return h;
+      }(loop));
+
+  std::atomic<bool> loop_blocked{false};
+  std::atomic<bool> release_loop{false};
+  loop->spawn([](llarp::EventLoop_ptr ev,
+                 std::atomic<bool>& blocked,
+                 std::atomic<bool>& release) -> llarp::runtime::Task<void> {
+    co_await ev->schedule();
+    blocked.store(true, std::memory_order_release);
+    blocked.notify_all();
+    release.wait(false, std::memory_order_acquire);
+  }(loop, loop_blocked, release_loop));
+  loop_blocked.wait(false, std::memory_order_acquire);
+
+  // Fill the 1-slot logic queue while the event loop thread is blocked.
+  std::atomic<bool> filler_ran{false};
+  loop->spawn([](llarp::EventLoop_ptr ev, std::atomic<bool>& ran) -> llarp::runtime::Task<void> {
+    co_await ev->schedule_soon();
+    ran.store(true, std::memory_order_release);
+    ran.notify_all();
+  }(loop, filler_ran));
+
+  std::array<byte_t, 8> payload{};
+  auto send_task = udp->send(llarp::SockAddr{"127.0.0.1:9"}, payload);
+  auto h = send_task.release();
+  REQUIRE(h);
+  h.resume();
+  CHECK(h.done());
+  REQUIRE(h.promise().value.has_value());
+  CHECK(not *h.promise().value);
+  h.destroy();
+
+  release_loop.store(true, std::memory_order_release);
+  release_loop.notify_all();
+  filler_ran.wait(false, std::memory_order_acquire);
+  udp->close();
+}
+#endif

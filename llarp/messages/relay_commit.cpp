@@ -277,7 +277,8 @@ namespace llarp
 
       // generate path key and nonceXOR on worker actor
       {
-        co_await workerActor.schedule();
+        if (not co_await workerActor.schedule())
+          co_return;
         auto crypto = CryptoManager::instance();
         const KeyExchangeNonce n{self->record.tunnelNonce.data()};
         if (!crypto->dh_server(
@@ -289,7 +290,8 @@ namespace llarp
         // generate hash of hop key for nonce mutation
         crypto->shorthash(self->hop->nonceXOR, std::span<byte_t>(self->hop->pathKey));
       }
-      co_await owner.schedule();
+      if (not co_await owner.schedule())
+        co_return;
       if (self->record.lifetime < path::default_lifetime && self->record.lifetime > 10s)
       {
         self->hop->lifetime = self->record.lifetime;

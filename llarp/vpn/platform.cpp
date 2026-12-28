@@ -31,7 +31,7 @@ namespace llarp::vpn
   class DummyInterface : public NetworkInterface
   {
     std::queue<net::IPPacket> m_GottenPackets;
-    std::array<int, 2> m_PipeFD;
+    std::array<int, 2> m_PipeFD{-1, -1};
 
    public:
     DummyInterface(InterfaceInfo info) : NetworkInterface{std::move(info)}
@@ -47,8 +47,17 @@ namespace llarp::vpn
     void
     Stop() override
     {
-      ::close(m_PipeFD[1]);
-      ::close(m_PipeFD[0]);
+      if (m_PipeFD[1] >= 0)
+      {
+        ::close(m_PipeFD[1]);
+        m_PipeFD[1] = -1;
+      }
+      if (m_PipeFD[0] >= 0)
+      {
+        ::close(m_PipeFD[0]);
+        m_PipeFD[0] = -1;
+      }
+      I_Packet_IO::Stop();
     }
 
     int
@@ -68,6 +77,14 @@ namespace llarp::vpn
         return true;
       if (_pkt.IsV6() and _pkt.protocol() != static_cast<uint8_t>(net::IPProtocol::ICMP6))
         return true;
+
+      // ensure ICMP header is long enough for type, code, and checksum without throwing
+      const size_t ip_hdr_len = _pkt.IsV4()
+          ? static_cast<size_t>(static_cast<unsigned>(_pkt.data()[0]) & 0x0fU) * 4U
+          : sizeof(net::ipv6_header);
+      if (ip_hdr_len < (_pkt.IsV4() ? sizeof(net::ip_header) : sizeof(net::ipv6_header))
+          or ip_hdr_len > _pkt.size() or _pkt.size() - ip_hdr_len < 4)
+        return false;
 
       // don't handle anything except ping requests.
       if (_pkt.IsV4() and _pkt.icmp_type() != 0x08)

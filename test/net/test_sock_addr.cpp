@@ -95,3 +95,56 @@ TEST_CASE("SockAddr from sockaddr_in6", "[SockAddr]")
 
   CHECK(addr.ToString() == "127.0.0.1:53");
 }
+
+TEST_CASE("SockAddr IPv6 fromString validates input, syncs state, and clears empty", "[SockAddr]")
+{
+  CHECK_THROWS_AS(llarp::SockAddr{"not:a:valid:ipv6"}, std::runtime_error);
+  CHECK_THROWS_AS(llarp::SockAddr{"1:2:3"}, std::runtime_error);
+  CHECK_THROWS_AS(llarp::SockAddr{":::"}, std::runtime_error);
+
+  llarp::SockAddr v6{"2001:db8::1"};
+  CHECK_FALSE(v6.isEmpty());
+  CHECK(v6.isIPv6());
+  CHECK(v6.ToString() == "[2001:db8::1]:0");
+
+  llarp::SockAddr v6_port{"2001:db8::1", llarp::huint16_t{4242}};
+  CHECK_FALSE(v6_port.isEmpty());
+  CHECK(v6_port.getPort() == 4242);
+  CHECK(v6_port.ToString() == "[2001:db8::1]:4242");
+
+  llarp::SockAddr mapped{"::ffff:10.1.2.3"};
+  CHECK_FALSE(mapped.isEmpty());
+  CHECK(mapped.isIPv4());
+  CHECK(mapped.ToString() == "10.1.2.3:0");
+  CHECK(mapped.getIPv4() == llarp::SockAddr{10, 1, 2, 3, llarp::huint16_t{0}}.getIPv4());
+}
+
+TEST_CASE("SockAddr setIPv6 clears empty unconditionally", "[SockAddr]")
+{
+  llarp::SockAddr addr;
+  REQUIRE(addr.isEmpty());
+
+  llarp::huint128_t ip6{};
+  REQUIRE(ip6.FromString("2001:db8::7"));
+  addr.setIPv6(ip6);
+  CHECK_FALSE(addr.isEmpty());
+  CHECK(addr.isIPv6());
+  CHECK(addr.ToString() == "[2001:db8::7]:0");
+}
+
+TEST_CASE("SockAddr copy assignment preserves empty state", "[SockAddr]")
+{
+  llarp::SockAddr dst(1, 2, 3, 4, llarp::huint16_t{80});
+  REQUIRE_FALSE(dst.isEmpty());
+
+  const llarp::SockAddr empty;
+  REQUIRE(empty.isEmpty());
+  dst = empty;
+  CHECK(dst.isEmpty());
+  CHECK(dst.ToString().empty());
+
+  const llarp::SockAddr populated(5, 6, 7, 8, llarp::huint16_t{53});
+  dst = populated;
+  CHECK_FALSE(dst.isEmpty());
+  CHECK(dst.ToString() == "5.6.7.8:53");
+}

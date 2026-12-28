@@ -6,11 +6,17 @@
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/message.hpp>
 #include <llarp/dht/messages/findhopstats.hpp>
+#include <llarp/dht/messages/findname.hpp>
+#include <llarp/dht/messages/findrouter.hpp>
 #include <llarp/dht/messages/gothopstats.hpp>
+#include <llarp/dht/messages/gotrouter.hpp>
+#include <llarp/dht/recursiverouterlookup.hpp>
+#include <llarp/dht/relayedrouterlookup.hpp>
 #include <llarp/handlers/null.hpp>
 #include <llarp/messages/dht_immediate.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/messages/relay_commit.hpp>
+#include <llarp/path/transit_hop.hpp>
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
@@ -22,6 +28,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <vector>
 
 namespace
@@ -143,10 +150,9 @@ TEST_CASE_METHOD(
     "[dht][hopstats]")
 {
   const auto answerer = llarp::test::MakeKeyedRC();
-  const auto from = llarp::test::MakeKeyedRC();
   const auto to = llarp::test::MakeKeyedRC();
 
-  const auto record = MakeRecord(from.id(), to.id(), 3, 1, 2);
+  const auto record = MakeRecord(answerer.id(), to.id(), 3, 1, 2);
   llarp::dht::GotHopStatsMessage got{llarp::dht::Key_t{}, 9, answerer.id(), {record}};
 
   REQUIRE(not got.Verify());
@@ -160,6 +166,41 @@ TEST_CASE_METHOD(
   REQUIRE(got.Sign(answerer.identity));
   got.Z.Zero();
   REQUIRE(not got.Verify());
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "GotHopStatsMessage::Verify rejects self-loops and third-party records",
+    "[dht][hopstats]")
+{
+  const auto answerer = llarp::test::MakeKeyedRC();
+  const auto peerA = llarp::test::MakeKeyedRC();
+  const auto peerB = llarp::test::MakeKeyedRC();
+
+  // Valid when answerer is `to`
+  {
+    auto got = MakeSignedGot(
+        llarp::dht::Key_t{}, 1, answerer, {MakeRecord(peerA.id(), answerer.id(), 1, 0, 0)});
+    REQUIRE(got.Verify());
+  }
+  // Reject self-loop where from == to == answerer
+  {
+    auto got = MakeSignedGot(
+        llarp::dht::Key_t{}, 2, answerer, {MakeRecord(answerer.id(), answerer.id(), 1, 0, 0)});
+    REQUIRE_FALSE(got.Verify());
+  }
+  // Reject self-loop where from == to != answerer
+  {
+    auto got = MakeSignedGot(
+        llarp::dht::Key_t{}, 3, answerer, {MakeRecord(peerA.id(), peerA.id(), 1, 0, 0)});
+    REQUIRE_FALSE(got.Verify());
+  }
+  // Reject third-party record where neither endpoint is answerer
+  {
+    auto got = MakeSignedGot(
+        llarp::dht::Key_t{}, 4, answerer, {MakeRecord(peerA.id(), peerB.id(), 1, 0, 0)});
+    REQUIRE_FALSE(got.Verify());
+  }
 }
 
 TEST_CASE_METHOD(
@@ -714,4 +755,214 @@ TEST_CASE_METHOD(
       clientLogic, client.routerProfiling().MarkPairFail(target.id(), peer.id()));
   REQUIRE(llarp::test::run_on(
       clientLogic, client.routerProfiling().IsBadForPathAfter(target.id(), peer.id())));
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "RelayedRouterLookup::SendReply selects the newest valid RC",
+    "[dht]")
+{
+  llarp::test::TestRouter relay{std::make_shared<llarp::test::FakeEventLoop>(), true};
+  relay.transitWorker().Start(1, 1);
+  auto& relayLogic = relay.logicActor();
+  const auto target = llarp::test::MakeKeyedRC();
+  const auto downstream = llarp::test::MakeKeyedRC();
+
+  auto older = target.rc;
+  REQUIRE(older.Sign(target.identity));
+
+  // RouterContact::Sign() sets last_updated = time_now_ms(), so ensure newer gets a strictly later
+  // timestamp while keeping both signatures valid.
+  auto newer = target.rc;
+  while (llarp::time_now_ms() <= older.last_updated)
+    std::this_thread::yield();
+  REQUIRE(newer.Sign(target.identity));
+  REQUIRE(older.last_updated < newer.last_updated);
+
+  llarp::PathID_t pathID{};
+  pathID.Fill(0x33);
+  auto hop = std::make_shared<llarp::path::TransitHop>(relayLogic);
+  hop->info.txID = pathID;
+  hop->info.rxID = pathID;
+  hop->info.upstream = relay.PublicKey();
+  hop->info.downstream = downstream.id();
+  hop->started = relay.Now();
+  hop->lifetime = 10min;
+  llarp::Randomize(hop->pathKey);
+  llarp::test::run_fn(relayLogic, [&] { relay.pathContext().PutTransitHop(hop); });
+
+  std::promise<void> sentPromise;
+  auto sentFuture = sentPromise.get_future();
+  std::atomic<bool> sent{false};
+  relay.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+    if (not sent.exchange(true, std::memory_order_acq_rel))
+      sentPromise.set_value();
+    return true;
+  };
+
+  llarp::dht::RelayedRouterLookup lookup{pathID, 123, target.id(), relay.dht()->impl.get()};
+  lookup.valuesFound = {older, newer};
+  llarp::test::run_on(relayLogic, lookup.SendReply());
+
+  // TransitHop::SendRoutingMessage dispatches asynchronously through TransitWorker.
+  REQUIRE(sentFuture.wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+  REQUIRE(sent.load());
+  REQUIRE(lookup.valuesFound.size() == 1);
+  REQUIRE(lookup.valuesFound[0].pubkey == target.id());
+  REQUIRE(lookup.valuesFound[0].last_updated == newer.last_updated);
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "GotRouterMessage keys pending router lookup by target and RecursiveRouterLookup rejects mismatched RC",
+    "[dht]")
+{
+  llarp::test::TestRouter client;
+  auto& clientLogic = client.logicActor();
+  const auto askpeer = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC();
+  const auto wrong = llarp::test::MakeKeyedRC();
+
+  auto targetRC = target.rc;
+  targetRC.last_updated = client.Now();
+  REQUIRE(targetRC.Sign(target.identity));
+
+  auto wrongRC = wrong.rc;
+  wrongRC.last_updated = client.Now();
+  REQUIRE(wrongRC.Sign(wrong.identity));
+
+  const llarp::dht::TXOwner asker{client.dht()->impl->OurKey(), 0};
+  const llarp::dht::TXOwner owner{llarp::dht::Key_t{askpeer.id()}, 42};
+  auto lookup =
+      std::make_shared<llarp::dht::RecursiveRouterLookup>(
+          asker, target.id(), client.dht()->impl.get());
+  REQUIRE_FALSE(lookup->Validate(wrongRC));
+  REQUIRE(lookup->Validate(targetRC));
+
+  llarp::test::run_fn(clientLogic, [&] {
+    auto& holder = client.dht()->impl->pendingRouterLookups();
+    holder.tx.emplace(owner, lookup);
+    holder.waiting.emplace(target.id(), owner);
+    holder.timeouts.emplace(target.id(), client.Now() + 15s);
+  });
+
+  // Reply containing only an RC for a different router must still complete the pending lookup
+  // (keyed by lookup->target) and reject the mismatched RC.
+  llarp::dht::GotRouterMessage grm{llarp::dht::Key_t{askpeer.id()}, 42, {wrongRC}, false};
+  std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
+  REQUIRE(llarp::test::run_on(clientLogic, grm.HandleMessage(client.dht(), replies)));
+  REQUIRE_FALSE(llarp::test::run_fn(clientLogic, [&] {
+    return client.dht()->impl->pendingRouterLookups().HasPendingLookupFrom(owner);
+  }));
+  REQUIRE(lookup->valuesFound.empty());
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "RecursiveRouterLookup::SendReply omits zero-pubkey RC when all candidates fail CheckRC",
+    "[dht]")
+{
+  llarp::test::TestRouter client;
+  auto& clientLogic = client.logicActor();
+  const auto askerPeer = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC();
+
+  // Corrupt signature after Sign() (Sign() resets last_updated to now) so CheckRC() rejects it.
+  auto invalidRC = target.rc;
+  REQUIRE(invalidRC.Sign(target.identity));
+  invalidRC.signature.data()[0] ^= 0xff;
+  REQUIRE_FALSE(invalidRC.Verify(client.Now()));
+
+  std::optional<size_t> sentCount;
+  client.onQueue = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+    REQUIRE(remote == askerPeer.id());
+    const auto* imm = dynamic_cast<const llarp::DHTImmediateMessage*>(&msg);
+    REQUIRE(imm != nullptr);
+    REQUIRE(imm->msgs.size() == 1);
+    const auto* got = dynamic_cast<const llarp::dht::GotRouterMessage*>(imm->msgs[0].get());
+    REQUIRE(got != nullptr);
+    sentCount = got->foundRCs.size();
+    return true;
+  };
+
+  llarp::dht::RecursiveRouterLookup lookup{
+      llarp::dht::TXOwner{llarp::dht::Key_t{askerPeer.id()}, 77},
+      target.id(),
+      client.dht()->impl.get()};
+  lookup.valuesFound = {invalidRC};
+  llarp::test::run_on(clientLogic, lookup.SendReply());
+
+  REQUIRE(lookup.valuesFound.empty());
+  REQUIRE(sentCount.has_value());
+  REQUIRE(*sentCount == 0);
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "RelayedFindRouterMessage rejects exploratory lookups and invalid target keys",
+    "[dht]")
+{
+  llarp::test::TestRouter relay{std::make_shared<llarp::test::FakeEventLoop>(), true};
+  auto& relayLogic = relay.logicActor();
+  const auto validTarget = llarp::test::MakeKeyedRC();
+
+  // Exploratory flag must be rejected even with a valid targetKey
+  {
+    llarp::dht::RelayedFindRouterMessage frm{llarp::dht::Key_t{}};
+    frm.exploritory = true;
+    frm.targetKey = validTarget.id();
+    frm.txid = 1;
+    std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
+    REQUIRE_FALSE(llarp::test::run_on(relayLogic, frm.HandleMessage(relay.dht(), replies)));
+    REQUIRE(replies.empty());
+  }
+
+  // Invalid (zero) targetKey must also be rejected
+  {
+    llarp::dht::RelayedFindRouterMessage frm{llarp::dht::Key_t{}};
+    frm.exploritory = false;
+    frm.targetKey.Zero();
+    frm.txid = 2;
+    std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
+    REQUIRE_FALSE(llarp::test::run_on(relayLogic, frm.HandleMessage(relay.dht(), replies)));
+    REQUIRE(replies.empty());
+  }
+}
+
+TEST_CASE("DHT DecodeMesssage and DecodeMesssageList require type tag A and closing terminators", "[dht]")
+{
+  using namespace std::string_view_literals;
+
+  // Missing type tag "A"
+  REQUIRE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:Ti1ee"sv)) == nullptr);
+  // Missing closing 'e'
+  REQUIRE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:A1:N1:Ti1e"sv)) == nullptr);
+  // Trailing malformed entry after known fields
+  REQUIRE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:A1:N1:Ti1e1:Zxx"sv)) == nullptr);
+
+  // Valid message list round-trips
+  llarp::dht::FindNameMessage fnm{llarp::dht::Key_t{}, llarp::dht::Key_t{}, 5};
+  std::array<byte_t, llarp::dht::MAX_MSG_SIZE> buf{};
+  auto storage = std::span<byte_t>{buf};
+  auto out = storage;
+  llarp::serialize::Encode(out, static_cast<const llarp::dht::IMessage&>(fnm));
+  const auto encoded_msg = llarp::span_consumed(storage, out);
+
+  std::vector<byte_t> list_buf;
+  list_buf.push_back(static_cast<byte_t>('l'));
+  list_buf.insert(list_buf.end(), encoded_msg.begin(), encoded_msg.end());
+  list_buf.push_back(static_cast<byte_t>('e'));
+
+  std::vector<llarp::dht::IMessage::Ptr_t> list;
+  REQUIRE(llarp::dht::DecodeMesssageList({}, list_buf, list));
+  REQUIRE(list.size() == 1);
+
+  // List missing closing 'e' must fail
+  list.clear();
+  list_buf.pop_back();
+  REQUIRE_FALSE(llarp::dht::DecodeMesssageList({}, list_buf, list));
+
+  // List element missing "A" must fail
+  list.clear();
+  REQUIRE_FALSE(llarp::dht::DecodeMesssageList({}, llarp::to_const_span("ld1:Ti1eee"sv), list));
 }

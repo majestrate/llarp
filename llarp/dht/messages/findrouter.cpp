@@ -22,9 +22,9 @@ namespace llarp::dht
     /// lookup for us, send an immeidate reply
     const Key_t us = dht.OurKey();
     const Key_t k{targetKey};
-    if (not exploritory and not targetKey.IsValidIdentity())
+    if (exploritory or not targetKey.IsValidIdentity())
     {
-      log::error(logcat, "invalid relayed FRM key is not a valid identity");
+      log::error(logcat, "invalid relayed FRM: exploratory or invalid identity");
       co_return false;
     }
     if (k == us)

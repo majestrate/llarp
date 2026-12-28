@@ -123,6 +123,7 @@ namespace llarp::uv
     std::shared_ptr<uvw::CheckHandle> m_Check;
     std::shared_ptr<TCPConnectionPool> m_ConnectionPool;
     std::vector<std::weak_ptr<llarp::UDPHandle>> m_UDPHandles;
+    std::vector<std::weak_ptr<UVWakeup>> m_Wakers;
     using CoroQueue_t = llarp::thread::Queue<std::coroutine_handle<>>;
 
     CoroQueue_t m_LogicCalls;

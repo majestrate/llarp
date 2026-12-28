@@ -1794,6 +1794,7 @@ namespace llarp
     co_await _loop->sleep(200ms, m_LogicActor);
     co_await AfterStopIssued();
     co_await _loop->sleep(200ms, m_LogicActor);
+    co_await _loop->schedule();
     AfterStopLinks();
   }
 
@@ -1998,7 +1999,7 @@ namespace llarp
       co_return;
     if (CheckRenegotiateValid(newrc, oldrc))
       co_return;
-    const RouterID rid{newrc.pubkey};
+    const RouterID rid{oldrc.pubkey};
     std::vector<LinkLayer_ptr> links;
     _linkManager.ForEachInboundLink([&links](const auto& link) { links.push_back(link); });
     _linkManager.ForEachOutboundLink([&links](const auto& link) { links.push_back(link); });

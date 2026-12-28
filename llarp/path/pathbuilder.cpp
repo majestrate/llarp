@@ -260,6 +260,8 @@ namespace llarp::path
   {
     coolingDown = false;
     auto& actor = BuilderActor();
+    if (not co_await actor.schedule())
+      co_return std::nullopt;
 
     // Spread active/building paths across available first-hop guard relays so multiple
     // inbound or outbound paths do not unnecessarily contend on the same guard IWP link.
@@ -332,6 +334,10 @@ namespace llarp::path
   runtime::Task<std::optional<std::vector<RouterContact>>>
   Builder::GetHopsForBuild()
   {
+    auto& actor = BuilderActor();
+    if (not co_await actor.schedule())
+      co_return std::nullopt;
+
     std::unordered_set<RouterID> usedEndpoints;
     ForEachPath([&usedEndpoints](const Path_ptr& p) {
       if (not p)
@@ -349,9 +355,12 @@ namespace llarp::path
         co_return false;
       co_return not co_await r->IsInvalidRelay(rc.pubkey);
     };
-    if (const auto maybe = co_await m_router->nodedb()->GetRandom(uniqueFilter))
+    const auto firstMaybe = co_await m_router->nodedb()->GetRandom(uniqueFilter);
+    if (not co_await actor.schedule())
+      co_return std::nullopt;
+    if (firstMaybe)
     {
-      co_return co_await GetHopsAlignedToForBuild(maybe->pubkey);
+      co_return co_await GetHopsAlignedToForBuild(firstMaybe->pubkey);
     }
 
     auto fallbackFilter = [r = m_router](const auto& rc) -> runtime::Task<bool> {
@@ -359,9 +368,12 @@ namespace llarp::path
         co_return false;
       co_return not co_await r->IsInvalidRelay(rc.pubkey);
     };
-    if (const auto maybe = co_await m_router->nodedb()->GetRandom(fallbackFilter))
+    const auto fallbackMaybe = co_await m_router->nodedb()->GetRandom(fallbackFilter);
+    if (not co_await actor.schedule())
+      co_return std::nullopt;
+    if (fallbackMaybe)
     {
-      co_return co_await GetHopsAlignedToForBuild(maybe->pubkey);
+      co_return co_await GetHopsAlignedToForBuild(fallbackMaybe->pubkey);
     }
     co_return std::nullopt;
   }

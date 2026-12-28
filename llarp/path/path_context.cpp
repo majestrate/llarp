@@ -384,7 +384,8 @@ namespace llarp::path
     }
 
     auto& logicActor = m_Router->logicActor();
-    co_await logicActor.schedule();
+    if (not co_await logicActor.schedule())
+      co_return;
   }
 
   routing::MessageHandler_ptr

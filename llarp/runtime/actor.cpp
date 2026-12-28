@@ -11,6 +11,32 @@ namespace llarp::runtime
 {
   static auto logcat = log::Cat("actor");
 
+  void
+  detail::log_unhandled_task_exception(std::exception_ptr ex) noexcept
+  {
+    if (not ex)
+      return;
+    try
+    {
+      try
+      {
+        std::rethrow_exception(std::move(ex));
+      }
+      catch (const std::exception& e)
+      {
+        log::error(logcat, "detached task threw unhandled exception: {}", e.what());
+      }
+      catch (...)
+      {
+        log::error(logcat, "detached task threw a non-standard unhandled exception");
+      }
+    }
+    catch (...)  // NOLINT(bugprone-empty-catch)
+    {
+      // Logging itself failed; swallow to keep this helper strictly noexcept.
+    }
+  }
+
   Actor::Actor(std::chrono::microseconds wait_interval, size_t queue_size) : m_Queue{queue_size}
   {
     set_wait_interval(wait_interval);
@@ -38,7 +64,7 @@ namespace llarp::runtime
   bool
   Actor::running() const noexcept
   {
-    return m_Running.load(std::memory_order_acquire);
+    return m_State->load(std::memory_order_acquire) == State::Running;
   }
 
   bool
@@ -109,36 +135,22 @@ namespace llarp::runtime
     return m_ActiveTasks->load(std::memory_order_acquire);
   }
 
-  Actor::ActorScopeGuard::ActorScopeGuard(Actor& prev, Actor& curr)
-      : m_PreviousActor(prev), m_CurrentActor(curr)
+  void
+  Actor::resume_coro(const std::string& name, std::coroutine_handle<> handle) noexcept
   {
-    m_CurrentActor.dispatch(
-        [actor = &m_CurrentActor]() noexcept -> Task<void> { co_await actor->schedule(); });
-  }
-
-  Actor::ActorScopeGuard::~ActorScopeGuard() noexcept
-  {
+    assert(bool{handle});
     try
     {
-      m_PreviousActor.dispatch(
-          [actor = &m_PreviousActor]() noexcept -> Task<void> { co_await actor->schedule(); });
+      handle.resume();
+    }
+    catch (const std::exception& ex)
+    {
+      log::error(logcat, "actor {} coroutine threw: {}", name, ex.what());
     }
     catch (...)
     {
-      // destructor must not propagate exceptions during shutdown
+      log::error(logcat, "actor {} coroutine threw a non-standard exception", name);
     }
-  }
-
-  Actor::ActorScopeGuard::
-  operator bool() const noexcept
-  {
-    return m_CurrentActor.running();
-  }
-
-  Actor::ActorScopeGuard
-  Actor::EnterScope(Actor& actor)
-  {
-    return ActorScopeGuard{*this, actor};
   }
 
   std::string
@@ -152,13 +164,29 @@ namespace llarp::runtime
   void
   Actor::start(std::string name)
   {
-    if (m_Running.load(std::memory_order_acquire))
+    auto state = m_State;
+    auto expected = State::Stopped;
+    if (not state->compare_exchange_strong(
+            expected, State::Starting, std::memory_order_acq_rel, std::memory_order_acquire))
       return;
+
     m_Name.store(std::make_shared<const std::string>(std::move(name)), std::memory_order_release);
     m_Queue.enable();
     m_Started.store(true, std::memory_order_release);
-    m_Running.store(true, std::memory_order_release);
-    m_Thread = std::jthread([this] { run(); });
+    m_SelfStopped.store(false, std::memory_order_release);
+    try
+    {
+      m_Thread = std::jthread([this, state] { run(state); });
+    }
+    catch (...)
+    {
+      m_Queue.disable();
+      state->store(State::Stopped, std::memory_order_release);
+      state->notify_all();
+      throw;
+    }
+    state->store(State::Running, std::memory_order_release);
+    state->notify_all();
   }
 
   void
@@ -171,30 +199,50 @@ namespace llarp::runtime
   void
   Actor::stop()
   {
-    if (not m_Running.exchange(false, std::memory_order_acq_rel) and not m_Thread.joinable())
-      return;
+    auto state = m_State;
+    while (true)
+    {
+      auto cur = state->load(std::memory_order_acquire);
+      if (cur == State::Stopped)
+        return;
+      if (cur == State::Starting)
+      {
+        state->wait(State::Starting, std::memory_order_acquire);
+        continue;
+      }
+      if (cur == State::Stopping)
+      {
+        if (not on_actor())
+          state->wait(State::Stopping, std::memory_order_acquire);
+        return;
+      }
+      if (state->compare_exchange_weak(
+              cur, State::Stopping, std::memory_order_acq_rel, std::memory_order_acquire))
+        break;
+    }
 
     m_Queue.disable();
-    bool joined = false;
     if (m_Thread.joinable())
     {
       if (m_Thread.get_id() == std::this_thread::get_id())
+      {
+        m_SelfStopped.store(true, std::memory_order_release);
         m_Thread.detach();
-      else
-      {
-        m_Thread.join();
-        joined = true;
+        return;
       }
+      m_Thread.join();
     }
-    if (joined)
+
+    m_ThreadId.store({}, std::memory_order_release);
+    const auto name = name_copy();
+    while (auto maybe = m_Queue.tryPopFront())
     {
-      m_ThreadId.store({}, std::memory_order_release);
-      while (auto maybe = m_Queue.tryPopFront())
-      {
-        if (*maybe)
-          maybe->resume();
-      }
+      if (*maybe)
+        resume_coro(name, std::move(*maybe));
     }
+    m_SelfStopped.store(false, std::memory_order_release);
+    state->store(State::Stopped, std::memory_order_release);
+    state->notify_all();
   }
 
   void
@@ -256,32 +304,34 @@ namespace llarp::runtime
   }
 
   void
-  Actor::run()
+  Actor::run(std::shared_ptr<std::atomic<State>> state)
   {
+    struct SelfStopGuard
+    {
+      Actor& actor;
+      std::shared_ptr<std::atomic<State>> state;
+
+      ~SelfStopGuard() noexcept
+      {
+        if (actor.m_SelfStopped.exchange(false, std::memory_order_acq_rel))
+        {
+          actor.m_ThreadId.store({}, std::memory_order_release);
+          // Release Actor waiters only after our last access to `actor`; `state`
+          // stays alive via this local shared_ptr for notify_all().
+          state->store(State::Stopped, std::memory_order_release);
+          state->notify_all();
+        }
+      }
+    } guard{.actor = *this, .state = std::move(state)};
+
     const auto name = name_copy();
     m_ThreadId.store(std::this_thread::get_id(), std::memory_order_release);
     util::SetThreadName(name);
     log::info(logcat, "started actor {}", name);
 
-    auto resume_coro = [&name](std::coroutine_handle<> handle) {
-      assert(bool{handle});
-      try
-      {
-        handle.resume();
-      }
-      catch (const std::exception& ex)
-      {
-        log::error(logcat, "actor {} coroutine threw: {}", name, ex.what());
-      }
-      catch (...)
-      {
-        log::error(logcat, "actor {} coroutine threw a non-standard exception", name);
-      }
-    };
-
     while (auto maybe = m_Queue.popFrontOrDisabled())
     {
-      resume_coro(std::move(*maybe));
+      resume_coro(name, std::move(*maybe));
     }
 
     log::info(logcat, "stopped actor {}", name);

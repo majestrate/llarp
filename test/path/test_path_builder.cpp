@@ -3,6 +3,7 @@
 #include <test_router_harness.hpp>
 
 #include <llarp/messages/relay_commit.hpp>
+#include <llarp/messages/relay_status.hpp>
 #include <llarp/path/pathbuilder.hpp>
 
 #include <catch2/catch.hpp>
@@ -55,6 +56,12 @@ namespace
     void
     SendPacketToRemote(std::span<const byte_t>, llarp::service::ProtocolType) override
     {}
+
+    llarp::runtime::Task<std::optional<llarp::RouterContact>>
+    CallSelectFirstHop(std::set<llarp::RouterID> exclude, bool& coolingDown) const
+    {
+      return SelectFirstHop(std::move(exclude), coolingDown);
+    }
   };
 
   llarp::path::Path_ptr
@@ -453,6 +460,104 @@ TEST_CASE_METHOD(
   REQUIRE((second == introPath or second == introPath2));
   REQUIRE(builder->GetPathByRouterForKey(hopB.id(), 0, llarp::path::ePathRoleIntro) == first);
   REQUIRE(builder->GetPathByRouterForKey(hopB.id(), 1, llarp::path::ePathRoleIntro) == second);
+
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "SelectFirstHop and GetHopsForBuild reschedule onto BuilderActor",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  llarp::runtime::Actor callerActor;
+  builderActor.start("test-builder-h9");
+  callerActor.start("test-caller-h9");
+
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  // Empty nodedb and peers: both SelectFirstHop and GetHopsForBuild return nullopt on BuilderActor
+  bool onBuilderAfterSelect = false;
+  bool onBuilderAfterEmptyGet = false;
+  bool firstHadValue = true;
+  bool emptyHopsHadValue = true;
+  llarp::test::run_on(callerActor, [&]() -> llarp::runtime::Task<void> {
+    bool coolingDown = false;
+    const auto first = co_await builder->CallSelectFirstHop({}, coolingDown);
+    onBuilderAfterSelect = builderActor.on_actor();
+    firstHadValue = first.has_value();
+
+    const auto hops = co_await builder->GetHopsForBuild();
+    onBuilderAfterEmptyGet = builderActor.on_actor();
+    emptyHopsHadValue = hops.has_value();
+  }());
+  REQUIRE(onBuilderAfterSelect);
+  REQUIRE_FALSE(firstHadValue);
+  REQUIRE(onBuilderAfterEmptyGet);
+  REQUIRE_FALSE(emptyHopsHadValue);
+
+  // Populated nodedb and peer: GetHopsForBuild succeeds and resumes on BuilderActor
+  const auto firstHop = llarp::test::MakeKeyedRC();
+  const auto target = llarp::test::MakeKeyedRC();
+  router.AddPeer(firstHop.rc);
+  router.AddPeer(target.rc);
+  router.AddRC(firstHop.rc);
+  router.AddRC(target.rc);
+
+  bool onBuilderAfterFoundGet = false;
+  std::optional<std::vector<llarp::RouterContact>> foundHops;
+  llarp::test::run_on(callerActor, [&]() -> llarp::runtime::Task<void> {
+    foundHops = co_await builder->GetHopsForBuild();
+    onBuilderAfterFoundGet = builderActor.on_actor();
+  }());
+  REQUIRE(onBuilderAfterFoundGet);
+  REQUIRE(foundHops.has_value());
+  REQUIRE(foundHops->size() == 2);
+
+  callerActor.stop();
+  builderActor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "HandleLRSM first-hop failure marks only hop 0 and queries hop 0 alone",
+    "[path][builder]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor builderActor;
+  builderActor.start("test-builder-m9");
+
+  const auto hop0 = llarp::test::MakeKeyedRC();
+  const auto hop1 = llarp::test::MakeKeyedRC();
+  const std::vector<llarp::RouterContact> hops{hop0.rc, hop1.rc};
+  auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
+
+  std::vector<std::pair<llarp::RouterID, std::optional<llarp::RouterID>>> queries;
+  router.onQueryHopStats = [&](const llarp::RouterID& target,
+                               const std::optional<llarp::RouterID>& peer) {
+    queries.emplace_back(target, peer);
+  };
+
+  auto path = std::make_shared<llarp::path::Path>(
+      hops, builder, llarp::path::ePathRoleIntro, "first-hop-fail", builderActor);
+  path->hops[0].shared.Fill(0x41);
+  path->hops[1].shared.Fill(0x42);
+
+  llarp::LR_StatusMessage statusMsg{};
+  REQUIRE(statusMsg.AddFrame(path->hops[1].shared, llarp::LR_StatusRecord::SUCCESS));
+  REQUIRE(statusMsg.AddFrame(path->hops[0].shared, llarp::LR_StatusRecord::FAIL_CONGESTION));
+
+  auto& logicActor = router.logicActor();
+  REQUIRE(llarp::test::run_on(builderActor, path->HandleLRSM(0, statusMsg.frames, &router)));
+  llarp::test::wait_idle(logicActor);
+
+  REQUIRE(llarp::test::run_on(logicActor, router.routerProfiling().NumPairs()) == 0);
+  REQUIRE(llarp::test::run_on(logicActor, router.routerProfiling().GetHopStats()).empty());
+  REQUIRE(llarp::test::run_on(logicActor, router.routerProfiling().NumProfiles()) == 1);
+  REQUIRE(queries.size() == 1);
+  REQUIRE(queries[0].first == hop0.id());
+  REQUIRE_FALSE(queries[0].second.has_value());
 
   builderActor.stop();
 }

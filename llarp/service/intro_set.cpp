@@ -222,25 +222,58 @@ namespace llarp::service
     return lhs.addressKeys < rhs.addressKeys;
   }
 
+  namespace
+  {
+    bool
+    ProtocolInfoEqual(const net::ProtocolInfo& lhs, const net::ProtocolInfo& rhs)
+    {
+      if (lhs.protocol != rhs.protocol or lhs.port.has_value() != rhs.port.has_value())
+        return false;
+      return not lhs.port.has_value() or net::ToHost(*lhs.port) == net::ToHost(*rhs.port);
+    }
+
+    bool
+    TrafficPolicyEqual(
+        const std::optional<net::TrafficPolicy>& lhs, const std::optional<net::TrafficPolicy>& rhs)
+    {
+      if (lhs.has_value() != rhs.has_value())
+        return false;
+      if (not lhs.has_value())
+        return true;
+      if (lhs->ranges != rhs->ranges)
+        return false;
+      return std::ranges::equal(lhs->protocols, rhs->protocols, ProtocolInfoEqual);
+    }
+  }  // namespace
+
   bool
   operator==(const IntroSet& lhs, const IntroSet& rhs)
   {
     return std::tie(
                lhs.addressKeys,
                lhs.intros,
+               lhs.capabilities,
                lhs.sntrupKey,
-               lhs.timestampSignedAt,
-               lhs.version,
                lhs.topic,
+               lhs.SRVs,
+               lhs.timestampSignedAt,
+               lhs.supportedProtocols,
+               lhs.ownedRanges,
+               lhs.version,
                lhs.signature)
         == std::tie(
                rhs.addressKeys,
                rhs.intros,
+               rhs.capabilities,
                rhs.sntrupKey,
-               rhs.timestampSignedAt,
-               rhs.version,
                rhs.topic,
-               rhs.signature);
+               rhs.SRVs,
+               rhs.timestampSignedAt,
+               rhs.supportedProtocols,
+               rhs.ownedRanges,
+               rhs.version,
+               rhs.signature)
+        and TrafficPolicyEqual(lhs.exitTrafficPolicy, rhs.exitTrafficPolicy);
   }
 
   bool

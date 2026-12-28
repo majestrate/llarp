@@ -157,12 +157,19 @@ namespace llarp::dns
   OwnedBuffer
   Message::ToBuffer() const
   {
-    std::array<byte_t, 1500> tmp;
-    auto storage = std::span<byte_t>{tmp};
-    auto buf = storage;
-    if (not Encode(buf))
-      throw std::runtime_error("cannot encode dns message");
-    return OwnedBuffer{llarp::span_consumed(storage, buf)};
+    constexpr size_t max_dns_msg_size = 65535;
+    size_t cap = 1500;
+    while (true)
+    {
+      std::vector<byte_t> tmp(cap);
+      auto storage = std::span<byte_t>{tmp};
+      auto buf = storage;
+      if (Encode(buf))
+        return OwnedBuffer{llarp::span_consumed(storage, buf)};
+      if (cap >= max_dns_msg_size)
+        throw std::runtime_error("cannot encode dns message");
+      cap = std::min(cap * 2, max_dns_msg_size);
+    }
   }
 
   void
@@ -170,6 +177,9 @@ namespace llarp::dns
   {
     if (questions.size())
     {
+      answers.clear();
+      authorities.clear();
+      additional.clear();
       hdr_fields |= flags_RCODEServFail;
       // authorative response with recursion available
       hdr_fields |= flags_QR | flags_AA | flags_RA;
@@ -320,6 +330,8 @@ namespace llarp::dns
   void
   Message::AddSRVReply(std::vector<SRVData> records, RR_TTL_t ttl)
   {
+    if (questions.empty())
+      return;
     hdr_fields = reply_flags(hdr_fields);
 
     const auto& question = questions[0];
@@ -351,10 +363,20 @@ namespace llarp::dns
       if (srv.target == "")
       {
         // get location of second dot (after service.proto) in qname
-        size_t pos = question.qname.find(".");
-        pos = question.qname.find(".", pos + 1);
+        const size_t first_dot = question.qname.find('.');
+        if (first_dot == std::string::npos)
+        {
+          AddNXReply();
+          return;
+        }
+        const size_t second_dot = question.qname.find('.', first_dot + 1);
+        if (second_dot == std::string::npos)
+        {
+          AddNXReply();
+          return;
+        }
 
-        target = question.qname.substr(pos + 1);
+        target = question.qname.substr(second_dot + 1);
       }
       else
       {
@@ -376,6 +398,8 @@ namespace llarp::dns
   void
   Message::AddTXTReply(std::string str, RR_TTL_t ttl)
   {
+    if (questions.empty())
+      return;
     auto& rec = answers.emplace_back();
     rec.rr_name = questions[0].qname;
     rec.rr_class = qClassIN;

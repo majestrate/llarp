@@ -22,5 +22,7 @@ namespace llarp::serialize
     srv.weight = in.consume_integer<uint16_t>();
     srv.port = in.consume_integer<uint16_t>();
     srv.target = in.consume_string();
+    if (not srv.IsValid())
+      throw bt_deserialize_invalid{"invalid SRV record"};
   }
 }  // namespace llarp::serialize

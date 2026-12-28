@@ -7,10 +7,14 @@
 
 #include <llarp/iwp/hasher.hpp>
 #include <llarp/iwp/session.hpp>
+#include <llarp/util/rotating_bloom_filter.hpp>
 
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_set>
 
 namespace llarp::iwp
@@ -19,6 +23,8 @@ namespace llarp::iwp
 
   struct LinkLayer final : public ILinkLayer
   {
+    friend struct LinkLayerTestPeer;
+
     LinkLayer(
         std::shared_ptr<KeyManager> keyManager,
         std::shared_ptr<EventLoop> ev,
@@ -55,6 +61,12 @@ namespace llarp::iwp
     void
     TriggerHashing(std::shared_ptr<Session> s);
 
+    bool
+    IsIntroReplayed(std::span<const byte_t> introBody, llarp_time_t now);
+
+    bool
+    RecordIntro(std::span<const byte_t> introBody, llarp_time_t now);
+
     struct SessionAddrHash
     {
       size_t
@@ -77,13 +89,19 @@ namespace llarp::iwp
     runtime::Task<void>
     FlushHashing();
 
+    std::pair<uint64_t, uint64_t>
+    HashIntroBody(std::span<const byte_t> introBody) const noexcept;
+
     thread::Queue<std::weak_ptr<Session>> m_PlaintextReady{4096};
     std::unordered_set<std::shared_ptr<Session>, SessionAddrHash> m_CollectHash;
 
     std::atomic<bool> m_PlaintextScheduled{false};
     std::atomic<bool> m_PlaintextDirty{false};
+    std::atomic<bool> m_PlaintextOverflow{false};
     std::atomic<bool> m_HashingScheduled{false};
     const bool m_Inbound;
+    std::array<unsigned char, 16> m_IntroReplayKey{};
+    util::RotatingBloomFilter m_IntroReplayFilter{60s, 4096, 7, 5500};
 
     std::shared_ptr<Session>
     SessionForAddr(const SockAddr& addr) const;

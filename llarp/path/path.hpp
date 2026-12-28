@@ -275,6 +275,8 @@ namespace llarp::path
         uint16_t priority = 0,
         uint64_t flow_key = 0);
 
+    static constexpr size_t MaxPendingDownstreamChunks = 256;
+
     /// Enqueue a downstream message chunk for ordered single-consumer processing on
     /// owningActor(), preserving per-path packet order across interleaved chunks.
     /// Must be called on owningActor().
@@ -417,6 +419,8 @@ namespace llarp::path
     runtime::Actor& m_Actor;
     std::deque<std::vector<RelayDownstreamMessage>> m_PendingDownstreamChunks;
     bool m_DrainingDownstream{false};
+    uint64_t m_DroppedDownstreamChunks{0};
+    llarp_time_t m_LastDownstreamDropWarn{0s};
     util::DecayingHashSet<TunnelNonce> m_UpstreamReplayFilter;
     util::DecayingHashSet<TunnelNonce> m_DownstreamReplayFilter;
 

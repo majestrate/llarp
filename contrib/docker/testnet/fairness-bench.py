@@ -412,7 +412,7 @@ def run_iperf(container, addr, port, duration, reverse=False, cc=None):
             detail["retransmits"] = sender["retransmits"]
         if "mean_rtt" in sender:
             detail["mean_rtt_ms"] = round(sender["mean_rtt"] / 1000.0, 2)
-    return sent_mbps, detail
+    return recv_mbps, detail
 
 
 def run_fairness_sweep(
@@ -493,7 +493,7 @@ def run_fairness_sweep(
                 "jains_fairness_index": jfi,
                 "max_min_ratio": ratio,
                 "host_cpu": d["host_cpu"],
-                "in_total_cpu": d["procs"]["testnet-client-inbound-1"]["total_cpu"],
+                "in_total_cpu": d["procs"].get("testnet-client-inbound-1", {}).get("total_cpu", 0.0),
                 "ofo": ofo,
                 "dsack_recv": dsack_recv,
                 "fast_retrans": fast_retrans,
@@ -556,6 +556,12 @@ def main():
     )
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON output path")
     args = parser.parse_args()
+    if args.clients < 1:
+        parser.error("--clients must be >= 1")
+    if args.n_only is not None:
+        invalid_n = [n for n in args.n_only if n < 1 or n > args.clients]
+        if invalid_n:
+            parser.error(f"--n-only values must be in 1..{args.clients}, got: {invalid_n}")
 
     commit = sh(["git", "rev-parse", "--short=9", "HEAD"]).stdout.strip()
     results = []

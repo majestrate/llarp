@@ -112,11 +112,13 @@ namespace llarp::dns
       huint128_t ip;
       static_assert(in.size() == 2 * sizeof(ip.h));
       // our string right now is the little endian representation, so load it as such on little
-      // endian, or in reverse on big endian.
-      if constexpr (llarp::little_endian)
-        llarp::from_hex(in.begin(), in.end(), reinterpret_cast<uint8_t*>(&ip.h));
-      else
-        llarp::from_hex(in.rbegin(), in.rend(), reinterpret_cast<uint8_t*>(&ip.h));
+      // endian, or reverse the decoded bytes (preserving nibble order within each byte) on big
+      // endian.
+      std::array<uint8_t, sizeof(ip.h)> raw{};
+      llarp::from_hex(in.begin(), in.end(), raw.data());
+      if constexpr (not llarp::little_endian)
+        std::ranges::reverse(raw);
+      std::memcpy(&ip.h, raw.data(), raw.size());
 
       return ip;
     }

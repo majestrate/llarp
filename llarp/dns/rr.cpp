@@ -102,7 +102,11 @@ namespace llarp::dns
     std::vector<byte_t> raw{rData.begin(), rData.end()};
     std::span<byte_t> buf{raw};
     if (auto name = DecodeName(buf))
+    {
+      if (name->size() <= tld.size())
+        return false;
       return name->rfind(tld) == name->size() - tld.size() - 1;
+    }
     return false;
   }
 

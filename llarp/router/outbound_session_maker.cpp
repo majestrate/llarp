@@ -109,16 +109,16 @@ namespace llarp
     if (not alreadyPending)
       pendingSessions.emplace(waiter->router, nullptr);
 
+    if (alreadyPending)
+    {
+      log::debug(logcat, "has pending session to {}", waiter->router);
+      return;
+    }
+
     if (waiter->rc)
     {
       m_Actor.dispatch(
           [this, r = std::move(*waiter->rc)]() mutable { return StartSessionToRC(std::move(r)); });
-      return;
-    }
-
-    if (alreadyPending)
-    {
-      log::debug(logcat, "has pending session to {}", waiter->router);
       return;
     }
 
@@ -338,6 +338,11 @@ namespace llarp
       const RouterID router{rc.pubkey};
       if (not _rcLookup->SessionIsAllowed(router))
         continue;
+      const bool badForConnect = _profiler and co_await _profiler->IsBadForConnect(router);
+      if (not co_await m_Actor.schedule())
+        co_return;
+      if (badForConnect)
+        continue;
       if (co_await _linkManager->HasSessionTo(router))
         continue;
       if (not co_await m_Actor.schedule())
@@ -353,7 +358,7 @@ namespace llarp
 
     if (started > 0)
     {
-      log::info(logcat, "attempting full mesh: connecting to {} known relays", started);
+      log::debug(logcat, "attempting full mesh: connecting to {} known relays", started);
     }
   }
 
@@ -570,7 +575,7 @@ namespace llarp
       pendingWaiters.erase(itr);
     }
 
-    pendingSessions.erase(router);
+    const bool hadPending = pendingSessions.erase(router) > 0;
 
     for (auto* waiter : movedWaiters)
     {
@@ -578,7 +583,7 @@ namespace llarp
       ResumeWaiter(waiter);
     }
 
-    if (established or not localRefusal)
+    if (established or (not localRefusal and hadPending))
     {
       auto& profilerActor = _profiler->Actor();
       profilerActor.dispatch([this, router, established]() -> runtime::Task<void> {

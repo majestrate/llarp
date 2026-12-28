@@ -87,7 +87,11 @@ namespace llarp::dht
     try
     {
       bt_dict_consumer in{buf};
-      return decode_message(from, in, relayed);
+      auto msg = decode_message(from, in, relayed);
+      if (not msg)
+        return nullptr;
+      in.consume_end();
+      return msg;
     }
     catch (const std::exception& e)
     {
@@ -109,8 +113,10 @@ namespace llarp::dht
         auto msg = decode_message(from, nested, relayed);
         if (not msg)
           return false;
+        nested.consume_end();
         list.emplace_back(std::move(msg));
       }
+      in.consume_end();
       return true;
     }
     catch (const std::exception& e)

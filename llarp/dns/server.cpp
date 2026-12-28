@@ -102,8 +102,17 @@ namespace llarp::dns
   {
     Message reply{m_Query};
     reply.AddServFail();
-    auto buf = reply.ToBuffer();
-    co_await SendReply(buf);
+    std::optional<OwnedBuffer> buf;
+    try
+    {
+      buf.emplace(reply.ToBuffer());
+    }
+    catch (const std::exception& e)
+    {
+      log::warning(logcat, "failed to encode dns servfail reply: {}", e.what());
+      co_return;
+    }
+    co_await SendReply(*buf);
   }
 
   /// sucks up udp packets from a bound socket and feeds it to a server
@@ -212,7 +221,8 @@ namespace llarp::dns::forwarder
   class Resolver final : public Resolver_Base, public std::enable_shared_from_this<Resolver>
   {
     std::weak_ptr<EventLoop> m_Loop;
-    std::shared_ptr<llarp::UDPHandle> m_upstream_udp;
+    std::shared_ptr<llarp::UDPHandle> m_upstream_udp4;
+    std::shared_ptr<llarp::UDPHandle> m_upstream_udp6;
     size_t m_next_upstream{0};
 
     // Pending queries keyed by DNS message ID
@@ -420,11 +430,15 @@ namespace llarp::dns::forwarder
         co_return;
       }
 
-      co_await self->ProcessUpstreamResponse(dst, response, true);
+      co_await self->ProcessUpstreamResponse(dst, response, true, id);
     }
 
     runtime::Task<void>
-    ProcessUpstreamResponse(SockAddr from, std::span<byte_t> buf, bool from_tcp = false)
+    ProcessUpstreamResponse(
+        SockAddr from,
+        std::span<byte_t> buf,
+        bool from_tcp = false,
+        std::optional<uint16_t> expected_id = std::nullopt)
     {
       co_await m_Actor.schedule();
       if (buf.size() < MessageHeader::Size)
@@ -439,6 +453,17 @@ namespace llarp::dns::forwarder
       if (not hdr.Decode(hdr_buf))
       {
         log::warning(logcat, "got malformed dns response from upstream {}", from);
+        co_return;
+      }
+
+      if (expected_id and hdr.id != *expected_id)
+      {
+        log::warning(
+            logcat,
+            "got dns tcp response from {} with mismatched id {:#06x} (expected {:#06x}), ignoring",
+            from,
+            hdr.id,
+            *expected_id);
         co_return;
       }
 
@@ -516,9 +541,7 @@ namespace llarp::dns::forwarder
    public:
     explicit Resolver(const EventLoop_ptr& loop, runtime::Actor& logicActor, llarp::DnsConfig conf)
         : m_Loop{loop}, m_Actor{logicActor}, m_conf{std::move(conf)}
-    {
-      Up();
-    }
+    {}
 
     ~Resolver() override
     {
@@ -578,20 +601,48 @@ namespace llarp::dns::forwarder
 
       if (auto loop = m_Loop.lock())
       {
-        m_upstream_udp = loop->make_udp();
+        bool need_v4 = false;
+        bool need_v6 = false;
+        for (const auto& upstream : m_conf.m_upstreamDNS)
+        {
+          if (upstream.isIPv6())
+            need_v6 = true;
+          else
+            need_v4 = true;
+        }
+        if (not need_v4 and not need_v6)
+          need_v4 = true;
 
-        // Bind to any available port for outgoing queries
+        auto open_socket = [&](bool is_v6) -> std::shared_ptr<llarp::UDPHandle> {
+          auto udp = loop->make_udp();
+          const SockAddr bind_addr = is_v6 ? SockAddr{in6addr_any} : SockAddr{"0.0.0.0:0"};
+          if (not udp->listen(bind_addr))
+          {
+            log::warning(
+                logcat, "dns forwarder failed to bind {} upstream socket", is_v6 ? "IPv6" : "IPv4");
+            return nullptr;
+          }
+          loop->spawn(RunUpstreamRecvLoop(udp));
+          if (auto addr = udp->LocalAddr())
+            log::info(logcat, "dns forwarder sending queries from {}", *addr);
+          else
+            log::warning(logcat, "dns forwarder could not determine local address");
+          return udp;
+        };
+
+        if (need_v4)
+          m_upstream_udp4 = open_socket(false);
+        if (need_v6)
+          m_upstream_udp6 = open_socket(true);
+
         if (m_conf.m_upstreamDNS.empty() or m_conf.m_upstreamDNS.front().isIPv4())
-          m_upstream_udp->listen(SockAddr{"0.0.0.0:0"});
+          m_LocalAddr = m_upstream_udp4
+              ? m_upstream_udp4->LocalAddr()
+              : (m_upstream_udp6 ? m_upstream_udp6->LocalAddr() : std::nullopt);
         else
-          m_upstream_udp->listen(SockAddr{"[::]:0"});
-        m_LocalAddr = m_upstream_udp->LocalAddr();
-        loop->spawn(RunUpstreamRecvLoop(m_upstream_udp));
-
-        if (m_LocalAddr)
-          log::info(logcat, "dns forwarder sending queries from {}", *m_LocalAddr);
-        else
-          log::warning(logcat, "dns forwarder could not determine local address");
+          m_LocalAddr = m_upstream_udp6
+              ? m_upstream_udp6->LocalAddr()
+              : (m_upstream_udp4 ? m_upstream_udp4->LocalAddr() : std::nullopt);
       }
 
       m_up = true;
@@ -601,8 +652,16 @@ namespace llarp::dns::forwarder
     Down() override
     {
       m_up = false;
-      if (m_upstream_udp)
-        m_upstream_udp->close();
+      if (m_upstream_udp4)
+      {
+        m_upstream_udp4->close();
+        m_upstream_udp4.reset();
+      }
+      if (m_upstream_udp6)
+      {
+        m_upstream_udp6->close();
+        m_upstream_udp6.reset();
+      }
 
       if (not m_Pending.empty())
       {
@@ -671,7 +730,7 @@ namespace llarp::dns::forwarder
         }
       }
 
-      if (not m_up or not m_upstream_udp or m_conf.m_upstreamDNS.empty())
+      if (not m_up or (not m_upstream_udp4 and not m_upstream_udp6) or m_conf.m_upstreamDNS.empty())
       {
         log::debug(
             logcat,
@@ -687,8 +746,34 @@ namespace llarp::dns::forwarder
       const auto upstream = m_conf.m_upstreamDNS[m_next_upstream % m_conf.m_upstreamDNS.size()];
       m_next_upstream++;
 
+      auto udp = upstream.isIPv6() ? m_upstream_udp6 : m_upstream_udp4;
+      if (not udp)
+      {
+        log::warning(
+            logcat,
+            "no {} upstream socket available for dns upstream {}, sending failure reply",
+            upstream.isIPv6() ? "IPv6" : "IPv4",
+            upstream);
+        co_await tmp->Cancel();
+        co_return true;
+      }
+
       // Build raw DNS query packet
-      auto raw = query.ToBuffer();
+      std::optional<OwnedBuffer> raw_opt;
+      try
+      {
+        raw_opt.emplace(query.ToBuffer());
+      }
+      catch (const std::exception& e)
+      {
+        log::warning(logcat, "failed to encode dns query for forwarding: {}", e.what());
+      }
+      if (not raw_opt)
+      {
+        co_await tmp->Cancel();
+        co_return true;
+      }
+      auto& raw = *raw_opt;
 
       // Reserve a unique upstream DNS message ID and rewrite if needed
       uint16_t msg_id = query.hdr_id;
@@ -742,7 +827,6 @@ namespace llarp::dns::forwarder
           PendingQuery{.query = tmp, .upstream = upstream, .raw_query = std::move(raw_copy)});
 
       // Send the raw query to the upstream DNS server
-      auto udp = m_upstream_udp;
       if (not co_await udp->send(upstream, raw))
       {
         co_await m_Actor.schedule();
@@ -855,7 +939,9 @@ namespace llarp::dns
       return nullptr;
     }
 
-    return std::make_shared<forwarder::Resolver>(m_Loop, m_LogicActor, m_Config);
+    auto resolver = std::make_shared<forwarder::Resolver>(m_Loop, m_LogicActor, m_Config);
+    resolver->Up();
+    return resolver;
   }
 
   std::vector<SockAddr>

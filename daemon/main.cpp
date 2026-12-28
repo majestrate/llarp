@@ -6,6 +6,7 @@
 #include <llarp/util/fs.hpp>
 #include <llarp/util/str.hpp>
 
+#include <llarp/util/atomic_shared_ptr.hpp>
 #include <llarp/util/service_manager.hpp>
 
 #include <csignal>
@@ -55,7 +56,60 @@ namespace
   static auto logcat = llarp::log::Cat("main");
   static auto deadlock_cat = llarp::log::Cat("deadlock");
   std::promise<int> exit_code;
-  std::atomic<bool> ctx_ready{false};
+  constexpr uint32_t CTX_CLOSING_BIT = 1u << 31u;
+  std::atomic<uint32_t> ctx_state{CTX_CLOSING_BIT};
+  llarp::util::AtomicSharedPtr<llarp::EventLoop> active_loop;
+
+  struct CtxReadGuard
+  {
+    bool acquired{false};
+
+    CtxReadGuard() noexcept
+    {
+      uint32_t cur = ctx_state.load(std::memory_order_acquire);
+      while ((cur & CTX_CLOSING_BIT) == 0)
+      {
+        if (ctx_state.compare_exchange_weak(
+                cur, cur + 1, std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+          acquired = true;
+          return;
+        }
+      }
+    }
+
+    CtxReadGuard(const CtxReadGuard&) = delete;
+    CtxReadGuard&
+    operator=(const CtxReadGuard&) = delete;
+
+    ~CtxReadGuard() noexcept
+    {
+      if (acquired)
+      {
+        if (ctx_state.fetch_sub(1, std::memory_order_acq_rel) == (CTX_CLOSING_BIT | 1u))
+          ctx_state.notify_all();
+      }
+    }
+
+    explicit
+    operator bool() const noexcept
+    {
+      return acquired;
+    }
+  };
+
+  void
+  close_ctx_gate() noexcept
+  {
+    ctx_state.fetch_or(CTX_CLOSING_BIT, std::memory_order_acq_rel);
+    uint32_t cur = ctx_state.load(std::memory_order_acquire);
+    while ((cur & ~CTX_CLOSING_BIT) != 0)
+    {
+      ctx_state.wait(cur, std::memory_order_acquire);
+      cur = ctx_state.load(std::memory_order_acquire);
+    }
+    active_loop.store(nullptr, std::memory_order_release);
+  }
 
   constexpr uint32_t SIG_BIT_INT = 1u << 0u;
   constexpr uint32_t SIG_BIT_TERM = 1u << 1u;
@@ -65,11 +119,11 @@ namespace
   static_assert(std::atomic<uint32_t>::is_always_lock_free);
 
   llarp::runtime::Task<void>
-  handle_signal_async(std::shared_ptr<llarp::Context> context, int sig)
+  handle_signal_async(std::shared_ptr<llarp::Context> context, llarp::EventLoop_ptr loop, int sig)
   {
-    if (not context or not context->loop)
+    if (not context or not loop)
       co_return;
-    co_await context->loop->schedule();
+    co_await loop->schedule();
     context->HandleSignal(sig);
   }
 
@@ -100,11 +154,16 @@ namespace
       if ((sigs & bit) == 0)
         return;
       llarp::log::info(logcat, "Handling signal {}", sig);
-      if (ctx_ready.load(std::memory_order_acquire) and context and context->loop)
-        context->loop->spawn(handle_signal_async(context, sig));
-      else
-        std::cerr << "Received signal " << sig << ", but have no context yet. Ignoring!"
-                  << std::endl;
+      CtxReadGuard guard;
+      if (guard and context)
+      {
+        if (auto loop = active_loop.load(std::memory_order_acquire))
+        {
+          loop->spawn(handle_signal_async(context, loop, sig));
+          return;
+        }
+      }
+      std::cerr << "Received signal " << sig << ", but have no context yet. Ignoring!" << std::endl;
     };
     dispatch_one(SIG_BIT_INT, SIGINT);
     dispatch_one(SIG_BIT_TERM, SIGTERM);
@@ -244,8 +303,8 @@ namespace
       {
         last_liveness_check = now;
         // do periodic non lokinet related tasks here
-        if (ctx_ready.load(std::memory_order_acquire) and context->IsUp()
-            and not context->LooksAlive())
+        CtxReadGuard guard;
+        if (guard and context->IsUp() and not context->LooksAlive())
         {
           auto deadlock_cat = llarp::log::Cat("deadlock");
           for (const auto& wtf :
@@ -296,7 +355,7 @@ namespace
       code = 2;
     }
     llarp::sys::service_manager->stopped();
-    ctx_ready.store(false, std::memory_order_release);
+    close_ctx_gate();
     context.reset();
     return code;
   }
@@ -356,17 +415,21 @@ namespace
         exit_code.set_value(1);
         return;
       }
-      ctx_ready.store(true, std::memory_order_release);
+      active_loop.store(context->loop, std::memory_order_release);
+      ctx_state.store(0, std::memory_order_release);
       auto result = context->Run(opts);
+      close_ctx_gate();
       exit_code.set_value(result);
     }
     catch (std::exception& e)
     {
+      close_ctx_gate();
       llarp::log::error(logcat, "Fatal: caught exception while running: {}", e.what());
       exit_code.set_exception(std::current_exception());
     }
     catch (...)
     {
+      close_ctx_gate();
       llarp::log::error(logcat, "Fatal: caught non-standard exception while running");
       exit_code.set_exception(std::current_exception());
     }

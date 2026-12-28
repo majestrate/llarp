@@ -277,7 +277,7 @@ namespace llarp
         {
           log::info(logcat, "session to {} timed out", RouterID(itr->second->GetPubKey()));
           closedSessions.emplace(itr->first);
-          UnmapAddr(itr->second->GetRemoteEndpoint());
+          UnmapAddr(itr->second->GetRemoteEndpoint(), itr->first);
           closedAuthed.emplace_back(std::move(itr->second));
           itr = m_AuthedLinks.erase(itr);
         }
@@ -309,7 +309,8 @@ namespace llarp
         else
         {
           log::info(logcat, "pending session at {} timed out", itr->first);
-          UnmapAddr(itr->second->GetRemoteEndpoint());
+          // Do not unmap authed addrs here: a timed-out pending session must not
+          // clobber an established session mapped to the same SockAddr.
           // defer call so we can acquire mutexes later
           closedPending.emplace_back(std::move(itr->second));
           itr = m_Pending.erase(itr);
@@ -363,6 +364,14 @@ namespace llarp
     m_AuthedAddrs.erase(addr);
   }
 
+  void
+  ILinkLayer::UnmapAddr(const SockAddr& addr, const RouterID& expected)
+  {
+    Lock_t l(m_AuthedLinksMutex);
+    if (auto itr = m_AuthedAddrs.find(addr); itr != m_AuthedAddrs.end() and itr->second == expected)
+      m_AuthedAddrs.erase(itr);
+  }
+
   runtime::Task<bool>
   ILinkLayer::MapAddr(RouterID pk, ILinkSession* s)
   {
@@ -384,7 +393,10 @@ namespace llarp
         {
           if (old_itr->second.get() != s)
           {
-            UnmapAddr(old_itr->second->GetRemoteEndpoint());
+            const auto old_addr = old_itr->second->GetRemoteEndpoint();
+            if (auto a_itr = m_AuthedAddrs.find(old_addr);
+                a_itr != m_AuthedAddrs.end() and a_itr->second == pk)
+              m_AuthedAddrs.erase(a_itr);
             replaced.emplace_back(std::move(old_itr->second));
           }
           old_itr = m_AuthedLinks.erase(old_itr);
@@ -591,7 +603,7 @@ namespace llarp
       auto itr = m_RecentlyClosed.begin();
       while (itr != m_RecentlyClosed.end())
       {
-        if (itr->second >= now)
+        if (now >= itr->second)
           itr = m_RecentlyClosed.erase(itr);
         else
           ++itr;
@@ -747,11 +759,20 @@ namespace llarp
       log::error(logcat, "could not send udp packet to {}", to);
   }
 
-  runtime::Task<void>
+  runtime::Task<bool>
   ILinkLayer::SendManyTo_LL(const SockAddr& to, std::span<const std::span<const byte_t>> pkts)
   {
+    if (not m_udp)
+    {
+      log::error(logcat, "could not send udp packets to {}: udp handle closed", to);
+      co_return false;
+    }
     if (not co_await m_udp->SendMMsg(to, pkts))
+    {
       log::error(logcat, "could not send udp packets to {}", to);
+      co_return false;
+    }
+    co_return true;
   }
 
   runtime::Task<ILinkSession::DeliveryStatus>

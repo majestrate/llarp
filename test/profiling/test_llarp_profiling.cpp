@@ -491,3 +491,76 @@ TEST_CASE("ClearProfile drops a dead router immediately", "[profiling]")
   REQUIRE(llarp::test::run_on(actor, profiling.NumProfiles()) == 0);
   REQUIRE(not llarp::test::run_on(actor, profiling.ShouldPurge(router)));
 }
+
+TEST_CASE("ApplyRemoteHopStats rejects self-loops and third-party records", "[profiling][hopstats]")
+{
+  llarp::runtime::Actor actor;
+  llarp::Profiling profiling{actor};
+  profiling.Enable();
+  const auto attacker = MakeRouter('x');
+  const auto target = MakeRouter('t');
+
+  // Self-loop record (from == to) must be rejected.
+  llarp::HopStatsRecord selfLoop;
+  selfLoop.from = attacker;
+  selfLoop.to = attacker;
+  selfLoop.failCount = llarp::Profiling::profiling_chances;
+  REQUIRE_FALSE(llarp::test::run_on(
+      actor,
+      profiling.ApplyRemoteHopStats(attacker, std::vector<llarp::HopStatsRecord>{selfLoop})));
+
+  // Third-party failure records (neither from nor to equals the reporting peer) must be rejected
+  // and must not mark the target globally bad via RemoteFailedOverBy.
+  std::vector<llarp::HopStatsRecord> spoofed;
+  for (size_t i = 0; i < llarp::Profiling::DistinctFailOverThreshold; ++i)
+  {
+    llarp::HopStatsRecord record;
+    record.from = MakeRouter(static_cast<char>('a' + i));
+    record.to = target;
+    record.failCount = llarp::Profiling::profiling_chances;
+    spoofed.push_back(record);
+  }
+  REQUIRE_FALSE(llarp::test::run_on(actor, profiling.ApplyRemoteHopStats(attacker, spoofed)));
+  REQUIRE_FALSE(llarp::test::run_on(actor, profiling.IsBadForPath(target)));
+  REQUIRE_FALSE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(MakeRouter('a'), target)));
+
+  // Mixed batch skips the invalid third-party record while applying the valid record.
+  const auto victim = MakeRouter('v');
+  llarp::test::run_on(actor, profiling.MarkPairFail(attacker, target));
+  llarp::test::run_on(actor, profiling.MarkPairFail(victim, target));
+  llarp::HopStatsRecord invalidThirdParty;
+  invalidThirdParty.from = victim;
+  invalidThirdParty.to = target;
+  invalidThirdParty.failCount = llarp::Profiling::profiling_chances;
+  llarp::HopStatsRecord validFromAttacker;
+  validFromAttacker.from = attacker;
+  validFromAttacker.to = target;
+  validFromAttacker.failCount = llarp::Profiling::profiling_chances;
+  REQUIRE(llarp::test::run_on(
+      actor,
+      profiling.ApplyRemoteHopStats(
+          attacker, std::vector<llarp::HopStatsRecord>{invalidThirdParty, validFromAttacker})));
+  REQUIRE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(attacker, target)));
+  REQUIRE_FALSE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(victim, target)));
+}
+
+TEST_CASE("Profiling::Save clears save-in-flight flag on exception", "[profiling]")
+{
+  llarp::runtime::Actor actor;
+  llarp::runtime::Actor stoppedDiskActor;
+  llarp::Profiling profiling{actor};
+  profiling.Enable();
+  llarp::test::run_on(actor, profiling.MarkHopFail(MakeRouter('s')));
+
+  const auto now = llarp::time_now_ms();
+  REQUIRE(profiling.BeginSave(now));
+  REQUIRE_FALSE(profiling.ShouldSave(now + 2min));
+
+  const auto path = fs::path{"profiling-save-exception-test.dat"};
+  REQUIRE_THROWS_AS(
+      llarp::test::run_on(actor, profiling.Save(path, stoppedDiskActor)),
+      llarp::runtime::ActorNotRunning);
+  REQUIRE(profiling.ShouldSave(now + 2min));
+  REQUIRE(profiling.BeginSave(now + 2min));
+  fs::remove(path);
+}

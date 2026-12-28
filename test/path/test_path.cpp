@@ -1,3 +1,6 @@
+#include <actor_test_util.hpp>
+#include <llarp_test.hpp>
+#include <test_router_harness.hpp>
 #include <llarp/crypto/crypto_libsodium.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/path/path_context.hpp>
@@ -6,9 +9,17 @@
 #include <llarp/serialize.hpp>
 #include <catch2/catch.hpp>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <coroutine>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <stdexcept>
 #include <thread>
+#include <utility>
 
 using Path_t   = llarp::path::Path;
 using Path_ptr = llarp::path::Path_ptr;
@@ -492,4 +503,514 @@ TEST_CASE(
     }
     actor.stop();
   }
+}
+
+namespace
+{
+  struct CoroutineGate
+  {
+    std::coroutine_handle<> handle{};
+    std::atomic<bool> waiting{false};
+
+    struct Awaiter
+    {
+      CoroutineGate& gate;
+
+      bool
+      await_ready() const noexcept
+      {
+        return false;
+      }
+
+      void
+      await_suspend(std::coroutine_handle<> h) noexcept
+      {
+        gate.handle = h;
+        gate.waiting.store(true, std::memory_order_release);
+      }
+
+      void
+      await_resume() const noexcept
+      {}
+    };
+
+    Awaiter
+    wait() noexcept
+    {
+      return Awaiter{*this};
+    }
+
+    void
+    release() noexcept
+    {
+      waiting.store(false, std::memory_order_release);
+      if (auto h = std::exchange(handle, std::coroutine_handle<>{}))
+        h.resume();
+    }
+  };
+
+  bool
+  WaitForFlag(const std::atomic<bool>& flag)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+    while (not flag.load(std::memory_order_acquire))
+    {
+      if (std::chrono::steady_clock::now() >= deadline)
+        return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    return true;
+  }
+
+  struct ThrowingTransitHop final : llarp::path::TransitHop
+  {
+    explicit ThrowingTransitHop(llarp::runtime::Actor& actor) : TransitHop{actor}
+    {}
+
+    std::atomic<size_t> calls{0};
+    std::atomic<size_t> succeeded{0};
+    std::atomic<bool> threw{false};
+
+   protected:
+    llarp::runtime::Task<void>
+    HandleAllUpstream(std::vector<llarp::RelayUpstreamMessage> msgs, llarp::AbstractRouter*) override
+    {
+      if (calls.fetch_add(1, std::memory_order_acq_rel) == 0)
+      {
+        threw.store(true, std::memory_order_release);
+        throw std::runtime_error{"simulated transit gather failure"};
+      }
+      succeeded.fetch_add(msgs.size(), std::memory_order_release);
+      co_return;
+    }
+  };
+
+  struct SlowEndpointTransitHop final : llarp::path::TransitHop
+  {
+    explicit SlowEndpointTransitHop(llarp::runtime::Actor& actor) : TransitHop{actor}
+    {}
+
+    CoroutineGate gate{};
+    std::atomic<bool> firstChunk{true};
+    std::atomic<size_t> activeCount{0};
+    std::atomic<size_t> maxConcurrent{0};
+    std::atomic<size_t> completedCount{0};
+    size_t nextSeq{0};
+    std::vector<size_t> completedOrder;
+
+   protected:
+    llarp::runtime::Task<void>
+    HandleAllUpstream(std::vector<llarp::RelayUpstreamMessage> msgs, llarp::AbstractRouter*) override
+    {
+      const size_t active = activeCount.fetch_add(1, std::memory_order_acq_rel) + 1;
+      size_t prevMax = maxConcurrent.load(std::memory_order_relaxed);
+      while (active > prevMax
+             and not maxConcurrent.compare_exchange_weak(
+                 prevMax, active, std::memory_order_relaxed))
+      {}
+
+      std::vector<size_t> seqs;
+      seqs.reserve(msgs.size());
+      for (size_t i = 0; i < msgs.size(); ++i)
+        seqs.push_back(nextSeq++);
+
+      if (firstChunk.exchange(false, std::memory_order_acq_rel))
+        co_await gate.wait();
+
+      for (const size_t seq : seqs)
+        completedOrder.push_back(seq);
+
+      activeCount.fetch_sub(1, std::memory_order_release);
+      completedCount.fetch_add(msgs.size(), std::memory_order_release);
+    }
+  };
+
+  struct ParsingTestRouter final : public llarp::Router
+  {
+    std::shared_ptr<llarp::test::FakeEventLoop> fakeLoop;
+    std::atomic<size_t> pumpCount{0};
+    std::function<llarp::runtime::Task<bool>(
+        std::span<const byte_t>, llarp::routing::IMessageHandler*, const llarp::PathID_t&, byte_t)>
+        onParse;
+
+    explicit ParsingTestRouter(
+        std::shared_ptr<llarp::test::FakeEventLoop> loopPtr =
+            std::make_shared<llarp::test::FakeEventLoop>())
+        : llarp::Router{loopPtr, nullptr}, fakeLoop{std::move(loopPtr)}
+    {
+      auto* crypto = llarp::CryptoManager::instance();
+      crypto->identity_keygen(_identity);
+      crypto->encryption_keygen(_encryption);
+      _rc.pubkey = llarp::seckey_topublic(_identity);
+      _rc.enckey = llarp::seckey_topublic(_encryption);
+      m_LogicActor.start("test-parse-logic");
+    }
+
+    ~ParsingTestRouter() override
+    {
+      m_LogicActor.stop();
+    }
+
+    llarp_time_t
+    Now() const override
+    {
+      return fakeLoop->time_now();
+    }
+
+    void
+    TriggerPump() override
+    {
+      pumpCount.fetch_add(1, std::memory_order_release);
+    }
+
+    llarp::runtime::Task<bool>
+    ParseRoutingMessageBuffer(
+        std::span<const byte_t> buf,
+        llarp::routing::IMessageHandler* h,
+        const llarp::PathID_t& rxid,
+        byte_t tunnel_flags) override
+    {
+      if (onParse)
+        return onParse(buf, h, rxid, tunnel_flags);
+      return llarp::runtime::make_ready_task(true);
+    }
+  };
+
+  llarp::RelayDownstreamMessage
+  MakeTaggedDownstream(uint32_t seq)
+  {
+    llarp::RelayDownstreamMessage msg{};
+    std::array<byte_t, sizeof(uint32_t)> raw{};
+    std::memcpy(raw.data(), &seq, sizeof(seq));
+    msg.X = std::span<const byte_t>{raw};
+    return msg;
+  }
+
+  uint32_t
+  ReadTaggedSeq(std::span<const byte_t> buf)
+  {
+    uint32_t seq = 0;
+    if (buf.size() < sizeof(seq))
+      throw std::runtime_error{"tagged downstream buffer too short"};
+    std::memcpy(&seq, buf.data(), sizeof(seq));
+    return seq;
+  }
+}  // namespace
+
+TEST_CASE("TransitWorker GatherLoop recovers after exception in HandleAllUpstream", "[path]")
+{
+  llarp::sodium::CryptoLibSodium crypto{};
+  llarp::CryptoManager cryptoManager{&crypto};
+
+  llarp::runtime::Actor actor;
+  actor.start("test-transit-gather-exc");
+
+  {
+    llarp::path::PathContext ctx{nullptr};
+    llarp::path::TransitWorker worker{ctx, actor};
+    worker.Start(1, 1);
+
+    auto throwingHop = std::make_shared<ThrowingTransitHop>(actor);
+    throwingHop->pathKey.Fill(0x21);
+    throwingHop->nonceXOR.fill(0x31);
+    throwingHop->info.txID.Fill(0x41);
+    throwingHop->info.rxID.Fill(0x51);
+
+    auto healthyHop = std::make_shared<RecordingTransitHop>(actor);
+    healthyHop->pathKey.Fill(0x22);
+    healthyHop->nonceXOR.fill(0x32);
+    healthyHop->info.txID.Fill(0x42);
+    healthyHop->info.rxID.Fill(0x52);
+
+    const std::vector<byte_t> payload(32, byte_t{0xAA});
+    llarp::TunnelNonce n1{};
+    n1.fill(0x01);
+    llarp::TunnelNonce n2{};
+    n2.fill(0x02);
+    llarp::TunnelNonce n3{};
+    n3.fill(0x03);
+
+    worker.SubmitUpstream(throwingHop, {payload, n1});
+    REQUIRE(WaitForFlag(throwingHop->threw));
+
+    worker.SubmitUpstream(healthyHop, {payload, n2});
+    worker.SubmitUpstream(throwingHop, {payload, n3});
+    REQUIRE(WaitForCount(healthyHop->upstream_count, 1));
+    REQUIRE(WaitForCount(throwingHop->succeeded, 1));
+  }
+
+  actor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "PathWorker WakeupLoop recovers after exception in Wakeup",
+    "[path]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor actor;
+  actor.start("test-path-wakeup-exc");
+
+  {
+    llarp::path::PathContext ctx{&router};
+    llarp::path::PathWorker worker{ctx, actor};
+    worker.Start(1, 1);
+
+    const std::vector<RC_t> hops{MakeHop('a'), MakeHop('b')};
+    auto path = std::make_shared<Path_t>(
+        hops, std::weak_ptr<llarp::path::PathSet>{}, llarp::path::ePathRoleIntro, "wakeup", actor);
+
+    std::atomic<size_t> queueCalls{0};
+    std::atomic<bool> threw{false};
+    std::atomic<size_t> succeeded{0};
+    router.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+      if (queueCalls.fetch_add(1, std::memory_order_acq_rel) == 0)
+      {
+        threw.store(true, std::memory_order_release);
+        throw std::runtime_error{"simulated path wakeup failure"};
+      }
+      succeeded.fetch_add(1, std::memory_order_release);
+      return true;
+    };
+
+    const std::vector<byte_t> payload(32, byte_t{0xBB});
+    llarp::TunnelNonce n1{};
+    n1.fill(0x11);
+    llarp::TunnelNonce n2{};
+    n2.fill(0x12);
+
+    worker.SubmitUpstream(path, {payload, n1});
+    REQUIRE(WaitForFlag(threw));
+
+    worker.SubmitUpstream(path, {payload, n2});
+    REQUIRE(WaitForCount(succeeded, 1));
+  }
+
+  actor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "Path DrainDownstreamChunks isolates throwing payloads and preserves activity and pump",
+    "[path]")
+{
+  ParsingTestRouter router;
+  llarp::runtime::Actor actor;
+  actor.start("test-path-drain-exc");
+
+  const std::vector<RC_t> hops{MakeHop('a'), MakeHop('b')};
+  auto path = std::make_shared<Path_t>(
+      hops, std::weak_ptr<llarp::path::PathSet>{}, llarp::path::ePathRoleIntro, "drain", actor);
+
+  std::vector<uint32_t> seen;
+  std::atomic<size_t> seenCount{0};
+  router.fakeLoop->nowMs.store(12345);
+  router.onParse = [&](std::span<const byte_t> buf,
+                       llarp::routing::IMessageHandler*,
+                       const llarp::PathID_t&,
+                       byte_t) -> llarp::runtime::Task<bool> {
+    const uint32_t seq = ReadTaggedSeq(buf);
+    seen.push_back(seq);
+    seenCount.fetch_add(1, std::memory_order_release);
+    if (seq == 0)
+      throw std::runtime_error{"bad downstream payload"};
+    co_return true;
+  };
+
+  llarp::test::run_fn(actor, [&] {
+    path->EnqueueDownstreamChunk({MakeTaggedDownstream(0), MakeTaggedDownstream(1)}, &router);
+    path->EnqueueDownstreamChunk({MakeTaggedDownstream(2)}, &router);
+  });
+
+  REQUIRE(WaitForCount(seenCount, 3));
+  llarp::test::wait_idle(actor);
+  REQUIRE(seen == std::vector<uint32_t>{0, 1, 2});
+  REQUIRE(path->LastRemoteActivityAt() == llarp_time_t{12345});
+  REQUIRE(router.pumpCount.load(std::memory_order_acquire) == 2);
+
+  actor.stop();
+}
+
+TEST_CASE(
+    "TransitWorker replay filters are isolated per TransitHop on the same shard",
+    "[path][bloom-filter]")
+{
+  llarp::sodium::CryptoLibSodium crypto{};
+  llarp::CryptoManager cryptoManager{&crypto};
+
+  llarp::runtime::Actor actor;
+  actor.start("test-transit-isolation");
+
+  {
+    llarp::path::PathContext ctx{nullptr};
+    llarp::path::TransitWorker worker{ctx, actor};
+    worker.Start(1, 1);
+
+    auto hopQuiet = std::make_shared<RecordingTransitHop>(actor);
+    hopQuiet->pathKey.Fill(0x11);
+    hopQuiet->nonceXOR.fill(0xAA);
+    hopQuiet->info.txID.Fill(0x01);
+    hopQuiet->info.rxID.Fill(0x02);
+
+    auto hopNoisy = std::make_shared<RecordingTransitHop>(actor);
+    hopNoisy->pathKey.Fill(0x22);
+    hopNoisy->nonceXOR.fill(0xBB);
+    hopNoisy->info.txID.Fill(0x03);
+    hopNoisy->info.rxID.Fill(0x04);
+
+    const std::vector<byte_t> payload(32, byte_t{0x55});
+    llarp::TunnelNonce quietNonce{};
+    quietNonce.fill(0x77);
+    llarp::TunnelNonce sentinelNonce{};
+    sentinelNonce.fill(0x88);
+
+    worker.SubmitUpstream(hopQuiet, {payload, quietNonce});
+    worker.SubmitDownstream(hopQuiet, {payload, quietNonce});
+    REQUIRE(WaitForCount(hopQuiet->upstream_count, 1));
+    REQUIRE(WaitForCount(hopQuiet->downstream_count, 1));
+
+    const size_t floodTotal = 3 * llarp::path::TransitHop::ReplayFilterMaxItems;
+    constexpr size_t batchSize = 500;
+    size_t sent = 0;
+    while (sent < floodTotal)
+    {
+      const size_t end = std::min(floodTotal, sent + batchSize);
+      for (size_t i = sent; i < end; ++i)
+      {
+        llarp::TunnelNonce n{};
+        std::memcpy(n.data(), &i, sizeof(i));
+        worker.SubmitUpstream(hopNoisy, {payload, n});
+        worker.SubmitDownstream(hopNoisy, {payload, n});
+      }
+      sent = end;
+      REQUIRE(WaitForCount(hopNoisy->upstream_count, sent));
+      REQUIRE(WaitForCount(hopNoisy->downstream_count, sent));
+    }
+
+    worker.SubmitUpstream(hopQuiet, {payload, quietNonce});
+    worker.SubmitUpstream(hopQuiet, {payload, sentinelNonce});
+    REQUIRE(WaitForCount(hopQuiet->upstream_count, 2));
+    CHECK(hopQuiet->upstream_count.load() == 2);
+    CHECK(hopQuiet->upstream_nonces.size() == 2);
+    CHECK(hopQuiet->upstream_nonces[0] != hopQuiet->upstream_nonces[1]);
+
+    worker.SubmitDownstream(hopQuiet, {payload, quietNonce});
+    worker.SubmitDownstream(hopQuiet, {payload, sentinelNonce});
+    REQUIRE(WaitForCount(hopQuiet->downstream_count, 2));
+    CHECK(hopQuiet->downstream_count.load() == 2);
+    CHECK(hopQuiet->downstream_nonces.size() == 2);
+    CHECK(hopQuiet->downstream_nonces[0] != hopQuiet->downstream_nonces[1]);
+  }
+
+  actor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "TransitWorker dispatches endpoint upstream batches asynchronously without HOL blocking",
+    "[path]")
+{
+  ParsingTestRouter router;
+  llarp::runtime::Actor actor;
+  actor.start("test-transit-endpoint-hol");
+
+  {
+    llarp::path::PathContext ctx{&router};
+    llarp::path::TransitWorker worker{ctx, actor};
+    worker.Start(1, 1);
+
+    auto endpointHop = std::make_shared<SlowEndpointTransitHop>(actor);
+    endpointHop->pathKey.Fill(0x31);
+    endpointHop->nonceXOR.fill(0xA1);
+    endpointHop->info.txID.Fill(0x11);
+    endpointHop->info.rxID.Fill(0x12);
+    endpointHop->info.upstream = router.PublicKey();
+    REQUIRE(endpointHop->IsEndpoint(router.PublicKey()));
+
+    auto relayHop = std::make_shared<RecordingTransitHop>(actor);
+    relayHop->pathKey.Fill(0x32);
+    relayHop->nonceXOR.fill(0xA2);
+    relayHop->info.txID.Fill(0x21);
+    relayHop->info.rxID.Fill(0x22);
+    relayHop->info.upstream.Fill(0xFE);
+    REQUIRE_FALSE(relayHop->IsEndpoint(router.PublicKey()));
+
+    const std::vector<byte_t> payload(32, byte_t{0x66});
+    auto makeNonce = [](byte_t tag) {
+      llarp::TunnelNonce n{};
+      n.fill(tag);
+      return n;
+    };
+
+    worker.SubmitUpstream(endpointHop, {payload, makeNonce(byte_t{0x01})});
+    worker.SubmitUpstream(relayHop, {payload, makeNonce(byte_t{0x02})});
+
+    REQUIRE(WaitForFlag(endpointHop->gate.waiting));
+    REQUIRE(WaitForCount(relayHop->upstream_count, 1));
+    CHECK(endpointHop->completedCount.load(std::memory_order_acquire) == 0);
+
+    worker.SubmitUpstream(endpointHop, {payload, makeNonce(byte_t{0x03})});
+    worker.SubmitUpstream(endpointHop, {payload, makeNonce(byte_t{0x04})});
+    worker.SubmitUpstream(relayHop, {payload, makeNonce(byte_t{0x05})});
+    REQUIRE(WaitForCount(relayHop->upstream_count, 2));
+    CHECK(endpointHop->completedCount.load(std::memory_order_acquire) == 0);
+
+    llarp::test::run_fn(actor, [&] { endpointHop->gate.release(); });
+    REQUIRE(WaitForCount(endpointHop->completedCount, 3));
+    CHECK(endpointHop->maxConcurrent.load(std::memory_order_acquire) == 1);
+    CHECK(endpointHop->completedOrder == std::vector<size_t>{0, 1, 2});
+  }
+
+  actor.stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "Path EnqueueDownstreamChunk bounds pending queue and drops oldest chunks",
+    "[path]")
+{
+  ParsingTestRouter router;
+  llarp::runtime::Actor actor;
+  actor.start("test-path-down-cap");
+
+  const std::vector<RC_t> hops{MakeHop('a'), MakeHop('b')};
+  auto path = std::make_shared<Path_t>(
+      hops, std::weak_ptr<llarp::path::PathSet>{}, llarp::path::ePathRoleIntro, "cap", actor);
+
+  CoroutineGate gate{};
+  std::vector<uint32_t> seen;
+  std::atomic<size_t> seenCount{0};
+  router.onParse = [&](std::span<const byte_t> buf,
+                       llarp::routing::IMessageHandler*,
+                       const llarp::PathID_t&,
+                       byte_t) -> llarp::runtime::Task<bool> {
+    const uint32_t seq = ReadTaggedSeq(buf);
+    if (seq == 0)
+      co_await gate.wait();
+    seen.push_back(seq);
+    seenCount.fetch_add(1, std::memory_order_release);
+    co_return true;
+  };
+
+  constexpr uint32_t overflow = 10;
+  constexpr uint32_t maxQueued = static_cast<uint32_t>(Path_t::MaxPendingDownstreamChunks);
+
+  bool wasWaiting = false;
+  llarp::test::run_fn(actor, [&] {
+    path->EnqueueDownstreamChunk({MakeTaggedDownstream(0)}, &router);
+    wasWaiting = gate.waiting.load(std::memory_order_acquire);
+    for (uint32_t seq = 1; seq <= maxQueued + overflow; ++seq)
+      path->EnqueueDownstreamChunk({MakeTaggedDownstream(seq)}, &router);
+    gate.release();
+  });
+  REQUIRE(wasWaiting);
+
+  REQUIRE(WaitForCount(seenCount, 1 + maxQueued));
+  llarp::test::wait_idle(actor);
+  REQUIRE(seen.size() == 1 + maxQueued);
+  REQUIRE(seen.front() == 0);
+  REQUIRE(seen[1] == overflow + 1);
+  REQUIRE(seen.back() == maxQueued + overflow);
+
+  actor.stop();
 }

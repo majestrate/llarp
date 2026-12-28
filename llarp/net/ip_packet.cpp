@@ -12,6 +12,7 @@
 #include <llarp/encoding/endian.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <map>
 
 namespace llarp::net
@@ -818,7 +819,8 @@ namespace llarp::net
           if (psz < 8)
             return;
           nextproto = pld[0];
-          fragoff = (uint16_t(pld[2]) << 8) | (uint16_t(pld[3]) & 0xFC);
+          fragoff = static_cast<uint16_t>(
+              (static_cast<unsigned>(pld[2]) << 8U) | (static_cast<unsigned>(pld[3]) & 0xF8U));
           pld += 8;
           psz -= 8;
 
@@ -1001,6 +1003,66 @@ namespace llarp::net
       write_v4_header(pkt, hdr);
       return pkt;
     }
+
+    uint16_t
+    ipv6_l4_checksum(const ipv6_header& hdr, const byte_t* l4_data, size_t l4_len)
+    {
+      std::array<uint8_t, 40> pseudo_hdr{};
+      auto* ptr = pseudo_hdr.data();
+      std::ranges::copy(hdr.srcaddr.s6_addr, ptr);
+      ptr += sizeof(in6_addr);
+      std::ranges::copy(hdr.dstaddr.s6_addr, ptr);
+      ptr += sizeof(in6_addr);
+      const auto len = ToNet(huint32_t{static_cast<uint32_t>(l4_len)});
+      std::memcpy(ptr, &len.n, sizeof(len.n));
+      pseudo_hdr[39] = hdr.protocol;
+      const auto pseudo_check = ipchksum(pseudo_hdr.data(), pseudo_hdr.size());
+      return ipchksum(l4_data, l4_len, static_cast<uint32_t>(static_cast<uint16_t>(~pseudo_check)));
+    }
+
+    IPPacket
+    make_ip6_udp(
+        net::ipv6addr_t srcaddr,
+        net::port_t srcport,
+        net::ipv6addr_t dstaddr,
+        net::port_t dstport,
+        std::span<const byte_t> udp_data)
+    {
+      const size_t udp_len = constants::udp_header_bytes + udp_data.size();
+      if (udp_len > std::numeric_limits<uint16_t>::max())
+        return net::IPPacket{size_t{}};
+
+      constexpr auto pkt_overhead = constants::udp_header_bytes + sizeof(ipv6_header);
+      net::IPPacket pkt{udp_data.size() + pkt_overhead};
+
+      ipv6_header hdr{};
+      hdr.vtc_flow = htonl(uint32_t{6} << 28U);
+      hdr.payload_len = htons(static_cast<uint16_t>(udp_len));
+      hdr.protocol = static_cast<uint8_t>(IPProtocol::UDP);
+      hdr.hoplimit = 64;
+      std::memcpy(hdr.srcaddr.s6_addr, &srcaddr.n, sizeof(hdr.srcaddr.s6_addr));
+      std::memcpy(hdr.dstaddr.s6_addr, &dstaddr.n, sizeof(hdr.dstaddr.s6_addr));
+      write_v6_header(pkt, hdr);
+
+      uint8_t* udp_ptr = pkt.data() + sizeof(ipv6_header);
+      uint8_t* ptr = udp_ptr;
+      std::memcpy(ptr, &srcport.n, 2);
+      ptr += 2;
+      std::memcpy(ptr, &dstport.n, 2);
+      ptr += 2;
+      llarp::write_host_as_big(static_cast<uint16_t>(udp_len), ptr);
+      ptr += 2;
+      uint8_t* checksum_ptr = ptr;
+      llarp::write_host_as_big(uint16_t{0}, ptr);
+      ptr += 2;
+      std::ranges::copy(udp_data, ptr);
+
+      uint16_t checksum = ipv6_l4_checksum(hdr, udp_ptr, udp_len);
+      if (checksum == 0)
+        checksum = 0xFFFF;
+      std::memcpy(checksum_ptr, &checksum, sizeof(checksum));
+      return pkt;
+    }
   }  // namespace
   IPPacket
   IPPacket::make_udp(
@@ -1030,7 +1092,15 @@ namespace llarp::net
           dstport,
           udp_data);
     }
-    // TODO: ipv6
+    if (fam == AF_INET6)
+    {
+      return make_ip6_udp(
+          *std::get_if<net::ipv6addr_t>(&srcaddr),
+          srcport,
+          *std::get_if<net::ipv6addr_t>(&dstaddr),
+          dstport,
+          udp_data);
+    }
     return net::IPPacket{size_t{}};
   }
 
@@ -1066,23 +1136,10 @@ namespace llarp::net
       reply_pkt.UpdateIPv6Address(pkt.dstv6(), pkt.srcv6());
       reply_pkt.set_icmp_checksum(0);
 
-      std::array<uint8_t, 40> psuedo_hdr{};
       const ipv6_header hdr = read_v6_header(reply_pkt);
-      auto* ptr = psuedo_hdr.data();
-      std::ranges::copy(hdr.srcaddr.s6_addr, ptr);
-      ptr += sizeof(in6_addr);
-      std::ranges::copy(hdr.dstaddr.s6_addr, ptr);
-      ptr += sizeof(in6_addr);
-      const auto len =
-          ToNet(huint32_t{static_cast<uint32_t>(reply_pkt.size() - reply_pkt.payload_offset())});
-      std::memcpy(ptr, &len.n, sizeof(len.n));
-      psuedo_hdr[39] = hdr.protocol;
-      const auto psuedo_check = ipchksum(psuedo_hdr.data(), psuedo_hdr.size());
-
-      reply_pkt.set_icmp_checksum(ipchksum(
-          reply_pkt.data() + reply_pkt.payload_offset(),
-          reply_pkt.size() - reply_pkt.payload_offset(),
-          psuedo_check));
+      const auto off = reply_pkt.payload_offset();
+      reply_pkt.set_icmp_checksum(
+          ipv6_l4_checksum(hdr, reply_pkt.data() + off, reply_pkt.size() - off));
     }
 
     return reply_pkt;

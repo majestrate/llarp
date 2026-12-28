@@ -283,7 +283,7 @@ namespace llarp
     std::set<RouterID> peers;
     for (const auto& [key, profile] : m_RemotePairs)
     {
-      if (key.answerer == r)
+      if (key.answerer == r or key.answerer != key.from)
         continue;
       if (key.to == r and (profile.failCount > 0 or profile.timeoutCount > 0))
         peers.insert(key.from);
@@ -789,16 +789,20 @@ namespace llarp
       co_return false;
     ExpireRemoteStats(llarp::time_now_ms());
     const auto now = llarp::time_now_ms();
+    bool accepted = false;
     for (const auto& record : records)
     {
+      if (record.from == record.to or (record.from != from and record.to != from))
+        continue;
       auto& profile = m_RemotePairs[RemotePairKey{from, record.from, record.to}];
       profile.successCount = record.successCount;
       profile.failCount = record.failCount;
       profile.timeoutCount = record.timeoutCount;
       profile.lastUpdated = now;
       profile.lastDecay = now;
+      accepted = true;
     }
-    co_return true;
+    co_return accepted;
   }
 
   runtime::Task<bool>
@@ -928,22 +932,32 @@ namespace llarp
   runtime::Task<bool>
   Profiling::Save(const fs::path fpath, runtime::Actor& diskActor)
   {
+    struct SaveGuard
+    {
+      std::atomic<bool>* flag;
+
+      explicit SaveGuard(std::atomic<bool>& f) noexcept : flag{&f}
+      {}
+      SaveGuard(const SaveGuard&) = delete;
+      SaveGuard&
+      operator=(const SaveGuard&) = delete;
+      SaveGuard(SaveGuard&&) = delete;
+      SaveGuard&
+      operator=(SaveGuard&&) = delete;
+      ~SaveGuard() noexcept
+      {
+        flag->store(false);
+      }
+    };
+    SaveGuard guard{m_SaveInFlight};
+
     const auto encoded = co_await EncodeForSave();
     if (not encoded)
-    {
-      m_SaveInFlight.store(false);
       co_return false;
-    }
     if (encoded->empty())
-    {
-      m_SaveInFlight.store(false);
       co_return true;
-    }
     if (not co_await diskActor.schedule())
-    {
-      m_SaveInFlight.store(false);
       co_return false;
-    }
     try
     {
       util::dump_file(fpath, encoded->data(), encoded->size());
@@ -951,7 +965,6 @@ namespace llarp
     catch (const std::exception& e)
     {
       log::warning(logcat, "Failed to save profiling data to {}: {}", fpath, e.what());
-      m_SaveInFlight.store(false);
       co_return false;
     }
     co_await MarkSaved();

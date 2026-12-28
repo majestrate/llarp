@@ -376,3 +376,193 @@ TEST_CASE("EventLoop UDPHandle lifecycle does not throw or deadlock", "[ev]")
   // Destroying UDPHandle without explicit close() must not deadlock.
   udp.reset();
 }
+
+namespace
+{
+  uint16_t
+  compute_ipv6_pseudo_checksum(
+      const std::array<byte_t, 16>& src,
+      const std::array<byte_t, 16>& dst,
+      uint8_t next_proto,
+      std::span<const byte_t> l4)
+  {
+    std::vector<byte_t> buf;
+    buf.reserve(40 + l4.size());
+    buf.insert(buf.end(), src.begin(), src.end());
+    buf.insert(buf.end(), dst.begin(), dst.end());
+    const uint32_t len = htonl(static_cast<uint32_t>(l4.size()));
+    const auto* len_bytes = reinterpret_cast<const byte_t*>(&len);
+    buf.insert(buf.end(), len_bytes, len_bytes + sizeof(len));
+    buf.push_back(0);
+    buf.push_back(0);
+    buf.push_back(0);
+    buf.push_back(next_proto);
+    buf.insert(buf.end(), l4.begin(), l4.end());
+    return llarp::net::ipchksum(buf.data(), buf.size());
+  }
+}  // namespace
+
+TEST_CASE("IPPacket make_icmp_reply computes valid ICMPv6 checksum", "[net][ip_packet]")
+{
+  const std::array<byte_t, 16> src{
+      0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01};
+  const std::array<byte_t, 16> dst{
+      0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02};
+
+  // 40-byte IPv6 header + 13-byte ICMPv6 Echo Request (tests odd-length folding too).
+  std::array<byte_t, 53> raw{};
+  raw[0] = 0x60;
+  raw[4] = 0x00;
+  raw[5] = 13;
+  raw[6] = static_cast<byte_t>(llarp::net::IPProtocol::ICMP6);
+  raw[7] = 64;
+  std::ranges::copy(src, raw.begin() + 8);
+  std::ranges::copy(dst, raw.begin() + 24);
+  raw[40] = 128;  // Echo Request
+  raw[41] = 0;
+  raw[44] = 0x12;
+  raw[45] = 0x34;
+  raw[46] = 0x00;
+  raw[47] = 0x01;
+  raw[48] = 'h';
+  raw[49] = 'e';
+  raw[50] = 'l';
+  raw[51] = 'l';
+  raw[52] = 'o';
+
+  llarp::net::IPPacket req{std::span<const byte_t>{raw}};
+  REQUIRE(req.IsV6());
+
+  auto reply = llarp::net::IPPacket::make_icmp_reply(req);
+  REQUIRE(reply.IsV6());
+  CHECK(reply.icmp_type() == 129);
+  CHECK(reply.icmp_code() == 0);
+  CHECK(reply.srcv6() == req.dstv6());
+  CHECK(reply.dstv6() == req.srcv6());
+
+  // RFC 1071 / 4443 verification: checksum over pseudo-header + ICMPv6 message (with checksum
+  // field populated) must equal 0.
+  const auto l4 = std::span<const byte_t>{reply.data() + 40, reply.size() - 40};
+  CHECK(
+      compute_ipv6_pseudo_checksum(dst, src, static_cast<uint8_t>(llarp::net::IPProtocol::ICMP6), l4)
+      == 0);
+
+  // Also cross-check against independently computed checksum with checksum bytes zeroed.
+  std::vector<byte_t> zeroed{l4.begin(), l4.end()};
+  zeroed[2] = 0;
+  zeroed[3] = 0;
+  const uint16_t expected = compute_ipv6_pseudo_checksum(
+      dst, src, static_cast<uint8_t>(llarp::net::IPProtocol::ICMP6), zeroed);
+  CHECK(reply.icmp_checksum() == expected);
+}
+
+TEST_CASE("IPPacket UpdateIPv6Address masks fragment offset with 0xF8", "[net][ip_packet]")
+{
+  const std::array<byte_t, 16> old_src{
+      0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11};
+  const std::array<byte_t, 16> old_dst{
+      0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x22};
+  const std::array<byte_t, 16> new_src{
+      0xfd, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x33};
+  const std::array<byte_t, 16> new_dst{
+      0xfd, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x44};
+
+  // 40B IPv6 header + 8B Fragment header + 20B TCP header = 68B.
+  std::array<byte_t, 68> raw{};
+  raw[0] = 0x60;
+  raw[4] = 0x00;
+  raw[5] = 28;
+  raw[6] = 44;  // Fragment Header
+  raw[7] = 64;
+  std::ranges::copy(old_src, raw.begin() + 8);
+  std::ranges::copy(old_dst, raw.begin() + 24);
+  // Fragment header: Next Header = TCP (6), Fragment Offset = 0, Reserved bit 0x04 set, M = 1.
+  raw[40] = static_cast<byte_t>(llarp::net::IPProtocol::TCP);
+  raw[42] = 0x00;
+  raw[43] = 0x05;
+  // TCP header at offset 48..67
+  raw[48] = 0x12;
+  raw[49] = 0x34;
+  raw[50] = 0x00;
+  raw[51] = 0x50;
+  raw[60] = 0x50;  // data offset = 5
+  raw[61] = 0x02;  // SYN
+  const uint16_t orig_sum = compute_ipv6_pseudo_checksum(
+      old_src,
+      old_dst,
+      static_cast<uint8_t>(llarp::net::IPProtocol::TCP),
+      std::span<const byte_t>{raw.data() + 48, 20});
+  std::memcpy(raw.data() + 64, &orig_sum, sizeof(orig_sum));
+
+  llarp::net::IPPacket pkt{std::span<const byte_t>{raw}};
+  REQUIRE(pkt.IsV6());
+
+  llarp::net::ipv6addr_t dst_addr{};
+  llarp::net::ipv6addr_t src_addr{};
+  std::memcpy(&src_addr.n, new_src.data(), 16);
+  std::memcpy(&dst_addr.n, new_dst.data(), 16);
+  pkt.UpdateIPv6Address(src_addr, dst_addr);
+
+  // Reserved fragment bit 0x04 must NOT shift TCP checksum offset from 16 to 12.
+  CHECK(pkt.data()[60] == 0x50);
+  CHECK(pkt.data()[61] == 0x02);
+  CHECK(
+      compute_ipv6_pseudo_checksum(
+          new_src,
+          new_dst,
+          static_cast<uint8_t>(llarp::net::IPProtocol::TCP),
+          std::span<const byte_t>{pkt.data() + 48, 20})
+      == 0);
+}
+
+TEST_CASE(
+    "IPPacket make_udp builds valid IPv6 UDP packet with pseudo-header checksum",
+    "[net][ip_packet]")
+{
+  const std::array<byte_t, 16> src_bytes{
+      0xfd, 0x2e, 0x6c, 0x6f, 0x6b, 0x69, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01};
+  const std::array<byte_t, 16> dst_bytes{
+      0xfd, 0x2e, 0x6c, 0x6f, 0x6b, 0x69, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02};
+  llarp::net::ipv6addr_t src_ip{};
+  llarp::net::ipv6addr_t dst_ip{};
+  std::memcpy(&src_ip.n, src_bytes.data(), 16);
+  std::memcpy(&dst_ip.n, dst_bytes.data(), 16);
+
+  const llarp::net::port_t src_port = llarp::net::ToNet(llarp::huint16_t{5300});
+  const llarp::net::port_t dst_port = llarp::net::ToNet(llarp::huint16_t{53});
+  const std::array<byte_t, 5> body{'d', 'n', 's', 'v', '6'};
+
+  auto pkt = llarp::net::IPPacket::make_udp(src_ip, src_port, dst_ip, dst_port, body);
+  REQUIRE(pkt.IsV6());
+  REQUIRE(pkt.size() == 40 + 8 + body.size());
+  CHECK(pkt.protocol() == static_cast<byte_t>(llarp::net::IPProtocol::UDP));
+  CHECK(pkt.srcv6() == src_ip);
+  CHECK(pkt.dstv6() == dst_ip);
+  CHECK(pkt.SrcPort() == src_port);
+  CHECK(pkt.DstPort() == dst_port);
+
+  uint16_t ip_payload_len = 0;
+  std::memcpy(&ip_payload_len, pkt.data() + 4, sizeof(ip_payload_len));
+  CHECK(ntohs(ip_payload_len) == 8 + body.size());
+  uint16_t udp_len = 0;
+  std::memcpy(&udp_len, pkt.data() + 44, sizeof(udp_len));
+  CHECK(ntohs(udp_len) == 8 + body.size());
+  CHECK(std::ranges::equal(body, std::span<const byte_t>{pkt.data() + 48, body.size()}));
+
+  uint16_t udp_sum = 0;
+  std::memcpy(&udp_sum, pkt.data() + 46, sizeof(udp_sum));
+  CHECK(udp_sum != 0);
+  CHECK(
+      compute_ipv6_pseudo_checksum(
+          src_bytes,
+          dst_bytes,
+          static_cast<uint8_t>(llarp::net::IPProtocol::UDP),
+          std::span<const byte_t>{pkt.data() + 40, 8 + body.size()})
+      == 0);
+
+  // Mismatched families and oversized UDP payloads must still return an empty packet.
+  const llarp::net::ipv4addr_t v4 = llarp::net::ipaddr_ipv4_bits(10, 0, 0, 1);
+  CHECK(llarp::net::IPPacket::make_udp(v4, src_port, dst_ip, dst_port, body).empty());
+  const std::vector<byte_t> huge(65536, 0xaa);
+  CHECK(llarp::net::IPPacket::make_udp(src_ip, src_port, dst_ip, dst_port, huge).empty());
+}

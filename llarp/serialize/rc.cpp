@@ -85,7 +85,7 @@ namespace llarp::serialize
     {
       if (idx >= version.m_Version.size())
         throw bt_deserialize_invalid{"router version list too long"};
-      version.m_Version[idx++] = static_cast<uint16_t>(in.consume_integer<uint64_t>());
+      version.m_Version[idx++] = in.consume_integer<uint16_t>();
     }
     if (idx != version.m_Version.size())
       throw bt_deserialize_invalid{"router version list too short"};
@@ -273,6 +273,8 @@ namespace llarp::serialize
 
     bt_dict_consumer inner{to_const_span(signed_dict)};
     decode(inner, rc);
+    if (rc.version != 1)
+      throw bt_deserialize_invalid{"router contact version mismatch"};
     rc.signature = sig;
     rc.signed_bt_dict = std::move(signed_dict);
   }

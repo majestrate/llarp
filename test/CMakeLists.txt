@@ -16,6 +16,8 @@ add_executable(testAll
   dht/test_llarp_hopstats.cpp
   dns/test_llarp_dns_dns.cpp
   encoding/test_bt_encoding.cpp
+  ev/test_llarp_ev.cpp
+  handlers/test_tun_exit.cpp
   net/test_llarp_net.cpp
   net/test_sock_addr.cpp
   nodedb/test_nodedb.cpp
@@ -26,6 +28,7 @@ add_executable(testAll
   profiling/test_llarp_profiling.cpp
   router/test_connect_reachability_tracker.cpp
   router/test_outbound_message_handler_fairness.cpp
+  router/test_router_fixes.cpp
   link/test_iwp_messages.cpp
   link/test_link_factory.cpp
   router/test_llarp_router_version.cpp

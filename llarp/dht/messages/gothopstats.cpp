@@ -52,7 +52,8 @@ namespace llarp::dht
       return false;
     for (const auto& record : records)
     {
-      if (not record.from.IsValidIdentity() or not record.to.IsValidIdentity())
+      if (not record.from.IsValidIdentity() or not record.to.IsValidIdentity()
+          or record.from == record.to or (record.from != answerer and record.to != answerer))
         return false;
     }
 

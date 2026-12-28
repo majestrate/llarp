@@ -941,6 +941,8 @@ namespace llarp
     }
 
    public:
+    std::string_view
+    ToString() const;
     std::string
     ToHex() const noexcept;
     void
@@ -973,6 +975,12 @@ namespace llarp
 
   template <>
   constexpr inline bool is_aligned_buffer<PQKeyPair> = true;
+
+  template <>
+  constexpr inline bool allow_raw_randomize<PQKeyPair> = false;
+
+  template <>
+  constexpr inline bool IsToStringFormattable<PQKeyPair> = true;
 
   template <>
   constexpr inline bool is_aligned_buffer<PubKey> = true;

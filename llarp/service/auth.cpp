@@ -105,8 +105,9 @@ namespace llarp::service
         {
           // split off comments
           const auto parts = split_any(line, "#;", true);
-          if (auto part = parts[0]; not parts.empty() and not parts[0].empty())
+          if (not parts.empty() and not parts[0].empty())
           {
+            const auto part = parts[0];
             // split off whitespaces and check password
             if (CheckPasswd(std::string{TrimWhitespace(part)}, info.token))
               return AuthResult{AuthResultCode::eAuthAccepted, "accepted by whitelist"};
