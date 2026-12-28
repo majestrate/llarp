@@ -16,6 +16,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -255,6 +256,7 @@ def snapshot(pids):
             "fast_retrans": netstat.get("TcpExt.TCPFastRetrans", 0),
             "sack_reorder": netstat.get("TcpExt.TCPSACKReorder", 0),
             "ts_reorder": netstat.get("TcpExt.TCPTSReorder", 0),
+            "delivered_ce": netstat.get("TcpExt.TCPDeliveredCE", 0),
             "timeouts": netstat.get("TcpExt.TCPTimeouts", 0),
             "retrans": snmp.get("Tcp.RetransSegs", 0),
             "drops": read_net_dev_drops(pid) + udp_drops,
@@ -283,11 +285,90 @@ def diff_snaps(before, after):
             "fast_retrans": max(ap["fast_retrans"] - bp["fast_retrans"], 0),
             "sack_reorder": max(ap["sack_reorder"] - bp["sack_reorder"], 0),
             "ts_reorder": max(ap["ts_reorder"] - bp["ts_reorder"], 0),
+            "delivered_ce": max(ap["delivered_ce"] - bp["delivered_ce"], 0),
             "timeouts": max(ap["timeouts"] - bp["timeouts"], 0),
             "retrans": max(ap["retrans"] - bp["retrans"], 0),
             "drops": max(ap["drops"] - bp["drops"], 0),
         }
     return {"dt": round(dt, 2), "host_cpu": host_cpu_pct, "procs": procs}
+
+
+def read_container_tcp_ecn(container):
+    r = sh(["podman", "exec", container, "sysctl", "-n", "net.ipv4.tcp_ecn"], check=False)
+    if r.returncode != 0:
+        return None
+    try:
+        return int(r.stdout.strip())
+    except ValueError:
+        return None
+
+
+def set_client_tcp_ecn(outbound_count, value):
+    clients = ["testnet-client-inbound-1"] + [
+        f"testnet-client-outbound-{i}" for i in range(1, outbound_count + 1)
+    ]
+    for c in clients:
+        r = sh(
+            ["podman", "exec", c, "sysctl", "-w", f"net.ipv4.tcp_ecn={value}"],
+            check=False,
+        )
+        if r.returncode != 0:
+            print(
+                f"[WARN] failed to set net.ipv4.tcp_ecn={value} on {c}: {r.stderr.strip()}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+
+OMH_STATS_RE = re.compile(
+    r"\[OMH_STATS\]\s+sent=(\d+)\s+dropped=(\d+)\s+tail=(\d+)\s+codel_drop=(\d+)\s+"
+    r"ecn_trig=(\d+)\s+ecn_emit=(\d+)\s+ecn_supp=(\d+)\s+bp_stalls=(\d+)\s+small_prot=(\d+)"
+)
+IWP_STATS_RE = re.compile(
+    r"\[IWP_STATS\]\s+peer=(\S+)\s+drop_tx=(\d+)\s+drop_rx=(\d+)\s+retx_tx=(\d+)"
+)
+EP_STATS_RE = re.compile(r"\[EP_STATS\]\s+name=(\S+)\s+pending_drops=(\d+)")
+
+
+def collect_llarp_stats(pids):
+    omh_totals = {
+        "sent": 0,
+        "dropped": 0,
+        "tail": 0,
+        "codel_drop": 0,
+        "ecn_trig": 0,
+        "ecn_emit": 0,
+        "ecn_supp": 0,
+        "bp_stalls": 0,
+        "small_prot": 0,
+    }
+    iwp_totals = {"drop_tx": 0, "drop_rx": 0, "retx_tx": 0}
+    ep_totals = {"pending_drops": 0}
+    for name in sorted(pids.keys()):
+        r = sh(["podman", "logs", name], check=False)
+        if r.returncode != 0:
+            continue
+        text = r.stdout + "\n" + r.stderr
+        last_omh = None
+        for m in OMH_STATS_RE.finditer(text):
+            last_omh = m
+        if last_omh:
+            keys = list(omh_totals.keys())
+            for i, k in enumerate(keys, start=1):
+                omh_totals[k] += int(last_omh.group(i))
+        peer_iwp = {}
+        for m in IWP_STATS_RE.finditer(text):
+            peer_iwp[m.group(1)] = (int(m.group(2)), int(m.group(3)), int(m.group(4)))
+        for dtx, drx, rtx in peer_iwp.values():
+            iwp_totals["drop_tx"] += dtx
+            iwp_totals["drop_rx"] += drx
+            iwp_totals["retx_tx"] += rtx
+        ep_map = {}
+        for m in EP_STATS_RE.finditer(text):
+            ep_map[m.group(1)] = int(m.group(2))
+        for pd in ep_map.values():
+            ep_totals["pending_drops"] += pd
+    return {"omh": omh_totals, "iwp": iwp_totals, "ep": ep_totals}
 
 
 def run_iperf(container, addr, port, duration, reverse=False):
@@ -308,17 +389,32 @@ def run_iperf(container, addr, port, duration, reverse=False):
         cmd.append("-R")
     r = sh(cmd, timeout=duration + 45)
     data = json.loads(r.stdout)
-    bps = data["end"]["sum_sent"]["bits_per_second"]
-    return round(bps / 1e6, 1)
+    end = data["end"]
+    sent_mbps = round(end["sum_sent"]["bits_per_second"] / 1e6, 1)
+    recv_mbps = round(end.get("sum_received", {}).get("bits_per_second", 0.0) / 1e6, 1)
+    detail = {"sent_mbps": sent_mbps, "recv_mbps": recv_mbps}
+    streams = end.get("streams") or []
+    if streams and isinstance(streams[0], dict):
+        sender = streams[0].get("sender") or {}
+        if "retransmits" in sender:
+            detail["retransmits"] = sender["retransmits"]
+        if "mean_rtt" in sender:
+            detail["mean_rtt_ms"] = round(sender["mean_rtt"] / 1000.0, 2)
+    return sent_mbps, detail
 
 
-def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
+def run_fairness_sweep(
+    workers, outbound_count, duration, reverse=False, tcp_ecn=None, n_values=None
+):
     compose_down()
     check_idle_host_cpu()
     compose_up(workers, outbound_count)
     rows = []
     try:
         ready_s, addr = wait_ready(outbound_count)
+        if tcp_ecn is not None:
+            set_client_tcp_ecn(outbound_count, tcp_ecn)
+        actual_tcp_ecn = read_container_tcp_ecn("testnet-client-inbound-1")
         pids = get_containers()
         ports = [5201 + i for i in range(outbound_count)]
         start_iperf_servers(ports)
@@ -333,7 +429,8 @@ def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
                 f.result()
 
         direction = "reverse" if reverse else "forward"
-        for n in range(1, outbound_count + 1):
+        targets = n_values if n_values else list(range(1, outbound_count + 1))
+        for n in targets:
             b = snapshot(pids)
             with concurrent.futures.ThreadPoolExecutor(max_workers=n) as ex:
                 futs = [
@@ -342,7 +439,9 @@ def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
                     )
                     for i in range(1, n + 1)
                 ]
-                splits = [f.result() for f in futs]
+                results = [f.result() for f in futs]
+            splits = [x[0] for x in results]
+            stream_details = [x[1] for x in results]
             d = diff_snaps(b, snapshot(pids))
             check_test_host_cpu(f"W={workers} N={n} {direction}", d["host_cpu"])
 
@@ -357,6 +456,7 @@ def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
             fast_retrans = sum(d["procs"][c]["fast_retrans"] for c in clients if c in d["procs"])
             sack_reorder = sum(d["procs"][c]["sack_reorder"] for c in clients if c in d["procs"])
             ts_reorder = sum(d["procs"][c]["ts_reorder"] for c in clients if c in d["procs"])
+            delivered_ce = sum(d["procs"][c]["delivered_ce"] for c in clients if c in d["procs"])
             retrans = sum(d["procs"][c]["retrans"] for c in clients if c in d["procs"])
             to = sum(v["timeouts"] for v in d["procs"].values())
             drops = sum(v["drops"] for v in d["procs"].values())
@@ -365,9 +465,11 @@ def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
                 "workers": workers,
                 "direction": direction,
                 "ready_s": ready_s,
+                "tcp_ecn": actual_tcp_ecn,
                 "n_clients": n,
                 "aggregate_mbps": agg,
                 "per_client_mbps": splits,
+                "stream_details": stream_details,
                 "jains_fairness_index": jfi,
                 "max_min_ratio": ratio,
                 "host_cpu": d["host_cpu"],
@@ -377,18 +479,27 @@ def run_fairness_sweep(workers, outbound_count, duration, reverse=False):
                 "fast_retrans": fast_retrans,
                 "sack_reorder": sack_reorder,
                 "ts_reorder": ts_reorder,
+                "delivered_ce": delivered_ce,
                 "retrans": retrans,
                 "timeouts": to,
                 "drops": drops,
             }
             rows.append(row)
             print(
-                f"[FAIRNESS W={workers} N={n} {direction}] agg={agg} Mbps splits={splits} "
-                f"JFI={jfi:.4f} ratio={ratio}x host={d['host_cpu']}% "
+                f"[FAIRNESS W={workers} N={n} {direction} ecn={actual_tcp_ecn}] agg={agg} Mbps "
+                f"splits={splits} JFI={jfi:.4f} ratio={ratio}x host={d['host_cpu']}% "
                 f"OOO={ofo} retx={retrans} fast={fast_retrans} dsack={dsack_recv} "
-                f"reord={sack_reorder}/{ts_reorder} TO={to} drops={drops}",
+                f"reord={sack_reorder}/{ts_reorder} ce={delivered_ce} TO={to} drops={drops}",
                 flush=True,
             )
+        sweep_stats = collect_llarp_stats(pids)
+        if rows:
+            rows[-1]["sweep_llarp_stats"] = sweep_stats
+        print(
+            f"[LLARP_STATS W={workers} {direction}] omh={sweep_stats['omh']} "
+            f"iwp={sweep_stats['iwp']} ep={sweep_stats['ep']}",
+            flush=True,
+        )
         return rows
     finally:
         compose_down()
@@ -402,6 +513,20 @@ def main():
     parser.add_argument("--clients", type=int, default=4, help="Max concurrent outbound clients")
     parser.add_argument("--duration", type=int, default=10, help="iperf3 test duration in seconds")
     parser.add_argument("--reverse", action="store_true", help="Also run reverse (-R) sweeps")
+    parser.add_argument(
+        "--tcp-ecn",
+        type=int,
+        choices=[0, 1, 2],
+        default=None,
+        help="Optional net.ipv4.tcp_ecn override on client containers",
+    )
+    parser.add_argument(
+        "--n-only",
+        type=int,
+        nargs="+",
+        default=None,
+        help="Optional subset of client counts N to run per sweep (e.g. --n-only 4)",
+    )
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON output path")
     args = parser.parse_args()
 
@@ -409,9 +534,27 @@ def main():
     results = []
     try:
         for w in args.workers:
-            results.extend(run_fairness_sweep(w, args.clients, args.duration, reverse=False))
+            results.extend(
+                run_fairness_sweep(
+                    w,
+                    args.clients,
+                    args.duration,
+                    reverse=False,
+                    tcp_ecn=args.tcp_ecn,
+                    n_values=args.n_only,
+                )
+            )
             if args.reverse:
-                results.extend(run_fairness_sweep(w, args.clients, args.duration, reverse=True))
+                results.extend(
+                    run_fairness_sweep(
+                        w,
+                        args.clients,
+                        args.duration,
+                        reverse=True,
+                        tcp_ecn=args.tcp_ecn,
+                        n_values=args.n_only,
+                    )
+                )
     except HostCpuSpikeError as exc:
         print(f"[PAUSED] {exc}", file=sys.stderr, flush=True)
         sys.exit(2)

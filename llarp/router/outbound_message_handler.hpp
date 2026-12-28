@@ -286,6 +286,15 @@ namespace llarp
     std::unordered_set<RouterID> m_DeferredPeers;
 
     MessageQueueStats m_queueStats;
+    util::CoDelState::TimePoint m_LastStatsLogAt{};
+    uint64_t m_LastLoggedDropped{0};
+    uint64_t m_LastLoggedTailDropped{0};
+    uint64_t m_LastLoggedCodelDropped{0};
+    uint64_t m_LastLoggedCodelEcnMarked{0};
+    uint64_t m_LastLoggedCodelEcnEmitted{0};
+    uint64_t m_LastLoggedCodelEcnSuppressed{0};
+    uint64_t m_LastLoggedBackpressureStalls{0};
+    uint64_t m_LastLoggedSmallProtected{0};
     util::ContentionKiller m_Killer;
     AbstractRouter* _router;
     std::atomic<uint64_t> m_NextSeqNo{0};

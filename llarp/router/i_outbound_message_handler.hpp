@@ -77,6 +77,8 @@ namespace llarp
     uint64_t tailDropped = 0;
     uint64_t codelDropped = 0;
     uint64_t codelEcnMarked = 0;
+    uint64_t codelEcnEmitted = 0;
+    uint64_t codelEcnSuppressed = 0;
     uint64_t sent = 0;
     uint64_t backpressureStalls = 0;
     uint64_t smallPacketProtected = 0;

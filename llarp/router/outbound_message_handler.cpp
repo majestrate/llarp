@@ -427,6 +427,43 @@ namespace llarp
       // and requires testing so it should be changed later.
       if (/*bool more = */ SendRoundRobin())
         TriggerPump();
+      const auto now = util::CoDelState::Clock::now();
+      if (now >= m_LastStatsLogAt + 1s)
+      {
+        const bool changed = m_queueStats.dropped != m_LastLoggedDropped
+            or m_queueStats.tailDropped != m_LastLoggedTailDropped
+            or m_queueStats.codelDropped != m_LastLoggedCodelDropped
+            or m_queueStats.codelEcnMarked != m_LastLoggedCodelEcnMarked
+            or m_queueStats.codelEcnEmitted != m_LastLoggedCodelEcnEmitted
+            or m_queueStats.codelEcnSuppressed != m_LastLoggedCodelEcnSuppressed
+            or m_queueStats.backpressureStalls != m_LastLoggedBackpressureStalls
+            or m_queueStats.smallPacketProtected != m_LastLoggedSmallProtected;
+        if (changed)
+        {
+          m_LastStatsLogAt = now;
+          m_LastLoggedDropped = m_queueStats.dropped;
+          m_LastLoggedTailDropped = m_queueStats.tailDropped;
+          m_LastLoggedCodelDropped = m_queueStats.codelDropped;
+          m_LastLoggedCodelEcnMarked = m_queueStats.codelEcnMarked;
+          m_LastLoggedCodelEcnEmitted = m_queueStats.codelEcnEmitted;
+          m_LastLoggedCodelEcnSuppressed = m_queueStats.codelEcnSuppressed;
+          m_LastLoggedBackpressureStalls = m_queueStats.backpressureStalls;
+          m_LastLoggedSmallProtected = m_queueStats.smallPacketProtected;
+          log::info(
+              logcat,
+              "[OMH_STATS] sent={} dropped={} tail={} codel_drop={} ecn_trig={} ecn_emit={} "
+              "ecn_supp={} bp_stalls={} small_prot={}",
+              m_queueStats.sent,
+              m_queueStats.dropped,
+              m_queueStats.tailDropped,
+              m_queueStats.codelDropped,
+              m_queueStats.codelEcnMarked,
+              m_queueStats.codelEcnEmitted,
+              m_queueStats.codelEcnSuppressed,
+              m_queueStats.backpressureStalls,
+              m_queueStats.smallPacketProtected);
+        }
+      }
     });
   }
 
@@ -1032,6 +1069,7 @@ namespace llarp
                   if (entry.message.size() <= SMALL_CONTROL_MESSAGE_BYTES)
                   {
                     m_queueStats.smallPacketProtected++;
+                    ++drops;
                   }
                   else if (
                       sojourn < CODEL_ECN_DROP_CEILING and entry.tunnelFlagsOffset != 0
@@ -1065,6 +1103,10 @@ namespace llarp
                   (entry.priority == 0 and entry.message.size() > SMALL_CONTROL_MESSAGE_BYTES);
               const bool emitCE = m_PathCEMixer[qkey].Process(
                   incomingCE, eligibleToEmit, now, []() { return randint(); });
+              if (emitCE)
+                m_queueStats.codelEcnEmitted++;
+              else if (incomingCE)
+                m_queueStats.codelEcnSuppressed++;
               flagByte = emitCE ? MarkTunnelECNCE() : ClearTunnelECNCE();
             }
 
