@@ -9,6 +9,10 @@ static constexpr auto DefaultLinkSessionLifetime = 5min;
 constexpr size_t MaxSendQueueSize = size_t{1024} * 16;
 static constexpr auto LinkLayerConnectTimeout = 5s;
 static constexpr size_t MaxPendingSessions = 256;
+/// Cap new inbound IWP intros so spoofed sources cannot burn verify/DH CPU.
+static constexpr size_t MaxInboundIntrosPerSecond = 32;
+/// Reject reuse of a captured intro signature within this window.
+static constexpr auto IntroReplayWindow = 30s;
 
 namespace llarp::constants
 {

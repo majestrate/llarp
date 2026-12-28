@@ -1,5 +1,6 @@
 #pragma once
 
+#include <llarp/constants/link_layer.hpp>
 #include <llarp/crypto/encrypted.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/config/key_manager.hpp>
@@ -7,7 +8,9 @@
 
 #include <llarp/iwp/hasher.hpp>
 #include <llarp/iwp/session.hpp>
+#include <llarp/util/decaying_hashset.hpp>
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -87,6 +90,40 @@ namespace llarp::iwp
 
     std::shared_ptr<Session>
     SessionForAddr(const SockAddr& addr) const;
+
+   public:
+    /// Rate-limit new inbound intro attempts before expensive verify/DH.
+    bool
+    AllowInboundIntro(llarp_time_t now);
+
+    /// Return false if this intro signature was already accepted recently.
+    bool
+    AcceptIntroSignature(const Signature& sig, llarp_time_t now);
+
+    /// True if a pending inbound session already claimed this identity.
+    bool
+    HasPendingIdentity(const PubKey& ident, const SockAddr& except) const;
+
+   private:
+    struct IntroSigHash
+    {
+      size_t
+      operator()(const std::array<byte_t, SIGSIZE>& sig) const noexcept
+      {
+        size_t h = 1469598103934665603ULL;
+        for (auto b : sig)
+        {
+          h ^= b;
+          h *= 1099511628211ULL;
+        }
+        return h;
+      }
+    };
+
+    util::DecayingHashSet<std::array<byte_t, SIGSIZE>, IntroSigHash> m_SeenIntros{
+        IntroReplayWindow};
+    llarp_time_t m_IntroWindowStart{0s};
+    size_t m_IntrosThisWindow{0};
   };
 
   using LinkLayer_ptr = std::shared_ptr<LinkLayer>;

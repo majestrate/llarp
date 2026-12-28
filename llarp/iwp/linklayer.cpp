@@ -115,6 +115,11 @@ namespace llarp::iwp
                     logcat, "dropping inbound session from {}: pending session limit", from);
                 continue;
               }
+              if (not AllowInboundIntro(Now()))
+              {
+                log::warning(logcat, "dropping inbound session from {}: intro rate limit", from);
+                continue;
+              }
               isNewSession = true;
               it = m_Pending.emplace(from, std::make_shared<Session>(this, from)).first;
             }
@@ -306,6 +311,45 @@ namespace llarp::iwp
   LinkLayer::SessionAddrHash::operator()(const std::shared_ptr<Session>& s) const
   {
     return hash(s);
+  }
+
+  bool
+  LinkLayer::AllowInboundIntro(llarp_time_t now)
+  {
+    if (m_IntroWindowStart == 0s or now - m_IntroWindowStart >= 1s)
+    {
+      m_IntroWindowStart = now;
+      m_IntrosThisWindow = 0;
+    }
+    if (m_IntrosThisWindow >= MaxInboundIntrosPerSecond)
+      return false;
+    ++m_IntrosThisWindow;
+    m_SeenIntros.Decay(now);
+    return true;
+  }
+
+  bool
+  LinkLayer::AcceptIntroSignature(const Signature& sig, llarp_time_t now)
+  {
+    m_SeenIntros.Decay(now);
+    if (m_SeenIntros.Contains(sig.as_array()))
+      return false;
+    return m_SeenIntros.Insert(sig.as_array(), now);
+  }
+
+  bool
+  LinkLayer::HasPendingIdentity(const PubKey& ident, const SockAddr& except) const
+  {
+    Lock_t lock{m_PendingMutex};
+    for (const auto& [addr, link] : m_Pending)
+    {
+      if (addr == except)
+        continue;
+      auto* session = dynamic_cast<Session*>(link.get());
+      if (session and session->ExpectedIdent() == ident)
+        return true;
+    }
+    return false;
   }
 
 }  // namespace llarp::iwp

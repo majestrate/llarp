@@ -486,6 +486,12 @@ namespace llarp::iwp
     return m_RemoteRC.pubkey;
   }
 
+  PubKey
+  Session::ExpectedIdent() const
+  {
+    return m_ExpectedIdent;
+  }
+
   const SockAddr&
   Session::GetRemoteEndpoint() const
   {
@@ -1196,11 +1202,30 @@ namespace llarp::iwp
     ptr += TUNNONCESIZE;
     Signature Z;
     std::ranges::copy(std::span{ptr, Z.size()}, Z.data());
+    const auto now = m_Parent->Now();
+    if (m_Parent->HasPendingIdentity(m_ExpectedIdent, m_RemoteAddr))
+    {
+      log::warning(
+          logcat,
+          "{} rejecting intro from {}: identity already has a pending session",
+          m_Parent->PrintableName(),
+          m_RemoteAddr);
+      co_return false;
+    }
     const std::span<const byte_t> verifybuf(
         pkt.data() + PacketOverhead, INTROSIZE - Signature::SIZE);
     if (!CryptoManager::instance()->verify(m_ExpectedIdent, verifybuf, Z))
     {
       log::error(logcat, "{} intro verify failed from {}", m_Parent->PrintableName(), m_RemoteAddr);
+      co_return false;
+    }
+    if (not m_Parent->AcceptIntroSignature(Z, now))
+    {
+      log::warning(
+          logcat,
+          "{} rejecting replayed intro signature from {}",
+          m_Parent->PrintableName(),
+          m_RemoteAddr);
       co_return false;
     }
     const PubKey pk = m_Parent->TransportSecretKey().toPublic();

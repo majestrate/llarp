@@ -151,6 +151,9 @@ namespace llarp::iwp
     PubKey
     GetPubKey() const override;
 
+    PubKey
+    ExpectedIdent() const;
+
     const SockAddr&
     GetRemoteEndpoint() const override;
 
