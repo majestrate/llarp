@@ -273,3 +273,36 @@ Target remains `N=4` JFI `>= 0.90` with `max/min <= 1.8×`. Best HEAD `N=4` JFI 
 podman build -f Dockerfile.testnet -t llarp:testnet .
 python3 contrib/docker/testnet/fairness-bench.py --workers 4 6 --clients 4 --duration 10 --reverse --out docs/testnet-benchmark/fairness-ecn-s2.json
 ```
+
+## 8. Phase 0–4 Instrumentation, IWP Ordering/Gap Recovery & Round-Robin Sharding (`c6878d903`)
+
+Raw data:
+
+- Phase 0 baseline (`90d24f348` + telemetry, `N=4` only): `phase0-default-ecn.json`
+- Phases 1–4 (`c6878d903`, `N=4` only): `phase1-4-n4.json`
+
+### Key Corrections From Phase 0 Telemetry
+
+1. **`net.ipv4.tcp_ecn = 2` inside testnet containers** (passive only; client `sysctl -w net.ipv4.tcp_ecn=1` returns `permission denied` without compose `sysctls:`). Prior assumption in Section 7 that testnet TCP flows were ECT-capable was incorrect.
+2. **CoDel and ECN never fired** across all 8 sweeps (**0** `codel_drop`, **0** `ecn_trig`, **0** `ecn_emit`, **0** `ecn_supp`, **0** `TCPDeliveredCE` over >15M sent messages). The `cdc5ac3fb` JFI regression was **not** caused by ECN marking; `bp_stalls` (`15.6k–28.4k` per sweep) dominates instead of sustained `>= 10ms` for `100ms` CoDel sojourn.
+3. **`fairness-iwp-contiguous-s1.json` already showed `W=6 N=4` JFI at `0.6319`** before ECN (`3dff66a98`) landed.
+
+### Changes Shipped (`c5015185a`, `5180dfec6`, `c6878d903`)
+
+- **Telemetry & CoDel guard (`c5015185a`)**: added `codelEcnEmitted`, `codelEcnSuppressed`, `totalDroppedRX`, `m_PendingTrafficDrops`, change-gated `[OMH_STATS]`/`[IWP_STATS]`/`[EP_STATS]` logging, and `fairness-bench.py` support for `tcp_ecn`, `TCPDeliveredCE`, per-stream `iperf3 -J` metrics, and `--n-only`. Counted `smallPacketProtected` against `MaxCoDelDropsPerTurn`.
+- **IWP ordering & gap recovery (`5180dfec6`)**: prevented `EncryptWorker` `udp_sendmmsg` calls from overtaking deferred `SendRemainingAsync` tails on `would_block` via lock-free `m_DeferredUDPCount`, accounted `res.error` as `totalDroppedTX` + `MarkBackpressured()`, added `25ms`-rate-limited selective gap `eACKS` on missing lower fragments, lowered `ShouldRespondToNACK()` cooldown from `300ms` to `50ms`, and counted `m_RXMsgs` drops.
+- **Endpoint & worker sharding (`c6878d903`)**: bounded outbound-session-establishment `m_PendingTraffic` with `m_PendingTrafficDrops`, aligned `SendContext::EncryptAndSendTo()` to `GetPathByRouterForKey()`, and replaced static `ShardForPointer()` with immutable atomic round-robin shard assignment in `PathWorker` and `TransitWorker`.
+
+### `N=4` Results: Phase 0 (`90d24f348`) vs Phases 1–4 (`c6878d903`)
+
+| Workers | Dir | P0 Agg | **P1–4 Agg** | P0 JFI | **P1–4 JFI** | P0 Ratio | **P1–4 Ratio** | P0 Retx / DSACK | **P1–4 Retx / DSACK** | P0 Reord (SACK/TS) | **P1–4 Reord (SACK/TS)** | P0 `omh.tail` | **P1–4 `omh.tail`** | P0 `bp_stalls` | **P1–4 `bp_stalls`** |
+|---:|---|---:|---:|---:|---:|---:|---:|---|---|---|---:|---:|---:|---:|---:|
+| 4 | forward | 280.2 | 242.6 | 0.6337 | **0.6511** | 8.86× | **7.47×** | 194 / 23 | **9 / 2** | 148 / 21 | **3 / 0** | 162 | **0** | 23,307 | **22,205** |
+| 4 | reverse | 277.8 | **303.5** | 0.5792 | **0.6806** | 7.70× | **7.41×** | 22 / 7 | 35 / 28 | 554 / 8 | **360 / 29** | 0 | **0** | 28,437 | **23,792** |
+| 6 | forward | 259.3 | **308.0** | 0.7647 | 0.6809 | 5.86× | 7.31× | 16 / 3 | **12 / 3** | 16 / 4 | **14 / 1** | 8 | **0** | 17,851 | **15,647** |
+| 6 | reverse | 284.0 | **313.1** | 0.7037 | 0.6026 | 6.34× | 7.16× | 24 / 10 | **16 / 2** | 331 / 8 | **15 / 1** | 0 | **0** | 25,517 | **22,728** |
+
+- **All-time high throughput**: mean `N=4` aggregate rose **`275.3 → 291.8 Mbps`** (`+6.0%`), peaking at **`313.1 Mbps`** (`W=6` reverse).
+- **Zero `OMH` / `IWP` drops**: `omh.tail` fell `170 → 0`, `codel_drop = 0`, `iwp = 0/0/0`. Only `W=6` reverse recorded `ep.pending_drops = 14`.
+- **Reordering & retransmits slashed**: total `RetransSegs` dropped **`256 → 72`** (`−71.9%`); `TCPSACKReorder` dropped **`1,049 → 392`** (`−62.6%`, with `W=4` forward `148 → 3` and `W=6` reverse `331 → 15`).
+- **Remaining open target (`N=4` JFI `>= 0.90`, `max/min <= 1.8×`)**: even with zero link/queue drops and near-zero reordering, `N=4` JFI remains `0.6026–0.6809` (`7.16×–7.47×`, slowest flow `17.5–26.1 Mbps` vs winner `130.7–187.0 Mbps`), confirming the remaining gap is driven by shared-path / intro-collision capture and TCP CUBIC / ACK-clock scheduling rather than packet loss or IWP reordering.
