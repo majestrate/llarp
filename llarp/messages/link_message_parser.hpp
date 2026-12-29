@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llarp/util/thread/threading.hpp"
+
 #include <llarp/router_id.hpp>
 #include <llarp/runtime/task.hpp>
 
@@ -31,9 +33,12 @@ namespace llarp
     Reset();
 
    private:
+    bool
+    ParseFrom(ILinkSession* from, std::span<const byte_t> buf, std::unique_ptr<ILinkMessage>&);
     AbstractRouter* router;
     ILinkSession* from;
     ILinkMessage* msg;
+    util::Mutex m_ParserAccess;
 
     struct msg_holder_t;
 

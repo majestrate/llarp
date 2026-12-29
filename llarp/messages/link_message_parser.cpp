@@ -1,6 +1,8 @@
 #include <llarp/util/alloc.h>
 #include <llarp/messages/link_message_parser.hpp>
 
+#include <llarp/router/abstractrouter.hpp>
+
 #include <llarp/link/session.hpp>
 #include <llarp/messages/dht_immediate.hpp>
 #include <llarp/messages/discard.hpp>
@@ -52,18 +54,29 @@ namespace llarp
   }
 
   runtime::Task<bool>
-  LinkMessageParser::ProcessFrom(ILinkSession* src, std::span<const byte_t> buf)
+  LinkMessageParser::ProcessFrom(ILinkSession* from, std::span<const byte_t> buf)
+  {
+    std::unique_ptr<ILinkMessage> owned;
+    {
+      util::Lock lock{m_ParserAccess};
+      if (not ParseFrom(from, buf, owned))
+        co_return false;
+    }
+    if (not owned)
+      co_return false;
+    co_return co_await owned->HandleMessage(router);
+  }
+
+  bool
+  LinkMessageParser::ParseFrom(
+      ILinkSession* src, std::span<const byte_t> buf, std::unique_ptr<ILinkMessage>& msg)
   {
     if (!src)
     {
       log::warning(logcat, "no link session");
-      co_return false;
+      return false;
     }
 
-    // Parse into a coroutine-local parser instance so concurrent coroutines
-    // suspended inside HandleMessage cannot clobber shared message storage.
-    LinkMessageParser local{router};
-    local.from = src;
     try
     {
       bt_dict_consumer dict{buf};
@@ -71,61 +84,62 @@ namespace llarp
       if (key != "a" or type.size() != 1)
       {
         log::warning(logcat, "message has no message type");
-        co_return false;
+        return false;
       }
       if (type.front() != 'i' and not src->IsReady())
       {
         log::warning(logcat, "dropping {} before session ready", type);
-        co_return false;
+        return false;
       }
       switch (type.front())
       {
         case 'i':
-          local.msg = &local.holder->i;
-          local.holder->i.session = src;
-          serialize::BEncode::decode(dict, local.holder->i);
+          serialize::BEncode::decode(dict, holder->i);
+          msg = std::make_unique<LinkIntroMessage>(holder->i);
+          msg->session = src;
           break;
         case 'd':
-          local.msg = &local.holder->d;
-          local.holder->d.session = src;
-          serialize::BEncode::decode(dict, local.holder->d);
+          serialize::BEncode::decode(dict, holder->d);
+          msg = std::make_unique<RelayDownstreamMessage>(holder->d);
+          msg->session = src;
           break;
         case 'u':
-          local.msg = &local.holder->u;
-          local.holder->u.session = src;
-          serialize::BEncode::decode(dict, local.holder->u);
+          serialize::BEncode::decode(dict, holder->u);
+          msg = std::make_unique<RelayUpstreamMessage>(holder->u);
+          msg->session = src;
           break;
         case 'm':
-          local.msg = &local.holder->m;
-          local.holder->m.session = src;
-          serialize::BEncode::decode(dict, local.holder->m);
+          serialize::BEncode::decode(dict, holder->m);
+          msg = std::make_unique<DHTImmediateMessage>(std::move(holder->m));
+          msg->session = src;
           break;
         case 'c':
-          local.msg = &local.holder->c;
-          local.holder->c.session = src;
-          serialize::BEncode::decode(dict, local.holder->c);
+          serialize::BEncode::decode(dict, holder->c);
+          msg = std::make_unique<LR_CommitMessage>(holder->c);
+          msg->session = src;
           break;
         case 's':
-          local.msg = &local.holder->s;
-          local.holder->s.session = src;
-          serialize::BEncode::decode(dict, local.holder->s);
+          serialize::BEncode::decode(dict, holder->s);
+          msg = std::make_unique<LR_StatusMessage>(holder->s);
+          msg->session = src;
           break;
         case 'x':
-          local.msg = &local.holder->x;
-          local.holder->x.session = src;
-          serialize::BEncode::decode(dict, local.holder->x);
+          serialize::BEncode::decode(dict, holder->x);
+          msg = std::make_unique<DiscardMessage>(holder->x);
+          msg->session = src;
           break;
         default:
-          co_return false;
+          return false;
       }
     }
     catch (const std::exception& e)
     {
       log::warning(logcat, "failed to decode link message: {}", e.what());
-      local.Reset();
-      co_return false;
+      Reset();
+      return false;
     }
-    co_return co_await local.MessageDone();
+    Reset();
+    return true;
   }
 
   void
@@ -133,5 +147,6 @@ namespace llarp
   {
     if (msg)
       msg->Clear();
+    msg = nullptr;
   }
 }  // namespace llarp
