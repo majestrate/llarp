@@ -74,6 +74,29 @@ namespace llarp
     using Packet_t = std::vector<byte_t>;
     using Message_t = std::vector<byte_t>;
 
+    /// Zero-copy slice of an owned inbound link message buffer (e.g., single-fragment XMIT
+    /// payload inside the decrypted UDP packet buffer, avoiding an extra allocation and memcpy).
+    struct MessageSlice
+    {
+      Message_t data;
+      size_t offset = 0;
+      size_t length = 0;
+
+      MessageSlice() = default;
+      explicit MessageSlice(Message_t&& buf) noexcept;
+      MessageSlice(Message_t&& buf, size_t off, size_t len) noexcept;
+      MessageSlice(const MessageSlice&);
+      MessageSlice(MessageSlice&&) noexcept;
+      MessageSlice&
+      operator=(const MessageSlice&);
+      MessageSlice&
+      operator=(MessageSlice&&) noexcept;
+      ~MessageSlice();
+
+      std::span<const byte_t>
+      Span() const noexcept;
+    };
+
     /// send a message buffer to the remote endpoint
     virtual runtime::Task<DeliveryStatus>
     SendMessageBuffer(Message_t msg, uint16_t priority = 0) = 0;

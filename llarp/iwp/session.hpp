@@ -331,19 +331,15 @@ namespace llarp::iwp
     /// saturation cannot force high-priority drops.
     static constexpr size_t MaxPrioritySendQueueHeadroom = 128;
 
-    void
-    QueueEncryptBulkMessage(CryptoQueue_t pkts);
-
     CryptoQueue_t
     TakeBulkCryptoQueue();
 
     CryptoQueue_t m_EncryptPriorityNext;
     CryptoQueue_t m_EncryptNext;
-    std::vector<CryptoQueue_t> m_EncryptBulkMsgs;
     CryptoQueue_t m_DecryptNext;
 
     std::set<uint64_t> m_ToHash;
-    std::vector<ILinkSession::Message_t> m_VerifiedDeliverBatch;
+    std::vector<ILinkSession::MessageSlice> m_VerifiedDeliverBatch;
 
     const SockAddr m_RemoteAddr;
     uint32_t m_ConsecutiveTXTimeouts = 0;
@@ -409,7 +405,7 @@ namespace llarp::iwp
     SendOurLIMDetached();
 
     void
-    HandleXMIT(const Packet_t& msg, bool pre_verified, llarp_time_t now);
+    HandleXMIT(Packet_t&& msg, bool pre_verified, llarp_time_t now);
 
     void
     HandleDATA(const Packet_t& msg, llarp_time_t now);

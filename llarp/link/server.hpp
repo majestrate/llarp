@@ -53,7 +53,7 @@ namespace llarp
     /// handle a batch of inbound link-layer messages from a session in a single actor hop
     virtual runtime::Task<void>
     HandleLinkMessages(
-        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs);
+        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::MessageSlice> msgs);
 
     /// sign a buffer with our identity key
     virtual runtime::Task<bool>

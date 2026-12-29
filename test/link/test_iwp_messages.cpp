@@ -576,15 +576,9 @@ namespace llarp::iwp
     }
 
     static size_t
-    BulkMessageGroupCount(const Session& s)
+    BulkEncryptCount(const Session& s)
     {
-      return s.m_EncryptBulkMsgs.size();
-    }
-
-    static size_t
-    BulkMessageGroupSize(const Session& s, size_t idx)
-    {
-      return s.m_EncryptBulkMsgs.at(idx).size();
+      return s.m_EncryptNext.size();
     }
 
     static std::vector<ILinkSession::Packet_t>
@@ -1078,9 +1072,18 @@ TEST_CASE(
     });
 
     REQUIRE(SessionTestPeer::PriorityEncryptCount(*f.session) == 1);
-    REQUIRE(SessionTestPeer::BulkMessageGroupCount(*f.session) == 2);
-    REQUIRE(SessionTestPeer::BulkMessageGroupSize(*f.session, 0) == 3);
-    REQUIRE(SessionTestPeer::BulkMessageGroupSize(*f.session, 1) == 2);
+    REQUIRE(SessionTestPeer::BulkEncryptCount(*f.session) == 5);
+    auto bulk = SessionTestPeer::TakeBulkCryptoQueue(*f.session);
+    REQUIRE(bulk.size() == 5);
+    auto extract_txid = [](const ILinkSession::Packet_t& pkt) {
+      return llarp::load_big_to_host<uint64_t>(pkt.data() + PacketOverhead + CommandOverhead + 2);
+    };
+    const uint64_t txid0 = extract_txid(bulk[0]);
+    const uint64_t txid1 = extract_txid(bulk[3]);
+    REQUIRE(txid0 != txid1);
+    REQUIRE(extract_txid(bulk[1]) == txid0);
+    REQUIRE(extract_txid(bulk[2]) == txid0);
+    REQUIRE(extract_txid(bulk[4]) == txid1);
   }
 
   SECTION("bulk queue full accounts drops and backpressure while priority uses headroom")

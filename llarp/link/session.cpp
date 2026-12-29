@@ -3,6 +3,31 @@
 
 namespace llarp
 {
+  ILinkSession::MessageSlice::MessageSlice(Message_t&& buf) noexcept
+      : data(std::move(buf)), length(data.size())
+  {}
+
+  ILinkSession::MessageSlice::MessageSlice(Message_t&& buf, size_t off, size_t len) noexcept
+      : data(std::move(buf)), offset(off), length(len)
+  {}
+
+  ILinkSession::MessageSlice::MessageSlice(const MessageSlice&) = default;
+  ILinkSession::MessageSlice::MessageSlice(MessageSlice&&) noexcept = default;
+  ILinkSession::MessageSlice&
+  ILinkSession::MessageSlice::operator=(const MessageSlice&) = default;
+  ILinkSession::MessageSlice&
+  ILinkSession::MessageSlice::operator=(MessageSlice&&) noexcept = default;
+  ILinkSession::MessageSlice::~MessageSlice() = default;
+
+  std::span<const byte_t>
+  ILinkSession::MessageSlice::Span() const noexcept
+  {
+    if (offset > data.size())
+      return {};
+    const size_t avail = data.size() - offset;
+    return std::span<const byte_t>{data.data() + offset, length < avail ? length : avail};
+  }
+
   bool
   ILinkSession::IsRelay() const
   {

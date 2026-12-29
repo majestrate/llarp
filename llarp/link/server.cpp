@@ -949,10 +949,10 @@ namespace llarp
 
   runtime::Task<void>
   ILinkEventHandler::HandleLinkMessages(
-      std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs)
+      std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::MessageSlice> msgs)
   {
     for (const auto& msg : msgs)
-      co_await HandleLinkMessage(session, msg);
+      co_await HandleLinkMessage(session, msg.Span());
   }
 
   runtime::Task<void>

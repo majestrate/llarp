@@ -377,7 +377,7 @@ namespace llarp
 
   runtime::Task<void>
   Router::HandleLinkMessages(
-      std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs)
+      std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::MessageSlice> msgs)
   {
     if (msgs.empty())
       co_return;
@@ -390,11 +390,11 @@ namespace llarp
       log::warning(logcat, "no link session");
       co_return;
     }
-    for (const auto& buf : msgs)
+    for (const auto& msg : msgs)
     {
       if (_stopping)
         co_return;
-      co_await inbound_link_msg_parser.ProcessFrom(session.get(), buf);
+      co_await inbound_link_msg_parser.ProcessFrom(session.get(), msg.Span());
       if (not m_LogicActor.on_actor() and not co_await m_LogicActor.schedule())
         co_return;
     }

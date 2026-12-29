@@ -503,7 +503,8 @@ namespace llarp
 
     runtime::Task<void>
     HandleLinkMessages(
-        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs) override;
+        std::shared_ptr<ILinkSession> session,
+        std::vector<ILinkSession::MessageSlice> msgs) override;
 
     runtime::Task<bool>
     SignLinkBuffer(Signature& sig, std::span<const byte_t> buf) override;
