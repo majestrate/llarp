@@ -10,13 +10,15 @@ namespace llarp
   struct DHTImmediateMessage final : public ILinkMessage
   {
     DHTImmediateMessage() = default;
-    DHTImmediateMessage(DHTImmediateMessage&&) = default;
-    ~DHTImmediateMessage() override = default;
+    DHTImmediateMessage(DHTImmediateMessage&&) noexcept;
+    DHTImmediateMessage&
+    operator=(DHTImmediateMessage&&) noexcept;
+    ~DHTImmediateMessage() override;
 
     std::vector<std::unique_ptr<dht::IMessage>> msgs;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) const override;
+    HandleMessage(AbstractRouter* router) override;
 
     void
     Clear() override;

@@ -1,12 +1,16 @@
 #pragma once
 
-#include "llarp/util/thread/threading.hpp"
-
 #include <llarp/router_id.hpp>
 #include <llarp/runtime/task.hpp>
+#include <llarp/util/thread/threading.hpp>
 
 #include <memory>
 #include <span>
+
+namespace llarp::test
+{
+  struct LinkMessageParserTestPeer;
+}  // namespace llarp::test
 
 namespace llarp
 {
@@ -16,6 +20,8 @@ namespace llarp
 
   struct LinkMessageParser
   {
+    friend struct test::LinkMessageParserTestPeer;
+
     LinkMessageParser(AbstractRouter* router);
     ~LinkMessageParser();
 
@@ -36,7 +42,6 @@ namespace llarp
     bool
     ParseFrom(ILinkSession* from, std::span<const byte_t> buf, std::unique_ptr<ILinkMessage>&);
     AbstractRouter* router;
-    ILinkSession* from;
     ILinkMessage* msg;
     util::Mutex m_ParserAccess;
 

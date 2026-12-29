@@ -36,7 +36,7 @@ namespace llarp
   };
 
   LinkMessageParser::LinkMessageParser(AbstractRouter* _router)
-      : router(_router), from(nullptr), msg(nullptr), holder(std::make_unique<msg_holder_t>())
+      : router(_router), msg(nullptr), holder(std::make_unique<msg_holder_t>())
   {}
 
   LinkMessageParser::~LinkMessageParser() = default;
@@ -69,7 +69,7 @@ namespace llarp
 
   bool
   LinkMessageParser::ParseFrom(
-      ILinkSession* src, std::span<const byte_t> buf, std::unique_ptr<ILinkMessage>& msg)
+      ILinkSession* src, std::span<const byte_t> buf, std::unique_ptr<ILinkMessage>& out)
   {
     if (!src)
     {
@@ -80,7 +80,7 @@ namespace llarp
     try
     {
       bt_dict_consumer dict{buf};
-      auto [key, type] = bt_dict_consumer{dict}.next_string();
+      auto [key, type] = dict.peek_string();
       if (key != "a" or type.size() != 1)
       {
         log::warning(logcat, "message has no message type");
@@ -94,39 +94,41 @@ namespace llarp
       switch (type.front())
       {
         case 'i':
+          holder->i.Clear();
           serialize::BEncode::decode(dict, holder->i);
-          msg = std::make_unique<LinkIntroMessage>(holder->i);
-          msg->session = src;
+          out = std::make_unique<LinkIntroMessage>(std::move(holder->i));
+          out->session = src;
           break;
         case 'd':
           serialize::BEncode::decode(dict, holder->d);
-          msg = std::make_unique<RelayDownstreamMessage>(holder->d);
-          msg->session = src;
+          out = std::make_unique<RelayDownstreamMessage>(std::move(holder->d));
+          out->session = src;
           break;
         case 'u':
           serialize::BEncode::decode(dict, holder->u);
-          msg = std::make_unique<RelayUpstreamMessage>(holder->u);
-          msg->session = src;
+          out = std::make_unique<RelayUpstreamMessage>(std::move(holder->u));
+          out->session = src;
           break;
         case 'm':
+          holder->m.Clear();
           serialize::BEncode::decode(dict, holder->m);
-          msg = std::make_unique<DHTImmediateMessage>(std::move(holder->m));
-          msg->session = src;
+          out = std::make_unique<DHTImmediateMessage>(std::move(holder->m));
+          out->session = src;
           break;
         case 'c':
           serialize::BEncode::decode(dict, holder->c);
-          msg = std::make_unique<LR_CommitMessage>(holder->c);
-          msg->session = src;
+          out = std::make_unique<LR_CommitMessage>(std::move(holder->c));
+          out->session = src;
           break;
         case 's':
           serialize::BEncode::decode(dict, holder->s);
-          msg = std::make_unique<LR_StatusMessage>(holder->s);
-          msg->session = src;
+          out = std::make_unique<LR_StatusMessage>(std::move(holder->s));
+          out->session = src;
           break;
         case 'x':
           serialize::BEncode::decode(dict, holder->x);
-          msg = std::make_unique<DiscardMessage>(holder->x);
-          msg->session = src;
+          out = std::make_unique<DiscardMessage>(std::move(holder->x));
+          out->session = src;
           break;
         default:
           return false;

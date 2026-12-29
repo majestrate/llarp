@@ -133,15 +133,25 @@ namespace llarp
     static constexpr size_t MaxSize = MAX_LINK_MSG_SIZE - 128;
 
     RelayPayload() = default;
+    RelayPayload(const RelayPayload&);
+    RelayPayload(RelayPayload&&) noexcept;
+    RelayPayload&
+    operator=(const RelayPayload&);
+    RelayPayload&
+    operator=(RelayPayload&&) noexcept;
+    ~RelayPayload();
 
     RelayPayload&
     operator=(std::span<const byte_t> buf);
 
     RelayPayload&
-    operator=(std::vector<byte_t>&& buf);
+    operator=(std::vector<byte_t>&& buf) noexcept;
+
+    std::vector<byte_t>
+    TakeBuffer() noexcept;
 
     void
-    Clear();
+    Clear() noexcept;
 
     byte_t*
     data() noexcept;
@@ -184,8 +194,17 @@ namespace llarp
     /// Local scheduling priority (not serialized on the wire).
     uint16_t priority = 0;
 
+    RelayUpstreamMessage();
+    RelayUpstreamMessage(const RelayUpstreamMessage&);
+    RelayUpstreamMessage(RelayUpstreamMessage&&) noexcept;
+    RelayUpstreamMessage&
+    operator=(const RelayUpstreamMessage&);
+    RelayUpstreamMessage&
+    operator=(RelayUpstreamMessage&&) noexcept;
+    ~RelayUpstreamMessage() override;
+
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) const override;
+    HandleMessage(AbstractRouter* router) override;
 
     void
     Clear() override;
@@ -200,8 +219,17 @@ namespace llarp
     RelayPayload X;
     TunnelNonce Y;
 
+    RelayDownstreamMessage();
+    RelayDownstreamMessage(const RelayDownstreamMessage&);
+    RelayDownstreamMessage(RelayDownstreamMessage&&) noexcept;
+    RelayDownstreamMessage&
+    operator=(const RelayDownstreamMessage&);
+    RelayDownstreamMessage&
+    operator=(RelayDownstreamMessage&&) noexcept;
+    ~RelayDownstreamMessage() override;
+
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) const override;
+    HandleMessage(AbstractRouter* router) override;
 
     void
     Clear() override;
@@ -212,4 +240,10 @@ namespace llarp
     uint16_t
     Priority() const override;
   };
+
+  void
+  Randomize(RelayUpstreamMessage& msg);
+
+  void
+  Randomize(RelayDownstreamMessage& msg);
 }  // namespace llarp

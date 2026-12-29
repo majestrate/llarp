@@ -5,6 +5,11 @@
 
 namespace llarp
 {
+  DHTImmediateMessage::DHTImmediateMessage(DHTImmediateMessage&&) noexcept = default;
+  DHTImmediateMessage&
+  DHTImmediateMessage::operator=(DHTImmediateMessage&&) noexcept = default;
+  DHTImmediateMessage::~DHTImmediateMessage() = default;
+
   void
   DHTImmediateMessage::Clear()
   {
@@ -13,7 +18,7 @@ namespace llarp
   }
 
   runtime::Task<bool>
-  DHTImmediateMessage::HandleMessage(AbstractRouter* router) const
+  DHTImmediateMessage::HandleMessage(AbstractRouter* router)
   {
     DHTImmediateMessage reply;
     reply.session = session;

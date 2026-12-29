@@ -14,7 +14,7 @@ namespace llarp
   static auto logcat = log::Cat("link-layer");
 
   runtime::Task<bool>
-  LinkIntroMessage::HandleMessage(AbstractRouter* /*router*/) const
+  LinkIntroMessage::HandleMessage(AbstractRouter* /*router*/)
   {
     co_return session != nullptr and co_await session->HandleLIM(*this);
   }
@@ -85,6 +85,13 @@ namespace llarp
 
   LinkIntroMessage::LinkIntroMessage() : ILinkMessage()
   {}
+  LinkIntroMessage::LinkIntroMessage(const LinkIntroMessage&) = default;
+  LinkIntroMessage::LinkIntroMessage(LinkIntroMessage&&) noexcept = default;
+  LinkIntroMessage&
+  LinkIntroMessage::operator=(const LinkIntroMessage&) = default;
+  LinkIntroMessage&
+  LinkIntroMessage::operator=(LinkIntroMessage&&) noexcept = default;
+  LinkIntroMessage::~LinkIntroMessage() = default;
 
   const char*
   LinkIntroMessage::Name() const

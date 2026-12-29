@@ -23,11 +23,17 @@ namespace llarp
     uint64_t flow_key = 0;
 
     ILinkMessage() = default;
+    ILinkMessage(const ILinkMessage&);
+    ILinkMessage(ILinkMessage&&) noexcept;
+    ILinkMessage&
+    operator=(const ILinkMessage&);
+    ILinkMessage&
+    operator=(ILinkMessage&&) noexcept;
 
     virtual ~ILinkMessage() = default;
 
     virtual runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) const = 0;
+    HandleMessage(AbstractRouter* router) = 0;
 
     virtual void
     Clear() = 0;

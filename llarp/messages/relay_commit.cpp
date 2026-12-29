@@ -22,6 +22,13 @@ namespace llarp
 {
   static auto logcat = log::Cat("path");
 
+  LR_CommitMessage::LR_CommitMessage(const LR_CommitMessage&) = default;
+  LR_CommitMessage::LR_CommitMessage(LR_CommitMessage&&) noexcept = default;
+  LR_CommitMessage&
+  LR_CommitMessage::operator=(const LR_CommitMessage&) = default;
+  LR_CommitMessage&
+  LR_CommitMessage::operator=(LR_CommitMessage&&) noexcept = default;
+
   void
   LR_CommitMessage::Clear()
   {
@@ -31,7 +38,7 @@ namespace llarp
   }
 
   runtime::Task<bool>
-  LR_CommitMessage::HandleMessage(AbstractRouter* router) const
+  LR_CommitMessage::HandleMessage(AbstractRouter* router)
   {
     if (frames.size() != path::max_len)
     {

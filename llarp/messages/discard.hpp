@@ -9,6 +9,13 @@ namespace llarp
   struct DiscardMessage final : public ILinkMessage
   {
     DiscardMessage();
+    DiscardMessage(const DiscardMessage&);
+    DiscardMessage(DiscardMessage&&) noexcept;
+    DiscardMessage&
+    operator=(const DiscardMessage&);
+    DiscardMessage&
+    operator=(DiscardMessage&&) noexcept;
+    ~DiscardMessage() override;
 
     void
     Clear() override;
@@ -17,7 +24,7 @@ namespace llarp
     Name() const override;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* /*router*/) const override;
+    HandleMessage(AbstractRouter* /*router*/) override;
   };
 }  // namespace llarp
 
@@ -35,6 +42,6 @@ namespace llarp::routing
     Clear() override;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
   };
 }  // namespace llarp::routing
