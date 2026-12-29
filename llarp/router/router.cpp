@@ -1564,14 +1564,13 @@ namespace llarp
         num_threads = std::thread::hardware_concurrency();
       if (num_threads > 128)
         num_threads = 128;
-      m_PathWorker.Start(num_threads, num_threads);
       if (IsServiceNode())
         m_TransitWorker.Start(num_threads, num_threads);
+      else
+        m_PathWorker.Start(num_threads, num_threads);
 
       if (m_LinkWorker)
         m_LinkWorker->Start(num_threads);
-      if (m_LinkHasher)
-        m_LinkHasher->start(num_threads);
     }
 
     _outboundSessionMaker.SetOurRouter(PublicKey());

@@ -65,6 +65,8 @@ namespace llarp::path
   PathContext::FindOwnedPathsWithEndpoint(const RouterID& r)
   {
     EndpointPathPtrSet found;
+    if (m_OurPathsCount.load(std::memory_order_acquire) == 0)
+      return found;
     m_OurPaths.ForEach([&](const Path_ptr& p) {
       if (p->Endpoint() == r && p->IsReady())
         found.insert(p);
@@ -152,8 +154,10 @@ namespace llarp::path
   PathContext::AddOwnPath(PathSet_ptr set, Path_ptr path)
   {
     set->AddPath(path);
-    MapPut<util::Lock>(m_OurPaths, path->TXID(), path);
-    MapPut<util::Lock>(m_OurPaths, path->RXID(), path);
+    util::Lock lock(m_OurPaths.first);
+    m_OurPaths.second.emplace(path->TXID(), path);
+    m_OurPaths.second.emplace(path->RXID(), path);
+    m_OurPathsCount.store(m_OurPaths.second.size(), std::memory_order_release);
   }
 
   bool
@@ -208,15 +212,18 @@ namespace llarp::path
   HopHandler_ptr
   PathContext::GetByUpstream(const RouterID& remote, const PathID_t& id)
   {
-    auto own = MapGet<util::Lock>(
-        m_OurPaths,
-        id,
-        [remote](const Path_ptr& path) -> bool {
-          return path and not path->hops.empty() and path->Upstream() == remote;
-        },
-        [](Path_ptr p) -> HopHandler_ptr { return p; });
-    if (own)
-      return own;
+    if (m_OurPathsCount.load(std::memory_order_acquire) != 0)
+    {
+      auto own = MapGet<util::Lock>(
+          m_OurPaths,
+          id,
+          [remote](const Path_ptr& path) -> bool {
+            return path and not path->hops.empty() and path->Upstream() == remote;
+          },
+          [](Path_ptr p) -> HopHandler_ptr { return p; });
+      if (own)
+        return own;
+    }
 
     return MapGet<SyncTransitMap_t::Lock_t>(
         m_TransitPaths,
@@ -252,6 +259,8 @@ namespace llarp::path
   PathSet_ptr
   PathContext::GetLocalPathSet(const PathID_t& id)
   {
+    if (m_OurPathsCount.load(std::memory_order_acquire) == 0)
+      return nullptr;
     auto& map = m_OurPaths;
     util::Lock lock(map.first);
     auto itr = map.second.find(id);
@@ -303,6 +312,8 @@ namespace llarp::path
   uint64_t
   PathContext::CurrentOwnedPaths(path::PathStatus st)
   {
+    if (m_OurPathsCount.load(std::memory_order_acquire) == 0)
+      return 0;
     uint64_t num{};
     util::Lock lock{m_OurPaths.first};
     auto& map = m_OurPaths.second;
@@ -350,6 +361,7 @@ namespace llarp::path
         }
       }
     }
+    if (m_OurPathsCount.load(std::memory_order_acquire) != 0)
     {
       util::Lock lock(m_OurPaths.first);
       auto& map = m_OurPaths.second;
@@ -367,6 +379,7 @@ namespace llarp::path
           ++itr;
         }
       }
+      m_OurPathsCount.store(map.size(), std::memory_order_release);
     }
 
     for (const auto& pathid : expiredTransitIDs)

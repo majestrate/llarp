@@ -529,7 +529,7 @@ namespace llarp::iwp
         and m_Backpressured.exchange(false, std::memory_order_seq_cst))
     {
       if (auto* router = m_Parent->Router())
-        router->TriggerPump();
+        router->outboundMessageHandler().TriggerPump();
     }
   }
 

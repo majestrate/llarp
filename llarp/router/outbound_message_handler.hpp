@@ -72,7 +72,7 @@ namespace llarp
     Pump() override;
 
     void
-    TriggerPump();
+    TriggerPump() override;
 
     /* Called from outside this class to inform it that a path has died / expired
      * and its queue should be discarded.

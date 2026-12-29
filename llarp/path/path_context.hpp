@@ -11,6 +11,7 @@
 #include <llarp/util/decaying_hashset.hpp>
 #include <llarp/util/types.hpp>
 
+#include <atomic>
 #include <memory>
 #include <unordered_map>
 
@@ -159,6 +160,7 @@ namespace llarp::path
     AbstractRouter* m_Router;
     SyncTransitMap_t m_TransitPaths;
     SyncOwnedPathsMap_t m_OurPaths;
+    std::atomic<size_t> m_OurPathsCount{0};
     util::DecayingHashSet<net::ipaddr_t> m_PathLimits;
     bool m_AllowTransit{false};
   };
