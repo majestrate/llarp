@@ -75,6 +75,13 @@ namespace llarp::iwp
         bool resend_xmit = false,
         std::optional<size_t> max_frag_idx = std::nullopt);
 
+    void
+    FlushUnAckedInto(
+        std::vector<ILinkSession::Packet_t>& out,
+        llarp_time_t now,
+        bool resend_xmit = false,
+        std::optional<size_t> max_frag_idx = std::nullopt);
+
     bool
     ShouldFlush(llarp_time_t now) const;
 
@@ -135,6 +142,9 @@ namespace llarp::iwp
 
     void
     SendACKS(std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now);
+
+    ILinkSession::Packet_t
+    MakeACKS(llarp_time_t now);
 
     ILinkSession::Packet_t
     ACKS() const;

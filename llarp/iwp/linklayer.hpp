@@ -93,7 +93,7 @@ namespace llarp::iwp
 
    private:
     runtime::Task<void>
-    RunScheduledWakeup();
+    RunScheduledWakeup(bool need_defer);
 
     runtime::Task<void>
     HandleWakeupPlaintext();

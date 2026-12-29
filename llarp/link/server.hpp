@@ -331,7 +331,7 @@ namespace llarp
     EnqueueRecv(RecvBatch_t batch);
 
     runtime::Task<void>
-    RunScheduledPump();
+    RunScheduledPump(bool need_defer);
 
     runtime::Task<void>
     RunUDPRecvLoop();

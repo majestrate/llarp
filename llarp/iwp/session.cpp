@@ -12,6 +12,7 @@
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/util/mem.hpp>
+#include <array>
 #include <cstring>
 #include <queue>
 #include <utility>
@@ -20,19 +21,55 @@ namespace llarp::iwp
 {
   static auto logcat = log::Cat("iwp");
 
+  namespace
+  {
+    void
+    FillRandomBytes(byte_t* dst, size_t len)
+    {
+      static constexpr size_t PoolSize = 4096;
+      struct RandomPool
+      {
+        std::array<byte_t, PoolSize> buf{};
+        size_t pos = PoolSize;
+      };
+      thread_local RandomPool pool;
+      if (len > PoolSize / 2)
+      {
+        CryptoManager::instance()->randbytes(dst, len);
+        return;
+      }
+      if (pool.pos + len > PoolSize)
+      {
+        CryptoManager::instance()->randbytes(pool.buf.data(), PoolSize);
+        pool.pos = 0;
+      }
+      std::memcpy(dst, pool.buf.data() + pool.pos, len);
+      pool.pos += len;
+    }
+  }  // namespace
+
   ILinkSession::Packet_t
   CreatePacket(Command cmd, size_t plainsize, size_t minpad, size_t variance)
   {
-    const size_t pad = minpad > 0 ? minpad + (variance > 0 ? randint() % variance : 0) : 0;
+    size_t pad = 0;
+    if (minpad > 0)
+    {
+      pad = minpad;
+      if (variance > 0)
+      {
+        uint32_t r = 0;
+        FillRandomBytes(reinterpret_cast<byte_t*>(&r), sizeof(r));
+        pad += static_cast<size_t>(r) % variance;
+      }
+    }
     ILinkSession::Packet_t pkt(PacketOverhead + plainsize + pad + CommandOverhead);
     // randomize pad
     if (pad)
     {
-      CryptoManager::instance()->randbytes(
-          pkt.data() + PacketOverhead + CommandOverhead + plainsize, pad);
+      FillRandomBytes(pkt.data() + PacketOverhead + CommandOverhead + plainsize, pad);
     }
     // randomize nounce
-    CryptoManager::instance()->randbytes(pkt.data() + HMACSIZE, TUNNONCESIZE);
+    FillRandomBytes(pkt.data() + HMACSIZE, TUNNONCESIZE);
     pkt[PacketOverhead] = llarp::constants::proto_version;
     pkt[PacketOverhead + 1] = cmd;
     return pkt;
@@ -267,6 +304,28 @@ namespace llarp::iwp
   }
 
   void
+  Session::QueueEncryptPacket(Packet_t&& data, bool highPriority)
+  {
+    if (m_State == State::LinkIntro or m_State == State::Ready)
+    {
+      if (data.size() < PacketOverhead + CommandOverhead)
+      {
+        log::warning(
+            logcat,
+            "dropping short outbound packet ({} < {}) to {}",
+            data.size(),
+            PacketOverhead + CommandOverhead,
+            m_RemoteAddr);
+        return;
+      }
+      log::debug(
+          logcat, "Command {} to {}", static_cast<int>(data[PacketOverhead + 1]), m_RemoteAddr);
+    }
+    auto& dst = highPriority ? m_EncryptPriorityNext : m_EncryptNext;
+    dst.emplace_back(std::move(data));
+  }
+
+  void
   Session::QueueEncryptBulkMessage(CryptoQueue_t pkts)
   {
     if (pkts.empty())
@@ -305,7 +364,7 @@ namespace llarp::iwp
         worker->Encrypt(weak_from_this(), m_SessionKey, std::move(pending));
     }
     TriggerPump();
-    co_return;
+    return runtime::make_ready_task();
   }
 
   runtime::Task<void>
@@ -322,6 +381,7 @@ namespace llarp::iwp
     m_EncryptPriorityNext.clear();
     m_EncryptNext.clear();
     m_EncryptBulkMsgs.clear();
+    m_PlaintextInOrder.clear();
     m_PlaintextQueue = {};
     // Notify any in-flight outbound messages so callers (e.g., LRCM/LRSM) do not hang until timeout
     auto pending = std::exchange(m_TXMsgs, {});
@@ -481,7 +541,7 @@ namespace llarp::iwp
   Session::HasPendingPlaintext() const noexcept
   {
     return not m_PlaintextEmpty.test(std::memory_order_acquire) or not m_PlaintextRecv.empty()
-        or not m_PlaintextQueue.empty();
+        or not m_PlaintextInOrder.empty() or not m_PlaintextQueue.empty();
   }
 
   PubKey
@@ -549,7 +609,7 @@ namespace llarp::iwp
   Session::TriggerHashGen()
   {
     if (m_ToHash.empty())
-      co_return;
+      return runtime::make_ready_task();
     auto* crypto = CryptoManager::instance();
     bool hashed_any = false;
     for (auto msgid : m_ToHash)
@@ -565,6 +625,7 @@ namespace llarp::iwp
     m_ToHash.clear();
     if (hashed_any)
       FlushCryptoQueues();
+    return runtime::make_ready_task();
   }
 
   void
@@ -578,8 +639,11 @@ namespace llarp::iwp
       QueueEncryptPacket(msg.XMIT(), true);
       if (bufsz > FragmentSize)
       {
-        msg.FlushUnAcked(
-            [this](ILinkSession::Packet_t pkt) { QueueEncryptPacket(pkt, true); }, now);
+        CryptoQueue_t frags;
+        frags.reserve((bufsz - 1) / FragmentSize);
+        msg.FlushUnAckedInto(frags, now);
+        for (auto& pkt : frags)
+          QueueEncryptPacket(std::move(pkt), true);
       }
       else
       {
@@ -589,11 +653,11 @@ namespace llarp::iwp
     else
     {
       CryptoQueue_t pkts;
+      pkts.reserve(1 + (bufsz > FragmentSize ? (bufsz - 1) / FragmentSize : 0));
       pkts.emplace_back(msg.XMIT());
       if (bufsz > FragmentSize)
       {
-        msg.FlushUnAcked(
-            [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
+        msg.FlushUnAckedInto(pkts, now);
       }
       else
       {
@@ -632,18 +696,19 @@ namespace llarp::iwp
         numAcks--;
         ptr += sizeof(uint64_t);
       }
-      QueueEncryptPacket(mack, true);
+      QueueEncryptPacket(std::move(mack), true);
     }
   }
 
   runtime::Task<void>
   Session::SendMACK()
   {
-    if (m_SendMACKs.empty())
-      co_return;
-    QueueMACKs();
-    FlushCryptoQueues();
-    co_return;
+    if (not m_SendMACKs.empty())
+    {
+      QueueMACKs();
+      FlushCryptoQueues();
+    }
+    return runtime::make_ready_task();
   }
 
   void
@@ -732,9 +797,7 @@ namespace llarp::iwp
         {
           if (msg.ShouldSendACKS(now))
           {
-            msg.SendACKS(
-                [&ackPkts](ILinkSession::Packet_t pkt) { ackPkts.emplace_back(std::move(pkt)); },
-                now);
+            ackPkts.emplace_back(msg.MakeACKS(now));
           }
         }
       }
@@ -753,10 +816,7 @@ namespace llarp::iwp
         auto* msg = to_resend.top();
         to_resend.pop();
         CryptoQueue_t resent;
-        msg->FlushUnAcked(
-            [&resent](ILinkSession::Packet_t pkt) { resent.emplace_back(std::move(pkt)); },
-            now,
-            true);
+        msg->FlushUnAckedInto(resent, now, true);
         if (not resent.empty())
         {
           m_Stats.totalRetransmitsTX.fetch_add(1, std::memory_order_relaxed);
@@ -777,17 +837,17 @@ namespace llarp::iwp
     {
       QueueEncryptPacket(CreatePacket(Command::ePING, 0), true);
     }
-    for (const auto& pkt : ackPkts)
+    for (auto& pkt : ackPkts)
     {
-      QueueEncryptPacket(pkt, true);
+      QueueEncryptPacket(std::move(pkt), true);
     }
     if ((m_State == State::Ready || m_State == State::LinkIntro) && not m_SendMACKs.empty())
     {
       QueueMACKs();
     }
-    for (const auto& pkt : priorityResends)
+    for (auto& pkt : priorityResends)
     {
-      QueueEncryptPacket(pkt, true);
+      QueueEncryptPacket(std::move(pkt), true);
     }
     for (auto& group : bulkResends)
     {
@@ -795,7 +855,7 @@ namespace llarp::iwp
     }
 
     FlushCryptoQueues();
-    co_return;
+    return runtime::make_ready_task();
   }
 
   runtime::Task<void>
@@ -1176,6 +1236,12 @@ namespace llarp::iwp
   bool
   Session::DecryptMessageInPlace(Packet_t& pkt)
   {
+    return DecryptMessageInPlace(pkt, time_now_ms());
+  }
+
+  bool
+  Session::DecryptMessageInPlace(Packet_t& pkt, llarp_time_t now)
+  {
     // Command packets need version+command after the 64-byte envelope.
     // Handshake packets are larger than that minimum.
     if (pkt.size() < PacketOverhead + CommandOverhead)
@@ -1210,7 +1276,7 @@ namespace llarp::iwp
     uint64_t h2 = 0;
     std::memcpy(&h1, H.data(), sizeof(h1));
     std::memcpy(&h2, H.data() + sizeof(h1), sizeof(h2));
-    if (not m_PacketReplayFilter.Insert(h1, h2, time_now_ms()))
+    if (not m_PacketReplayFilter.Insert(h1, h2, now))
     {
       static std::atomic<uint64_t> replays{0};
       const auto n = replays.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -1257,29 +1323,56 @@ namespace llarp::iwp
   {
     auto keepalive = weak_from_this().lock();
     if (m_PlaintextEmpty.test_and_set())
-      co_return;
+      return runtime::make_ready_task();
     auto& linkActor = m_Parent->actor();
     static constexpr size_t MaxPlaintextBatch = 64;
-    // Drain buffered decrypted packets from m_PlaintextRecv into the sequence-ordered map.
-    // DecryptWorker shards per session so packets normally arrive in order; retaining sequence
-    // ordering here keeps delivery monotonic across drains while bounding memory at
-    // m_PlaintextRecv.capacity().
+    // Drain buffered decrypted packets from m_PlaintextRecv. DecryptWorker shards per session so
+    // packets almost always arrive strictly in sequence order; keep them in the O(1) deque
+    // m_PlaintextInOrder and spill to m_PlaintextQueue only on out-of-order arrivals while
+    // bounding total buffered packets at m_PlaintextRecv.capacity().
     const size_t maxQueueSize = m_PlaintextRecv.capacity();
     for (size_t drained = 0; drained < maxQueueSize; ++drained)
     {
       auto maybe = m_PlaintextRecv.tryPopFront();
       if (not maybe)
         break;
-      auto& [seq, pkt] = *maybe;
+      auto& ev = *maybe;
+      if (m_PlaintextQueue.empty()
+          and (m_PlaintextInOrder.empty() or ev.seq > m_PlaintextInOrder.back().seq))
+      {
+        if (m_PlaintextInOrder.size() < maxQueueSize)
+        {
+          m_PlaintextInOrder.emplace_back(std::move(ev));
+          continue;
+        }
+        m_Stats.totalDroppedRX.fetch_add(1, std::memory_order_relaxed);
+        m_Stats.totalDroppedRXPackets.fetch_add(1, std::memory_order_relaxed);
+        static std::atomic<uint64_t> drops{0};
+        const auto n = drops.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n == 1 or (n % 100) == 0)
+          log::warning(
+              logcat,
+              "plaintext reorder queue full for {}, dropped packet (total drops={})",
+              m_RemoteAddr,
+              n);
+        continue;
+      }
+
+      while (not m_PlaintextInOrder.empty())
+      {
+        auto& front = m_PlaintextInOrder.front();
+        m_PlaintextQueue.emplace(front.seq, std::move(front.pkt));
+        m_PlaintextInOrder.pop_front();
+      }
       if (m_PlaintextQueue.size() < maxQueueSize)
       {
-        m_PlaintextQueue.emplace(seq, std::move(pkt));
+        m_PlaintextQueue.emplace(ev.seq, std::move(ev.pkt));
       }
-      else if (auto last = std::prev(m_PlaintextQueue.end()); seq < last->first)
+      else if (auto last = std::prev(m_PlaintextQueue.end()); ev.seq < last->first)
       {
         auto node = m_PlaintextQueue.extract(last);
-        node.key() = seq;
-        node.mapped() = std::move(pkt);
+        node.key() = ev.seq;
+        node.mapped() = std::move(ev.pkt);
         m_PlaintextQueue.insert(std::move(node));
         m_Stats.totalDroppedRX.fetch_add(1, std::memory_order_relaxed);
         m_Stats.totalDroppedRXPackets.fetch_add(1, std::memory_order_relaxed);
@@ -1306,13 +1399,27 @@ namespace llarp::iwp
               n);
       }
     }
+    const auto now = m_Parent->Now();
     size_t processed = 0;
-    while (not m_PlaintextQueue.empty() and processed < MaxPlaintextBatch)
+    while ((not m_PlaintextInOrder.empty() or not m_PlaintextQueue.empty())
+           and processed < MaxPlaintextBatch)
     {
       if (m_State == State::Closed)
         break;
-      auto node = m_PlaintextQueue.extract(m_PlaintextQueue.begin());
-      auto result = std::move(node.mapped());
+      Packet_t result;
+      bool pre_verified = false;
+      if (not m_PlaintextInOrder.empty())
+      {
+        auto& front = m_PlaintextInOrder.front();
+        result = std::move(front.pkt);
+        pre_verified = front.pre_verified;
+        m_PlaintextInOrder.pop_front();
+      }
+      else
+      {
+        auto node = m_PlaintextQueue.extract(m_PlaintextQueue.begin());
+        result = std::move(node.mapped());
+      }
       ++processed;
 
       if (result.size() < PacketOverhead + CommandOverhead)
@@ -1326,46 +1433,37 @@ namespace llarp::iwp
       switch (result[PacketOverhead + 1])
       {
         case Command::eXMIT:
-          HandleXMIT(result);
-          m_LastRX = m_Parent->Now();
+          HandleXMIT(result, pre_verified, now);
+          m_LastRX = now;
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eDATA:
-          co_await HandleDATA(result);
-          if (not co_await linkActor.schedule())
-            co_return;
-          m_LastRX = m_Parent->Now();
+          HandleDATA(result, now);
+          m_LastRX = now;
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eACKS:
-          co_await HandleACKS(result);
-          if (not co_await linkActor.schedule())
-            co_return;
-          m_LastRX = m_Parent->Now();
+          HandleACKS(result, now);
+          m_LastRX = now;
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::ePING:
           HandlePING(result);
-          m_LastRX = m_Parent->Now();
+          m_LastRX = now;
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eNACK:
-          co_await HandleNACK(result);
-          if (not co_await linkActor.schedule())
-            co_return;
-          m_LastRX = m_Parent->Now();
+          HandleNACK(result, now);
+          m_LastRX = now;
           m_ConsecutiveTXTimeouts = 0;
           break;
         case Command::eCLOS:
-          co_await HandleCLOS(result);
-          if (not co_await linkActor.schedule())
-            co_return;
-          m_LastRX = m_Parent->Now();
+          m_LastRX = now;
           m_ConsecutiveTXTimeouts = 0;
-          break;
+          return HandleCLOS(result);
         case Command::eMACK:
           HandleMACK(result);
-          m_LastRX = m_Parent->Now();
+          m_LastRX = now;
           m_ConsecutiveTXTimeouts = 0;
           break;
         default:
@@ -1387,17 +1485,22 @@ namespace llarp::iwp
       {
         auto toDeliver = std::exchange(m_VerifiedDeliverBatch, {});
         auto* link = m_Parent;
-        linkActor.dispatch(
+        auto* router = link->Router();
+        auto& targetActor =
+            (router and router->logicActor().running()) ? router->logicActor() : linkActor;
+        targetActor.dispatch(
             [self = shared_from_this(), link, batch = std::move(toDeliver)]() mutable {
               return link->Events().HandleLinkMessages(self, std::move(batch));
             });
       }
-      if (not m_PlaintextQueue.empty() or not m_PlaintextRecv.empty())
+      if (not m_PlaintextInOrder.empty() or not m_PlaintextQueue.empty()
+          or not m_PlaintextRecv.empty())
       {
         m_PlaintextEmpty.clear(std::memory_order_release);
         m_Parent->WakeupPlaintext(weak_from_this());
       }
     }
+    return runtime::make_ready_task();
   }
 
   void
@@ -1447,17 +1550,16 @@ namespace llarp::iwp
     }
   }
 
-  runtime::Task<void>
-  Session::HandleNACK(const Packet_t& data)
+  void
+  Session::HandleNACK(const Packet_t& data, llarp_time_t now)
   {
     if (data.size() < (CommandOverhead + sizeof(uint64_t) + PacketOverhead))
     {
       log::error(logcat, "short nack from {}", m_RemoteAddr);
-      co_return;
+      return;
     }
     auto txid = llarp::load_big_to_host<uint64_t>(data.data() + CommandOverhead + PacketOverhead);
     log::trace(logcat, "got nack on {} from {}", txid, m_RemoteAddr);
-    const auto now = m_Parent->Now();
     auto itr = m_TXMsgs.find(txid);
     if (itr != m_TXMsgs.end() && itr->second.ShouldRespondToNACK(now))
     {
@@ -1465,16 +1567,15 @@ namespace llarp::iwp
       std::vector<ILinkSession::Packet_t> pkts;
       pkts.emplace_back(itr->second.XMIT());
       if (itr->second.size() > FragmentSize)
-        itr->second.FlushUnAcked(
-            [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); }, now);
+        itr->second.FlushUnAckedInto(pkts, now);
       else
         itr->second.m_LastFlush = now;
       const bool hadPkts = not pkts.empty();
       const bool highPriority = (itr->second.m_ResendPriority > 0);
       if (highPriority)
       {
-        for (const auto& pkt : pkts)
-          QueueEncryptPacket(pkt, true);
+        for (auto& pkt : pkts)
+          QueueEncryptPacket(std::move(pkt), true);
       }
       else
       {
@@ -1483,11 +1584,10 @@ namespace llarp::iwp
       if (hadPkts)
         m_Stats.totalRetransmitsTX.fetch_add(1, std::memory_order_relaxed);
     }
-    co_return;
   }
 
   void
-  Session::HandleXMIT(const Packet_t& data)
+  Session::HandleXMIT(const Packet_t& data, bool pre_verified, llarp_time_t now)
   {
     static constexpr size_t XMITOverhead =
         (CommandOverhead + PacketOverhead + sizeof(uint16_t) + sizeof(uint64_t) + SHORTHASHSIZE);
@@ -1496,12 +1596,12 @@ namespace llarp::iwp
       log::error(logcat, "short XMIT from {}", m_RemoteAddr);
       return;
     }
-    auto* pos = data.data() + CommandOverhead + PacketOverhead;
+    const auto* pos = data.data() + CommandOverhead + PacketOverhead;
     auto sz = llarp::load_big_to_host<uint16_t>(pos);
     pos += sizeof(sz);
     auto rxid = llarp::load_big_to_host<uint64_t>(pos);
     pos += sizeof(rxid);
-    auto p2 = pos + SHORTHASHSIZE;
+    const auto* p2 = pos + SHORTHASHSIZE;
     assert(p2 == data.data() + XMITOverhead);
     if (sz == 0 || sz > MAX_LINK_MSG_SIZE)
     {
@@ -1519,7 +1619,6 @@ namespace llarp::iwp
       return;
     }
     {
-      const auto now = m_Parent->Now();
       auto itr = m_RXMsgs.find(rxid);
       if (itr == m_RXMsgs.end())
       {
@@ -1529,9 +1628,20 @@ namespace llarp::iwp
           log::warning(logcat, "dropping XMIT rxid={} from {}: RX queue full", rxid, m_RemoteAddr);
           return;
         }
+        if (pre_verified and sz <= FragmentSize and (data.size() - XMITOverhead) == sz)
+        {
+          log::debug(logcat, "got pre-verified message {} from {}", rxid, m_RemoteAddr);
+          if (m_ReplayFilter.Insert(rxid))
+          {
+            m_VerifiedDeliverBatch.emplace_back(
+                data.data() + XMITOverhead, data.data() + XMITOverhead + sz);
+            m_SendMACKs.emplace(rxid);
+          }
+          return;
+        }
         ShortHash h{};
         std::ranges::copy(std::span{pos, h.size()}, h.begin());
-        itr = m_RXMsgs.emplace(rxid, InboundMessage{rxid, sz, std::move(h), m_Parent->Now()}).first;
+        itr = m_RXMsgs.emplace(rxid, InboundMessage{rxid, sz, std::move(h), now}).first;
 
         sz = std::min(sz, uint16_t{FragmentSize});
         if ((data.size() - XMITOverhead) == sz)
@@ -1546,13 +1656,13 @@ namespace llarp::iwp
     }
   }
 
-  runtime::Task<void>
-  Session::HandleDATA(const Packet_t& data)
+  void
+  Session::HandleDATA(const Packet_t& data, llarp_time_t now)
   {
     if (data.size() < (CommandOverhead + sizeof(uint16_t) + sizeof(uint64_t) + PacketOverhead))
     {
       log::error(logcat, "short DATA from {} {}", m_RemoteAddr, data.size());
-      co_return;
+      return;
     }
     auto sz = llarp::load_big_to_host<uint16_t>(data.data() + CommandOverhead + PacketOverhead);
     auto rxid = llarp::load_big_to_host<uint64_t>(
@@ -1565,47 +1675,43 @@ namespace llarp::iwp
         log::trace(logcat, "no rxid={} for {}", rxid, m_RemoteAddr);
         auto nack = CreatePacket(Command::eNACK, 8);
         llarp::write_host_as_big(rxid, nack.data() + PacketOverhead + CommandOverhead);
-        co_await EncryptAndSend(nack);
+        QueueEncryptPacket(std::move(nack), true);
       }
       else
       {
         log::trace(logcat, "replay hit for rxid={} for {}", rxid, m_RemoteAddr);
         m_SendMACKs.emplace(rxid);
       }
-      co_return;
+      return;
     }
 
     {
-      const auto now = m_Parent->Now();
       const std::span<const byte_t> buf(
           data.data() + PacketOverhead + 12, data.size() - (PacketOverhead + 12));
       itr->second.HandleData(sz, buf, now);
       if (not itr->second.IsCompleted() and itr->second.ShouldSendGapACK(now))
       {
-        itr->second.SendACKS(
-            [this](ILinkSession::Packet_t pkt) { QueueEncryptPacket(pkt, true); }, now);
-        FlushCryptoQueues();
+        QueueEncryptPacket(itr->second.MakeACKS(now), true);
       }
     }
     maybe_queue_verify(itr);
   }
 
-  runtime::Task<void>
-  Session::HandleACKS(const Packet_t& data)
+  void
+  Session::HandleACKS(const Packet_t& data, llarp_time_t now)
   {
     auto keepalive = weak_from_this().lock();
     if (data.size() < (11 + PacketOverhead))
     {
       log::error(logcat, "short ACKS from {}", m_RemoteAddr);
-      co_return;
+      return;
     }
-    const auto now = m_Parent->Now();
     auto txid = llarp::load_big_to_host<uint64_t>(data.data() + 2 + PacketOverhead);
     auto itr = m_TXMsgs.find(txid);
     if (itr == m_TXMsgs.end())
     {
       log::trace(logcat, "no txid={} for {}", txid, m_RemoteAddr);
-      co_return;
+      return;
     }
     const bool first_ack = not itr->second.m_ReceivedACK;
     itr->second.Ack(data[10 + PacketOverhead]);
@@ -1636,19 +1742,15 @@ namespace llarp::iwp
         max_frag_idx = highest;
       }
       std::vector<ILinkSession::Packet_t> pkts;
-      itr->second.FlushUnAcked(
-          [&pkts](ILinkSession::Packet_t pkt) { pkts.emplace_back(std::move(pkt)); },
-          now,
-          true,
-          max_frag_idx);
+      itr->second.FlushUnAckedInto(pkts, now, true, max_frag_idx);
       if (not pkts.empty())
       {
         m_Stats.totalRetransmitsTX.fetch_add(1, std::memory_order_relaxed);
         const bool highPriority = (itr->second.m_ResendPriority > 0);
         if (highPriority)
         {
-          for (const auto& pkt : pkts)
-            QueueEncryptPacket(pkt, true);
+          for (auto& pkt : pkts)
+            QueueEncryptPacket(std::move(pkt), true);
         }
         else
         {
@@ -1656,7 +1758,6 @@ namespace llarp::iwp
         }
       }
     }
-    co_return;
   }
 
   runtime::Task<void>

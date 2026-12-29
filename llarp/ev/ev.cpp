@@ -7,6 +7,7 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>
 #include <llarp/util/str.hpp>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <string_view>
@@ -93,8 +94,27 @@ namespace llarp::detail
   udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
   {
 #ifdef __linux__
-    std::vector<::mmsghdr> msgs(bufs.size());
-    std::vector<::iovec> iovs(bufs.size());
+    if (bufs.empty())
+      return SendMMsgResult{.sent = 0, .would_block = false, .error = false};
+    constexpr size_t StackBatch = 64;
+    std::array<::mmsghdr, StackBatch> stack_msgs;
+    std::array<::iovec, StackBatch> stack_iovs;
+    std::vector<::mmsghdr> heap_msgs;
+    std::vector<::iovec> heap_iovs;
+    ::mmsghdr* msgs_ptr = nullptr;
+    ::iovec* iovs_ptr = nullptr;
+    if (bufs.size() <= StackBatch)
+    {
+      msgs_ptr = stack_msgs.data();
+      iovs_ptr = stack_iovs.data();
+    }
+    else
+    {
+      heap_msgs.resize(bufs.size());
+      heap_iovs.resize(bufs.size());
+      msgs_ptr = heap_msgs.data();
+      iovs_ptr = heap_iovs.data();
+    }
     const int send_flags =
         static_cast<int>(static_cast<unsigned>(MSG_DONTWAIT) | static_cast<unsigned>(MSG_NOSIGNAL));
     auto* name =
@@ -102,20 +122,21 @@ namespace llarp::detail
     const auto namelen = dest.sockaddr_len();
     for (size_t i = 0; i < bufs.size(); ++i)
     {
-      iovs[i].iov_base = const_cast<byte_t*>(bufs[i].data());
-      iovs[i].iov_len = bufs[i].size();
-      auto& hdr = msgs[i].msg_hdr;
+      msgs_ptr[i] = ::mmsghdr{};
+      iovs_ptr[i].iov_base = const_cast<byte_t*>(bufs[i].data());
+      iovs_ptr[i].iov_len = bufs[i].size();
+      auto& hdr = msgs_ptr[i].msg_hdr;
       hdr.msg_name = name;
       hdr.msg_namelen = namelen;
-      hdr.msg_iov = &iovs[i];
+      hdr.msg_iov = &iovs_ptr[i];
       hdr.msg_iovlen = 1;
     }
 
     size_t offset = 0;
-    while (offset < msgs.size())
+    while (offset < bufs.size())
     {
       const int ret = ::sendmmsg(
-          fd, msgs.data() + offset, static_cast<unsigned int>(msgs.size() - offset), send_flags);
+          fd, msgs_ptr + offset, static_cast<unsigned int>(bufs.size() - offset), send_flags);
       if (ret < 0)
       {
         const int err = errno;

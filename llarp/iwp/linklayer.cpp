@@ -397,14 +397,15 @@ namespace llarp::iwp
     m_PlaintextDirty.store(true, std::memory_order_seq_cst);
     if (m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
       return;
-    ownActor.dispatch([this] { return RunScheduledWakeup(); });
+    const bool need_defer = ownActor.on_actor();
+    ownActor.dispatch([this, need_defer] { return RunScheduledWakeup(need_defer); });
   }
 
   runtime::Task<void>
-  LinkLayer::RunScheduledWakeup()
+  LinkLayer::RunScheduledWakeup(bool need_defer)
   {
     auto& ownActor = actor();
-    if (not co_await ownActor.defer())
+    if (need_defer and not co_await ownActor.defer())
     {
       m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
       co_return;
@@ -412,14 +413,14 @@ namespace llarp::iwp
     while (m_PlaintextDirty.exchange(false, std::memory_order_seq_cst))
     {
       co_await HandleWakeupPlaintext();
-      if (not co_await ownActor.schedule())
+      if (not ownActor.on_actor() and not co_await ownActor.schedule())
         break;
     }
     m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
     if (m_PlaintextDirty.load(std::memory_order_seq_cst) and ownActor.running()
         and not m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
     {
-      ownActor.dispatch([this] { return RunScheduledWakeup(); });
+      ownActor.dispatch([this] { return RunScheduledWakeup(true); });
     }
   }
 

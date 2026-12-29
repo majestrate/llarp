@@ -40,13 +40,14 @@ namespace llarp
     m_PumpDirty.store(true, std::memory_order_seq_cst);
     if (m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
       return;
-    m_Actor.dispatch([this] { return RunScheduledPump(); });
+    const bool need_defer = m_Actor.on_actor();
+    m_Actor.dispatch([this, need_defer] { return RunScheduledPump(need_defer); });
   }
 
   runtime::Task<void>
-  ILinkLayer::RunScheduledPump()
+  ILinkLayer::RunScheduledPump(bool need_defer)
   {
-    if (not co_await m_Actor.defer())
+    if (need_defer and not co_await m_Actor.defer())
     {
       m_PumpScheduled.store(false, std::memory_order_seq_cst);
       co_return;
@@ -54,14 +55,14 @@ namespace llarp
     while (m_PumpDirty.exchange(false, std::memory_order_seq_cst))
     {
       co_await Pump();
-      if (not co_await m_Actor.schedule())
+      if (not m_Actor.on_actor() and not co_await m_Actor.schedule())
         break;
     }
     m_PumpScheduled.store(false, std::memory_order_seq_cst);
     if (m_PumpDirty.load(std::memory_order_seq_cst) and m_Actor.running()
         and not m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
     {
-      m_Actor.dispatch([this] { return RunScheduledPump(); });
+      m_Actor.dispatch([this] { return RunScheduledPump(true); });
     }
   }
 

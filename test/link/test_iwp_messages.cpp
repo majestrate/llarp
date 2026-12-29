@@ -89,11 +89,10 @@ namespace
       ILinkSession::DeliveryWaiter& waiter,
       std::function<void(ILinkSession::DeliveryStatus)> on_done)
   {
-    actor.dispatch(
-        [&waiter, cb = std::move(on_done)]() mutable -> runtime::Task<void> {
-          const auto st = co_await DirectWaiterAwaiter{waiter};
-          cb(st);
-        });
+    actor.dispatch([&waiter, cb = std::move(on_done)]() mutable -> runtime::Task<void> {
+      const auto st = co_await DirectWaiterAwaiter{waiter};
+      cb(st);
+    });
   }
 
   void
@@ -104,8 +103,9 @@ namespace
       std::function<void(ILinkSession::DeliveryStatus)> on_done)
   {
     actor.dispatch(
-        [s = std::move(session), m = std::move(msg), cb = std::move(on_done)]() mutable
-        -> runtime::Task<void> {
+        [s = std::move(session),
+         m = std::move(msg),
+         cb = std::move(on_done)]() mutable -> runtime::Task<void> {
           const auto st = co_await s->SendMessageBuffer(std::move(m), 0);
           cb(st);
         });
@@ -379,6 +379,7 @@ namespace
     {
       const RouterContact& rc;
       std::function<void(RouterContact, RouterContact)> onReneg;
+      std::function<void(std::span<const byte_t>)> onLinkMsg;
 
       explicit StubLinkEventHandler(const RouterContact& r) : rc{r}
       {}
@@ -390,8 +391,10 @@ namespace
       }
 
       runtime::Task<bool>
-      HandleLinkMessage(std::shared_ptr<ILinkSession>, std::span<const byte_t>) override
+      HandleLinkMessage(std::shared_ptr<ILinkSession>, std::span<const byte_t> data) override
       {
+        if (onLinkMsg)
+          onLinkMsg(data);
         co_return true;
       }
 
@@ -544,7 +547,8 @@ namespace llarp::iwp
     static runtime::Task<void>
     HandleACKS(Session& s, const ILinkSession::Packet_t& pkt)
     {
-      return s.HandleACKS(pkt);
+      s.HandleACKS(pkt, s.m_Parent->Now());
+      return runtime::make_ready_task();
     }
 
     static void
@@ -722,7 +726,7 @@ namespace llarp::iwp
     static size_t
     PlaintextQueueSize(const Session& s)
     {
-      return s.m_PlaintextQueue.size();
+      return s.m_PlaintextInOrder.size() + s.m_PlaintextQueue.size();
     }
 
     static void
@@ -926,9 +930,8 @@ TEST_CASE("IWP Session::Tick handles timeout callback calling Close() reentrantl
     llarp::test::wait_idle(linkActor);
 
     const auto now = f.linkLayer->Now();
-    llarp::test::run_fn(linkActor, [&] {
-      SessionTestPeer::SetStartedAt(*f.session, 1, now + DeliveryTimeout);
-    });
+    llarp::test::run_fn(
+        linkActor, [&] { SessionTestPeer::SetStartedAt(*f.session, 1, now + DeliveryTimeout); });
     const auto future = now + DeliveryTimeout + 10ms;
     linkActor.dispatch([s = f.session, future] { return s->Tick(future); });
     llarp::test::wait_idle(linkActor);
@@ -977,8 +980,7 @@ TEST_CASE(
   llarp::write_host_as_big(uint64_t{0}, ack.data() + CommandOverhead + PacketOverhead);
   ack[PacketOverhead + 10] = byte_t{0b0000'0001};
 
-  linkActor.dispatch(
-      [s = f.session, &ack] { return SessionTestPeer::HandleACKS(*s, ack); });
+  linkActor.dispatch([s = f.session, &ack] { return SessionTestPeer::HandleACKS(*s, ack); });
   llarp::test::wait_idle(linkActor);
 
   REQUIRE(first_calls == 1);
@@ -1106,7 +1108,8 @@ TEST_CASE(
     REQUIRE(f.session->GetSessionStats().totalDroppedTX == 1);
   }
 
-  SECTION("bulk TX flushes fragments contiguously in TXID order without shorter messages overtaking")
+  SECTION(
+      "bulk TX flushes fragments contiguously in TXID order without shorter messages overtaking")
   {
     std::vector<ILinkSession::Packet_t> wire;
     llarp::test::run_fn(linkActor, [&] {
@@ -1554,8 +1557,7 @@ namespace
     const SecretKey& idKey;
     sodium::CryptoLibSodium& crypto;
 
-    SigningLinkEventHandler(
-        const RouterContact& r, const SecretKey& sk, sodium::CryptoLibSodium& c)
+    SigningLinkEventHandler(const RouterContact& r, const SecretKey& sk, sodium::CryptoLibSodium& c)
         : rc{r}, idKey{sk}, crypto{c}
     {}
 
@@ -1853,7 +1855,8 @@ namespace
   MakeRawIntroPayload(
       sodium::CryptoLibSodium& crypto, const SecretKey& clientIdentSK, const PubKey& clientEncPK)
   {
-    static constexpr size_t IntroSize = PubKey::SIZE + PubKey::SIZE + TUNNONCESIZE + Signature::SIZE;
+    static constexpr size_t IntroSize =
+        PubKey::SIZE + PubKey::SIZE + TUNNONCESIZE + Signature::SIZE;
     ILinkSession::Packet_t pkt(IntroSize + PacketOverhead);
     TunnelNonce n;
     Randomize(n);
@@ -1885,8 +1888,7 @@ namespace
   }
 
   LinkIntroMessage
-  MakeSignedLIM(
-      sodium::CryptoLibSodium& crypto, const SecretKey& idKey, const PubKey& encKey)
+  MakeSignedLIM(sodium::CryptoLibSodium& crypto, const SecretKey& idKey, const PubKey& encKey)
   {
     RouterContact rc;
     rc.enckey = encKey;
@@ -1978,7 +1980,8 @@ TEST_CASE(
   REQUIRE(SessionTestPeer::IsBackpressured(*session));
 }
 
-TEST_CASE("IWP Session::HandleRenegLIM enforces Ready state and matching identity pubkey", "[iwp][h16]")
+TEST_CASE(
+    "IWP Session::HandleRenegLIM enforces Ready state and matching identity pubkey", "[iwp][h16]")
 {
   IWPSessionTestFixture f;
   f.workerActor.start("h16-worker");
@@ -2035,7 +2038,8 @@ TEST_CASE("IWP rejects replayed session packets and replayed intro packets", "[i
   {
     IWPSessionTestFixture f;
     auto raw = CreatePacket(Command::ePING, 0, 0, 0);
-    const auto enc = EncryptSessionPacket(f.crypto, SessionTestPeer::SessionKey(*f.session), raw, false);
+    const auto enc =
+        EncryptSessionPacket(f.crypto, SessionTestPeer::SessionKey(*f.session), raw, false);
     auto copy1 = enc;
     auto copy2 = enc;
     REQUIRE(SessionTestPeer::Decrypt(*f.session, copy1));
@@ -2045,7 +2049,9 @@ TEST_CASE("IWP rejects replayed session packets and replayed intro packets", "[i
     REQUIRE(SessionTestPeer::Decrypt(*f.session, fresh));
   }
 
-  SECTION("LinkLayer rejects replayed valid intro packets even from a new source or re-wrapped envelope")
+  SECTION(
+      "LinkLayer rejects replayed valid intro packets even from a new source or re-wrapped "
+      "envelope")
   {
     sodium::CryptoLibSodium crypto;
     CryptoManager cryptoManager{&crypto};
@@ -2075,24 +2081,32 @@ TEST_CASE("IWP rejects replayed session packets and replayed intro packets", "[i
     badSig.back() ^= byte_t{0xFF};
     auto badSession =
         std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 10, huint16_t{2000}});
-    REQUIRE_FALSE(llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*badSession, badSig)));
+    REQUIRE_FALSE(
+        llarp::test::run_on(
+            inbound->actor(), SessionTestPeer::HandleGotIntro(*badSession, badSig)));
 
-    auto s1 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2001}});
+    auto s1 =
+        std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2001}});
     REQUIRE(llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s1, introBody)));
 
     // Exact replay from the same source IP (even on a different port) must be rejected.
-    auto s2 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2002}});
-    REQUIRE_FALSE(llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s2, introBody)));
+    auto s2 =
+        std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2002}});
+    REQUIRE_FALSE(
+        llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s2, introBody)));
 
     // Re-wrapped envelope with a fresh outer nonce/HMAC from the same IP must still be rejected.
     auto rewrapped = WrapIntroWirePacket(crypto, serverRC.pubkey, introBody);
-    auto s3 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2003}});
+    auto s3 =
+        std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 11, huint16_t{2003}});
     REQUIRE(llarp::test::run_on(inbound->actor(), s3->Recv_LL(std::move(rewrapped))) == false);
 
     // Brand-new intro with a fresh inner nonce must succeed.
     auto freshIntro = MakeRawIntroPayload(crypto, clientId, clientEnc.toPublic());
-    auto s4 = std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 14, huint16_t{2004}});
-    REQUIRE(llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s4, freshIntro)));
+    auto s4 =
+        std::make_shared<iwp::Session>(inbound.get(), SockAddr{10, 0, 0, 14, huint16_t{2004}});
+    REQUIRE(
+        llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s4, freshIntro)));
 
     inbound->actor().stop();
   }
@@ -2129,15 +2143,14 @@ TEST_CASE("IWP accounts queue overflow drops and recovers WakeupPlaintext overfl
   {
     const size_t cap = SessionTestPeer::PlaintextRecvCapacity(*f.session);
     llarp::test::run_on(
-        linkActor,
-        [](std::shared_ptr<iwp::Session> s, size_t queueCap) -> runtime::Task<void> {
+        linkActor, [](std::shared_ptr<iwp::Session> s, size_t queueCap) -> runtime::Task<void> {
           // Fill m_PlaintextQueue directly to capacity and inject one lower seq (evicts newest)
           // and one higher seq (dropped) without yielding to WakeupPlaintext in between.
           SessionTestPeer::FillPlaintextQueue(*s, queueCap);
-          REQUIRE(SessionTestPeer::PushPlaintextRecv(
-              *s, 2, CreatePacket(Command::ePING, 0, 0, 0)));
-          REQUIRE(SessionTestPeer::PushPlaintextRecv(
-              *s, queueCap * 10, CreatePacket(Command::ePING, 0, 0, 0)));
+          REQUIRE(SessionTestPeer::PushPlaintextRecv(*s, 2, CreatePacket(Command::ePING, 0, 0, 0)));
+          REQUIRE(
+              SessionTestPeer::PushPlaintextRecv(
+                  *s, queueCap * 10, CreatePacket(Command::ePING, 0, 0, 0)));
           co_await s->HandlePlaintext();
         }(f.session, cap));
     REQUIRE(f.session->GetSessionStats().totalDroppedRX == 2);
@@ -2149,8 +2162,8 @@ TEST_CASE("IWP accounts queue overflow drops and recovers WakeupPlaintext overfl
     LinkLayerTestPeer::FillPlaintextReady(*f.linkLayer);
     llarp::test::run_fn(linkActor, [&] {
       LinkLayerTestPeer::AddPending(*f.linkLayer, f.session->GetRemoteEndpoint(), f.session);
-      REQUIRE(SessionTestPeer::PushPlaintextRecv(
-          *f.session, 1, CreatePacket(Command::ePING, 0, 0, 0)));
+      REQUIRE(
+          SessionTestPeer::PushPlaintextRecv(*f.session, 1, CreatePacket(Command::ePING, 0, 0, 0)));
     });
     f.linkLayer->WakeupPlaintext(f.session);
     // Wait twice so the deferred RunScheduledWakeup finishes draining m_PlaintextReady and scans.
@@ -2179,7 +2192,8 @@ TEST_CASE("LR_StatusMessage::QueueSendMessage guards stopped hop actor", "[messa
   REQUIRE_THROWS_AS(task.handle().promise().rethrow_if_needed(), runtime::ActorNotRunning);
 }
 
-TEST_CASE("ILinkLayer pending timeout and mismatched UnmapAddr do not clobber authed addr", "[link][m3]")
+TEST_CASE(
+    "ILinkLayer pending timeout and mismatched UnmapAddr do not clobber authed addr", "[link][m3]")
 {
   sodium::CryptoLibSodium crypto;
   CryptoManager cryptoManager{&crypto};
@@ -2280,19 +2294,25 @@ TEST_CASE(
 
   SECTION("does not resend when message digest is zero")
   {
-    OutboundMessage msg{42, ILinkSession::Message_t(FragmentSize * 3, byte_t{0x11}), now, nullptr, 0};
-    llarp::test::run_fn(linkActor, [&] { SessionTestPeer::PutTXMessage(*f.session, 42, std::move(msg)); });
-    llarp::test::run_on(linkActor, SessionTestPeer::HandleACKS(*f.session, makeAck(42, byte_t{0b0000'0101})));
+    OutboundMessage msg{
+        42, ILinkSession::Message_t(FragmentSize * 3, byte_t{0x11}), now, nullptr, 0};
+    llarp::test::run_fn(
+        linkActor, [&] { SessionTestPeer::PutTXMessage(*f.session, 42, std::move(msg)); });
+    llarp::test::run_on(
+        linkActor, SessionTestPeer::HandleACKS(*f.session, makeAck(42, byte_t{0b0000'0101})));
     REQUIRE(SessionTestPeer::TakeAllBulkPackets(*f.session).empty());
     REQUIRE(f.session->GetSessionStats().totalRetransmitsTX == 0);
   }
 
   SECTION("first ACK with no gap does not resend in-flight fragments or reset m_LastFlush")
   {
-    OutboundMessage msg{43, ILinkSession::Message_t(FragmentSize * 4, byte_t{0x22}), now, nullptr, 0};
+    OutboundMessage msg{
+        43, ILinkSession::Message_t(FragmentSize * 4, byte_t{0x22}), now, nullptr, 0};
     msg.m_Digest[0] = byte_t{0x01};
-    llarp::test::run_fn(linkActor, [&] { SessionTestPeer::PutTXMessage(*f.session, 43, std::move(msg)); });
-    llarp::test::run_on(linkActor, SessionTestPeer::HandleACKS(*f.session, makeAck(43, byte_t{0b0000'0001})));
+    llarp::test::run_fn(
+        linkActor, [&] { SessionTestPeer::PutTXMessage(*f.session, 43, std::move(msg)); });
+    llarp::test::run_on(
+        linkActor, SessionTestPeer::HandleACKS(*f.session, makeAck(43, byte_t{0b0000'0001})));
     REQUIRE(SessionTestPeer::TakeAllBulkPackets(*f.session).empty());
     REQUIRE(f.session->GetSessionStats().totalRetransmitsTX == 0);
     REQUIRE(SessionTestPeer::TXLastFlush(*f.session, 43) == now);
@@ -2300,10 +2320,13 @@ TEST_CASE(
 
   SECTION("first ACK with gap resends only missing fragments below highest ACKed index")
   {
-    OutboundMessage msg{44, ILinkSession::Message_t(FragmentSize * 4, byte_t{0x33}), now, nullptr, 0};
+    OutboundMessage msg{
+        44, ILinkSession::Message_t(FragmentSize * 4, byte_t{0x33}), now, nullptr, 0};
     msg.m_Digest[0] = byte_t{0x01};
-    llarp::test::run_fn(linkActor, [&] { SessionTestPeer::PutTXMessage(*f.session, 44, std::move(msg)); });
-    llarp::test::run_on(linkActor, SessionTestPeer::HandleACKS(*f.session, makeAck(44, byte_t{0b0000'0101})));
+    llarp::test::run_fn(
+        linkActor, [&] { SessionTestPeer::PutTXMessage(*f.session, 44, std::move(msg)); });
+    llarp::test::run_on(
+        linkActor, SessionTestPeer::HandleACKS(*f.session, makeAck(44, byte_t{0b0000'0101})));
     const auto pkts = SessionTestPeer::TakeAllBulkPackets(*f.session);
     REQUIRE(pkts.size() == 1);
     const auto idx = llarp::load_big_to_host<uint16_t>(pkts[0].data() + 2 + PacketOverhead);
@@ -2367,7 +2390,9 @@ TEST_CASE("LinkManager::LookupSession matches SessionIsClient precedence", "[lin
 
   inbound->ClearAllAuthed();
   REQUIRE(llarp::test::run_on(worker, lm.SessionIsClient(peerId)) == std::optional<bool>{false});
-  REQUIRE(llarp::test::run_on(worker, lm.LookupSession(peerId)).is_client == std::optional<bool>{false});
+  REQUIRE(
+      llarp::test::run_on(worker, lm.LookupSession(peerId)).is_client
+      == std::optional<bool>{false});
 
   outbound->ClearAllAuthed();
   REQUIRE_FALSE(llarp::test::run_on(worker, lm.SessionIsClient(peerId)).has_value());
@@ -2432,7 +2457,8 @@ TEST_CASE("IWP LinkLayer::RunRecvLoop clears cached session after failed handsha
   SecretKey clientId, clientEnc;
   crypto.identity_keygen(clientId);
   crypto.encryption_keygen(clientEnc);
-  auto badIntro = ILinkSession::Packet_t(PubKey::SIZE + PubKey::SIZE + TUNNONCESIZE + Signature::SIZE + PacketOverhead, byte_t{0});
+  auto badIntro = ILinkSession::Packet_t(
+      PubKey::SIZE + PubKey::SIZE + TUNNONCESIZE + Signature::SIZE + PacketOverhead, byte_t{0});
   auto validIntro = WrapIntroWirePacket(
       crypto, serverRC.pubkey, MakeRawIntroPayload(crypto, clientId, clientEnc.toPublic()));
 
@@ -2701,7 +2727,8 @@ TEST_CASE("IWP intro DoS mitigations: port-hopping flood, saturation, and isolat
 
     auto testLoop = std::make_shared<TestEventLoop>();
     auto router = std::make_unique<mocks::HasherRouter>(testLoop, nullptr);
-    auto inbound = std::make_shared<iwp::LinkLayer>(keyManager, testLoop, events, workerActor, true);
+    auto inbound =
+        std::make_shared<iwp::LinkLayer>(keyManager, testLoop, events, workerActor, true);
     inbound->Bind(router.get(), SockAddr{10, 0, 0, 1, huint16_t{1090}});
     inbound->actor().start("dos-malformed-intro");
     auto s = std::make_shared<iwp::Session>(inbound.get(), attackerBase);
@@ -2714,4 +2741,63 @@ TEST_CASE("IWP intro DoS mitigations: port-hopping flood, saturation, and isolat
         llarp::test::run_on(inbound->actor(), SessionTestPeer::HandleGotIntro(*s, shortPkt)));
     inbound->actor().stop();
   }
+}
+
+TEST_CASE("IWP DecryptWorker pre-verifies single-fragment XMIT and rejects bad digest", "[iwp]")
+{
+  IWPSessionTestFixture f;
+  auto& linkActor = f.linkLayer->actor();
+  llarp::test::run_fn(linkActor, [&] { SessionTestPeer::SetStateReady(*f.session); });
+
+  const auto key = SessionTestPeer::SessionKey(*f.session);
+  auto encryptWire = [&](ILinkSession::Packet_t pkt) {
+    TunnelNonce nonce{};
+    std::ranges::copy(std::span{pkt.data() + HMACSIZE, nonce.size()}, nonce.begin());
+    auto plain = std::span<byte_t>{pkt}.subspan(PacketOverhead);
+    CryptoManager::instance()->xchacha20(plain, key, nonce);
+    auto macBuf = std::span<byte_t>{pkt.data() + HMACSIZE, pkt.size() - HMACSIZE};
+    CryptoManager::instance()->hmac(pkt.data(), macBuf, key);
+    return pkt;
+  };
+
+  ILinkSession::Message_t validPayload(256, byte_t{0x5A});
+  OutboundMessage goodMsg{42, validPayload, time_now_ms(), nullptr, 0};
+  CryptoManager::instance()->shorthash(
+      goodMsg.m_Digest, std::span<const byte_t>{goodMsg.data(), goodMsg.size()});
+  auto goodWire = encryptWire(goodMsg.XMIT());
+
+  OutboundMessage badMsg{43, ILinkSession::Message_t(256, byte_t{0x7B}), time_now_ms(), nullptr, 0};
+  CryptoManager::instance()->shorthash(
+      badMsg.m_Digest, std::span<const byte_t>{badMsg.data(), badMsg.size()});
+  badMsg.m_Digest[0] ^= byte_t{0xFF};
+  auto badWire = encryptWire(badMsg.XMIT());
+
+  std::mutex deliveredMu;
+  std::vector<ILinkSession::Message_t> delivered;
+  f.linkEvents.onLinkMsg = [&](std::span<const byte_t> data) {
+    std::scoped_lock lock{deliveredMu};
+    delivered.emplace_back(data.begin(), data.end());
+  };
+
+  DecryptWorker dec;
+  dec.Start(2);
+  dec.Enqueue(f.session, {std::move(goodWire), std::move(badWire)});
+  const auto deadline = std::chrono::steady_clock::now() + 2s;
+  while (std::chrono::steady_clock::now() < deadline)
+  {
+    {
+      std::scoped_lock lock{deliveredMu};
+      if (not delivered.empty())
+        break;
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+  dec.Stop();
+  llarp::test::wait_idle(linkActor);
+  llarp::test::wait_idle(linkActor);
+
+  std::scoped_lock lock{deliveredMu};
+  REQUIRE(delivered.size() == 1);
+  CHECK(delivered[0] == validPayload);
+  CHECK_FALSE(f.session->HasPendingPlaintext());
 }

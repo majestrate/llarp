@@ -5,6 +5,8 @@
 #include <llarp/iwp/message_buffer.hpp>
 
 #include <concepts>
+#include <deque>
+#include <limits>
 #include <map>
 #include <ranges>
 #include <set>
@@ -113,6 +115,9 @@ namespace llarp::iwp
     void
     QueueEncryptPacket(std::span<const byte_t> data, bool highPriority = false);
 
+    void
+    QueueEncryptPacket(Packet_t&& data, bool highPriority = false);
+
     runtime::Task<void>
     Start() override;
 
@@ -197,7 +202,13 @@ namespace llarp::iwp
 
     void
     QueueHashedMessage(OutboundMessage& msg);
-    using PlaintextEvent_t = std::pair<uint64_t, Packet_t>;
+
+    struct PlaintextEvent_t
+    {
+      uint64_t seq = 0;
+      Packet_t pkt;
+      bool pre_verified = false;
+    };
 
    private:
     enum class State
@@ -347,8 +358,12 @@ namespace llarp::iwp
 
     /// are we inbound session ?
     const bool m_Inbound;
+    static constexpr size_t UnassignedShard = std::numeric_limits<size_t>::max();
+    std::atomic<size_t> m_EncryptShard{UnassignedShard};
+    std::atomic<size_t> m_DecryptShard{UnassignedShard};
     std::atomic_flag m_PlaintextEmpty;
     std::atomic<bool> m_PlaintextQueued{false};
+    std::deque<PlaintextEvent_t> m_PlaintextInOrder{};
     std::map<uint64_t, Packet_t> m_PlaintextQueue{};
     bool m_HasQueuedTX{false};
     std::atomic_flag m_SentClosed;
@@ -372,6 +387,9 @@ namespace llarp::iwp
     bool
     DecryptMessageInPlace(Packet_t& pkt);
 
+    bool
+    DecryptMessageInPlace(Packet_t& pkt, llarp_time_t now);
+
     runtime::Task<void>
     GenerateAndSendIntro();
 
@@ -391,16 +409,16 @@ namespace llarp::iwp
     SendOurLIMDetached();
 
     void
-    HandleXMIT(const Packet_t& msg);
+    HandleXMIT(const Packet_t& msg, bool pre_verified, llarp_time_t now);
 
-    runtime::Task<void>
-    HandleDATA(const Packet_t& msg);
+    void
+    HandleDATA(const Packet_t& msg, llarp_time_t now);
 
-    runtime::Task<void>
-    HandleACKS(const Packet_t& msg);
+    void
+    HandleACKS(const Packet_t& msg, llarp_time_t now);
 
-    runtime::Task<void>
-    HandleNACK(const Packet_t& msg);
+    void
+    HandleNACK(const Packet_t& msg, llarp_time_t now);
 
     void
     HandlePING(const Packet_t& msg);

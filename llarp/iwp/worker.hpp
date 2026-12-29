@@ -53,6 +53,7 @@ namespace llarp::iwp
 
     std::vector<std::unique_ptr<thread::Queue<WorkItem>>> m_Shards;
     std::atomic<size_t> m_NumShards{0};
+    std::atomic<size_t> m_NextShard{0};
     std::vector<std::jthread> m_Threads;
 
     static void
@@ -96,9 +97,9 @@ namespace llarp::iwp
     void
     Work(size_t shard_idx);
 
-    using Event_t = std::pair<uint64_t, Packet_t>;
     std::vector<std::unique_ptr<thread::Queue<WorkItem>>> m_Shards;
     std::atomic<size_t> m_NumShards{0};
+    std::atomic<size_t> m_NextShard{0};
     std::vector<std::jthread> m_Threads;
     std::atomic<uint64_t> m_Seq{0};
   };

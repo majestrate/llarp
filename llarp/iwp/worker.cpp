@@ -6,6 +6,8 @@
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/util/logging.hpp>
 #include <algorithm>
+#include <array>
+#include <cstring>
 
 namespace llarp::iwp
 {
@@ -127,10 +129,23 @@ namespace llarp::iwp
       {
         if (auto maybe_fd = session->m_Parent->GetUDPFD())
         {
-          std::vector<std::span<const byte_t>> spans;
-          spans.reserve(pkts.size());
-          for (const auto& pkt : pkts)
-            spans.emplace_back(pkt);
+          constexpr size_t StackSpans = 64;
+          std::array<std::span<const byte_t>, StackSpans> stack_spans;
+          std::vector<std::span<const byte_t>> heap_spans;
+          std::span<const std::span<const byte_t>> spans;
+          if (pkts.size() <= StackSpans)
+          {
+            for (size_t i = 0; i < pkts.size(); ++i)
+              stack_spans[i] = pkts[i];
+            spans = std::span<const std::span<const byte_t>>{stack_spans.data(), pkts.size()};
+          }
+          else
+          {
+            heap_spans.reserve(pkts.size());
+            for (const auto& pkt : pkts)
+              heap_spans.emplace_back(pkt);
+            spans = heap_spans;
+          }
           const auto res = detail::udp_sendmmsg(*maybe_fd, session->m_RemoteAddr, spans);
           if (res.error)
           {
@@ -195,7 +210,17 @@ namespace llarp::iwp
     auto session = ptr.lock();
     if (not session)
       return;
-    auto& queue = *m_Shards[thread::ShardForPointer(session.get(), num_shards)];
+    size_t shard = session->m_EncryptShard.load(std::memory_order_acquire);
+    if (shard == Session::UnassignedShard)
+    {
+      const size_t assigned = m_NextShard.fetch_add(1, std::memory_order_relaxed) % num_shards;
+      if (session->m_EncryptShard.compare_exchange_strong(
+              shard, assigned, std::memory_order_acq_rel, std::memory_order_acquire))
+        shard = assigned;
+    }
+    if (shard >= num_shards)
+      shard %= num_shards;
+    auto& queue = *m_Shards[shard];
     if (not queue.enabled())
       return;
     const size_t pkt_count = pkts.size();
@@ -257,10 +282,13 @@ namespace llarp::iwp
 
       bool decrypted_any = false;
       uint64_t seq = maybe->seq_base;
+      const auto now = time_now_ms();
+      static constexpr size_t XMITOverhead =
+          CommandOverhead + PacketOverhead + sizeof(uint16_t) + sizeof(uint64_t) + SHORTHASHSIZE;
       for (auto& pkt : maybe->pkts)
       {
         const auto cur_seq = seq++;
-        if (not session->DecryptMessageInPlace(pkt))
+        if (not session->DecryptMessageInPlace(pkt, now))
         {
           log::error(logcat, "failed to decrypt session data from {}", session->m_RemoteAddr);
           continue;
@@ -279,8 +307,30 @@ namespace llarp::iwp
               llarp::constants::proto_version);
           continue;
         }
+        bool pre_verified = false;
+        if (pkt[PacketOverhead + 1] == Command::eXMIT and pkt.size() >= XMITOverhead)
+        {
+          const auto* pos = pkt.data() + CommandOverhead + PacketOverhead;
+          const auto sz = llarp::load_big_to_host<uint16_t>(pos);
+          if (sz > 0 and sz <= FragmentSize and (pkt.size() - XMITOverhead) == sz)
+          {
+            const auto* expected = pos + sizeof(uint16_t) + sizeof(uint64_t);
+            const std::span<const byte_t> payload(pkt.data() + XMITOverhead, sz);
+            ShortHash computed{};
+            CryptoManager::instance()->shorthash(computed, payload);
+            if (std::memcmp(computed.data(), expected, SHORTHASHSIZE) != 0)
+            {
+              log::warning(
+                  logcat, "hash mismatch for single-fragment XMIT from {}", session->m_RemoteAddr);
+              continue;
+            }
+            pre_verified = true;
+          }
+        }
         log::debug(logcat, "decrypted from {}", session->m_RemoteAddr);
-        if (session->m_PlaintextRecv.tryPushBack(Event_t{cur_seq, std::move(pkt)})
+        if (session->m_PlaintextRecv.tryPushBack(
+                Session::PlaintextEvent_t{
+                    .seq = cur_seq, .pkt = std::move(pkt), .pre_verified = pre_verified})
             == thread::QueueReturn::Success)
         {
           decrypted_any = true;
@@ -332,7 +382,17 @@ namespace llarp::iwp
     auto session = ptr.lock();
     if (not session)
       return;
-    auto& queue = *m_Shards[thread::ShardForPointer(session.get(), num_shards)];
+    size_t shard = session->m_DecryptShard.load(std::memory_order_acquire);
+    if (shard == Session::UnassignedShard)
+    {
+      const size_t assigned = m_NextShard.fetch_add(1, std::memory_order_relaxed) % num_shards;
+      if (session->m_DecryptShard.compare_exchange_strong(
+              shard, assigned, std::memory_order_acq_rel, std::memory_order_acquire))
+        shard = assigned;
+    }
+    if (shard >= num_shards)
+      shard %= num_shards;
+    auto& queue = *m_Shards[shard];
     if (not queue.enabled())
       return;
     const auto seq_base = m_Seq.fetch_add(pkts.size(), std::memory_order_relaxed);
