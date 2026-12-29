@@ -1284,11 +1284,13 @@ namespace llarp::handlers
     // this succeds for inbound convos, probably.
     if (auto maybe = GetBestConvoTagFor(to))
     {
-      if (SendToOrQueue(*maybe, pkt.ConstBuffer(), type))
+      auto raw = pkt.steal();
+      if (SendToOrQueue(*maybe, raw, type))
       {
         MarkIPActive(dst);
         return;
       }
+      pkt = net::IPPacket{std::move(raw)};
     }
     // try establishing a path to this guy
     // will fail if it's an inbound convo
@@ -1324,7 +1326,7 @@ namespace llarp::handlers
       if (pending.bringRoutePokerUp)
         co_await Router()->routePoker()->Up();
       for (auto& pkt : pending.packets)
-        ctx->SendPacketToRemote(pkt.ConstBuffer(), service::ProtocolType::Exit);
+        ctx->SendPacketToRemote(pkt.steal(), service::ProtocolType::Exit);
       co_return;
     }
     log::warning(
@@ -1364,7 +1366,7 @@ namespace llarp::handlers
     }
     for (auto& item : queue)
     {
-      if (SendToOrQueue(*maybe, item.pkt.ConstBuffer(), item.type))
+      if (SendToOrQueue(*maybe, item.pkt.steal(), item.type))
       {
         MarkIPActive(item.dst);
       }
@@ -1400,13 +1402,39 @@ namespace llarp::handlers
   {
     log::trace(logcat, "Inbound {} packet ({}B) on convo {}", t, buf.size(), tag);
     if (t == service::ProtocolType::QUIC)
-    {
       return false;
-    }
-
     if (t != service::ProtocolType::TrafficV4 && t != service::ProtocolType::TrafficV6
         && t != service::ProtocolType::Exit)
       return false;
+    net::IPPacket pkt;
+    if (not pkt.Load(buf))
+      return false;
+    return HandleInboundIPPacket(tag, std::move(pkt), t, seqno);
+  }
+
+  bool
+  TunEndpoint::HandleInboundPacket(
+      const service::ConvoTag tag,
+      std::vector<byte_t>&& buf,
+      service::ProtocolType t,
+      uint64_t seqno)
+  {
+    log::trace(logcat, "Inbound {} packet ({}B) on convo {}", t, buf.size(), tag);
+    if (t == service::ProtocolType::QUIC)
+      return false;
+    if (t != service::ProtocolType::TrafficV4 && t != service::ProtocolType::TrafficV6
+        && t != service::ProtocolType::Exit)
+      return false;
+    net::IPPacket pkt{std::move(buf)};
+    if (pkt.empty())
+      return false;
+    return HandleInboundIPPacket(tag, std::move(pkt), t, seqno);
+  }
+
+  bool
+  TunEndpoint::HandleInboundIPPacket(
+      const service::ConvoTag tag, net::IPPacket pkt, service::ProtocolType t, uint64_t seqno)
+  {
     std::variant<service::Address, RouterID> addr;
     if (auto maybe = GetEndpointWithConvoTag(tag))
     {
@@ -1415,10 +1443,6 @@ namespace llarp::handlers
     else
       return false;
     net::ipv6addr_t src, dst;
-
-    net::IPPacket pkt;
-    if (not pkt.Load(buf))
-      return false;
 
     if (m_state->m_ExitEnabled)
     {

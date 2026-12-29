@@ -789,8 +789,9 @@ TEST_CASE_METHOD(
   wrongFrame.R = 0;
   wrongFrame.T = unrelatedTag;
   llarp::Randomize(wrongFrame.F);
-  CHECK(llarp::test::run_fn(
-      ep->actor(), [&]() { return ctx->HandlePathHiddenServiceFrameFast(path, wrongFrame); }));
+  CHECK(llarp::test::run_fn(ep->actor(), [&]() {
+    return ctx->HandlePathHiddenServiceFrameFast(path, std::move(wrongFrame));
+  }));
   CHECK(ep->m_SendQueue.empty());
   CHECK(ep->HasConvoTag(unrelatedTag));
   CHECK(ep->HasConvoTag(ctx->currentConvoTag));
@@ -801,8 +802,9 @@ TEST_CASE_METHOD(
   matchFrame.R = 0;
   matchFrame.T = ctx->currentConvoTag;
   llarp::Randomize(matchFrame.F);
-  CHECK(llarp::test::run_fn(
-      ep->actor(), [&]() { return ctx->HandlePathHiddenServiceFrameFast(path, matchFrame); }));
+  CHECK(llarp::test::run_fn(ep->actor(), [&]() {
+    return ctx->HandlePathHiddenServiceFrameFast(path, std::move(matchFrame));
+  }));
   auto sent = ep->m_SendQueue.drain();
   REQUIRE(sent.size() == 1);
   CHECK(sent[0].first->T.R == 1);
@@ -849,12 +851,13 @@ TEST_CASE_METHOD(
   forged.T = ctx->currentConvoTag;
   llarp::Randomize(forged.F);
   llarp::Randomize(forged.N);
-  llarp::test::run_fn(ep->actor(), [&]() { ctx->HandlePathHiddenServiceFrameFast(path, forged); });
+  llarp::service::ProtocolFrame forgedReset = forged;
+  llarp::test::run_fn(
+      ep->actor(), [&]() { ctx->HandlePathHiddenServiceFrameFast(path, std::move(forged)); });
   llarp::test::wait_idle(ep->actor());
   CHECK_FALSE(ctx->ShouldKeepAlive(now + ctx->sendTimeout));
 
   // Forged R=1 frame must not update inbound traffic state either.
-  llarp::service::ProtocolFrame forgedReset = forged;
   forgedReset.R = 1;
   llarp::test::run_on(ep->actor(), ctx->HandleHiddenServiceFrame(path, forgedReset));
   CHECK_FALSE(ctx->ShouldKeepAlive(now + ctx->sendTimeout));

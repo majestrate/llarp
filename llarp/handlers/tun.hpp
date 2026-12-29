@@ -112,6 +112,13 @@ namespace llarp::handlers
         service::ProtocolType t,
         uint64_t seqno) override;
 
+    bool
+    HandleInboundPacket(
+        const service::ConvoTag tag,
+        std::vector<byte_t>&& pkt,
+        service::ProtocolType t,
+        uint64_t seqno) override;
+
     /// handle inbound traffic
     bool
     HandleWriteIPPacket(
@@ -208,6 +215,10 @@ namespace llarp::handlers
     std::unordered_map<net::ipv6addr_t, service::Address> m_ExitIPToExitAddress;
 
    private:
+    bool
+    HandleInboundIPPacket(
+        const service::ConvoTag tag, net::IPPacket pkt, service::ProtocolType t, uint64_t seqno);
+
     /// given an ip address that is not mapped locally find the address it shall be forwarded to
     /// optionally provide a custom selection strategy, if none is provided it will choose a
     /// random entry from the available choices

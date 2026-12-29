@@ -91,6 +91,9 @@ namespace llarp::service
     void
     SendPacketToRemote(std::span<const byte_t>, ProtocolType t) override;
 
+    void
+    SendPacketToRemote(std::vector<byte_t>&& buf, ProtocolType t);
+
     bool
     ShouldBuildMore(llarp_time_t now) const override;
 
@@ -126,11 +129,10 @@ namespace llarp::service
     HandleHiddenServiceFrame(path::Path_ptr p, ProtocolFrame frame);
 
     runtime::Task<bool>
-    HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame) override;
+    HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& frame) override;
 
     bool
-    HandlePathHiddenServiceFrameFast(
-        path::Path_ptr p, const service::ProtocolFrame& frame) override;
+    HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& frame) override;
 
     std::string
     Name() const override;

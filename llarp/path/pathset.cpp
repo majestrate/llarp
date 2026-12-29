@@ -24,13 +24,13 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  PathSet::HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&)
+  PathSet::HandlePathHiddenServiceFrame(Path_ptr, service::ProtocolFrame&&)
   {
     return runtime::make_ready_task(false);
   }
 
   bool
-  PathSet::HandlePathHiddenServiceFrameFast(Path_ptr, const service::ProtocolFrame&)
+  PathSet::HandlePathHiddenServiceFrameFast(Path_ptr, service::ProtocolFrame&&)
   {
     return false;
   }

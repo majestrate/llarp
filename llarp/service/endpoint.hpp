@@ -203,13 +203,13 @@ namespace llarp::service
     HandleHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame msg);
 
     runtime::Task<bool>
-    HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& msg) override;
+    HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& msg) override;
 
     bool
-    HandlePathHiddenServiceFrameFast(path::Path_ptr p, const service::ProtocolFrame& msg) override;
+    HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& msg) override;
 
     bool
-    TryFastHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame);
+    TryFastHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame& frame);
 
     /// sets how we authenticate with remote address
     void
@@ -243,6 +243,11 @@ namespace llarp::service
     virtual bool
     HandleInboundPacket(
         const ConvoTag tag, std::span<const byte_t> pkt, ProtocolType t, uint64_t seqno) = 0;
+
+    /// zero-copy overload for owned inbound packet buffers
+    virtual bool
+    HandleInboundPacket(
+        const ConvoTag tag, std::vector<byte_t>&& pkt, ProtocolType t, uint64_t seqno);
 
     // virtual bool
     // HandleWriteIPPacket(std::span<const byte_t> pkt,
@@ -463,6 +468,12 @@ namespace llarp::service
     bool
     SendToOrQueue(ConvoTag tag, std::span<const byte_t> payload, ProtocolType t) override;
 
+    virtual bool
+    SendToOrQueue(ConvoTag tag, std::vector<byte_t>& payload, ProtocolType t);
+
+    bool
+    SendToOrQueue(ConvoTag tag, std::vector<byte_t>&& payload, ProtocolType t);
+
     // Send a to (or queues for sending) to either an address or router id
     bool
     SendToOrQueue(
@@ -470,13 +481,23 @@ namespace llarp::service
         std::span<const byte_t> payload,
         ProtocolType t);
 
+    bool
+    SendToOrQueue(
+        const std::variant<Address, RouterID>& addr, std::vector<byte_t>&& payload, ProtocolType t);
+
     // Sends to (or queues for sending) to a remote client
     bool
     SendToOrQueue(const Address& addr, std::span<const byte_t> payload, ProtocolType t);
 
+    bool
+    SendToOrQueue(const Address& addr, std::vector<byte_t>&& payload, ProtocolType t);
+
     // Sends to (or queues for sending) to a router
     bool
     SendToOrQueue(const RouterID& addr, std::span<const byte_t> payload, ProtocolType t);
+
+    bool
+    SendToOrQueue(const RouterID& addr, std::vector<byte_t>&& payload, ProtocolType t);
 
     std::optional<AuthInfo>
     MaybeGetAuthInfoForEndpoint(service::Address addr);

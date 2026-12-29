@@ -298,8 +298,7 @@ namespace llarp::path
         const routing::UpdateExitVerifyMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
-    HandleTransferTrafficMessage(
-        const routing::TransferTrafficMessage& msg, AbstractRouter* r) override;
+    HandleTransferTrafficMessage(routing::TransferTrafficMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
     HandleUpdateExitMessage(const routing::UpdateExitMessage& msg, AbstractRouter* r) override;
@@ -327,7 +326,7 @@ namespace llarp::path
     HandlePathTransferMessage(const routing::PathTransferMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
-    HandleHiddenServiceFrame(const service::ProtocolFrame& frame) override;
+    HandleHiddenServiceFrame(service::ProtocolFrame&& frame) override;
 
     bool
     HandleGotIntroMessage(const dht::GotIntroMessage& msg);

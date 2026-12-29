@@ -1519,16 +1519,16 @@ namespace llarp::service
   }
 
   runtime::Task<bool>
-  Endpoint::HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& msg)
+  Endpoint::HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& msg)
   {
-    m_Actor.dispatch([self = GetSelf(), this, p = std::move(p), msg]() mutable {
-      return HandleHiddenServiceFrame(std::move(p), std::move(msg));
+    m_Actor.dispatch([self = GetSelf(), this, p = std::move(p), m = std::move(msg)]() mutable {
+      return HandleHiddenServiceFrame(std::move(p), std::move(m));
     });
-    co_return true;
+    return runtime::make_ready_task(true);
   }
 
   bool
-  Endpoint::TryFastHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame)
+  Endpoint::TryFastHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame& frame)
   {
     if (frame.R or frame.T.IsZero())
       return false;
@@ -1545,19 +1545,25 @@ namespace llarp::service
 
     auto ticket = AllocateRecvTicket(frame.T);
     ProtocolFrame::SpawnFastDecrypt(
-        Loop(), std::move(p), frame, std::move(shared), std::move(si), this, std::move(ticket));
+        Loop(),
+        std::move(p),
+        std::move(frame),
+        std::move(shared),
+        std::move(si),
+        this,
+        std::move(ticket));
     return true;
   }
 
   bool
-  Endpoint::HandlePathHiddenServiceFrameFast(path::Path_ptr p, const service::ProtocolFrame& msg)
+  Endpoint::HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& msg)
   {
     if (not m_Actor.on_actor())
       return false;
     if (TryFastHiddenServiceFrame(p, msg))
       return true;
-    m_Actor.dispatch([self = GetSelf(), this, p = std::move(p), msg]() mutable {
-      return HandleHiddenServiceFrame(std::move(p), std::move(msg));
+    m_Actor.dispatch([self = GetSelf(), this, p = std::move(p), m = std::move(msg)]() mutable {
+      return HandleHiddenServiceFrame(std::move(p), std::move(m));
     });
     return true;
   }
@@ -1750,6 +1756,13 @@ namespace llarp::service
   }
 
   bool
+  Endpoint::HandleInboundPacket(
+      const ConvoTag tag, std::vector<byte_t>&& pkt, ProtocolType t, uint64_t seqno)
+  {
+    return HandleInboundPacket(tag, std::span<const byte_t>{pkt}, t, seqno);
+  }
+
+  bool
   Endpoint::ProcessDataMessage(std::shared_ptr<ProtocolMessage> msg)
   {
     if ((msg->proto == ProtocolType::Exit
@@ -1768,7 +1781,7 @@ namespace llarp::service
       }
       if (m_Actor.on_actor() and m_InboundTrafficQueue.empty())
       {
-        if (HandleInboundPacket(msg->tag, msg->payload, msg->proto, msg->seqno))
+        if (HandleInboundPacket(msg->tag, std::move(msg->payload), msg->proto, msg->seqno))
           ConvoTagRX(msg->tag);
         else
           log::warning(logcat, "Failed to handle inbound message");
@@ -2399,6 +2412,43 @@ namespace llarp::service
     return false;
   }
 
+  bool
+  Endpoint::SendToOrQueue(ConvoTag tag, std::vector<byte_t>& pkt, ProtocolType t)
+  {
+    if (tag.IsZero())
+    {
+      log::warning(logcat, "SendToOrQueue failed: convo tag is zero");
+      return false;
+    }
+    log::debug(logcat, "{} send {} bytes on T={}", Name(), pkt.size(), tag);
+    if (auto maybe = GetEndpointWithConvoTag(tag))
+    {
+      if (auto* ptr = std::get_if<Address>(&*maybe))
+      {
+        if (*ptr == m_Identity.pub.Addr())
+        {
+          ConvoTagTX(tag);
+          m_state->m_Router->TriggerPump();
+          if (not HandleInboundPacket(tag, std::move(pkt), t, 0))
+            return false;
+          ConvoTagRX(tag);
+          return true;
+        }
+      }
+      if (not SendToOrQueue(*maybe, std::move(pkt), t))
+        return false;
+      return true;
+    }
+    log::debug(logcat, "SendToOrQueue failed: no endpoint for convo tag {}", tag);
+    return false;
+  }
+
+  bool
+  Endpoint::SendToOrQueue(ConvoTag tag, std::vector<byte_t>&& pkt, ProtocolType t)
+  {
+    return SendToOrQueue(tag, pkt, t);
+  }
+
   runtime::Task<void>
   Endpoint::SendToSNodeAsync(RouterID addr, std::shared_ptr<net::IPPacket> pkt, ProtocolType t)
   {
@@ -2425,6 +2475,19 @@ namespace llarp::service
     return true;
   }
 
+  bool
+  Endpoint::SendToOrQueue(const RouterID& addr, std::vector<byte_t>&& buf, ProtocolType t)
+  {
+    log::trace(logcat, "SendToOrQueue: sending to snode {}", addr);
+    auto pkt = std::make_shared<net::IPPacket>(std::move(buf));
+    if (pkt->empty())
+      return false;
+    m_Actor.dispatch([this, addr, pkt = std::move(pkt), t]() mutable {
+      return SendToSNodeAsync(addr, std::move(pkt), t);
+    });
+    return true;
+  }
+
   runtime::Task<void>
   Endpoint::Pump(llarp_time_t now)
   {
@@ -2441,7 +2504,7 @@ namespace llarp::service
                return a->seqno < b->seqno;
              }))
     {
-      const auto& msg = *msg_ptr;
+      auto& msg = *msg_ptr;
       log::debug(
           logcat,
           "{} handle inbound packet on {} {} bytes seqno={}",
@@ -2449,7 +2512,7 @@ namespace llarp::service
           msg.tag,
           msg.payload.size(),
           msg.seqno);
-      if (HandleInboundPacket(msg.tag, msg.payload, msg.proto, msg.seqno))
+      if (HandleInboundPacket(msg.tag, std::move(msg.payload), msg.proto, msg.seqno))
       {
         ConvoTagRX(msg.tag);
       }
@@ -2829,7 +2892,7 @@ namespace llarp::service
           return false;
         }
         auto& msg = chunk.emplace_back();
-        msg.PutBuffer(src.front().payload);
+        msg.PutBuffer(std::move(src.front().payload));
         msg.proto = src.front().protocol;
         msg.introReply = item.path->intro;
         msg.sender = m_Identity.pub;
@@ -3063,7 +3126,7 @@ namespace llarp::service
       if (auto itr = m_state->m_PendingTraffic.find(remote); itr != m_state->m_PendingTraffic.end())
       {
         for (auto& pending : itr->second)
-          ctx->SendPacketToRemote(pending.Buffer(), pending.protocol);
+          ctx->SendPacketToRemote(std::move(pending.payload), pending.protocol);
       }
     }
     else
@@ -3075,6 +3138,17 @@ namespace llarp::service
 
   bool
   Endpoint::SendToOrQueue(const Address& remote, std::span<const byte_t> data, ProtocolType t)
+  {
+    if (data.empty())
+    {
+      log::trace(logcat, "SendToOrQueue: dropping because data is empty");
+      return false;
+    }
+    return SendToOrQueue(remote, std::vector<byte_t>{data.begin(), data.end()}, t);
+  }
+
+  bool
+  Endpoint::SendToOrQueue(const Address& remote, std::vector<byte_t>&& data, ProtocolType t)
   {
     log::trace(logcat, "SendToOrQueue: sending to address {}", remote);
     if (data.empty())
@@ -3096,7 +3170,7 @@ namespace llarp::service
         TriggerTrafficFlush();
         return false;
       }
-      pending.emplace_back(data, t);
+      pending.emplace_back(std::move(data), t);
       TriggerTrafficFlush();
       return true;
     }
@@ -3120,7 +3194,7 @@ namespace llarp::service
       if (itr->second->ReadyToSend())
       {
         log::trace(logcat, "Found an outbound session to use to reach {}", remote);
-        itr->second->SendPacketToRemote(data, t);
+        itr->second->SendPacketToRemote(std::move(data), t);
         return true;
       }
     }
@@ -3135,7 +3209,7 @@ namespace llarp::service
       ++m_PendingTrafficDrops;
       return false;
     }
-    pending.emplace_back(data, t);
+    pending.emplace_back(std::move(data), t);
     if ((m_Actor.on_actor() or m_Actor.running())
         and m_PendingOutboundFlushes.insert(remote).second)
     {
@@ -3187,6 +3261,13 @@ namespace llarp::service
       const std::variant<Address, RouterID>& addr, std::span<const byte_t> data, ProtocolType t)
   {
     return var::visit([&](auto& addr) { return SendToOrQueue(addr, data, t); }, addr);
+  }
+
+  bool
+  Endpoint::SendToOrQueue(
+      const std::variant<Address, RouterID>& addr, std::vector<byte_t>&& data, ProtocolType t)
+  {
+    return var::visit([&](auto& addr) { return SendToOrQueue(addr, std::move(data), t); }, addr);
   }
 
   bool

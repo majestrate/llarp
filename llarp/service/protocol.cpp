@@ -24,6 +24,13 @@ namespace llarp::service
   ProtocolMessage::ProtocolMessage(const ConvoTag& t) : tag(t)
   {}
 
+  ProtocolMessage::ProtocolMessage(const ProtocolMessage&) = default;
+  ProtocolMessage::ProtocolMessage(ProtocolMessage&&) noexcept = default;
+  ProtocolMessage&
+  ProtocolMessage::operator=(const ProtocolMessage&) = default;
+  ProtocolMessage&
+  ProtocolMessage::operator=(ProtocolMessage&&) noexcept = default;
+
   ProtocolMessage::~ProtocolMessage() = default;
 
   void
@@ -32,6 +39,12 @@ namespace llarp::service
     payload.resize(buf.size());
     if (not buf.empty())
       memcpy(payload.data(), buf.data(), buf.size());
+  }
+
+  void
+  ProtocolMessage::PutBuffer(std::vector<byte_t>&& buf) noexcept
+  {
+    payload = std::move(buf);
   }
 
   bool
@@ -79,53 +92,220 @@ namespace llarp::service
     return std::vector<char>{view.begin(), view.end()};
   }
 
+  ProtocolPayload::ProtocolPayload() = default;
+
+  ProtocolPayload::ProtocolPayload(const byte_t* buf, size_t sz)
+  {
+    if (sz <= MaxSize)
+    {
+      if (buf)
+        _buf.assign(buf, buf + sz);
+      else
+        _buf.assign(sz, byte_t{0});
+    }
+  }
+
+  ProtocolPayload::ProtocolPayload(const ProtocolPayload&) = default;
+  ProtocolPayload::ProtocolPayload(ProtocolPayload&&) noexcept = default;
+  ProtocolPayload&
+  ProtocolPayload::operator=(const ProtocolPayload&) = default;
+  ProtocolPayload&
+  ProtocolPayload::operator=(ProtocolPayload&&) noexcept = default;
+  ProtocolPayload::~ProtocolPayload() = default;
+
+  ProtocolPayload&
+  ProtocolPayload::operator=(std::span<const byte_t> buf)
+  {
+    if (buf.size() <= MaxSize)
+      _buf.assign(buf.begin(), buf.end());
+    else
+      _buf.clear();
+    return *this;
+  }
+
+  ProtocolPayload&
+  ProtocolPayload::operator=(std::vector<byte_t>&& buf)
+  {
+    if (buf.size() <= MaxSize)
+      _buf = std::move(buf);
+    else
+      _buf.clear();
+    return *this;
+  }
+
+  void
+  ProtocolPayload::Clear()
+  {
+    if (not _buf.empty())
+    {
+      llarp::Zero(_buf);
+      _buf.clear();
+    }
+  }
+
+  byte_t*
+  ProtocolPayload::data() noexcept
+  {
+    return _buf.data();
+  }
+
+  const byte_t*
+  ProtocolPayload::data() const noexcept
+  {
+    return _buf.data();
+  }
+
+  size_t
+  ProtocolPayload::size() const noexcept
+  {
+    return _buf.size();
+  }
+
+  bool
+  ProtocolPayload::empty() const noexcept
+  {
+    return _buf.empty();
+  }
+
+  byte_t*
+  ProtocolPayload::begin() noexcept
+  {
+    return _buf.data();
+  }
+
+  byte_t*
+  ProtocolPayload::end() noexcept
+  {
+    return _buf.data() + _buf.size();
+  }
+
+  const byte_t*
+  ProtocolPayload::begin() const noexcept
+  {
+    return _buf.data();
+  }
+
+  const byte_t*
+  ProtocolPayload::end() const noexcept
+  {
+    return _buf.data() + _buf.size();
+  }
+
+  std::span<byte_t>
+  ProtocolPayload::Buffer() noexcept
+  {
+    return _buf;
+  }
+
+  ProtocolFrame::ProtocolFrame() : IMessage{}
+  {
+    Clear();
+  }
+
+  ProtocolFrame::ProtocolFrame(const ProtocolFrame& other)
+      : IMessage{other}
+      , C(other.C)
+      , D(other.D)
+      , R(other.R)
+      , N(other.N)
+      , Z(other.Z)
+      , F(other.F)
+      , T(other.T)
+  {
+    S = other.S;
+    version = other.version;
+  }
+
+  ProtocolFrame::ProtocolFrame(ProtocolFrame&& other) noexcept
+      : IMessage{std::move(other)}
+      , C(other.C)
+      , D(std::move(other.D))
+      , R(other.R)
+      , N(other.N)
+      , Z(other.Z)
+      , F(other.F)
+      , T(other.T)
+  {}
+
   ProtocolFrame::~ProtocolFrame() = default;
+
+  void
+  ProtocolFrame::Clear()
+  {
+    Zero(C);
+    D.Clear();
+    F.Zero();
+    T.Zero();
+    N.Zero();
+    Z.Zero();
+    R = 0;
+    version = constants::proto_version;
+  }
+
+  namespace
+  {
+    bool
+    DecryptPayloadBufferInto(
+        std::span<byte_t> buf,
+        const KeyExchangeNonce& nonce,
+        const SharedSecret& sharedkey,
+        std::vector<ProtocolMessage>& msgs)
+    {
+      if (buf.empty())
+        return false;
+      TunnelNonce n{};
+      MemWipe wipe{&n};
+      static_assert(KeyExchangeNonce::SIZE == n.size());
+      std::ranges::copy(nonce, n.begin());
+      CryptoManager::instance()->xchacha20(buf, sharedkey, n);
+      auto read = span_const_cast(buf);
+      try
+      {
+        if (buf[0] == 'd')
+        {
+          auto& msg = msgs.emplace_back();
+          serialize::Decode(read, msg);
+          return true;
+        }
+        if (buf[0] == 'l')
+        {
+          bt_list_consumer list{read};
+          while (not list.is_finished())
+          {
+            auto nested = list.consume_dict_consumer();
+            serialize::BEncode::decode(nested, msgs.emplace_back());
+          }
+          return true;
+        }
+      }
+      catch (const std::exception&)
+      {
+        return false;
+      }
+      return false;
+    }
+  }  // namespace
 
   bool
   ProtocolFrame::DecryptPayloadInto(
       const SharedSecret& sharedkey, std::vector<ProtocolMessage>& msgs) const
   {
     Encrypted_t tmp = D;
-    auto buf = tmp.Buffer();
-    if (buf.empty())
-      return false;
-    TunnelNonce n{};
-    MemWipe wipe{&n};
-    static_assert(decltype(N)::SIZE == n.size());
-    std::ranges::copy(N, n.begin());
-    CryptoManager::instance()->xchacha20(buf, sharedkey, n);
-    auto read = span_const_cast(buf);
-    try
-    {
-      if (buf[0] == 'd')
-      {
-        auto& msg = msgs.emplace_back();
-        serialize::Decode(read, msg);
-        return true;
-      }
-      if (buf[0] == 'l')
-      {
-        bt_list_consumer list{read};
-        while (not list.is_finished())
-        {
-          auto nested = list.consume_dict_consumer();
-          serialize::BEncode::decode(nested, msgs.emplace_back());
-        }
-        return true;
-      }
-    }
-    catch (const std::exception&)
-    {
-      return false;
-    }
-    return false;
+    return DecryptPayloadBufferInto(tmp.Buffer(), N, sharedkey, msgs);
+  }
+
+  bool
+  ProtocolFrame::DecryptPayloadInPlaceInto(
+      const SharedSecret& sharedkey, std::vector<ProtocolMessage>& msgs)
+  {
+    return DecryptPayloadBufferInto(D.Buffer(), N, sharedkey, msgs);
   }
 
   bool
   ProtocolFrame::Sign(const Identity& localIdent)
   {
     Z.Zero();
-    std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
+    std::array<byte_t, constants::service_proto_frame_max_size> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     // encode
@@ -148,7 +328,7 @@ namespace llarp::service
   ProtocolFrame::EncryptAndSign(
       const ProtocolMessage& msg, const SharedSecret& sessionKey, const Identity& localIdent)
   {
-    std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
+    std::array<byte_t, constants::service_proto_frame_max_size> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     // encode message
@@ -203,10 +383,20 @@ namespace llarp::service
   ProtocolFrame::EncryptAndSign(
       std::deque<ProtocolMessage>& msgs, const SharedSecret& sessionKey, const Identity& localIdent)
   {
+    if (msgs.empty())
+      return false;
+    if (msgs.size() == 1)
     {
-      std::array<byte_t, constants::service_proto_message_max_size> tmp{};
-      std::array<byte_t, constants::service_proto_message_max_size> item_tmp{};
-      bt_list_producer out{reinterpret_cast<char*>(tmp.data()), tmp.size()};
+      if (not EncryptAndSign(msgs.front(), sessionKey, localIdent))
+        return false;
+      msgs.pop_front();
+      return true;
+    }
+    std::array<byte_t, constants::service_proto_frame_max_size> tmp;
+    {
+      std::array<byte_t, constants::service_proto_message_max_size> item_tmp;
+      bt_list_producer out{
+          reinterpret_cast<char*>(tmp.data()), constants::service_proto_message_max_size};
       while (not msgs.empty())
       {
         auto& msg = msgs.front();
@@ -221,7 +411,7 @@ namespace llarp::service
           break;
         }
         const auto encoded = llarp::span_consumed(item_storage, item_buf);
-        if (out.view().size() + encoded.size() > tmp.size())
+        if (out.view().size() + encoded.size() > constants::service_proto_message_max_size)
           break;
         out.append_encoded(
             std::string_view{reinterpret_cast<const char*>(encoded.data()), encoded.size()});
@@ -244,7 +434,6 @@ namespace llarp::service
       Z.Zero();
     }
     {
-      std::array<uint8_t, constants::service_proto_frame_max_size> tmp{};
       auto buf_storage = std::span<byte_t>(tmp);
       auto buf = buf_storage;
       // encode frame
@@ -345,15 +534,15 @@ namespace llarp::service
       auto crypto = CryptoManager::instance();
       SharedSecret K;
       SharedSecret sharedKey;
-      // copy
-      ProtocolFrame frame(self->frame);
+      // copy ciphertext only (C is 1 KiB and untouched) so self->frame.Verify can run on original D
+      ProtocolPayload payload_copy = self->frame.D;
       if (!crypto->pqe_decrypt(self->frame.C, K, pq_keypair_to_secret(self->m_LocalIdentity.pq)))
       {
         log::error(logcat, "pqke failed C={}", self->frame.C);
         return;
       }
       // decrypt
-      auto buf = frame.D.Buffer();
+      auto buf = payload_copy.Buffer();
       if (buf.empty())
         return;
       {
@@ -522,6 +711,9 @@ namespace llarp::service
   ProtocolFrame&
   ProtocolFrame::operator=(const ProtocolFrame& other)
   {
+    if (this == &other)
+      return *this;
+    IMessage::operator=(other);
     C = other.C;
     D = other.D;
     F = other.F;
@@ -531,6 +723,22 @@ namespace llarp::service
     R = other.R;
     S = other.S;
     version = other.version;
+    return *this;
+  }
+
+  ProtocolFrame&
+  ProtocolFrame::operator=(ProtocolFrame&& other) noexcept
+  {
+    if (this == &other)
+      return *this;
+    IMessage::operator=(std::move(other));
+    C = other.C;
+    D = std::move(other.D);
+    F = other.F;
+    N = other.N;
+    Z = other.Z;
+    T = other.T;
+    R = other.R;
     return *this;
   }
 
@@ -563,7 +771,7 @@ namespace llarp::service
       {
         log::error(logcat, "Signature failure from {}", si.Addr());
       }
-      else if (not frame.DecryptPayloadInto(shared, rawMsgs))
+      else if (not frame.DecryptPayloadInPlaceInto(shared, rawMsgs))
       {
         log::error(logcat, "failed to decrypt message from {}", si.Addr());
         ok = false;
@@ -739,6 +947,12 @@ namespace llarp::service
         && S == other.S && version == other.version;
   }
 
+  bool
+  ProtocolFrame::operator!=(const ProtocolFrame& other) const
+  {
+    return not(*this == other);
+  }
+
   size_t
   ProtocolFrame::overhead() const noexcept
   {
@@ -774,33 +988,26 @@ namespace llarp::service
   bool
   ProtocolFrame::Verify(const ServiceInfo& svc) const
   {
-    ProtocolFrame copy(*this);
-    // save signature
-    // zero out signature for verify
-    copy.Z.Zero();
-    // serialize
-    std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
+    // Serialize directly with zeroed signature without copying ProtocolFrame (~3.3 KiB) or
+    // zero-initializing the 4 KiB stack serialization buffer.
+    std::array<byte_t, constants::service_proto_frame_max_size> tmp;
     try
     {
-      serialize::Encode(buf, copy);
+      bt_dict_producer out{reinterpret_cast<char*>(tmp.data()), tmp.size()};
+      serialize::BEncode::encode(out, *this, true);
+      const auto view = out.view<byte_t>();
+      return svc.Verify(view, Z);
     }
     catch (const std::exception&)
     {
       log::error(logcat, "bencode fail");
       return false;
     }
-
-    // rewind buffer
-    buf = llarp::span_consumed(buf_storage, buf);
-    // verify
-    return svc.Verify(buf, Z);
   }
 
   runtime::Task<bool>
-  ProtocolFrame::HandleMessage(routing::IMessageHandler* h, AbstractRouter* /*r*/) const
+  ProtocolFrame::HandleMessage(routing::IMessageHandler* h, AbstractRouter* /*r*/)
   {
-    co_return co_await h->HandleHiddenServiceFrame(*this);
+    return h->HandleHiddenServiceFrame(std::move(*this));
   }
 }  // namespace llarp::service

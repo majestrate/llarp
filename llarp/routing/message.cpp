@@ -3,6 +3,13 @@
 
 namespace llarp::routing
 {
+  IMessage::IMessage(const IMessage&) = default;
+  IMessage::IMessage(IMessage&&) noexcept = default;
+  IMessage&
+  IMessage::operator=(const IMessage&) = default;
+  IMessage&
+  IMessage::operator=(IMessage&&) noexcept = default;
+
   size_t
   IMessage::total_size() const noexcept
   {

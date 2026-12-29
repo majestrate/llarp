@@ -71,7 +71,7 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  TransitHop::HandleHiddenServiceFrame(const service::ProtocolFrame& /*frame*/)
+  TransitHop::HandleHiddenServiceFrame(service::ProtocolFrame&& /*frame*/)
   {
     /// TODO: implement me
     log::warning(logcat, "Got hidden service data on transit hop");
@@ -169,7 +169,7 @@ namespace llarp::path
     if (!IsEndpoint(r->PublicKey()))
       return runtime::make_ready_task(false);
 
-    std::array<byte_t, MAX_LINK_MSG_SIZE - 128> tmp{};
+    std::array<byte_t, MAX_LINK_MSG_SIZE - 128> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     try
@@ -943,27 +943,29 @@ namespace llarp::path
 
   runtime::Task<bool>
   TransitHop::HandleTransferTrafficMessage(
-      const llarp::routing::TransferTrafficMessage& msg, AbstractRouter* r)
+      llarp::routing::TransferTrafficMessage& msg, AbstractRouter* r)
   {
     auto endpoint = r->exitContext().FindEndpointForPath(info.rxID);
     if (endpoint)
     {
       bool sent = true;
-      for (const auto& pkt : msg.X)
+      for (auto& pkt : msg.X)
       {
         // check short packet buffer
         if (pkt.size() <= 8)
           continue;
         auto counter = llarp::load_big_to_host<uint64_t>(pkt.data());
-        std::vector<byte_t> buf{pkt.data() + 8, pkt.data() + pkt.size()};
+        const size_t payload_sz = pkt.size() - 8;
+        std::memmove(pkt.data(), pkt.data() + 8, payload_sz);
+        pkt.resize(payload_sz);
         if (IsTunnelECNMarked(msg.tunnel_flags))
         {
-          net::IPPacket ip{std::move(buf)};
+          net::IPPacket ip{std::move(pkt)};
           if (not ip.ApplyTunnelECN(true))
             continue;
-          buf = ip.steal();
+          pkt = ip.steal();
         }
-        sent = endpoint->QueueOutboundTraffic(info.rxID, std::move(buf), counter, msg.protocol)
+        sent = endpoint->QueueOutboundTraffic(info.rxID, std::move(pkt), counter, msg.protocol)
             and sent;
       }
       co_return sent;

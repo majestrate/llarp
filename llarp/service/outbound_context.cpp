@@ -251,19 +251,18 @@ namespace llarp::service
   }
 
   runtime::Task<bool>
-  OutboundContext::HandlePathHiddenServiceFrame(
-      path::Path_ptr p, const service::ProtocolFrame& frame)
+  OutboundContext::HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& frame)
   {
     auto& epActor = m_Endpoint->actor();
-    epActor.dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
-      return self->HandleHiddenServiceFrame(std::move(p), std::move(frame));
+    epActor.dispatch([self = shared_from_this(), p = std::move(p), f = std::move(frame)]() mutable {
+      return self->HandleHiddenServiceFrame(std::move(p), std::move(f));
     });
-    co_return true;
+    return runtime::make_ready_task(true);
   }
 
   bool
   OutboundContext::HandlePathHiddenServiceFrameFast(
-      path::Path_ptr p, const service::ProtocolFrame& frame)
+      path::Path_ptr p, service::ProtocolFrame&& frame)
   {
     auto& epActor = m_Endpoint->actor();
     if (not epActor.on_actor())
@@ -272,8 +271,8 @@ namespace llarp::service
       return true;
     if (not AwaitingAuth() and m_Endpoint->TryFastHiddenServiceFrame(p, frame))
       return true;
-    epActor.dispatch([self = shared_from_this(), p = std::move(p), frame]() mutable {
-      return self->HandleHiddenServiceFrame(std::move(p), std::move(frame));
+    epActor.dispatch([self = shared_from_this(), p = std::move(p), f = std::move(frame)]() mutable {
+      return self->HandleHiddenServiceFrame(std::move(p), std::move(f));
     });
     return true;
   }
@@ -997,7 +996,13 @@ namespace llarp::service
   void
   OutboundContext::SendPacketToRemote(std::span<const byte_t> buf, service::ProtocolType t)
   {
-    m_WriteQueues[t].emplace_back(buf.begin(), buf.end());
+    SendPacketToRemote(std::vector<byte_t>{buf.begin(), buf.end()}, t);
+  }
+
+  void
+  OutboundContext::SendPacketToRemote(std::vector<byte_t>&& buf, service::ProtocolType t)
+  {
+    m_WriteQueues[t].emplace_back(std::move(buf));
     if (not m_SendScheduled.exchange(true, std::memory_order_acq_rel))
     {
       auto& epActor = m_Endpoint->actor();

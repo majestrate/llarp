@@ -153,10 +153,9 @@ namespace llarp::serialize
       while (not list.is_finished())
       {
         auto bytes = list.consume_bytespan();
-        auto& pkt = msg.X.emplace_back();
-        pkt = bytes;
-        if (pkt.size() != bytes.size())
+        if (bytes.size() > routing::TransferTrafficMessage::MaxEntrySize)
           throw bt_deserialize_invalid{"transfer traffic payload too large"};
+        msg.X.emplace_back(bytes.begin(), bytes.end());
       }
     }
   }
@@ -416,7 +415,7 @@ namespace llarp::serialize
   }
 
   void
-  BEncode::encode(bt_dict_producer& out, const service::ProtocolFrame& frame)
+  BEncode::encode(bt_dict_producer& out, const service::ProtocolFrame& frame, bool is_unsigned)
   {
     out.append("A", "H");
     if (not IsZero(frame.C))
@@ -431,7 +430,15 @@ namespace llarp::serialize
     if (not frame.T.IsZero())
       out.append("T", frame.T);
     out.append("V", frame.version);
-    out.append("Z", frame.Z);
+    if (is_unsigned)
+    {
+      static constexpr Signature ZeroSig{};
+      out.append("Z", ZeroSig);
+    }
+    else
+    {
+      out.append("Z", frame.Z);
+    }
   }
 
   void
@@ -471,19 +478,20 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const routing::IMessage& msg)
   {
-    if (const auto* m = dynamic_cast<const routing::DataDiscardMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::PathConfirmMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::PathLatencyMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::PathTransferMessage*>(&msg))
+    // Check hot data-plane routing message types first to avoid cascading RTTI checks.
+    if (const auto* m = dynamic_cast<const routing::PathTransferMessage*>(&msg))
       encode(out, *m);
     else if (const auto* m = dynamic_cast<const routing::TransferTrafficMessage*>(&msg))
       encode(out, *m);
+    else if (const auto* m = dynamic_cast<const service::ProtocolFrame*>(&msg))
+      encode(out, *m);
+    else if (const auto* m = dynamic_cast<const routing::PathLatencyMessage*>(&msg))
+      encode(out, *m);
     else if (const auto* m = dynamic_cast<const routing::DHTMessage*>(&msg))
       encode(out, *m);
-    else if (const auto* m = dynamic_cast<const service::ProtocolFrame*>(&msg))
+    else if (const auto* m = dynamic_cast<const routing::DataDiscardMessage*>(&msg))
+      encode(out, *m);
+    else if (const auto* m = dynamic_cast<const routing::PathConfirmMessage*>(&msg))
       encode(out, *m);
     else if (const auto* m = dynamic_cast<const routing::ObtainExitMessage*>(&msg))
       encode(out, *m);

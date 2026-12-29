@@ -158,12 +158,12 @@ namespace llarp::path
 
     /// called when a path receives an inbound hidden service ProtocolFrame
     virtual runtime::Task<bool>
-    HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&);
+    HandlePathHiddenServiceFrame(Path_ptr, service::ProtocolFrame&&);
 
     /// Synchronous fast path for inbound hidden service ProtocolFrames when already on
     /// the path's owning actor. Returns true if handled.
     virtual bool
-    HandlePathHiddenServiceFrameFast(Path_ptr, const service::ProtocolFrame&);
+    HandlePathHiddenServiceFrameFast(Path_ptr, service::ProtocolFrame&&);
 
     /// called when a path receives exit traffic
     virtual bool

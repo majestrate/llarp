@@ -8,9 +8,11 @@ namespace llarp::routing
   PathLatencyMessage::PathLatencyMessage() = default;
 
   runtime::Task<bool>
-  PathLatencyMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  PathLatencyMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return h&& co_await h->HandlePathLatencyMessage(*this, r);
+    if (not h)
+      return runtime::make_ready_task(false);
+    return h->HandlePathLatencyMessage(*this, r);
   }
 
   void

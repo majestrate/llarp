@@ -16,10 +16,17 @@ namespace llarp::routing
 
     PathTransferMessage() = default;
     PathTransferMessage(const service::ProtocolFrame& f, const PathID_t& p);
+    PathTransferMessage(service::ProtocolFrame&& f, const PathID_t& p);
+    PathTransferMessage(const PathTransferMessage&);
+    PathTransferMessage(PathTransferMessage&&) noexcept;
+    PathTransferMessage&
+    operator=(const PathTransferMessage&);
+    PathTransferMessage&
+    operator=(PathTransferMessage&&) noexcept;
     ~PathTransferMessage() override = default;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler*, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler*, AbstractRouter* r) override;
 
     void
     Clear() override;

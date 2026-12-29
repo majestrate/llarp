@@ -53,11 +53,17 @@ namespace llarp::routing
     byte_t tunnel_flags{0};
 
     IMessage() = default;
+    IMessage(const IMessage&);
+    IMessage(IMessage&&) noexcept;
+    IMessage&
+    operator=(const IMessage&);
+    IMessage&
+    operator=(IMessage&&) noexcept;
 
     virtual ~IMessage() = default;
 
     virtual runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const = 0;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) = 0;
 
     virtual void
     Clear() = 0;

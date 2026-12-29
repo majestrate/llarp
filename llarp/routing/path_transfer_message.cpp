@@ -7,9 +7,9 @@
 namespace llarp::routing
 {
   runtime::Task<bool>
-  PathTransferMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  PathTransferMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return co_await h->HandlePathTransferMessage(*this, r);
+    return h->HandlePathTransferMessage(*this, r);
   }
 
   size_t
@@ -37,6 +37,19 @@ namespace llarp::routing
   {
     Randomize(Y);
   }
+
+  PathTransferMessage::PathTransferMessage(service::ProtocolFrame&& f, const PathID_t& p)
+      : P(p), T(std::move(f))
+  {
+    Randomize(Y);
+  }
+
+  PathTransferMessage::PathTransferMessage(const PathTransferMessage&) = default;
+  PathTransferMessage::PathTransferMessage(PathTransferMessage&&) noexcept = default;
+  PathTransferMessage&
+  PathTransferMessage::operator=(const PathTransferMessage&) = default;
+  PathTransferMessage&
+  PathTransferMessage::operator=(PathTransferMessage&&) noexcept = default;
 
   void
   PathTransferMessage::Clear()

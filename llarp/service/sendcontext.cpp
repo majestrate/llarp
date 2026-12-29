@@ -162,8 +162,7 @@ namespace llarp::service
       auto& target = isAck ? ackMsgs : dataMsgs;
       auto& idx = isAck ? ackIdx : dataIdx;
       auto& msg = target.emplace_back();
-      std::span<byte_t> buf{data};
-      msg.PutBuffer(buf);
+      msg.PutBuffer(std::move(data));
       msg.sender = m_Endpoint->GetIdentity().pub;
       msg.proto = t;
       if (idx++ == 0)
@@ -366,7 +365,10 @@ namespace llarp::service
         break;
       prev_sz = msgs.size();
       ++iters;
-      ProtocolFrame f{};
+      routing::PathTransferMessage ptm{};
+      ptm.P = dest_path;
+      Randomize(ptm.Y);
+      ProtocolFrame& f = ptm.T;
       f.R = 0;
       Randomize(f.N);
       f.T = tag;
@@ -378,7 +380,6 @@ namespace llarp::service
         log::error(logcat, "{} failed to sign message", m_PathSet->Name());
         break;
       }
-      routing::PathTransferMessage ptm{f, dest_path};
       ptm.S = path->NextSeqNo();
       EncodedSendEvent ev;
       ev.overhead = overhead_for(ptm);

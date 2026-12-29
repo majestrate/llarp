@@ -1349,7 +1349,7 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  Path::HandleHiddenServiceFrame(const service::ProtocolFrame& frame)
+  Path::HandleHiddenServiceFrame(service::ProtocolFrame&& frame)
   {
     if (auto parent = m_PathSet.lock())
     {
@@ -1358,10 +1358,11 @@ namespace llarp::path
       auto self = shared_from_this();
       auto& actor = owningActor();
       if (actor.on_actor())
-        co_return parent->HandlePathHiddenServiceFrameFast(std::move(self), frame);
-      co_return co_await parent->HandlePathHiddenServiceFrame(std::move(self), frame);
+        return runtime::make_ready_task(
+            parent->HandlePathHiddenServiceFrameFast(std::move(self), std::move(frame)));
+      return parent->HandlePathHiddenServiceFrame(std::move(self), std::move(frame));
     }
-    co_return false;
+    return runtime::make_ready_task(false);
   }
 
   template <typename Samples_t>
@@ -1570,7 +1571,7 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  Path::HandleTransferTrafficMessage(const routing::TransferTrafficMessage& msg, AbstractRouter* r)
+  Path::HandleTransferTrafficMessage(routing::TransferTrafficMessage& msg, AbstractRouter* r)
   {
     // check if we can handle exit data
     if (!SupportsAnyRoles(ePathRoleExit | ePathRoleSVC))

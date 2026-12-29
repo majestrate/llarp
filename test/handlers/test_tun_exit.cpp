@@ -448,6 +448,21 @@ namespace
       }
       return llarp::handlers::TunEndpoint::SendToOrQueue(tag, payload, t);
     }
+
+    bool
+    SendToOrQueue(
+        llarp::service::ConvoTag tag,
+        std::vector<byte_t>& payload,
+        llarp::service::ProtocolType t) override
+    {
+      if (intercept_sends)
+      {
+        std::scoped_lock lk{sent_mtx};
+        sent.push_back(SentRecord{tag, std::move(payload), t});
+        return true;
+      }
+      return llarp::handlers::TunEndpoint::SendToOrQueue(tag, payload, t);
+    }
   };
 
   struct CapturingTransitHop final : public llarp::path::TransitHop
