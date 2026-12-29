@@ -600,7 +600,7 @@ namespace llarp::path
       }
       RelayUpstreamMessage msg;
       msg.version = ev.version;
-      msg.X = buf;
+      msg.X = std::move(ev.payload);
       msg.Y = ev.nonce;
       NormalizeTunnelNonce(msg.Y, ev.version);
       msg.pathid = path->TXID();
@@ -923,7 +923,7 @@ namespace llarp::path
         msg.Y = XorTunnelNonce(msg.Y, hop.nonceXOR, ev.version);
         CryptoManager::instance()->xchacha20(buf, hop.shared, msg.Y);
       }
-      msg.X = buf;
+      msg.X = std::move(ev.payload);
       return m_DownstreamGather.tryPushBack(std::move(pair)) == thread::QueueReturn::Success;
     };
 

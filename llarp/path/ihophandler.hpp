@@ -27,11 +27,24 @@ namespace llarp::path
 {
   struct IHopHandler
   {
+    /// Byte offsets into an owned canonical bencoded RelayUpstream/RelayDownstream wire frame
+    /// allowing intermediate transit hops to encrypt and rewrite pathid/nonce in-place without
+    /// re-encoding.
+    struct WireOffsets
+    {
+      uint32_t path_offset = 0;
+      uint32_t payload_offset = 0;
+      uint32_t payload_size = 0;
+      uint32_t nonce_offset = 0;
+      bool valid = false;
+    };
+
     struct TrafficEvent_t
     {
       std::vector<byte_t> payload;
       TunnelNonce nonce;
       uint64_t version = RELAY_VERSION_LEGACY;
+      WireOffsets wire{};
     };
 
     virtual ~IHopHandler() = default;

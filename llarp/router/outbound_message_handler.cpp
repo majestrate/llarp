@@ -175,6 +175,38 @@ namespace llarp
   }
 
   runtime::Task<bool>
+  OutboundMessageHandler::QueuePreEncodedMessagesNoWait(
+      const RouterID& remote, std::vector<PreEncodedMessage> msgs)
+  {
+    if (msgs.empty())
+      return runtime::make_ready_task(true);
+
+    std::vector<MessageQueueEntry> entries;
+    entries.reserve(msgs.size());
+    const auto now = util::CoDelState::Clock::now();
+    const uint64_t seqBase = m_NextSeqNo.fetch_add(msgs.size(), std::memory_order_relaxed);
+    uint64_t seqOffset = 0;
+    for (auto& item : msgs)
+    {
+      if (item.message.empty())
+        continue;
+      MessageQueueEntry ent;
+      ent.router = remote;
+      ent.pathid = item.pathid;
+      ent.flowKey = item.pathid.IsZero() ? 0 : item.flowKey;
+      ent.priority = item.priority;
+      ent.seqno = seqBase + seqOffset++;
+      ent.enqueuedAt = now;
+      ent.tunnelFlagsOffset = item.tunnelFlagsOffset;
+      ent.message = std::move(item.message);
+      entries.emplace_back(std::move(ent));
+    }
+    if (entries.empty())
+      return runtime::make_ready_task(false);
+    return QueueEncodedMessagesNoWait(remote, std::move(entries));
+  }
+
+  runtime::Task<bool>
   OutboundMessageHandler::QueueEncodedMessageNoWait(MessageQueueEntry ent)
   {
     const auto remote = ent.router;

@@ -1,10 +1,12 @@
 #pragma once
 
-#include <llarp/crypto/encrypted.hpp>
+#include <llarp/constants/link_layer.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/messages/link_message.hpp>
 #include <llarp/path/path_types.hpp>
 
+#include <cstdint>
+#include <span>
 #include <vector>
 
 namespace llarp
@@ -123,12 +125,68 @@ namespace llarp
   TunnelNonce
   ReplayFilterNonce(const TunnelNonce& nonce, uint64_t version) noexcept;
 
+  /// Dynamically sized relay ciphertext payload bounded by MaxSize so moving
+  /// RelayUpstreamMessage / RelayDownstreamMessage across worker and gather queues
+  /// is an O(1) vector move instead of copying an inline 8 KiB Encrypted<> buffer.
+  struct RelayPayload
+  {
+    static constexpr size_t MaxSize = MAX_LINK_MSG_SIZE - 128;
+
+    RelayPayload() = default;
+
+    RelayPayload&
+    operator=(std::span<const byte_t> buf);
+
+    RelayPayload&
+    operator=(std::vector<byte_t>&& buf);
+
+    void
+    Clear();
+
+    byte_t*
+    data() noexcept;
+
+    const byte_t*
+    data() const noexcept;
+
+    size_t
+    size() const noexcept;
+
+    bool
+    empty() const noexcept;
+
+    byte_t*
+    begin() noexcept;
+
+    byte_t*
+    end() noexcept;
+
+    const byte_t*
+    begin() const noexcept;
+
+    const byte_t*
+    end() const noexcept;
+
+    std::span<byte_t>
+    Buffer() noexcept;
+
+    bool
+    operator==(const RelayPayload& other) const = default;
+
+   private:
+    std::vector<byte_t> _buf;
+  };
+
   struct RelayUpstreamMessage : public ILinkMessage
   {
-    Encrypted<MAX_LINK_MSG_SIZE - 128> X;
+    RelayPayload X;
     TunnelNonce Y;
     /// Local scheduling priority (not serialized on the wire).
     uint16_t priority = 0;
+    /// Optional canonical wire frame mutated in-place by intermediate transit hops.
+    std::vector<byte_t> encoded;
+    uint32_t encoded_flags_offset = 0;
+    uint32_t encoded_payload_size = 0;
 
     runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;
@@ -143,8 +201,12 @@ namespace llarp
 
   struct RelayDownstreamMessage : public ILinkMessage
   {
-    Encrypted<MAX_LINK_MSG_SIZE - 128> X;
+    RelayPayload X;
     TunnelNonce Y;
+    /// Optional canonical wire frame mutated in-place by intermediate transit hops.
+    std::vector<byte_t> encoded;
+    uint32_t encoded_flags_offset = 0;
+    uint32_t encoded_payload_size = 0;
 
     runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;

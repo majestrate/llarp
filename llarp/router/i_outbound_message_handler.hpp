@@ -88,6 +88,15 @@ namespace llarp
     uint32_t numTicks = 0;
   };
 
+  struct PreEncodedMessage
+  {
+    std::vector<byte_t> message;
+    PathID_t pathid{};
+    uint64_t flowKey = 0;
+    uint16_t priority = 0;
+    uint32_t tunnelFlagsOffset = 0;
+  };
+
   struct IOutboundMessageHandler
   {
     virtual ~IOutboundMessageHandler() = default;
@@ -100,6 +109,13 @@ namespace llarp
 
     virtual runtime::Task<bool>
     QueueMessagesNoWait(const RouterID& remote, std::span<const ILinkMessage* const> msgs) = 0;
+
+    virtual runtime::Task<bool>
+    QueuePreEncodedMessagesNoWait(
+        const RouterID& /*remote*/, std::vector<PreEncodedMessage> /*msgs*/)
+    {
+      return runtime::make_ready_task(false);
+    }
 
     virtual runtime::Task<void>
     Pump() = 0;
