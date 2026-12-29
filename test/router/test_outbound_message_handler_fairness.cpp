@@ -1640,3 +1640,93 @@ TEST_CASE_METHOD(
     REQUIRE(fx.link->SnapshotSent().size() == 20);
   }
 }
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler active-only round-robin re-activates drained paths and fast-paths "
+    "on-actor pre-encoded sends",
+    "[router][omh][fastpath]")
+{
+  OMHTestFixture fx;
+  auto& omhActor = fx.omh.actor();
+
+  llarp::PathID_t pathA{};
+  llarp::PathID_t pathB{};
+  llarp::Randomize(pathA);
+  llarp::Randomize(pathB);
+
+  // Prime session cache with one regular message on pathA and drain completely.
+  const auto warmMsg = MakeRelayMsg(pathA, 256, 0);
+  REQUIRE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(fx.peer.id(), warmMsg)));
+  fx.FlushOMH();
+  REQUIRE(fx.link->SnapshotSent().size() == 1);
+
+  // Re-activate drained pathA and activate pathB via on-actor QueuePreEncodedMessagesNoWait,
+  // verifying zero-suspend ready task and priority > 0 preemption over bulk frames.
+  auto encodeRelay = [](const llarp::RelayUpstreamMessage& m) {
+    std::array<byte_t, MAX_LINK_MSG_SIZE> buf{};
+    auto storage = std::span<byte_t>{buf};
+    auto cur = storage;
+    llarp::serialize::Encode(cur, m);
+    auto written = llarp::span_consumed(storage, cur);
+    return std::vector<byte_t>(written.begin(), written.end());
+  };
+
+  auto bulkA = MakeRelayMsg(pathA, 512, 0);
+  auto ackA = MakeRelayMsg(pathA, 64, llarp::RELAY_ACK_PRIORITY);
+  auto bulkB = MakeRelayMsg(pathB, 512, 0);
+
+  bool readyA = false;
+  bool readyB = false;
+  llarp::test::run_fn(omhActor, [&] {
+    std::vector<llarp::PreEncodedMessage> batchA;
+    batchA.push_back(
+        llarp::PreEncodedMessage{
+            .message = encodeRelay(bulkA),
+            .pathid = pathA,
+            .priority = 0,
+        });
+    batchA.push_back(
+        llarp::PreEncodedMessage{
+            .message = encodeRelay(ackA),
+            .pathid = pathA,
+            .priority = llarp::RELAY_ACK_PRIORITY,
+        });
+    auto taskA = fx.omh.QueuePreEncodedMessagesNoWait(fx.peer.id(), std::move(batchA));
+    readyA = taskA.await_ready();
+    REQUIRE(taskA.await_resume());
+
+    std::vector<llarp::PreEncodedMessage> batchB;
+    batchB.push_back(
+        llarp::PreEncodedMessage{
+            .message = encodeRelay(bulkB),
+            .pathid = pathB,
+            .priority = 0,
+        });
+    auto taskB = fx.omh.QueuePreEncodedMessagesNoWait(fx.peer.id(), std::move(batchB));
+    readyB = taskB.await_ready();
+    REQUIRE(taskB.await_resume());
+  });
+  CHECK(readyA);
+  CHECK(readyB);
+
+  fx.FlushOMH();
+  const auto sent = fx.link->SnapshotSent();
+  REQUIRE(sent.size() == 4);
+  // On pathA, priority ACK must precede the bulk frame enqueued before it.
+  size_t ackIdx = 0;
+  size_t bulkAIdx = 0;
+  bool sawB = false;
+  for (size_t i = 1; i < sent.size(); ++i)
+  {
+    if (sent[i].pathid == pathA and sent[i].priority == llarp::RELAY_ACK_PRIORITY)
+      ackIdx = i;
+    else if (sent[i].pathid == pathA and sent[i].priority == 0)
+      bulkAIdx = i;
+    else if (sent[i].pathid == pathB)
+      sawB = true;
+  }
+  CHECK(ackIdx > 0);
+  CHECK(bulkAIdx > ackIdx);
+  CHECK(sawB);
+}

@@ -14,7 +14,8 @@
 #include <llarp/router_id.hpp>
 
 #include <atomic>
-#include <list>
+#include <deque>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -157,6 +158,61 @@ namespace llarp
 
     using MessageQueue = util::descending_priority_queue<MessageQueueEntry>;
 
+    /// Two-lane message queue: O(1) FIFO deque for bulk priority-0 relay frames (with rare
+    /// out-of-order seqno insertion fallback) and a min-heap for priority > 0 control/ACK frames.
+    struct FastMessageQueue
+    {
+      std::deque<MessageQueueEntry> bulk;
+      MessageQueue priority;
+
+      bool
+      empty() const noexcept;
+
+      size_t
+      size() const noexcept;
+
+      void
+      push(MessageQueueEntry entry);
+
+      const MessageQueueEntry&
+      top() const noexcept;
+
+      MessageQueueEntry
+      pop_move();
+
+      void
+      clear();
+    };
+
+    struct PathLoadState
+    {
+      RouterID peer{};
+      double bytes{0.0};
+      util::CoDelState::TimePoint lastUpdate{};
+    };
+
+    struct PathQueueState
+    {
+      FastMessageQueue queue;
+      util::CoDelState codel;
+      util::TunnelCEMixer ceMixer;
+      size_t deficit{0};
+      PathLoadState load;
+      bool inRoundRobin{false};
+    };
+
+    struct PeerBatch
+    {
+      LinkLayer_ptr link;
+      std::vector<ILinkLayer::OutboundMessageItem> items;
+    };
+
+    struct PeerDispatchState
+    {
+      std::atomic<size_t> pending{0};
+      std::atomic<bool> deferred{false};
+    };
+
     static runtime::Task<void>
     ResumeOnLoop(EventLoop_ptr loop, std::coroutine_handle<> coro);
 
@@ -182,14 +238,21 @@ namespace llarp
         RouterID remote,
         LinkLayer_ptr link,
         std::vector<ILinkLayer::OutboundMessageItem> batch,
-        size_t reserved = 0);
+        size_t reserved,
+        std::shared_ptr<PeerDispatchState> dispatchState);
 
     runtime::Task<SendStatus>
     SendAsync(
         RouterID router, LinkLayer_ptr link, ILinkSession::Message_t message, uint16_t priority);
 
     runtime::Task<void>
-    RunScheduledPump();
+    RunScheduledPump(bool need_defer);
+
+    runtime::Task<void>
+    PumpAsync();
+
+    void
+    PumpImpl();
 
     runtime::Task<void>
     RefreshSessionCache(RouterID remote);
@@ -258,24 +321,13 @@ namespace llarp
 
     std::unordered_map<RouterID, MessageQueue> pendingSessionMessageQueues GUARDED_BY(_mutex);
 
-    std::unordered_map<QueueKey, MessageQueue, QueueKeyHash> outboundMessageQueues;
-
-    std::unordered_map<QueueKey, util::CoDelState, QueueKeyHash> m_PathCoDel;
-    std::unordered_map<QueueKey, util::TunnelCEMixer, QueueKeyHash> m_PathCEMixer;
-    std::unordered_map<QueueKey, size_t, QueueKeyHash> m_PathDeficit;
-
-    struct PathLoadState
-    {
-      RouterID peer{};
-      double bytes{0.0};
-      util::CoDelState::TimePoint lastUpdate{};
-    };
-    std::unordered_map<QueueKey, PathLoadState, QueueKeyHash> m_PathLoad;
+    FastMessageQueue m_RoutingQueue;
+    std::unordered_map<QueueKey, PathQueueState, QueueKeyHash> m_PathQueues;
 
     static void
     DecayPathLoad(PathLoadState& state, util::CoDelState::TimePoint now) noexcept;
 
-    std::queue<QueueKey> roundRobinOrder;
+    std::deque<QueueKey> roundRobinOrder;
 
     struct CachedSession
     {
@@ -286,8 +338,18 @@ namespace llarp
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
     std::unordered_set<RouterID> m_RefreshingSessions;
     std::unordered_map<RouterID, util::CoDelState::TimePoint> m_SessionRefreshRetryAt;
-    std::unordered_map<RouterID, size_t> m_PendingDispatched;
-    std::unordered_set<RouterID> m_DeferredPeers;
+    std::unordered_map<RouterID, std::shared_ptr<PeerDispatchState>> m_PeerDispatchState;
+
+    // Tick-scoped scratch containers reused across SendRoundRobin() calls (cleared each tick).
+    std::unordered_map<RouterID, PeerBatch> m_ScratchNoWaitBatches;
+    std::unordered_map<RouterID, size_t> m_ScratchPeerInflight;
+    std::unordered_set<RouterID> m_ScratchStalledPeers;
+    std::unordered_map<RouterID, size_t> m_ScratchPeerBlockedLimit;
+    std::unordered_map<RouterID, size_t> m_ScratchPeerActiveCount;
+    std::unordered_map<RouterID, double> m_ScratchPeerActiveLoad;
+    std::unordered_map<QueueKey, RouterID, QueueKeyHash> m_ScratchActivePathPeer;
+    std::unordered_map<QueueKey, size_t, QueueKeyHash> m_ScratchUnderShareBurstUsed;
+    std::unordered_map<RouterID, std::vector<std::shared_ptr<ILinkSession>>> m_ScratchLiveSessions;
 
     MessageQueueStats m_queueStats;
     util::CoDelState::TimePoint m_LastStatsLogAt{};
@@ -309,10 +371,6 @@ namespace llarp
     bool removedSomePaths{false};
     std::atomic<bool> m_PumpDirty{false};
     std::atomic<bool> m_PumpScheduled{false};
-
-    // paths cannot have pathid "0", so it can be used as the "pathid"
-    // for non-traffic (control) messages, so they can be prioritized.
-    static const QueueKey zeroKey;
   };
 
 }  // namespace llarp
