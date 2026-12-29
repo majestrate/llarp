@@ -352,7 +352,7 @@ namespace llarp::io_uring
 
     struct send_buffer_t
     {
-      std::array<byte_t, ent_size> _buf{};
+      std::array<byte_t, ent_size> _buf;
       buffer_inner inner;
 
       send_buffer_t(const send_buffer_t&) = delete;
@@ -416,7 +416,7 @@ namespace llarp::io_uring
     struct recv_buffer_t
     {
       static constexpr size_t buffer_size = ent_size;
-      std::array<byte_t, buffer_size> buf{};
+      std::array<byte_t, buffer_size> buf;
       buffer_inner inner{buf.data(), buf.size()};
 
       constexpr byte_t*
