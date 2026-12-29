@@ -7,6 +7,7 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>
 #include <llarp/util/str.hpp>
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -96,61 +97,52 @@ namespace llarp::detail
 #ifdef __linux__
     if (bufs.empty())
       return SendMMsgResult{.sent = 0, .would_block = false, .error = false};
-    constexpr size_t StackBatch = 64;
-    std::array<::mmsghdr, StackBatch> stack_msgs;
-    std::array<::iovec, StackBatch> stack_iovs;
-    std::vector<::mmsghdr> heap_msgs;
-    std::vector<::iovec> heap_iovs;
-    ::mmsghdr* msgs_ptr = nullptr;
-    ::iovec* iovs_ptr = nullptr;
-    if (bufs.size() <= StackBatch)
-    {
-      msgs_ptr = stack_msgs.data();
-      iovs_ptr = stack_iovs.data();
-    }
-    else
-    {
-      heap_msgs.resize(bufs.size());
-      heap_iovs.resize(bufs.size());
-      msgs_ptr = heap_msgs.data();
-      iovs_ptr = heap_iovs.data();
-    }
+    constexpr size_t StackBatch = 512;
+    std::array<::mmsghdr, StackBatch> msgs;
+    std::array<::iovec, StackBatch> iovs;
     const int send_flags =
         static_cast<int>(static_cast<unsigned>(MSG_DONTWAIT) | static_cast<unsigned>(MSG_NOSIGNAL));
     auto* name =
         const_cast<void*>(reinterpret_cast<const void*>(static_cast<const sockaddr*>(dest)));
     const auto namelen = dest.sockaddr_len();
-    for (size_t i = 0; i < bufs.size(); ++i)
-    {
-      msgs_ptr[i] = ::mmsghdr{};
-      iovs_ptr[i].iov_base = const_cast<byte_t*>(bufs[i].data());
-      iovs_ptr[i].iov_len = bufs[i].size();
-      auto& hdr = msgs_ptr[i].msg_hdr;
-      hdr.msg_name = name;
-      hdr.msg_namelen = namelen;
-      hdr.msg_iov = &iovs_ptr[i];
-      hdr.msg_iovlen = 1;
-    }
 
-    size_t offset = 0;
-    while (offset < bufs.size())
+    size_t total_sent = 0;
+    while (total_sent < bufs.size())
     {
-      const int ret = ::sendmmsg(
-          fd, msgs_ptr + offset, static_cast<unsigned int>(bufs.size() - offset), send_flags);
-      if (ret < 0)
+      const size_t chunk = std::min(bufs.size() - total_sent, StackBatch);
+      for (size_t i = 0; i < chunk; ++i)
       {
-        const int err = errno;
-        if (err == EINTR)
-          continue;
-        if (err == EAGAIN or err == EWOULDBLOCK or err == ENOBUFS)
-          return SendMMsgResult{.sent = offset, .would_block = true, .error = false};
-        return SendMMsgResult{.sent = offset, .would_block = false, .error = true};
+        msgs[i] = ::mmsghdr{};
+        iovs[i].iov_base = const_cast<byte_t*>(bufs[total_sent + i].data());
+        iovs[i].iov_len = bufs[total_sent + i].size();
+        auto& hdr = msgs[i].msg_hdr;
+        hdr.msg_name = name;
+        hdr.msg_namelen = namelen;
+        hdr.msg_iov = &iovs[i];
+        hdr.msg_iovlen = 1;
       }
-      if (ret == 0)
-        return SendMMsgResult{.sent = offset, .would_block = false, .error = true};
-      offset += static_cast<size_t>(ret);
+
+      size_t offset = 0;
+      while (offset < chunk)
+      {
+        const int ret = ::sendmmsg(
+            fd, msgs.data() + offset, static_cast<unsigned int>(chunk - offset), send_flags);
+        if (ret < 0)
+        {
+          const int err = errno;
+          if (err == EINTR)
+            continue;
+          if (err == EAGAIN or err == EWOULDBLOCK or err == ENOBUFS)
+            return SendMMsgResult{.sent = total_sent + offset, .would_block = true, .error = false};
+          return SendMMsgResult{.sent = total_sent + offset, .would_block = false, .error = true};
+        }
+        if (ret == 0)
+          return SendMMsgResult{.sent = total_sent + offset, .would_block = false, .error = true};
+        offset += static_cast<size_t>(ret);
+      }
+      total_sent += offset;
     }
-    return SendMMsgResult{.sent = offset, .would_block = false, .error = false};
+    return SendMMsgResult{.sent = total_sent, .would_block = false, .error = false};
 #else
     (void)fd;
     (void)dest;
