@@ -5,6 +5,7 @@
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/util/logging.hpp>
+#include <llarp/util/mem.hpp>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -322,11 +323,12 @@ namespace llarp::iwp
           const auto sz = llarp::load_big_to_host<uint16_t>(pos);
           if (sz > 0 and sz <= FragmentSize and (pkt.size() - XMITOverhead) == sz)
           {
-            const auto* expected = pos + sizeof(uint16_t) + sizeof(uint64_t);
+            const std::span<const byte_t, SHORTHASHSIZE> expected(
+                pos + sizeof(uint16_t) + sizeof(uint64_t), SHORTHASHSIZE);
             const std::span<const byte_t> payload(pkt.data() + XMITOverhead, sz);
             ShortHash computed{};
             CryptoManager::instance()->shorthash(computed, payload);
-            if (std::memcmp(computed.data(), expected, SHORTHASHSIZE) != 0)
+            if (not llarp::ConstTimeEq(computed, expected))
             {
               log::warning(
                   logcat, "hash mismatch for single-fragment XMIT from {}", session->m_RemoteAddr);
