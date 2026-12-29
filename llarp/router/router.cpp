@@ -390,11 +390,11 @@ namespace llarp
       log::warning(logcat, "no link session");
       co_return;
     }
-    for (auto& buf : msgs)
+    for (const auto& buf : msgs)
     {
       if (_stopping)
         co_return;
-      co_await inbound_link_msg_parser.ProcessFrom(session.get(), std::move(buf));
+      co_await inbound_link_msg_parser.ProcessFrom(session.get(), buf);
       if (not m_LogicActor.on_actor() and not co_await m_LogicActor.schedule())
         co_return;
     }

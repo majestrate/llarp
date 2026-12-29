@@ -120,9 +120,6 @@ namespace llarp
     Zero(Y);
     version = 0;
     priority = 0;
-    encoded.clear();
-    encoded_flags_offset = 0;
-    encoded_payload_size = 0;
   }
 
   runtime::Task<bool>
@@ -132,9 +129,9 @@ namespace llarp
     if (path)
     {
       std::vector<byte_t> payload(X.data(), X.data() + X.size());
-      co_await path->HandleUpstream(std::move(payload), Y, r, version);
+      return path->HandleUpstream(std::move(payload), Y, r, version);
     }
-    co_return true;
+    return runtime::make_ready_task(true);
   }
 
   void
@@ -144,9 +141,6 @@ namespace llarp
     X.Clear();
     Zero(Y);
     version = 0;
-    encoded.clear();
-    encoded_flags_offset = 0;
-    encoded_payload_size = 0;
   }
 
   runtime::Task<bool>
@@ -156,9 +150,9 @@ namespace llarp
     if (path)
     {
       std::vector<byte_t> payload(X.data(), X.data() + X.size());
-      co_await path->HandleDownstream(std::move(payload), Y, r, version);
+      return path->HandleDownstream(std::move(payload), Y, r, version);
     }
-    co_return true;
+    return runtime::make_ready_task(true);
   }
 
   const char*

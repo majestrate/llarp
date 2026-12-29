@@ -231,25 +231,9 @@ namespace llarp::path
       msg.version = ev.version;
       msg.pathid = PathID_t{transit_hop_ptr->info.rxID};
       msg.Y = XorTunnelNonce(ev.nonce, transit_hop_ptr->nonceXOR, ev.version);
-      if (ev.wire.valid)
-      {
-        const std::span<byte_t> x_buf(
-            ev.payload.data() + ev.wire.payload_offset, ev.wire.payload_size);
-        CryptoManager::instance()->xchacha20(x_buf, transit_hop_ptr->pathKey, ev.nonce);
-        std::memcpy(ev.payload.data() + ev.wire.path_offset, msg.pathid.data(), msg.pathid.size());
-        std::memcpy(ev.payload.data() + ev.wire.nonce_offset, msg.Y.data(), msg.Y.size());
-        msg.encoded = std::move(ev.payload);
-        msg.encoded_flags_offset = IsTunnelECNVersion(ev.version)
-            ? static_cast<uint32_t>(ev.wire.nonce_offset + TUNNEL_NONCE_FLAGS_INDEX)
-            : 0;
-        msg.encoded_payload_size = ev.wire.payload_size;
-      }
-      else
-      {
-        const std::span<byte_t> buf(ev.payload);
-        CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.nonce);
-        msg.X = std::move(ev.payload);
-      }
+      const std::span<byte_t> buf(ev.payload);
+      CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.nonce);
+      msg.X = std::move(ev.payload);
       return m_DownstreamGather.tryPushBack(std::make_pair(std::move(item.first), std::move(msg)))
           == thread::QueueReturn::Success;
     };
@@ -302,25 +286,9 @@ namespace llarp::path
       msg.version = ev.version;
       msg.pathid = PathID_t{transit_hop_ptr->info.txID};
       msg.Y = XorTunnelNonce(ev.nonce, TunnelNonce{transit_hop_ptr->nonceXOR}, ev.version);
-      if (ev.wire.valid)
-      {
-        const std::span<byte_t> x_buf(
-            ev.payload.data() + ev.wire.payload_offset, ev.wire.payload_size);
-        CryptoManager::instance()->xchacha20(x_buf, transit_hop_ptr->pathKey, ev.nonce);
-        std::memcpy(ev.payload.data() + ev.wire.path_offset, msg.pathid.data(), msg.pathid.size());
-        std::memcpy(ev.payload.data() + ev.wire.nonce_offset, msg.Y.data(), msg.Y.size());
-        msg.encoded = std::move(ev.payload);
-        msg.encoded_flags_offset = IsTunnelECNVersion(ev.version)
-            ? static_cast<uint32_t>(ev.wire.nonce_offset + TUNNEL_NONCE_FLAGS_INDEX)
-            : 0;
-        msg.encoded_payload_size = ev.wire.payload_size;
-      }
-      else
-      {
-        const std::span<byte_t> buf(ev.payload);
-        CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.nonce);
-        msg.X = std::move(ev.payload);
-      }
+      const std::span<byte_t> buf(ev.payload);
+      CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.nonce);
+      msg.X = std::move(ev.payload);
       return m_UpstreamGather.tryPushBack(std::make_pair(std::move(item.first), std::move(msg)))
           == thread::QueueReturn::Success;
     };
@@ -793,56 +761,19 @@ namespace llarp::path
       }
       co_return;
     }
-    std::vector<PreEncodedMessage> pre_encoded;
     std::vector<const ILinkMessage*> batch;
-    for (auto& msg : msgs)
+    batch.reserve(msgs.size());
+    for (const auto& msg : msgs)
     {
-      if (not msg.encoded.empty())
-      {
-        if (not batch.empty())
-        {
-          co_await r->QueueManyToOrQueue(info.upstream, batch);
-          batch.clear();
-        }
-        log::debug(
-            logcat,
-            "relay {} bytes upstream from {} to {}",
-            msg.encoded_payload_size,
-            info.downstream,
-            info.upstream);
-        pre_encoded.emplace_back(
-            PreEncodedMessage{
-                .message = std::move(msg.encoded),
-                .pathid = msg.pathid,
-                .flowKey = msg.flow_key,
-                .priority = msg.Priority(),
-                .tunnelFlagsOffset = msg.encoded_flags_offset,
-            });
-      }
-      else
-      {
-        if (not pre_encoded.empty())
-        {
-          co_await r->outboundMessageHandler().QueuePreEncodedMessagesNoWait(
-              info.upstream, std::move(pre_encoded));
-          pre_encoded.clear();
-        }
-        log::debug(
-            logcat,
-            "relay {} bytes upstream from {} to {}",
-            msg.X.size(),
-            info.downstream,
-            info.upstream);
-        batch.push_back(&msg);
-      }
+      log::debug(
+          logcat,
+          "relay {} bytes upstream from {} to {}",
+          msg.X.size(),
+          info.downstream,
+          info.upstream);
+      batch.push_back(&msg);
     }
-    if (not pre_encoded.empty())
-    {
-      co_await r->outboundMessageHandler().QueuePreEncodedMessagesNoWait(
-          info.upstream, std::move(pre_encoded));
-    }
-    if (not batch.empty())
-      co_await r->QueueManyToOrQueue(info.upstream, batch);
+    co_await r->QueueManyToOrQueue(info.upstream, batch);
   }
 
   runtime::Task<void>
@@ -852,56 +783,19 @@ namespace llarp::path
     auto& actor = owningActor();
     if (not actor.on_actor() and not co_await actor.schedule())
       co_return;
-    std::vector<PreEncodedMessage> pre_encoded;
     std::vector<const ILinkMessage*> batch;
-    for (auto& msg : msgs)
+    batch.reserve(msgs.size());
+    for (const auto& msg : msgs)
     {
-      if (not msg.encoded.empty())
-      {
-        if (not batch.empty())
-        {
-          co_await r->QueueManyToOrQueue(info.downstream, batch);
-          batch.clear();
-        }
-        log::debug(
-            logcat,
-            "relay {} bytes downstream from {} to {}",
-            msg.encoded_payload_size,
-            info.upstream,
-            info.downstream);
-        pre_encoded.emplace_back(
-            PreEncodedMessage{
-                .message = std::move(msg.encoded),
-                .pathid = msg.pathid,
-                .flowKey = msg.flow_key,
-                .priority = msg.Priority(),
-                .tunnelFlagsOffset = msg.encoded_flags_offset,
-            });
-      }
-      else
-      {
-        if (not pre_encoded.empty())
-        {
-          co_await r->outboundMessageHandler().QueuePreEncodedMessagesNoWait(
-              info.downstream, std::move(pre_encoded));
-          pre_encoded.clear();
-        }
-        log::debug(
-            logcat,
-            "relay {} bytes downstream from {} to {}",
-            msg.X.size(),
-            info.upstream,
-            info.downstream);
-        batch.push_back(&msg);
-      }
+      log::debug(
+          logcat,
+          "relay {} bytes downstream from {} to {}",
+          msg.X.size(),
+          info.upstream,
+          info.downstream);
+      batch.push_back(&msg);
     }
-    if (not pre_encoded.empty())
-    {
-      co_await r->outboundMessageHandler().QueuePreEncodedMessagesNoWait(
-          info.downstream, std::move(pre_encoded));
-    }
-    if (not batch.empty())
-      co_await r->QueueManyToOrQueue(info.downstream, batch);
+    co_await r->QueueManyToOrQueue(info.downstream, batch);
   }
 
   /// this is where a DHT message is handled at the end of a path, that is,

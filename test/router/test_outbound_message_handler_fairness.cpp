@@ -1644,7 +1644,7 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     llarp::test::LlarpTest<>,
     "OutboundMessageHandler active-only round-robin re-activates drained paths and fast-paths "
-    "on-actor pre-encoded sends",
+    "on-actor batch sends",
     "[router][omh][fastpath]")
 {
   OMHTestFixture fx;
@@ -1661,17 +1661,8 @@ TEST_CASE_METHOD(
   fx.FlushOMH();
   REQUIRE(fx.link->SnapshotSent().size() == 1);
 
-  // Re-activate drained pathA and activate pathB via on-actor QueuePreEncodedMessagesNoWait,
+  // Re-activate drained pathA and activate pathB via on-actor QueueMessagesNoWait,
   // verifying zero-suspend ready task and priority > 0 preemption over bulk frames.
-  auto encodeRelay = [](const llarp::RelayUpstreamMessage& m) {
-    std::array<byte_t, MAX_LINK_MSG_SIZE> buf{};
-    auto storage = std::span<byte_t>{buf};
-    auto cur = storage;
-    llarp::serialize::Encode(cur, m);
-    auto written = llarp::span_consumed(storage, cur);
-    return std::vector<byte_t>(written.begin(), written.end());
-  };
-
   auto bulkA = MakeRelayMsg(pathA, 512, 0);
   auto ackA = MakeRelayMsg(pathA, 64, llarp::RELAY_ACK_PRIORITY);
   auto bulkB = MakeRelayMsg(pathB, 512, 0);
@@ -1679,31 +1670,14 @@ TEST_CASE_METHOD(
   bool readyA = false;
   bool readyB = false;
   llarp::test::run_fn(omhActor, [&] {
-    std::vector<llarp::PreEncodedMessage> batchA;
-    batchA.push_back(
-        llarp::PreEncodedMessage{
-            .message = encodeRelay(bulkA),
-            .pathid = pathA,
-            .priority = 0,
-        });
-    batchA.push_back(
-        llarp::PreEncodedMessage{
-            .message = encodeRelay(ackA),
-            .pathid = pathA,
-            .priority = llarp::RELAY_ACK_PRIORITY,
-        });
-    auto taskA = fx.omh.QueuePreEncodedMessagesNoWait(fx.peer.id(), std::move(batchA));
+    const std::array<const llarp::ILinkMessage*, 2> batchA{&bulkA, &ackA};
+    auto taskA = fx.omh.QueueMessagesNoWait(fx.peer.id(), batchA);
     readyA = taskA.await_ready();
     REQUIRE(taskA.await_resume());
 
-    std::vector<llarp::PreEncodedMessage> batchB;
-    batchB.push_back(
-        llarp::PreEncodedMessage{
-            .message = encodeRelay(bulkB),
-            .pathid = pathB,
-            .priority = 0,
-        });
-    auto taskB = fx.omh.QueuePreEncodedMessagesNoWait(fx.peer.id(), std::move(batchB));
+    const llarp::ILinkMessage* batchBPtr = &bulkB;
+    auto taskB = fx.omh.QueueMessagesNoWait(
+        fx.peer.id(), std::span<const llarp::ILinkMessage* const>{&batchBPtr, 1});
     readyB = taskB.await_ready();
     REQUIRE(taskB.await_resume());
   });

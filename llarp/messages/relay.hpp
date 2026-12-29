@@ -183,10 +183,6 @@ namespace llarp
     TunnelNonce Y;
     /// Local scheduling priority (not serialized on the wire).
     uint16_t priority = 0;
-    /// Optional canonical wire frame mutated in-place by intermediate transit hops.
-    std::vector<byte_t> encoded;
-    uint32_t encoded_flags_offset = 0;
-    uint32_t encoded_payload_size = 0;
 
     runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;
@@ -203,10 +199,6 @@ namespace llarp
   {
     RelayPayload X;
     TunnelNonce Y;
-    /// Optional canonical wire frame mutated in-place by intermediate transit hops.
-    std::vector<byte_t> encoded;
-    uint32_t encoded_flags_offset = 0;
-    uint32_t encoded_payload_size = 0;
 
     runtime::Task<bool>
     HandleMessage(AbstractRouter* router) const override;

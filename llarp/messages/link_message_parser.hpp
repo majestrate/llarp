@@ -3,29 +3,40 @@
 #include <llarp/router_id.hpp>
 #include <llarp/runtime/task.hpp>
 
+#include <memory>
 #include <span>
-#include <vector>
 
 namespace llarp
 {
   struct AbstractRouter;
+  struct ILinkMessage;
   struct ILinkSession;
 
   struct LinkMessageParser
   {
-    explicit LinkMessageParser(AbstractRouter* router);
+    LinkMessageParser(AbstractRouter* router);
     ~LinkMessageParser();
 
-    /// parse and handle a link message from a link session
+    /// start processig message from a link session
     runtime::Task<bool>
     ProcessFrom(ILinkSession* from, std::span<const byte_t> buf);
 
-    /// parse and handle an owned link message buffer, enabling zero-copy in-place
-    /// transit forwarding on intermediate relay hops
+    /// called when the message is fully read
+    /// return true when the message was accepted otherwise returns false
     runtime::Task<bool>
-    ProcessFrom(ILinkSession* from, std::vector<byte_t> buf);
+    MessageDone();
+
+    /// resets internal state
+    void
+    Reset();
 
    private:
     AbstractRouter* router;
+    ILinkSession* from;
+    ILinkMessage* msg;
+
+    struct msg_holder_t;
+
+    std::unique_ptr<msg_holder_t> holder;
   };
 }  // namespace llarp
