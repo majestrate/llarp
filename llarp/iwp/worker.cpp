@@ -129,25 +129,33 @@ namespace llarp::iwp
       {
         if (auto maybe_fd = session->m_Parent->GetUDPFD())
         {
-          constexpr size_t StackSpans = 64;
+          constexpr size_t StackSpans = 512;
           std::array<std::span<const byte_t>, StackSpans> stack_spans;
-          std::vector<std::span<const byte_t>> heap_spans;
-          std::span<const std::span<const byte_t>> spans;
-          if (pkts.size() <= StackSpans)
+          size_t total_sent = 0;
+          bool had_error = false;
+          bool would_block = false;
+          while (total_sent < pkts.size())
           {
-            for (size_t i = 0; i < pkts.size(); ++i)
-              stack_spans[i] = pkts[i];
-            spans = std::span<const std::span<const byte_t>>{stack_spans.data(), pkts.size()};
+            const size_t chunk = std::min(pkts.size() - total_sent, StackSpans);
+            for (size_t i = 0; i < chunk; ++i)
+              stack_spans[i] = pkts[total_sent + i];
+            const auto res = detail::udp_sendmmsg(
+                *maybe_fd,
+                session->m_RemoteAddr,
+                std::span<const std::span<const byte_t>>{stack_spans.data(), chunk});
+            total_sent += res.sent;
+            if (res.error)
+            {
+              had_error = true;
+              break;
+            }
+            if (res.would_block)
+            {
+              would_block = true;
+              break;
+            }
           }
-          else
-          {
-            heap_spans.reserve(pkts.size());
-            for (const auto& pkt : pkts)
-              heap_spans.emplace_back(pkt);
-            spans = heap_spans;
-          }
-          const auto res = detail::udp_sendmmsg(*maybe_fd, session->m_RemoteAddr, spans);
-          if (res.error)
+          if (had_error)
           {
             // Count 1 dropped TX batch in totalDroppedTX to stay consistent with message-level
             // accounting in Session, while tracking exact UDP packet drops in
@@ -159,20 +167,20 @@ namespace llarp::iwp
             log::error(logcat, "could not send udp packets to {}", session->m_RemoteAddr);
             return;
           }
-          if (not res.would_block)
+          if (not would_block)
           {
             session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
             session->m_TXRate.fetch_add(total_bytes, std::memory_order_relaxed);
             return;
           }
-          if (res.sent > 0)
+          if (total_sent > 0)
           {
             size_t sent_bytes = 0;
-            for (size_t i = 0; i < res.sent; ++i)
+            for (size_t i = 0; i < total_sent; ++i)
               sent_bytes += pkts[i].size();
             session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
             session->m_TXRate.fetch_add(sent_bytes, std::memory_order_relaxed);
-            pkts.erase(pkts.begin(), pkts.begin() + static_cast<std::ptrdiff_t>(res.sent));
+            pkts.erase(pkts.begin(), pkts.begin() + static_cast<std::ptrdiff_t>(total_sent));
           }
         }
       }
