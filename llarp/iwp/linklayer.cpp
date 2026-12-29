@@ -276,78 +276,101 @@ namespace llarp::iwp
         co_return;
       touched.clear();
       SockAddr last_from{};
-      std::shared_ptr<ILinkSession> last_session;
+      std::shared_ptr<Session> last_session;
+      Session* last_touched = nullptr;
       bool has_last = false;
       for (auto& [from, pkt] : packets)
       {
-        std::shared_ptr<ILinkSession> session;
-        bool isNewSession = false;
+        Session* iwp_ptr = nullptr;
+        std::shared_ptr<Session> looked_up;
         if (has_last and from == last_from)
         {
-          session = last_session;
+          iwp_ptr = last_session.get();
         }
         else
         {
-          Lock_t authedLock{m_AuthedLinksMutex};
-          auto itr = m_AuthedAddrs.find(from);
-          if (itr == m_AuthedAddrs.end())
+          std::shared_ptr<ILinkSession> session;
+          bool isNewSession = false;
           {
-            Lock_t lock{m_PendingMutex};
-            auto it = m_Pending.find(from);
-            if (it == m_Pending.end())
+            Lock_t authedLock{m_AuthedLinksMutex};
+            auto itr = m_AuthedAddrs.find(from);
+            if (itr == m_AuthedAddrs.end())
             {
-              if (not m_Inbound)
-                continue;
-              if (m_Pending.size() >= MaxPendingSessions)
+              Lock_t lock{m_PendingMutex};
+              auto it = m_Pending.find(from);
+              if (it == m_Pending.end())
               {
-                log::warning(
-                    logcat, "dropping inbound session from {}: pending session limit", from);
-                continue;
+                if (not m_Inbound)
+                  continue;
+                if (m_Pending.size() >= MaxPendingSessions)
+                {
+                  log::warning(
+                      logcat, "dropping inbound session from {}: pending session limit", from);
+                  continue;
+                }
+                isNewSession = true;
+                it = m_Pending.emplace(from, std::make_shared<Session>(this, from)).first;
               }
-              isNewSession = true;
-              it = m_Pending.emplace(from, std::make_shared<Session>(this, from)).first;
+              session = it->second;
             }
-            session = it->second;
+            else
+            {
+              if (auto s_itr = m_AuthedLinks.find(itr->second); s_itr != m_AuthedLinks.end())
+                session = s_itr->second;
+            }
           }
-          else
+          if (session)
           {
-            if (auto s_itr = m_AuthedLinks.find(itr->second); s_itr != m_AuthedLinks.end())
-              session = s_itr->second;
-          }
-          if (session and not isNewSession)
-          {
-            last_from = from;
-            last_session = session;
-            has_last = true;
+            looked_up = std::static_pointer_cast<Session>(std::move(session));
+            iwp_ptr = looked_up.get();
+            if (not isNewSession)
+            {
+              last_from = from;
+              last_session = looked_up;
+              has_last = true;
+            }
           }
         }
-        if (session)
+        if (iwp_ptr)
         {
-          auto iwp_session = std::static_pointer_cast<Session>(session);
-          if (iwp_session->IsEstablished())
+          auto mark_touched = [&]() {
+            if (iwp_ptr == last_touched)
+              return;
+            last_touched = iwp_ptr;
+            for (const auto& existing : touched)
+            {
+              if (existing.get() == iwp_ptr)
+                return;
+            }
+            touched.push_back(looked_up ? std::move(looked_up) : last_session);
+          };
+          if (iwp_ptr->IsEstablished())
           {
-            iwp_session->RecvEstablished(std::move(pkt));
-            if (std::ranges::find(touched, iwp_session) == touched.end())
-              touched.push_back(std::move(iwp_session));
+            iwp_ptr->RecvEstablished(std::move(pkt));
+            mark_touched();
           }
           else
           {
-            bool success = co_await session->Recv_LL(std::move(pkt));
+            // Keep a strong ref alive across the coroutine suspension.
+            auto session_ref = looked_up ? looked_up : last_session;
+            bool success = co_await session_ref->Recv_LL(std::move(pkt));
             if (not success)
             {
               log::debug(logcat, "handshake failed; removing from pending sessions list");
               Lock_t lock{m_PendingMutex};
               if (auto pending = m_Pending.find(from);
-                  pending != m_Pending.end() and pending->second == session)
+                  pending != m_Pending.end() and pending->second.get() == iwp_ptr)
                 m_Pending.erase(pending);
-              if (has_last and last_session == session)
+              if (has_last and last_session.get() == iwp_ptr)
               {
                 has_last = false;
                 last_session.reset();
               }
             }
-            else if (std::ranges::find(touched, iwp_session) == touched.end())
-              touched.push_back(std::move(iwp_session));
+            else
+            {
+              mark_touched();
+            }
           }
         }
       }
