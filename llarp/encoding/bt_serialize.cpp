@@ -247,6 +247,13 @@ namespace llarp
     return key_;
   }
 
+  std::pair<std::string_view, std::string_view>
+  bt_dict_consumer::peek_string() const
+  {
+    auto copy = *this;
+    return copy.next_string();
+  }
+
   std::pair<std::string_view, std::span<const byte_t>>
   bt_dict_consumer::next_span()
   {

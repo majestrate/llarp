@@ -1247,6 +1247,11 @@ namespace llarp
       return ret;
     }
 
+    /// Attempt to parse the next value as a string->string pair without advancing the consumer.
+    /// Throws if the next value is not a string.
+    std::pair<std::string_view, std::string_view>
+    peek_string() const;
+
     /// Attempt to parse the next value as a string->byte span pair (and advance just past it).
     /// Throws if the next value is not a string.
     std::pair<std::string_view, std::span<const byte_t>>

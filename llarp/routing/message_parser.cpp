@@ -71,7 +71,7 @@ namespace llarp::routing
     try
     {
       dict.emplace(buf);
-      auto [key, type] = bt_dict_consumer{*dict}.next_string();
+      auto [key, type] = dict->peek_string();
       if (key != "A" or type.size() != 1)
       {
         log::error(logcat, "invalid routing message header");
