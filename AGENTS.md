@@ -11,6 +11,7 @@ Rules:
 * code MUST pass clang-tidy before committing
 * code MUST be formatted with ./contrib/format.sh before committing
 * ALL builds MUST use -DCMAKE_BUILD_TYPE=Debug when testing changes
+* ALL CHANGES MUST HAVE EMPERICALLY PROVEN JUSTIFICATIONS
 * ALWAYS prefer coroutines over using a blocking call or mutex / lock
 * If an actor l-value reference gotten from a function call is used more than once in a local scope assign it to a local l-value reference
 * git commits MUST be small, concise, and focused on a single logical change
