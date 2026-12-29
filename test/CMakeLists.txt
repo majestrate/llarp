@@ -31,6 +31,7 @@ add_executable(testAll
   router/test_router_fixes.cpp
   link/test_iwp_messages.cpp
   link/test_link_factory.cpp
+  link/test_link_message_parser.cpp
   router/test_llarp_router_version.cpp
   router/test_llarp_rc_caps.cpp
   routing/test_llarp_routing_transfer_traffic.cpp
