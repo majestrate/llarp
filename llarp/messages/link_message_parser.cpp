@@ -1,14 +1,17 @@
 #include <llarp/util/alloc.h>
 #include <llarp/messages/link_message_parser.hpp>
 
+#include <llarp/constants/link_layer.hpp>
 #include <llarp/link/session.hpp>
 #include <llarp/messages/dht_immediate.hpp>
 #include <llarp/messages/discard.hpp>
 #include <llarp/messages/link_intro.hpp>
 #include <llarp/messages/link_message.hpp>
+#include <llarp/messages/relay.hpp>
 #include <llarp/messages/relay_commit.hpp>
 #include <llarp/messages/relay_status.hpp>
-#include <llarp/messages/relay.hpp>
+#include <llarp/path/path_context.hpp>
+#include <llarp/router/abstractrouter.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
@@ -20,36 +23,92 @@ namespace llarp
 {
   static auto logcat = log::Cat("link-layer");
 
-  struct LinkMessageParser::msg_holder_t
+  namespace
   {
-    LinkIntroMessage i;
-    RelayDownstreamMessage d;
-    RelayUpstreamMessage u;
-    DHTImmediateMessage m;
-    LR_CommitMessage c;
-    LR_StatusMessage s;
-    DiscardMessage x;
+    template <typename MsgT>
+    runtime::Task<bool>
+    HandleDecodedLinkMessage(std::unique_ptr<MsgT> msg, AbstractRouter* router)
+    {
+      const bool result = co_await msg->HandleMessage(router);
+      msg->Clear();
+      co_return result;
+    }
 
-    msg_holder_t() = default;
-  };
+    template <typename MsgT>
+    runtime::Task<bool>
+    DecodeAndHandleLinkMessage(bt_dict_consumer& dict, ILinkSession* src, AbstractRouter* router)
+    {
+      auto msg = std::make_unique<MsgT>();
+      msg->session = src;
+      serialize::BEncode::decode(dict, *msg);
+      return HandleDecodedLinkMessage(std::move(msg), router);
+    }
 
-  LinkMessageParser::LinkMessageParser(AbstractRouter* _router)
-      : router(_router), from(nullptr), msg(nullptr), holder(std::make_unique<msg_holder_t>())
+    /// Zero-copy parse of canonical relay upstream ('u') or downstream ('d') link messages
+    /// without constructing a full Relay*Message (which avoids fixed-buffer zeroing and extra
+    /// copies on the relay transit hot path).
+    runtime::Task<bool>
+    ParseAndDispatchRelay(
+        bt_dict_consumer& dict, ILinkSession* src, AbstractRouter* router, bool upstream)
+    {
+      constexpr size_t MaxRelayPayload = MAX_LINK_MSG_SIZE - 128;
+      auto [type_key, type_val] = dict.next_string();
+      const char expected = upstream ? 'u' : 'd';
+      if (type_key != "a" or type_val.size() != 1 or type_val.front() != expected)
+        throw bt_deserialize_invalid{"unexpected relay message type"};
+
+      PathID_t pathid{};
+      {
+        auto [key, value] = dict.next_span();
+        if (key != "p")
+          throw bt_deserialize_invalid{"relay message missing path id"};
+        serialize::BEncode::load_fixed(pathid, value);
+      }
+
+      uint64_t version = RELAY_VERSION_LEGACY;
+      if (not dict.is_finished() and dict.key() == "v")
+      {
+        version = dict.consume_integer<uint64_t>();
+        if (version != RELAY_VERSION_LEGACY and version != RELAY_VERSION_ECN)
+          throw bt_deserialize_invalid{"unsupported relay message version"};
+      }
+
+      std::span<const byte_t> payload_span;
+      {
+        auto [key, value] = dict.next_span();
+        if (key != "x")
+          throw bt_deserialize_invalid{"relay message missing payload"};
+        if (value.size() > MaxRelayPayload)
+          throw bt_deserialize_invalid{"relay payload too large"};
+        payload_span = value;
+      }
+
+      TunnelNonce nonce{};
+      {
+        auto [key, value] = dict.next_span();
+        if (key != "y")
+          throw bt_deserialize_invalid{"relay message missing nonce"};
+        serialize::BEncode::load_fixed(nonce, value);
+      }
+
+      dict.finish();
+
+      auto hop = upstream ? router->pathContext().GetByDownstream(src->GetPubKey(), pathid)
+                          : router->pathContext().GetByUpstream(src->GetPubKey(), pathid);
+      if (not hop)
+        return runtime::make_ready_task(true);
+
+      std::vector<byte_t> payload(payload_span.begin(), payload_span.end());
+      if (upstream)
+        return hop->HandleUpstream(std::move(payload), nonce, router, version);
+      return hop->HandleDownstream(std::move(payload), nonce, router, version);
+    }
+  }  // namespace
+
+  LinkMessageParser::LinkMessageParser(AbstractRouter* _router) : router(_router)
   {}
 
   LinkMessageParser::~LinkMessageParser() = default;
-
-  runtime::Task<bool>
-  LinkMessageParser::MessageDone()
-  {
-    bool result = false;
-    if (msg)
-    {
-      result = co_await msg->HandleMessage(router);
-    }
-    Reset();
-    co_return result;
-  }
 
   runtime::Task<bool>
   LinkMessageParser::ProcessFrom(ILinkSession* src, std::span<const byte_t> buf)
@@ -57,13 +116,9 @@ namespace llarp
     if (!src)
     {
       log::warning(logcat, "no link session");
-      co_return false;
+      return runtime::make_ready_task(false);
     }
 
-    // Parse into a coroutine-local parser instance so concurrent coroutines
-    // suspended inside HandleMessage cannot clobber shared message storage.
-    LinkMessageParser local{router};
-    local.from = src;
     try
     {
       bt_dict_consumer dict{buf};
@@ -71,68 +126,38 @@ namespace llarp
       if (key != "a" or type.size() != 1)
       {
         log::warning(logcat, "message has no message type");
-        co_return false;
+        return runtime::make_ready_task(false);
       }
-      if (type.front() != 'i' and not src->IsReady())
+      const char msg_type = type.front();
+      if (msg_type != 'i' and not src->IsReady())
       {
         log::warning(logcat, "dropping {} before session ready", type);
-        co_return false;
+        return runtime::make_ready_task(false);
       }
-      switch (type.front())
+      switch (msg_type)
       {
-        case 'i':
-          local.msg = &local.holder->i;
-          local.holder->i.session = src;
-          serialize::BEncode::decode(dict, local.holder->i);
-          break;
-        case 'd':
-          local.msg = &local.holder->d;
-          local.holder->d.session = src;
-          serialize::BEncode::decode(dict, local.holder->d);
-          break;
         case 'u':
-          local.msg = &local.holder->u;
-          local.holder->u.session = src;
-          serialize::BEncode::decode(dict, local.holder->u);
-          break;
+          return ParseAndDispatchRelay(dict, src, router, true);
+        case 'd':
+          return ParseAndDispatchRelay(dict, src, router, false);
+        case 'i':
+          return DecodeAndHandleLinkMessage<LinkIntroMessage>(dict, src, router);
         case 'm':
-          local.msg = &local.holder->m;
-          local.holder->m.session = src;
-          serialize::BEncode::decode(dict, local.holder->m);
-          break;
+          return DecodeAndHandleLinkMessage<DHTImmediateMessage>(dict, src, router);
         case 'c':
-          local.msg = &local.holder->c;
-          local.holder->c.session = src;
-          serialize::BEncode::decode(dict, local.holder->c);
-          break;
+          return DecodeAndHandleLinkMessage<LR_CommitMessage>(dict, src, router);
         case 's':
-          local.msg = &local.holder->s;
-          local.holder->s.session = src;
-          serialize::BEncode::decode(dict, local.holder->s);
-          break;
+          return DecodeAndHandleLinkMessage<LR_StatusMessage>(dict, src, router);
         case 'x':
-          local.msg = &local.holder->x;
-          local.holder->x.session = src;
-          serialize::BEncode::decode(dict, local.holder->x);
-          break;
+          return DecodeAndHandleLinkMessage<DiscardMessage>(dict, src, router);
         default:
-          co_return false;
+          return runtime::make_ready_task(false);
       }
     }
     catch (const std::exception& e)
     {
       log::warning(logcat, "failed to decode link message: {}", e.what());
-      local.Reset();
-      co_return false;
+      return runtime::make_ready_task(false);
     }
-    co_return co_await local.MessageDone();
-  }
-
-  void
-  LinkMessageParser::Reset()
-  {
-    if (msg)
-      msg->Clear();
-    msg = nullptr;
   }
 }  // namespace llarp

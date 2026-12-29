@@ -844,15 +844,29 @@ namespace llarp::path
   runtime::Task<bool>
   Path::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r, uint64_t version)
   {
-    auto self = shared_from_this();
     auto& logicActor = r->logicActor();
-    if (not logicActor.on_actor() and not co_await logicActor.schedule())
-      co_return false;
-    if (not m_DownstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
-      co_return false;
-    TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
-    r->pathWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
-    co_return true;
+    if (logicActor.on_actor())
+    {
+      if (not m_DownstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
+        return runtime::make_ready_task(false);
+      TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
+      r->pathWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
+      return runtime::make_ready_task(true);
+    }
+    return [](std::shared_ptr<Path> self,
+              std::vector<byte_t> payload,
+              TunnelNonce nonce,
+              AbstractRouter* router,
+              uint64_t ver) -> runtime::Task<bool> {
+      auto& actor = router->logicActor();
+      if (not co_await actor.schedule())
+        co_return false;
+      if (not self->m_DownstreamReplayFilter.Insert(ReplayFilterNonce(nonce, ver)))
+        co_return false;
+      TrafficEvent_t pkt{.payload = std::move(payload), .nonce = nonce, .version = ver};
+      router->pathWorker().SubmitDownstream(self->weak_from_this(), std::move(pkt));
+      co_return true;
+    }(shared_from_this(), std::move(X), Y, r, version);
   }
 
   /// how long we wait for a path to become active again after it times out

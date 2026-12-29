@@ -425,7 +425,7 @@ namespace llarp::path
   {
     TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
     r->transitWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
-    co_return true;
+    return runtime::make_ready_task(true);
   }
 
   // handle data in downstream direction
@@ -435,7 +435,7 @@ namespace llarp::path
   {
     TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
     r->transitWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
-    co_return true;
+    return runtime::make_ready_task(true);
   }
 
   void
