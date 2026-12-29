@@ -12,7 +12,6 @@
 #include <llarp/router/i_outbound_message_handler.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/util/mem.hpp>
-#include <array>
 #include <cstring>
 #include <queue>
 #include <utility>
@@ -21,55 +20,19 @@ namespace llarp::iwp
 {
   static auto logcat = log::Cat("iwp");
 
-  namespace
-  {
-    void
-    FillRandomBytes(byte_t* dst, size_t len)
-    {
-      static constexpr size_t PoolSize = 4096;
-      struct RandomPool
-      {
-        std::array<byte_t, PoolSize> buf{};
-        size_t pos = PoolSize;
-      };
-      thread_local RandomPool pool;
-      if (len > PoolSize / 2)
-      {
-        CryptoManager::instance()->randbytes(dst, len);
-        return;
-      }
-      if (pool.pos + len > PoolSize)
-      {
-        CryptoManager::instance()->randbytes(pool.buf.data(), PoolSize);
-        pool.pos = 0;
-      }
-      std::memcpy(dst, pool.buf.data() + pool.pos, len);
-      pool.pos += len;
-    }
-  }  // namespace
-
   ILinkSession::Packet_t
   CreatePacket(Command cmd, size_t plainsize, size_t minpad, size_t variance)
   {
-    size_t pad = 0;
-    if (minpad > 0)
-    {
-      pad = minpad;
-      if (variance > 0)
-      {
-        uint32_t r = 0;
-        FillRandomBytes(reinterpret_cast<byte_t*>(&r), sizeof(r));
-        pad += static_cast<size_t>(r) % variance;
-      }
-    }
+    const size_t pad = minpad > 0 ? minpad + (variance > 0 ? randint() % variance : 0) : 0;
     ILinkSession::Packet_t pkt(PacketOverhead + plainsize + pad + CommandOverhead);
     // randomize pad
     if (pad)
     {
-      FillRandomBytes(pkt.data() + PacketOverhead + CommandOverhead + plainsize, pad);
+      CryptoManager::instance()->randbytes(
+          pkt.data() + PacketOverhead + CommandOverhead + plainsize, pad);
     }
     // randomize nounce
-    FillRandomBytes(pkt.data() + HMACSIZE, TUNNONCESIZE);
+    CryptoManager::instance()->randbytes(pkt.data() + HMACSIZE, TUNNONCESIZE);
     pkt[PacketOverhead] = llarp::constants::proto_version;
     pkt[PacketOverhead + 1] = cmd;
     return pkt;
