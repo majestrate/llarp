@@ -192,10 +192,13 @@ namespace llarp
     rc.pubkey = sign.toPublic();
     REQUIRE(rc.Sign(sign));
     rc.signed_bt_dict = "d4:testi1ee";
+    rc.netID = NetID(reinterpret_cast<const byte_t*>("custom01"));
     REQUIRE_FALSE(rc.signed_bt_dict.empty());
+    REQUIRE_FALSE(rc.FromOurNetwork());
 
     rc.Clear();
     REQUIRE(rc.signed_bt_dict.empty());
+    REQUIRE(rc.FromOurNetwork());
   }
 
 }  // namespace llarp
