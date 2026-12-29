@@ -14,6 +14,9 @@ Rules:
 * ALWAYS prefer coroutines over using a blocking call or mutex / lock
 * If an actor l-value reference gotten from a function call is used more than once in a local scope assign it to a local l-value reference
 * git commits MUST be small, concise, and focused on a single logical change
+* avoid creating templated functions if you can help it
+* implementation ALWAYS belongs in compilation unit, NEVER header (exempt: templates)
+
 
 
 # AI Permissions
