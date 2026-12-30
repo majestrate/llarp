@@ -79,13 +79,13 @@ namespace llarp::service
     assert(not introset.intros.empty());
     updatingIntroSet = false;
 
-    // pick random first intro
+    // Distribute initial intro selections round-robin per destination from a random
+    // per-Endpoint starting offset so concurrent contexts on one endpoint cannot clump
+    // onto the same intro while independent endpoints still start at random intros.
     auto it = introset.intros.begin();
     if (introset.intros.size() > 1)
-    {
-      CSRNG rng{};
-      it += std::uniform_int_distribution<size_t>{0, introset.intros.size() - 1}(rng);
-    }
+      it += static_cast<std::ptrdiff_t>(
+          parent->NextIntroSelectionIndex(addr, introset.intros.size()));
     m_NextIntro = *it;
     Randomize(currentConvoTag);
     lastShift = Now();

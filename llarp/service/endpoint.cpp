@@ -29,6 +29,7 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/route_poker.hpp>
 #include <llarp/runtime/completion_promise.hpp>
+#include <llarp/util/splitmix64.hpp>
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/path/pathset.hpp>
@@ -41,6 +42,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -49,6 +51,22 @@
 namespace llarp::service
 {
   static auto logcat = log::Cat("endpoint");
+
+  namespace
+  {
+    uint64_t
+    IntroSelectionHash(const Address& addr, uint64_t salt) noexcept
+    {
+      return util::SplitMix64(static_cast<uint64_t>(std::hash<Address>{}(addr)) ^ salt);
+    }
+
+    std::atomic<size_t>&
+    GetIntroSelectionCursorBucket(
+        std::span<std::atomic<size_t>> buckets, const Address& addr, uint64_t salt) noexcept
+    {
+      return buckets[static_cast<size_t>(IntroSelectionHash(addr, salt) % buckets.size())];
+    }
+  }  // namespace
 
   Endpoint::Endpoint(AbstractRouter* r, Context* parent)
       : path::Builder{r, 3, path::default_len, m_Actor}
@@ -62,6 +80,20 @@ namespace llarp::service
     m_state->m_Router = r;
     m_state->m_Name = "endpoint";
     m_RecvQueue.enable();
+
+    m_IntroSelectionSalt = randint();
+    for (auto& cursor : m_IntroSelectionCursors)
+      cursor.store(static_cast<size_t>(randint()), std::memory_order_relaxed);
+  }
+
+  size_t
+  Endpoint::NextIntroSelectionIndex(const Address& addr, size_t count) const noexcept
+  {
+    if (count <= 1)
+      return 0;
+    auto& bucket =
+        GetIntroSelectionCursorBucket(m_IntroSelectionCursors, addr, m_IntroSelectionSalt);
+    return bucket.fetch_add(1, std::memory_order_relaxed) % count;
   }
 
   std::weak_ptr<bool>

@@ -21,6 +21,10 @@
 #include <llarp/service/auth.hpp>
 // ----- end kitchen sink headers -----
 
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -707,6 +711,9 @@ namespace llarp::service
     std::atomic<bool> m_TrafficFlushScheduled{false};
     std::atomic<bool> m_PumpFlushScheduled{false};
     std::atomic<bool> m_PumpFlushDirty{false};
+    static constexpr size_t IntroSelectionBuckets = 64;
+    uint64_t m_IntroSelectionSalt{0};
+    mutable std::array<std::atomic<size_t>, IntroSelectionBuckets> m_IntroSelectionCursors{};
     mutable runtime::Actor m_Actor;
 
    public:
@@ -723,6 +730,9 @@ namespace llarp::service
 
     void
     TriggerPump();
+
+    size_t
+    NextIntroSelectionIndex(const Address& addr, size_t count) const noexcept;
 
     runtime::Actor&
     actor() override;
