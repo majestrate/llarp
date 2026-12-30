@@ -24,6 +24,7 @@ add_executable(testAll
   path/test_path.cpp
   path/test_path_builder.cpp
   runtime/test_llarp_runtime_actor.cpp
+  runtime/test_llarp_runtime_completion_promise.cpp
   path/test_path_build_failures.cpp
   profiling/test_llarp_profiling.cpp
   router/test_connect_reachability_tracker.cpp

@@ -39,6 +39,7 @@ add_library(lokinet-util
   util/thread/threading.cpp
   util/time.cpp
   runtime/actor.cpp
+  runtime/completion_promise.cpp
 )
 
 

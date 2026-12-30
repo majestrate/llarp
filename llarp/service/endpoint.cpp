@@ -28,6 +28,7 @@
 #include <llarp/profiling.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/route_poker.hpp>
+#include <llarp/runtime/completion_promise.hpp>
 #include <llarp/routing/dht_message.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/path/pathset.hpp>
@@ -602,59 +603,12 @@ namespace llarp::service
     if (not m_Actor.running())
       return m_Actor.started() ? false : StopLocal();
 
-    struct StopState
-    {
-      std::atomic<bool> done{false};
-      std::atomic<bool> ok{false};
-
-      void
-      complete(bool result) noexcept
-      {
-        ok.store(result, std::memory_order_release);
-        done.store(true, std::memory_order_release);
-        done.notify_all();
-      }
-    };
-    struct StopSignal
-    {
-      std::shared_ptr<StopState> state;
-
-      explicit StopSignal(std::shared_ptr<StopState> s) : state{std::move(s)}
-      {}
-      StopSignal(const StopSignal&) = delete;
-      StopSignal&
-      operator=(const StopSignal&) = delete;
-      StopSignal(StopSignal&& other) noexcept : state{std::exchange(other.state, nullptr)}
-      {}
-      StopSignal&
-      operator=(StopSignal&& other) noexcept
-      {
-        if (this != &other)
-        {
-          finish(false);
-          state = std::exchange(other.state, nullptr);
-        }
-        return *this;
-      }
-
-      void
-      finish(bool result) noexcept
-      {
-        if (auto s = std::exchange(state, nullptr))
-          s->complete(result);
-      }
-
-      ~StopSignal() noexcept
-      {
-        finish(false);
-      }
-    };
-
-    auto state = std::make_shared<StopState>();
-    m_Actor.dispatch([this, sig = StopSignal{state}]() mutable { sig.finish(StopLocal()); });
-    state->done.wait(false, std::memory_order_acquire);
+    auto ftr = std::make_shared<runtime::CompletionFuture>();
+    m_Actor.dispatch(
+        [this, prom = runtime::CompletionPromise{ftr}]() mutable { prom.finish(StopLocal()); });
+    const bool ok = ftr->wait();
     m_Actor.stop();
-    return state->ok.load(std::memory_order_acquire);
+    return ok;
   }
 
   uint64_t

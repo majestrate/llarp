@@ -10,6 +10,7 @@
 #include <utility>
 #include <unordered_set>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/runtime/completion_promise.hpp>
 #include <llarp/encoding/variant.hpp>
 #include <algorithm>
 
@@ -17,7 +18,6 @@ static constexpr auto LINK_LAYER_TICK_INTERVAL = 100ms;
 
 namespace llarp
 {
-
   static auto logcat = log::Cat("link-layer");
 
   ILinkLayer::ILinkLayer(
@@ -711,58 +711,18 @@ namespace llarp
     }
     if (m_Actor.running() and not m_Actor.on_actor())
     {
-      struct StopState
-      {
-        std::atomic<bool> done{false};
-
-        void
-        complete() noexcept
-        {
-          done.store(true, std::memory_order_release);
-          done.notify_all();
-        }
-      };
-      struct StopSignal
-      {
-        std::shared_ptr<StopState> state;
-
-        explicit StopSignal(std::shared_ptr<StopState> s) : state{std::move(s)}
-        {}
-        StopSignal(const StopSignal&) = delete;
-        StopSignal&
-        operator=(const StopSignal&) = delete;
-        StopSignal(StopSignal&& other) noexcept : state{std::exchange(other.state, nullptr)}
-        {}
-        StopSignal&
-        operator=(StopSignal&& other) noexcept
-        {
-          if (this != &other)
-          {
-            finish();
-            state = std::exchange(other.state, nullptr);
-          }
-          return *this;
-        }
-
-        void
-        finish() noexcept
-        {
-          if (auto s = std::exchange(state, nullptr))
-            s->complete();
-        }
-
-        ~StopSignal() noexcept
-        {
-          finish();
-        }
-      };
-
-      auto state = std::make_shared<StopState>();
-      m_Actor.dispatch([this, sig = StopSignal{state}]() mutable -> runtime::Task<void> {
-        co_await CloseAllSessions();
-        sig.finish();
-      });
-      state->done.wait(false, std::memory_order_acquire);
+      auto ftr = std::make_shared<runtime::CompletionFuture>();
+      m_Actor.dispatch(
+          [this, prom = runtime::CompletionPromise{ftr}]() mutable -> runtime::Task<void> {
+            co_await CloseAllSessions();
+            prom.finish();
+          });
+      const bool closed = ftr->wait();
+      log::debug(logcat, "link layer {} CloseAllSessions completed={}", Name(), closed);
+    }
+    else if (m_Actor.on_actor())
+    {
+      m_Actor.dispatch([this] { return CloseAllSessions(); });
     }
     m_Actor.stop();
     if (m_udp)
