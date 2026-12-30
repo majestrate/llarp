@@ -32,6 +32,7 @@ add_library(lokinet-util
   util/replay_filter.cpp
   util/rotating_bloom_filter.cpp
   util/service_manager.cpp
+  util/splitmix64.cpp
   util/str.cpp
   util/thread/barrier.cpp
   util/thread/queue.cpp

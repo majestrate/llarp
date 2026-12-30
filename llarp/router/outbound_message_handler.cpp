@@ -7,6 +7,7 @@
 #include <llarp/router/router.hpp>
 #include <llarp/constants/link_layer.hpp>
 #include <llarp/serialize.hpp>
+#include <llarp/util/splitmix64.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -52,10 +53,8 @@ namespace llarp
   {
     const size_t h1 = std::hash<PathID_t>{}(key.pathid);
     const size_t h2 = std::hash<uint64_t>{}(key.flowKey);
-    // 64-bit golden-ratio hash combine (floor(2^64 / phi) == 0x9e3779b97f4a7c15ULL, matching
-    // boost::hash_combine): breaks XOR symmetry (so h1 == h2 does not cancel to 0) and spreads
-    // entropy across bit positions when combining a PathID hash with a local flow sub-key.
-    return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6U) + (h1 >> 2U));
+    return static_cast<size_t>(
+        util::SplitMix64Combine(static_cast<uint64_t>(h1), static_cast<uint64_t>(h2)));
   }
 
   bool
