@@ -1712,6 +1712,8 @@ namespace llarp
       if (not _loop->running() or _stopping)
         co_return;
       co_await _loop->schedule();
+      if (not _loop->inEventLoop() or not _loop->running() or _stopping)
+        co_return;
     }
   }
 
@@ -1741,6 +1743,8 @@ namespace llarp
         if (not _loop->running())
           co_return;
         co_await _loop->schedule();
+        if (not _loop->inEventLoop() or not _loop->running() or _stopping)
+          co_return;
         continue;
       }
       // dont run tests if we think we should not test other routers
@@ -1751,6 +1755,8 @@ namespace llarp
         if (not _loop->running())
           co_return;
         co_await _loop->schedule();
+        if (not _loop->inEventLoop() or not _loop->running() or _stopping)
+          co_return;
         continue;
       }
       auto tests = m_routerTesting.get_failing();
@@ -1777,6 +1783,8 @@ namespace llarp
       if (not _loop->running() or _stopping)
         co_return;
       co_await _loop->schedule();
+      if (not _loop->inEventLoop() or not _loop->running() or _stopping)
+        co_return;
     }
   }
 
@@ -1799,6 +1807,8 @@ namespace llarp
       if (not _loop->running() or _stopping)
         co_return;
       co_await _loop->schedule();
+      if (not _loop->inEventLoop() or not _loop->running() or _stopping)
+        co_return;
     }
   }
 
@@ -1832,8 +1842,17 @@ namespace llarp
     StopLinks();
     log::debug(logcat, "saving nodedb to disk");
     co_await nodedb()->SaveToDisk();
-    if (m_LogicActor.running())
-      (void)co_await m_LogicActor.schedule();
+    if (not m_LogicActor.running())
+      co_return;
+    try
+    {
+      if (not co_await m_LogicActor.schedule())
+        co_return;
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      co_return;
+    }
   }
 
   runtime::Task<void>
@@ -1848,6 +1867,8 @@ namespace llarp
     if (not _loop->running())
       co_return;
     co_await _loop->schedule();
+    if (not _loop->inEventLoop())
+      co_return;
     AfterStopLinks();
   }
 

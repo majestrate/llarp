@@ -197,8 +197,17 @@ namespace llarp
           self->hop->info.upstream, self->hop->ExpireTime() + 10s);
       // PersistSessionUntil hops onto the link actor; return to the logic actor
       // before mutating PathContext::m_TransitPaths (guarded by NullMutex).
-      if (not owner.running() or not co_await owner.schedule())
+      if (not owner.running())
         co_return;
+      try
+      {
+        if (not co_await owner.schedule())
+          co_return;
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return;
+      }
       if (self->context->HasTransitHop(self->hop->info))
       {
         log::error(logcat, "duplicate transit hop {}", self->hop->info);
@@ -245,8 +254,17 @@ namespace llarp
             self->hop->info.downstream, self->hop->ExpireTime() + 10s);
         // PersistSessionUntil hops onto the link actor; return to the logic actor
         // before mutating PathContext::m_TransitPaths (guarded by NullMutex).
-        if (not owner.running() or not co_await owner.schedule())
+        if (not owner.running())
           co_return;
+        try
+        {
+          if (not co_await owner.schedule())
+            co_return;
+        }
+        catch (const runtime::ActorNotRunning&)
+        {
+          co_return;
+        }
         if (self->context->HasTransitHop(self->hop->info))
         {
           status = LR_StatusRecord::FAIL_DUPLICATE_HOP;
@@ -340,8 +358,17 @@ namespace llarp
       self->hop->started = now;
       co_await self->context->Router()->routerProfiling().MarkPairSuccess(
           info.downstream, RouterID{self->context->Router()->pubkey()});
-      if (not co_await owner.schedule())
+      if (not owner.running())
         co_return;
+      try
+      {
+        if (not co_await owner.schedule())
+          co_return;
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return;
+      }
 
       const size_t sz = self->frames[0].size();
       // shift frames left in place

@@ -578,6 +578,8 @@ namespace llarp
       if (not m_Loop->running() or not m_Actor.running())
         co_return;
       co_await m_Loop->schedule();
+      if (not m_Loop->inEventLoop() or not m_Loop->running() or not m_Actor.running())
+        co_return;
     }
   }
 
