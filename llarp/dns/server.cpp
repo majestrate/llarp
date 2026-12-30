@@ -251,6 +251,8 @@ namespace llarp::dns::forwarder
         std::shared_ptr<std::atomic<bool>> done)
     {
       co_await loop->sleep(5s, act);
+      if (not act.on_actor())
+        co_return;
       if (done->load(std::memory_order_acquire))
         co_return;
       if (auto c = weak_conn.lock())
@@ -276,6 +278,8 @@ namespace llarp::dns::forwarder
         uint16_t id)
     {
       co_await ev->sleep(std::chrono::seconds{10}, actor);
+      if (not actor.on_actor())
+        co_return;
       if (auto self = wself.lock())
       {
         auto it = self->m_Pending.find(id);

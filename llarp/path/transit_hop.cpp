@@ -598,6 +598,12 @@ namespace llarp::path
 
   TransitWorker::~TransitWorker()
   {
+    Stop();
+  }
+
+  void
+  TransitWorker::Stop()
+  {
     m_NumUpstreamShards.store(0, std::memory_order_seq_cst);
     m_NumDownstreamShards.store(0, std::memory_order_seq_cst);
     while (m_UpstreamInFlight.load(std::memory_order_seq_cst) != 0
@@ -610,7 +616,11 @@ namespace llarp::path
     for (auto& shard : m_DownstreamShards)
       shard->disable();
     for (auto& th : m_Threads)
-      th.join();
+    {
+      if (th.joinable())
+        th.join();
+    }
+    m_Threads.clear();
   }
 
   void

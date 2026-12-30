@@ -578,6 +578,8 @@ namespace llarp::path
       if (Now() >= deadline)
         co_return nullptr;
       co_await m_router->loop()->sleep(100ms, actor);
+      if (not actor.on_actor())
+        co_return nullptr;
     }
     if (path->IsReady() and path->Endpoint() == endpoint)
       co_return path;

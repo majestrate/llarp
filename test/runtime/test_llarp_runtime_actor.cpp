@@ -87,8 +87,8 @@ TEST_CASE("make_ready_task and Task::ready avoid coroutine frame allocation", "[
   REQUIRE(not t1.handle());
   auto t2 = std::move(t1);
   REQUIRE(t2.await_ready());
-  const int moved = llarp::test::run_on(
-      actor, [](llarp::runtime::Task<MoveOnly> t) -> llarp::runtime::Task<int> {
+  const int moved =
+      llarp::test::run_on(actor, [](llarp::runtime::Task<MoveOnly> t) -> llarp::runtime::Task<int> {
         auto m = co_await std::move(t);
         co_return m.value;
       }(std::move(t2)));
@@ -315,4 +315,78 @@ TEST_CASE("M24: detached void task exception is logged before destruction", "[ta
     }
   }
   CHECK(found);
+}
+
+TEST_CASE("Actor::stop() drains queued dispatch() tasks without logging ActorNotRunning", "[actor]")
+{
+  using namespace std::chrono_literals;
+
+  std::mutex log_mu;
+  std::vector<std::string> errors;
+  auto logger = spdlog::default_logger();
+  const auto prev_level = logger->level();
+  auto sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+      [&log_mu, &errors](const spdlog::details::log_msg& msg) {
+        if (msg.level >= spdlog::level::err)
+        {
+          std::scoped_lock lock{log_mu};
+          errors.emplace_back(msg.payload.data(), msg.payload.size());
+        }
+      });
+
+  struct SinkGuard
+  {
+    std::shared_ptr<spdlog::logger> log;
+    spdlog::sink_ptr sink;
+    spdlog::level::level_enum prev_level;
+    ~SinkGuard()
+    {
+      auto& sinks = log->sinks();
+      std::erase(sinks, sink);
+      log->set_level(prev_level);
+      llarp::log::set_log_level(llarp::log::Level::lvl_info);
+    }
+  } guard{logger, sink, prev_level};
+
+  logger->sinks().push_back(sink);
+  llarp::log::set_log_level(llarp::log::Level::lvl_error);
+
+  llarp::runtime::Actor actor;
+  actor.start("test-drain");
+
+  std::atomic<bool> in_blocker{false};
+  std::atomic<bool> release_blocker{false};
+  std::atomic<int> drained_ran{0};
+
+  actor.dispatch([&in_blocker, &release_blocker]() {
+    in_blocker.store(true, std::memory_order_release);
+    in_blocker.notify_all();
+    release_blocker.wait(false, std::memory_order_acquire);
+  });
+  in_blocker.wait(false, std::memory_order_acquire);
+
+  // Queue both void and Task<void> dispatches behind the blocker so Actor::stop() drains them.
+  for (int i = 0; i < 4; ++i)
+  {
+    actor.dispatch([&drained_ran]() { drained_ran.fetch_add(1, std::memory_order_relaxed); });
+    actor.dispatch([&drained_ran]() -> llarp::runtime::Task<void> {
+      drained_ran.fetch_add(1, std::memory_order_relaxed);
+      co_return;
+    });
+  }
+
+  std::thread releaser([&release_blocker]() {
+    std::this_thread::sleep_for(10ms);
+    release_blocker.store(true, std::memory_order_release);
+    release_blocker.notify_all();
+  });
+
+  REQUIRE_NOTHROW(actor.stop());
+  releaser.join();
+
+  CHECK(not actor.running());
+  CHECK(actor.active_tasks() == 0);
+  CHECK(drained_ran.load(std::memory_order_relaxed) == 0);
+  std::scoped_lock lock{log_mu};
+  CHECK(errors.empty());
 }

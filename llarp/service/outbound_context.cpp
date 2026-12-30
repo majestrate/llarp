@@ -379,6 +379,8 @@ namespace llarp::service
             co_return;
           }
           co_await self->m_Endpoint->Loop()->sleep(self->remoteIntro.latency, epActor);
+          if (not epActor.on_actor())
+            co_return;
           self->sentIntro = true;
         });
 
@@ -586,6 +588,8 @@ namespace llarp::service
       llarp_time_t sleep_for)
   {
     co_await loop->sleep(sleep_for, resumeOn);
+    if (not resumeOn.on_actor())
+      co_return;
     auto ctx = weak.lock();
     if (not ctx or ctx->m_ReadyWaiters.empty())
       co_return;

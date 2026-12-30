@@ -165,14 +165,17 @@ namespace llarp::runtime
       {
         if (not on_actor() and not running())
           return;
-        if constexpr (std::is_same_v<std::remove_cvref_t<R>, Task<void>>)
-          spawn(invoke(std::move(fn)));
-        else
-          spawn([](Actor& self, F f) -> Task<void> {
-            if (not co_await self.schedule())
-              co_return;
+        // `spawn()` either resumes inline on the actor thread or queues onto `m_Queue`.
+        // During `Actor::stop()`, queued tasks are drained on the stopping thread where
+        // `on_actor()` is false; exit quietly instead of throwing `ActorNotRunning`.
+        spawn([](Actor& self, F f) -> Task<void> {
+          if (not self.on_actor() or not self.running())
+            co_return;
+          if constexpr (std::is_same_v<std::remove_cvref_t<R>, Task<void>>)
+            co_await f();
+          else
             (void)co_await f();
-          }(*this, std::move(fn)));
+        }(*this, std::move(fn)));
       }
       else
       {
@@ -183,14 +186,12 @@ namespace llarp::runtime
         }
         if (not running())
           return;
-        if constexpr (std::is_void_v<R>)
-          spawn(invoke(std::move(fn)));
-        else
-          spawn([](Actor& self, F f) -> Task<void> {
-            if (not co_await self.schedule())
-              co_return;
-            (void)f();
-          }(*this, std::move(fn)));
+        spawn([](Actor& self, F f) -> Task<void> {
+          if (not self.on_actor() or not self.running())
+            co_return;
+          (void)f();
+          co_return;
+        }(*this, std::move(fn)));
       }
     }
 

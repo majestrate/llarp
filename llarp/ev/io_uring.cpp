@@ -1754,18 +1754,27 @@ namespace llarp::io_uring
   runtime::Task<void>
   Loop::sleep(llarp_time_t delay_ms, runtime::Actor& resume_on)
   {
-    if (delay_ms <= 0ms)
+    if (delay_ms > 0ms)
+    {
+      co_await schedule();
+      if (not running())
+        co_return;
+      auto h = std::make_shared<Repeater>(*this, true);
+      m_Handles.emplace_back(h);
+      h->start(delay_ms);
+      (void)co_await h->Wait();
+      h->stop();
+    }
+    if (not resume_on.running())
+      co_return;
+    try
     {
       co_await resume_on.schedule();
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
       co_return;
     }
-    co_await schedule();
-    auto h = std::make_shared<Repeater>(*this, true);
-    m_Handles.emplace_back(h);
-    h->start(delay_ms);
-    (void)co_await h->Wait();
-    h->stop();
-    co_await resume_on.schedule();
   }
 
   std::shared_ptr<EventLoopRepeater>

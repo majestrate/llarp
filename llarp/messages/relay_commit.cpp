@@ -15,8 +15,10 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/net/sock_addr.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <optional>
+#include <span>
 
 namespace llarp
 {
@@ -135,7 +137,7 @@ namespace llarp
 
     /// this is done from logic thread
     static runtime::Task<void>
-    SendLRCM(std::shared_ptr<LRCMFrameDecrypt> self)
+    SendLRCM(std::shared_ptr<LRCMFrameDecrypt> self, runtime::Actor& owner)
     {
       if (self->context->HasTransitHop(self->hop->info))
       {
@@ -193,6 +195,23 @@ namespace llarp
           self->hop->info.downstream, self->hop->ExpireTime() + 10s);
       co_await self->context->Router()->PersistSessionUntil(
           self->hop->info.upstream, self->hop->ExpireTime() + 10s);
+      // PersistSessionUntil hops onto the link actor; return to the logic actor
+      // before mutating PathContext::m_TransitPaths (guarded by NullMutex).
+      if (not owner.running() or not co_await owner.schedule())
+        co_return;
+      if (self->context->HasTransitHop(self->hop->info))
+      {
+        log::error(logcat, "duplicate transit hop {}", self->hop->info);
+        co_await LR_StatusMessage::CreateAndSend(
+            self->context->Router(),
+            self->hop,
+            self->hop->info.rxID,
+            self->hop->info.downstream,
+            self->hop->pathKey,
+            LR_StatusRecord::FAIL_DUPLICATE_HOP);
+        self->hop = nullptr;
+        co_return;
+      }
       // put hop
       self->context->PutTransitHop(self->hop);
       // forward to next hop
@@ -210,7 +229,7 @@ namespace llarp
 
     // this is called from the logic thread
     static runtime::Task<void>
-    SendPathConfirm(std::shared_ptr<LRCMFrameDecrypt> self)
+    SendPathConfirm(std::shared_ptr<LRCMFrameDecrypt> self, runtime::Actor& owner)
     {
       // send path confirmation
       // TODO: other status flags?
@@ -224,8 +243,19 @@ namespace llarp
         // persist session to downstream until path expiration
         co_await self->context->Router()->PersistSessionUntil(
             self->hop->info.downstream, self->hop->ExpireTime() + 10s);
-        // put hop
-        self->context->PutTransitHop(self->hop);
+        // PersistSessionUntil hops onto the link actor; return to the logic actor
+        // before mutating PathContext::m_TransitPaths (guarded by NullMutex).
+        if (not owner.running() or not co_await owner.schedule())
+          co_return;
+        if (self->context->HasTransitHop(self->hop->info))
+        {
+          status = LR_StatusRecord::FAIL_DUPLICATE_HOP;
+        }
+        else
+        {
+          // put hop
+          self->context->PutTransitHop(self->hop);
+        }
       }
 
       if (not co_await LR_StatusMessage::CreateAndSend(
@@ -313,32 +343,24 @@ namespace llarp
       if (not co_await owner.schedule())
         co_return;
 
-      size_t sz = self->frames[0].size();
-      // shift
-      std::array<EncryptedFrame, 8> frames;
-      frames[0] = self->frames[1];
-      frames[1] = self->frames[2];
-      frames[2] = self->frames[3];
-      frames[3] = self->frames[4];
-      frames[4] = self->frames[5];
-      frames[5] = self->frames[6];
-      frames[6] = self->frames[7];
+      const size_t sz = self->frames[0].size();
+      // shift frames left in place
+      std::ranges::move(std::span{self->frames}.subspan(1), self->frames.begin());
       // put our response on the end
-      frames[7] = EncryptedFrame(sz - EncryptedFrameOverheadSize);
+      self->frames.back() = EncryptedFrame(sz - EncryptedFrameOverheadSize);
       // random junk for now
-      frames[7].Randomize();
-      self->frames = std::move(frames);
+      self->frames.back().Randomize();
       if (self->context->HopIsUs(info.upstream))
       {
         // we are the farthest hop
         log::debug(logcat, "We are the farthest hop for {}", info);
         // send a LRSM down the path
-        co_await SendPathConfirm(self);
+        co_await SendPathConfirm(self, owner);
       }
       else
       {
         // forward upstream
-        co_await SendLRCM(self);
+        co_await SendLRCM(self, owner);
       }
       // trigger idempotent pump to ensure that the build messages propagate
       self->context->Router()->TriggerPump();

@@ -339,8 +339,17 @@ namespace llarp
     auto waker = m_Pump;
     while (waker && co_await waker->Wait())
     {
-      co_await PumpLL();
-      if (not _loop->running())
+      if (_stopping)
+        co_return;
+      try
+      {
+        co_await PumpLL();
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return;
+      }
+      if (not _loop->running() or _stopping)
         co_return;
       co_await _loop->schedule();
     }
@@ -354,7 +363,11 @@ namespace llarp
       co_return;
     log::debug(logcat, "PumpLL");
     co_await _hiddenServiceContext.Pump();
+    if (_stopping)
+      co_return;
     co_await _outboundMessageHandler.Pump();
+    if (_stopping)
+      co_return;
     co_await _linkManager.PumpLinks();
     log::trace(logcat, "Router::PumpLL() end");
   }
@@ -620,7 +633,16 @@ namespace llarp
   runtime::Task<void>
   Router::SaveProfilesAsync(fs::path path)
   {
-    co_await routerProfiling().Save(path, m_DiskActor);
+    if (_stopping or not m_DiskActor.running())
+      co_return;
+    try
+    {
+      co_await routerProfiling().Save(path, m_DiskActor);
+    }
+    catch (const runtime::ActorNotRunning& e)
+    {
+      log::debug(logcat, "skipping profile save during shutdown: {}", e.what());
+    }
   }
 
   bool
@@ -767,14 +789,18 @@ namespace llarp
     log::info(logcat, "closing");
     log::debug(logcat, "stopping mainloop");
     _loop->stop();
-    m_LogicActor.stop();
+    // Stop worker and leaf actors before m_LogicActor so in-flight tasks that hop
+    // back onto m_LogicActor can drain cleanly without throwing ActorNotRunning.
+    if (m_LinkWorker)
+      m_LinkWorker->Stop();
+    if (m_LinkHasher)
+      m_LinkHasher->stop();
+    m_TransitWorker.Stop();
+    m_PathWorker.Stop();
     _outboundMessageHandler.stopActor();
     m_WorkerActor.stop();
     m_DiskActor.stop();
-    if (m_LinkHasher)
-    {
-      m_LinkHasher->stop();
-    }
+    m_LogicActor.stop();
     m_LinkHasher.reset();
     m_LinkWorker.reset();
 
@@ -1673,10 +1699,17 @@ namespace llarp
     while (co_await repeater->Wait())
     {
       auto keepalive = weak.lock();
-      if (not keepalive)
+      if (not keepalive or _stopping or not m_LogicActor.running())
         co_return;
-      co_await Tick();
-      if (not _loop->running())
+      try
+      {
+        co_await Tick();
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return;
+      }
+      if (not _loop->running() or _stopping)
         co_return;
       co_await _loop->schedule();
     }
@@ -1690,13 +1723,20 @@ namespace llarp
     repeater->start(consensus::REACHABILITY_TESTING_TIMER_INTERVAL);
     while (co_await repeater->Wait())
     {
-      if (not co_await m_LogicActor.schedule())
-        co_return;
       auto keepalive = weak.lock();
-      if (not keepalive)
+      if (not keepalive or _stopping or not m_LogicActor.running())
         co_return;
+      try
+      {
+        if (not co_await m_LogicActor.schedule())
+          co_return;
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return;
+      }
       // dont run tests if we are not running or we are stopping
-      if (not _running)
+      if (not _running or _stopping)
       {
         if (not _loop->running())
           co_return;
@@ -1734,7 +1774,7 @@ namespace llarp
         // this will do a dht lookup if needed
         m_LogicActor.dispatch([this, router, fails] { return TestReachability(router, fails); });
       }
-      if (not _loop->running())
+      if (not _loop->running() or _stopping)
         co_return;
       co_await _loop->schedule();
     }
@@ -1746,8 +1786,17 @@ namespace llarp
     auto ticker = m_Ticker;
     while (ticker && co_await ticker->Wait())
     {
-      co_await PumpLL();
-      if (not _loop->running())
+      if (_stopping)
+        co_return;
+      try
+      {
+        co_await PumpLL();
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return;
+      }
+      if (not _loop->running() or _stopping)
         co_return;
       co_await _loop->schedule();
     }
@@ -1783,7 +1832,8 @@ namespace llarp
     StopLinks();
     log::debug(logcat, "saving nodedb to disk");
     co_await nodedb()->SaveToDisk();
-    co_await m_LogicActor.schedule();
+    if (m_LogicActor.running())
+      (void)co_await m_LogicActor.schedule();
   }
 
   runtime::Task<void>
@@ -1791,8 +1841,12 @@ namespace llarp
   {
     co_await _linkManager.PumpLinks();
     co_await _loop->sleep(200ms, m_LogicActor);
+    if (not m_LogicActor.on_actor())
+      co_return;
     co_await AfterStopIssued();
     co_await _loop->sleep(200ms, m_LogicActor);
+    if (not _loop->running())
+      co_return;
     co_await _loop->schedule();
     AfterStopLinks();
   }

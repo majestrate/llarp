@@ -157,14 +157,34 @@ namespace llarp
   runtime::Task<void>
   LinkManager::PumpLinks()
   {
+    if (stopping)
+      co_return;
     log::debug(logcat, "LinkManager::PumpLinks");
     for (const auto& link : inboundLinks)
     {
-      co_await link->Pump();
+      if (stopping or not link->actor().running())
+        continue;
+      try
+      {
+        co_await link->Pump();
+      }
+      catch (const runtime::ActorNotRunning& e)
+      {
+        log::debug(logcat, "inbound link stopped during PumpLinks: {}", e.what());
+      }
     }
     for (const auto& link : outboundLinks)
     {
-      co_await link->Pump();
+      if (stopping or not link->actor().running())
+        continue;
+      try
+      {
+        co_await link->Pump();
+      }
+      catch (const runtime::ActorNotRunning& e)
+      {
+        log::debug(logcat, "outbound link stopped during PumpLinks: {}", e.what());
+      }
     }
   }
 

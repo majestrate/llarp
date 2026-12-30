@@ -539,6 +539,8 @@ namespace llarp::path
             [loop = r->loop(), self = shared_from_this(), router = r, &actor]()
                 -> runtime::Task<void> {
               co_await loop->sleep(2s, actor);
+              if (not actor.on_actor())
+                co_return;
               if (self->m_LastLatencyTestID)
                 co_await self->SendLatencyMessage(router);
             });
@@ -746,6 +748,12 @@ namespace llarp::path
 
   PathWorker::~PathWorker()
   {
+    Stop();
+  }
+
+  void
+  PathWorker::Stop()
+  {
     m_NumUpstreamShards.store(0, std::memory_order_seq_cst);
     m_NumDownstreamShards.store(0, std::memory_order_seq_cst);
     while (m_UpstreamInFlight.load(std::memory_order_seq_cst) != 0
@@ -758,7 +766,11 @@ namespace llarp::path
     for (auto& shard : m_DownstreamShards)
       shard->disable();
     for (auto& th : m_Workers)
-      th.join();
+    {
+      if (th.joinable())
+        th.join();
+    }
+    m_Workers.clear();
   }
 
   void

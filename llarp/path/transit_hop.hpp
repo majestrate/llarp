@@ -105,6 +105,8 @@ namespace llarp::path
     void
     Start(size_t upstream_threads, size_t downstream_threads);
     void
+    Stop();
+    void
     SubmitUpstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev);
     void
     SubmitDownstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev);

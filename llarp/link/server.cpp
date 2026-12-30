@@ -55,7 +55,7 @@ namespace llarp
     while (m_PumpDirty.exchange(false, std::memory_order_seq_cst))
     {
       co_await Pump();
-      if (not m_Actor.on_actor() and not co_await m_Actor.schedule())
+      if (not m_Actor.on_actor() and (not m_Actor.running() or not co_await m_Actor.schedule()))
         break;
     }
     m_PumpScheduled.store(false, std::memory_order_seq_cst);
@@ -565,8 +565,17 @@ namespace llarp
     auto repeater = m_TickRepeater;
     while (repeater && co_await repeater->Wait())
     {
-      co_await Tick(Now());
-      if (not m_Loop->running())
+      if (not m_Actor.running())
+        co_return;
+      try
+      {
+        co_await Tick(Now());
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return;
+      }
+      if (not m_Loop->running() or not m_Actor.running())
         co_return;
       co_await m_Loop->schedule();
     }
@@ -681,6 +690,8 @@ namespace llarp
   void
   ILinkLayer::Stop()
   {
+    if (auto repeater = std::exchange(m_TickRepeater, nullptr))
+      repeater->stop();
     m_RecvQueue.disable();
     if (auto* w = m_RecvWaiter.exchange(nullptr, std::memory_order_seq_cst); w and w->handle)
     {
@@ -696,7 +707,61 @@ namespace llarp
         }
       }
     }
-    m_Actor.dispatch([this] { return CloseAllSessions(); });
+    if (m_Actor.running() and not m_Actor.on_actor())
+    {
+      struct StopState
+      {
+        std::atomic<bool> done{false};
+
+        void
+        complete() noexcept
+        {
+          done.store(true, std::memory_order_release);
+          done.notify_all();
+        }
+      };
+      struct StopSignal
+      {
+        std::shared_ptr<StopState> state;
+
+        explicit StopSignal(std::shared_ptr<StopState> s) : state{std::move(s)}
+        {}
+        StopSignal(const StopSignal&) = delete;
+        StopSignal&
+        operator=(const StopSignal&) = delete;
+        StopSignal(StopSignal&& other) noexcept : state{std::exchange(other.state, nullptr)}
+        {}
+        StopSignal&
+        operator=(StopSignal&& other) noexcept
+        {
+          if (this != &other)
+          {
+            finish();
+            state = std::exchange(other.state, nullptr);
+          }
+          return *this;
+        }
+
+        void
+        finish() noexcept
+        {
+          if (auto s = std::exchange(state, nullptr))
+            s->complete();
+        }
+
+        ~StopSignal() noexcept
+        {
+          finish();
+        }
+      };
+
+      auto state = std::make_shared<StopState>();
+      m_Actor.dispatch([this, sig = StopSignal{state}]() mutable -> runtime::Task<void> {
+        co_await CloseAllSessions();
+        sig.finish();
+      });
+      state->done.wait(false, std::memory_order_acquire);
+    }
     m_Actor.stop();
     if (m_udp)
       m_udp->close();

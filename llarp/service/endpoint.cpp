@@ -597,11 +597,64 @@ namespace llarp::service
   bool
   Endpoint::Stop()
   {
-    auto ok = std::make_shared<bool>(false);
-    m_Actor.dispatch([this, ok] { *ok = StopLocal(); });
-    if (not m_Actor.on_actor())
-      m_Actor.stop();
-    return *ok;
+    if (m_Actor.on_actor())
+      return StopLocal();
+    if (not m_Actor.running())
+      return m_Actor.started() ? false : StopLocal();
+
+    struct StopState
+    {
+      std::atomic<bool> done{false};
+      std::atomic<bool> ok{false};
+
+      void
+      complete(bool result) noexcept
+      {
+        ok.store(result, std::memory_order_release);
+        done.store(true, std::memory_order_release);
+        done.notify_all();
+      }
+    };
+    struct StopSignal
+    {
+      std::shared_ptr<StopState> state;
+
+      explicit StopSignal(std::shared_ptr<StopState> s) : state{std::move(s)}
+      {}
+      StopSignal(const StopSignal&) = delete;
+      StopSignal&
+      operator=(const StopSignal&) = delete;
+      StopSignal(StopSignal&& other) noexcept : state{std::exchange(other.state, nullptr)}
+      {}
+      StopSignal&
+      operator=(StopSignal&& other) noexcept
+      {
+        if (this != &other)
+        {
+          finish(false);
+          state = std::exchange(other.state, nullptr);
+        }
+        return *this;
+      }
+
+      void
+      finish(bool result) noexcept
+      {
+        if (auto s = std::exchange(state, nullptr))
+          s->complete(result);
+      }
+
+      ~StopSignal() noexcept
+      {
+        finish(false);
+      }
+    };
+
+    auto state = std::make_shared<StopState>();
+    m_Actor.dispatch([this, sig = StopSignal{state}]() mutable { sig.finish(StopLocal()); });
+    state->done.wait(false, std::memory_order_acquire);
+    m_Actor.stop();
+    return state->ok.load(std::memory_order_acquire);
   }
 
   uint64_t
@@ -1639,7 +1692,7 @@ namespace llarp::service
     auto keepalive = GetSelf();
     if (auto loop = Loop())
       co_await loop->sleep(delay, m_Actor);
-    if (not co_await m_Actor.schedule())
+    if (not m_Actor.running() or not co_await m_Actor.schedule())
       co_return;
     m_OrderedRecvRetryArmed = false;
     FlushOrderedRecv();
@@ -2256,7 +2309,7 @@ namespace llarp::service
       if (slice <= 0s)
         break;
       co_await Loop()->sleep(slice, m_Actor);
-      if (not co_await m_Actor.schedule())
+      if (not m_Actor.on_actor())
         co_return nullptr;
     }
 
@@ -2429,7 +2482,7 @@ namespace llarp::service
         {
           ConvoTagTX(tag);
           m_state->m_Router->TriggerPump();
-          if (not HandleInboundPacket(tag, std::move(pkt), t, 0))
+          if (not HandleInboundPacket(tag, std::span<const byte_t>{pkt}, t, 0))
             return false;
           ConvoTagRX(tag);
           return true;
@@ -2479,6 +2532,8 @@ namespace llarp::service
   Endpoint::SendToOrQueue(const RouterID& addr, std::vector<byte_t>&& buf, ProtocolType t)
   {
     log::trace(logcat, "SendToOrQueue: sending to snode {}", addr);
+    if (buf.empty())
+      return false;
     auto pkt = std::make_shared<net::IPPacket>(std::move(buf));
     if (pkt->empty())
       return false;
@@ -3044,7 +3099,7 @@ namespace llarp::service
     auto keepalive = GetSelf();
     if (auto loop = Loop())
       co_await loop->sleep(delay, m_Actor);
-    if (not co_await m_Actor.schedule())
+    if (not m_Actor.running() or not co_await m_Actor.schedule())
       co_return;
     m_OrderedSendRetryArmed = false;
     FlushOrderedSend();

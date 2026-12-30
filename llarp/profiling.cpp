@@ -827,7 +827,8 @@ namespace llarp
   {
     std::vector<byte_t> buf;
     buf.resize(
-        (m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8)) + (m_Pairs.size() * 128) + 16);
+        (m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8))
+        + (m_Pairs.size() * PairProfile::MaxSize) + 32);
     auto storage = std::span<byte_t>{buf};
     auto out = storage;
     try
@@ -1022,8 +1023,11 @@ namespace llarp
   {
     if (m_SaveInFlight.load())
       return false;
+    const llarp_time_t lastAttempt{m_LastSaveAttempt.load(std::memory_order_acquire)};
+    if (lastAttempt != 0s and now >= lastAttempt and now - lastAttempt < SaveRetryBackoff)
+      return false;
     auto dlt = now - m_LastSave;
-    return dlt > 1min;
+    return dlt > SaveInterval;
   }
 
   bool
@@ -1032,6 +1036,9 @@ namespace llarp
     if (not ShouldSave(now))
       return false;
     bool expected = false;
-    return m_SaveInFlight.compare_exchange_strong(expected, true);
+    if (not m_SaveInFlight.compare_exchange_strong(expected, true))
+      return false;
+    m_LastSaveAttempt.store(now.count(), std::memory_order_release);
+    return true;
   }
 }  // namespace llarp

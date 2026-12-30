@@ -85,6 +85,9 @@ namespace llarp
 
   struct PairProfile
   {
+    // Worst-case bencoded entry in serialize::BEncode::encode(Profiling):
+    // d(1) + 2*38B RouterIDs + 5*25B 64-bit ints + e(1) = 203 bytes.
+    static constexpr size_t MaxSize = 256;
     uint64_t successCount = 0;
     uint64_t failCount = 0;
     uint64_t timeoutCount = 0;
@@ -135,6 +138,8 @@ namespace llarp
     static constexpr auto RemoteStatsTTL = 1min;
     static constexpr size_t DistinctFailOverThreshold = 4;
     static constexpr size_t SmallSuccessSet = 4;
+    static constexpr auto SaveInterval = 1min;
+    static constexpr auto SaveRetryBackoff = 30s;
 
     /// generic variant
     runtime::Task<bool>
@@ -325,6 +330,7 @@ namespace llarp
     std::map<PairKey, PairProfile> m_Pairs;
     std::map<RemotePairKey, PairProfile> m_RemotePairs;
     llarp_time_t m_LastSave = 0s;
+    std::atomic<llarp_time_t::rep> m_LastSaveAttempt{0};
     std::atomic<bool> m_DisableProfiling;
     std::atomic<bool> m_SaveInFlight{false};
   };

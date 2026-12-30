@@ -332,7 +332,7 @@ namespace llarp::service
     auto& epActor = m_Endpoint->actor();
     if (auto loop = m_Endpoint->Loop())
       co_await loop->sleep(delay, epActor);
-    if (not co_await epActor.schedule())
+    if (not epActor.running() or not co_await epActor.schedule())
       co_return;
     m_OrderedSendRetryArmed = false;
     FlushOrderedSend();

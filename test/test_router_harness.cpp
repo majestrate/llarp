@@ -273,9 +273,10 @@ namespace llarp::test
   }
 
   llarp::runtime::Task<void>
-  TestRouter::PersistSessionUntil(const llarp::RouterID&, llarp_time_t)
+  TestRouter::PersistSessionUntil(const llarp::RouterID& remote, llarp_time_t until)
   {
-    co_return;
+    if (delegatePersistSession)
+      co_await linkManager().PersistSessionUntil(remote, until);
   }
 
   llarp::runtime::Task<llarp::SendStatus>

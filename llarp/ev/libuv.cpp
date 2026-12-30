@@ -1871,7 +1871,16 @@ namespace llarp::uv
   Loop::sleep(llarp_time_t delay_ms, runtime::Actor& resume_on)
   {
     co_await sleep_on_loop(delay_ms);
-    co_await resume_on.schedule();
+    if (not resume_on.running())
+      co_return;
+    try
+    {
+      co_await resume_on.schedule();
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      co_return;
+    }
   }
 
   runtime::Task<void>
