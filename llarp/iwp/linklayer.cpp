@@ -19,6 +19,75 @@ namespace llarp::iwp
 {
   static auto logcat = log::Cat("iwp");
 
+  namespace
+  {
+    struct ResolvedSession
+    {
+      Session* ptr = nullptr;
+      std::shared_ptr<Session> looked_up;
+    };
+
+    ResolvedSession
+    ResolveSessionForPacket(
+        LinkLayer* layer,
+        const SockAddr& from,
+        bool& has_last,
+        SockAddr& last_from,
+        std::shared_ptr<Session>& last_session,
+        util::NullMutex& authed_mutex,
+        std::unordered_map<SockAddr, RouterID>& authed_addrs,
+        std::unordered_multimap<RouterID, std::shared_ptr<ILinkSession>>& authed_links,
+        util::NullMutex& pending_mutex,
+        std::unordered_map<SockAddr, std::shared_ptr<ILinkSession>>& pending,
+        bool allow_inbound,
+        size_t max_pending)
+    {
+      if (has_last and from == last_from)
+        return {.ptr = last_session.get(), .looked_up = {}};
+
+      std::shared_ptr<ILinkSession> session;
+      bool isNewSession = false;
+      {
+        util::NullLock authedLock{authed_mutex};
+        auto itr = authed_addrs.find(from);
+        if (itr == authed_addrs.end())
+        {
+          util::NullLock lock{pending_mutex};
+          auto it = pending.find(from);
+          if (it == pending.end())
+          {
+            if (not allow_inbound)
+              return {};
+            if (pending.size() >= max_pending)
+            {
+              log::warning(logcat, "dropping inbound session from {}: pending session limit", from);
+              return {};
+            }
+            isNewSession = true;
+            it = pending.emplace(from, std::make_shared<Session>(layer, from)).first;
+          }
+          session = it->second;
+        }
+        else
+        {
+          if (auto s_itr = authed_links.find(itr->second); s_itr != authed_links.end())
+            session = s_itr->second;
+        }
+      }
+      if (not session)
+        return {};
+      auto looked_up = std::static_pointer_cast<Session>(std::move(session));
+      Session* iwp_ptr = looked_up.get();
+      if (not isNewSession)
+      {
+        last_from = from;
+        last_session = looked_up;
+        has_last = true;
+      }
+      return {.ptr = iwp_ptr, .looked_up = std::move(looked_up)};
+    }
+  }  // namespace
+
   LinkLayer::LinkLayer(
       std::shared_ptr<KeyManager> keyManager,
       std::shared_ptr<EventLoop> ev,
@@ -64,8 +133,8 @@ namespace llarp::iwp
     }
   }
 
-  size_t
-  LinkLayer::IntroReplayBucketIndex(
+  uint64_t
+  LinkLayer::IntroBucketHash(
       const SockAddr& from, const AlignedBuffer<sizeof(uint64_t)>& salt) const noexcept
   {
     const auto ip = from.getIPv6();
@@ -79,7 +148,14 @@ namespace llarp::iwp
         input.data(),
         input.size(),
         reinterpret_cast<const unsigned char*>(m_IntroReplayKey.data()));
-    return static_cast<size_t>(bucketHash % IntroReplayNumBuckets);
+    return bucketHash;
+  }
+
+  size_t
+  LinkLayer::IntroReplayBucketIndex(
+      const SockAddr& from, const AlignedBuffer<sizeof(uint64_t)>& salt) const noexcept
+  {
+    return static_cast<size_t>(IntroBucketHash(from, salt) % IntroReplayNumBuckets);
   }
 
   size_t
@@ -114,17 +190,7 @@ namespace llarp::iwp
   size_t
   LinkLayer::IntroRateBucketIndex(const SockAddr& from) const noexcept
   {
-    const auto ip = from.getIPv6();
-    std::array<unsigned char, sizeof(m_IntroBucketSalt) + sizeof(ip)> input{};
-    std::memcpy(input.data(), m_IntroBucketSalt.data(), m_IntroBucketSalt.size());
-    std::memcpy(input.data() + m_IntroBucketSalt.size(), &ip, sizeof(ip));
-    uint64_t bucketHash = 0;
-    crypto_shorthash_siphash24(
-        reinterpret_cast<unsigned char*>(&bucketHash),
-        input.data(),
-        input.size(),
-        reinterpret_cast<const unsigned char*>(m_IntroReplayKey.data()));
-    return static_cast<size_t>(bucketHash % IntroRateNumBuckets);
+    return static_cast<size_t>(IntroBucketHash(from, m_IntroBucketSalt) % IntroRateNumBuckets);
   }
 
   bool
@@ -281,97 +347,55 @@ namespace llarp::iwp
       bool has_last = false;
       for (auto& [from, pkt] : packets)
       {
-        Session* iwp_ptr = nullptr;
-        std::shared_ptr<Session> looked_up;
-        if (has_last and from == last_from)
-        {
-          iwp_ptr = last_session.get();
-        }
-        else
-        {
-          std::shared_ptr<ILinkSession> session;
-          bool isNewSession = false;
+        auto [iwp_ptr, looked_up] = ResolveSessionForPacket(
+            this,
+            from,
+            has_last,
+            last_from,
+            last_session,
+            m_AuthedLinksMutex,
+            m_AuthedAddrs,
+            m_AuthedLinks,
+            m_PendingMutex,
+            m_Pending,
+            m_Inbound,
+            MaxPendingSessions);
+        if (not iwp_ptr)
+          continue;
+
+        auto mark_touched = [&]() {
+          if (iwp_ptr == last_touched)
+            return;
+          last_touched = iwp_ptr;
+          for (const auto& existing : touched)
           {
-            Lock_t authedLock{m_AuthedLinksMutex};
-            auto itr = m_AuthedAddrs.find(from);
-            if (itr == m_AuthedAddrs.end())
-            {
-              Lock_t lock{m_PendingMutex};
-              auto it = m_Pending.find(from);
-              if (it == m_Pending.end())
-              {
-                if (not m_Inbound)
-                  continue;
-                if (m_Pending.size() >= MaxPendingSessions)
-                {
-                  log::warning(
-                      logcat, "dropping inbound session from {}: pending session limit", from);
-                  continue;
-                }
-                isNewSession = true;
-                it = m_Pending.emplace(from, std::make_shared<Session>(this, from)).first;
-              }
-              session = it->second;
-            }
-            else
-            {
-              if (auto s_itr = m_AuthedLinks.find(itr->second); s_itr != m_AuthedLinks.end())
-                session = s_itr->second;
-            }
-          }
-          if (session)
-          {
-            looked_up = std::static_pointer_cast<Session>(std::move(session));
-            iwp_ptr = looked_up.get();
-            if (not isNewSession)
-            {
-              last_from = from;
-              last_session = looked_up;
-              has_last = true;
-            }
-          }
-        }
-        if (iwp_ptr)
-        {
-          auto mark_touched = [&]() {
-            if (iwp_ptr == last_touched)
+            if (existing.get() == iwp_ptr)
               return;
-            last_touched = iwp_ptr;
-            for (const auto& existing : touched)
-            {
-              if (existing.get() == iwp_ptr)
-                return;
-            }
-            touched.push_back(looked_up ? std::move(looked_up) : last_session);
-          };
-          if (iwp_ptr->IsEstablished())
-          {
-            iwp_ptr->RecvEstablished(std::move(pkt));
-            mark_touched();
           }
-          else
-          {
-            // Keep a strong ref alive across the coroutine suspension.
-            auto session_ref = looked_up ? looked_up : last_session;
-            bool success = co_await session_ref->Recv_LL(std::move(pkt));
-            if (not success)
-            {
-              log::debug(logcat, "handshake failed; removing from pending sessions list");
-              Lock_t lock{m_PendingMutex};
-              if (auto pending = m_Pending.find(from);
-                  pending != m_Pending.end() and pending->second.get() == iwp_ptr)
-                m_Pending.erase(pending);
-              if (has_last and last_session.get() == iwp_ptr)
-              {
-                has_last = false;
-                last_session.reset();
-              }
-            }
-            else
-            {
-              mark_touched();
-            }
-          }
+          touched.push_back(looked_up ? std::move(looked_up) : last_session);
+        };
+        if (iwp_ptr->IsEstablished())
+        {
+          iwp_ptr->RecvEstablished(std::move(pkt));
+          mark_touched();
+          continue;
+        }
+        // Keep a strong ref alive across the coroutine suspension.
+        auto session_ref = looked_up ? looked_up : last_session;
+        if (co_await session_ref->Recv_LL(std::move(pkt)))
+        {
+          mark_touched();
+          continue;
+        }
+        log::debug(logcat, "handshake failed; removing from pending sessions list");
+        Lock_t lock{m_PendingMutex};
+        if (auto pending = m_Pending.find(from);
+            pending != m_Pending.end() and pending->second.get() == iwp_ptr)
+          m_Pending.erase(pending);
+        if (has_last and last_session.get() == iwp_ptr)
+        {
+          has_last = false;
+          last_session.reset();
         }
       }
       for (auto& s : touched)

@@ -8,7 +8,6 @@
 #include <llarp/util/mem.hpp>
 #include <algorithm>
 #include <array>
-#include <cstring>
 
 namespace llarp::iwp
 {
@@ -130,14 +129,14 @@ namespace llarp::iwp
       {
         if (auto maybe_fd = session->m_Parent->GetUDPFD())
         {
-          constexpr size_t StackSpans = 512;
-          std::array<std::span<const byte_t>, StackSpans> stack_spans;
+          std::array<std::span<const byte_t>, detail::udp_sendmmsg_batch_size> stack_spans;
           size_t total_sent = 0;
           bool had_error = false;
           bool would_block = false;
           while (total_sent < pkts.size())
           {
-            const size_t chunk = std::min(pkts.size() - total_sent, StackSpans);
+            const size_t chunk =
+                std::min(pkts.size() - total_sent, detail::udp_sendmmsg_batch_size);
             for (size_t i = 0; i < chunk; ++i)
               stack_spans[i] = pkts[total_sent + i];
             const auto res = detail::udp_sendmmsg(

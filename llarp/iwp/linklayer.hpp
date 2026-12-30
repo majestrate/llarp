@@ -127,6 +127,10 @@ namespace llarp::iwp
     void
     MaybeRotateIntroBucketSalt(llarp_time_t now) noexcept;
 
+    uint64_t
+    IntroBucketHash(
+        const SockAddr& from, const AlignedBuffer<sizeof(uint64_t)>& salt) const noexcept;
+
     size_t
     IntroRateBucketIndex(const SockAddr& from) const noexcept;
 
