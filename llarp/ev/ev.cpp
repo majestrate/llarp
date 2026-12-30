@@ -97,9 +97,8 @@ namespace llarp::detail
 #ifdef __linux__
     if (bufs.empty())
       return SendMMsgResult{.sent = 0, .would_block = false, .error = false};
-    constexpr size_t StackBatch = 512;
-    std::array<::mmsghdr, StackBatch> msgs;
-    std::array<::iovec, StackBatch> iovs;
+    std::array<::mmsghdr, udp_sendmmsg_batch_size> msgs;
+    std::array<::iovec, udp_sendmmsg_batch_size> iovs;
     const int send_flags =
         static_cast<int>(static_cast<unsigned>(MSG_DONTWAIT) | static_cast<unsigned>(MSG_NOSIGNAL));
     auto* name =
@@ -109,7 +108,7 @@ namespace llarp::detail
     size_t total_sent = 0;
     while (total_sent < bufs.size())
     {
-      const size_t chunk = std::min(bufs.size() - total_sent, StackBatch);
+      const size_t chunk = std::min(bufs.size() - total_sent, udp_sendmmsg_batch_size);
       for (size_t i = 0; i < chunk; ++i)
       {
         msgs[i] = ::mmsghdr{};

@@ -19,6 +19,8 @@ namespace llarp::detail
     bool error{false};
   };
 
+  inline constexpr size_t udp_sendmmsg_batch_size = 512;
+
   SendMMsgResult
   udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
 }  // namespace llarp::detail
