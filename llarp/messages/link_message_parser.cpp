@@ -36,32 +36,17 @@ namespace llarp
   };
 
   LinkMessageParser::LinkMessageParser(AbstractRouter* _router)
-      : router(_router), msg(nullptr), holder(std::make_unique<msg_holder_t>())
+      : router(_router), holder(std::make_unique<msg_holder_t>())
   {}
 
   LinkMessageParser::~LinkMessageParser() = default;
 
   runtime::Task<bool>
-  LinkMessageParser::MessageDone()
-  {
-    bool result = false;
-    if (msg)
-    {
-      result = co_await msg->HandleMessage(router);
-    }
-    Reset();
-    co_return result;
-  }
-
-  runtime::Task<bool>
   LinkMessageParser::ProcessFrom(ILinkSession* from, std::span<const byte_t> buf)
   {
     std::unique_ptr<ILinkMessage> owned;
-    {
-      util::Lock lock{m_ParserAccess};
-      if (not ParseFrom(from, buf, owned))
-        co_return false;
-    }
+    if (not ParseFrom(from, buf, owned))
+      co_return false;
     if (not owned)
       co_return false;
     co_return co_await owned->HandleMessage(router);
@@ -111,6 +96,7 @@ namespace llarp
           break;
         case 'm':
           holder->m.Clear();
+          holder->m.session = src;
           serialize::BEncode::decode(dict, holder->m);
           out = std::make_unique<DHTImmediateMessage>(std::move(holder->m));
           out->session = src;
@@ -137,18 +123,8 @@ namespace llarp
     catch (const std::exception& e)
     {
       log::warning(logcat, "failed to decode link message: {}", e.what());
-      Reset();
       return false;
     }
-    Reset();
     return true;
-  }
-
-  void
-  LinkMessageParser::Reset()
-  {
-    if (msg)
-      msg->Clear();
-    msg = nullptr;
   }
 }  // namespace llarp
