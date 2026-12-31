@@ -48,6 +48,18 @@ namespace llarp::runtime
       return inserted;
     }
 
+    /// Remove a previously registered `resolver` from `key`, erasing `key` if empty.
+    void
+    unregister_resolver(const Key& key, Resolver_t* resolver) noexcept
+    {
+      if (auto itr = m_Pending.find(key); itr != m_Pending.end())
+      {
+        std::erase(itr->second, resolver);
+        if (itr->second.empty())
+          m_Pending.erase(itr);
+      }
+    }
+
     /// Return an awaitable that registers a stack-local `Resolver<Value>` under
     /// `key` and invokes `on_first()` when this caller is the first entry for `key`.
     template <typename StartFn>
@@ -72,7 +84,17 @@ namespace llarp::runtime
         {
           resolver.handle = h;
           if (owner.register_resolver(key, &resolver))
-            on_first();
+          {
+            try
+            {
+              on_first();
+            }
+            catch (...)
+            {
+              owner.unregister_resolver(key, &resolver);
+              throw;
+            }
+          }
         }
 
         Value

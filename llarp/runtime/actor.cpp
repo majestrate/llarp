@@ -293,7 +293,13 @@ namespace llarp::runtime
       throw std::invalid_argument{
           fmt::format("cannot post empty coroutine to actor ({})", name_copy())};
     throw_if_not_running();
-    if (m_Queue.tryPushBack(std::move(handle)) != thread::QueueReturn::Success)
+    const auto ret = m_Queue.tryPushBack(std::move(handle));
+    if (ret == thread::QueueReturn::QueueDisabled)
+    {
+      throw ActorNotRunning{
+          fmt::format("cannot schedule on actor that is not running ({})", name_copy())};
+    }
+    if (ret != thread::QueueReturn::Success)
     {
       const auto name = name_copy();
       log::error(logcat, "actor {} failed to queue coroutine", name);
