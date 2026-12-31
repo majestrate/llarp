@@ -319,8 +319,9 @@ namespace llarp::dns::forwarder
 
       if (qbytes.size() > 0xffff)
       {
-        co_await actor.schedule();
-        co_await fail_query("query too large for dns tcp framing");
+        co_await actor.invoke([&fail_query]() -> runtime::Task<void> {
+          co_await fail_query("query too large for dns tcp framing");
+        });
         co_return;
       }
 
@@ -336,24 +337,26 @@ namespace llarp::dns::forwarder
       {
         if (conn)
           co_await conn->Close();
-        co_await actor.schedule();
-        co_await fail_query(fmt::format("connect() failed: {}", ec.message()));
+        co_await actor.invoke([&fail_query, &ec]() -> runtime::Task<void> {
+          co_await fail_query(fmt::format("connect() failed: {}", ec.message()));
+        });
         co_return;
       }
 
       {
-        co_await actor.schedule();
-        auto self = wself.lock();
         bool still_pending = false;
-        if (self)
-        {
-          auto it = self->m_Pending.find(id);
-          if (it != self->m_Pending.end() and it->second.query == wquery.lock())
+        co_await actor.invoke([&wself, &id, &wquery, &conn, &still_pending]() {
+          auto self = wself.lock();
+          if (self)
           {
-            it->second.tcp_conn = conn;
-            still_pending = true;
+            auto it = self->m_Pending.find(id);
+            if (it != self->m_Pending.end() and it->second.query == wquery.lock())
+            {
+              it->second.tcp_conn = conn;
+              still_pending = true;
+            }
           }
-        }
+        });
         co_await ev->schedule();
         if (not still_pending)
         {
@@ -408,33 +411,37 @@ namespace llarp::dns::forwarder
 
       finished->store(true, std::memory_order_release);
       co_await conn->Close();
-      co_await actor.schedule();
+      co_await actor.invoke(
+          [&error, &fail_query, &wself, &id, &wquery, &response, &dst]() -> runtime::Task<void> {
+            if (not error.empty())
+            {
+              co_await fail_query(error);
+              co_return;
+            }
 
-      if (not error.empty())
-      {
-        co_await fail_query(error);
-        co_return;
-      }
+            auto self = wself.lock();
+            if (not self)
+              co_return;
 
-      auto self = wself.lock();
-      if (not self)
-        co_return;
+            auto it = self->m_Pending.find(id);
+            if (it == self->m_Pending.end() or it->second.query != wquery.lock())
+              co_return;
 
-      auto it = self->m_Pending.find(id);
-      if (it == self->m_Pending.end() or it->second.query != wquery.lock())
-        co_return;
+            if (response.size() < MessageHeader::Size)
+            {
+              log::warning(
+                  logcat,
+                  "dns tcp fallback for id {:#06x} from {} returned truncated response",
+                  id,
+                  dst);
+              auto failed = std::move(it->second.query);
+              self->m_Pending.erase(it);
+              co_await failed->Cancel();
+              co_return;
+            }
 
-      if (response.size() < MessageHeader::Size)
-      {
-        log::warning(
-            logcat, "dns tcp fallback for id {:#06x} from {} returned truncated response", id, dst);
-        auto failed = std::move(it->second.query);
-        self->m_Pending.erase(it);
-        co_await failed->Cancel();
-        co_return;
-      }
-
-      co_await self->ProcessUpstreamResponse(dst, response, true, id);
+            co_await self->ProcessUpstreamResponse(dst, response, true, id);
+          });
     }
 
     runtime::Task<void>
@@ -444,96 +451,103 @@ namespace llarp::dns::forwarder
         bool from_tcp = false,
         std::optional<uint16_t> expected_id = std::nullopt)
     {
-      co_await m_Actor.schedule();
-      if (buf.size() < MessageHeader::Size)
-      {
-        log::warning(logcat, "got truncated dns response from upstream {}", from);
-        co_return;
-      }
+      co_await m_Actor.invoke(
+          [this, &buf, &from, &expected_id, &from_tcp]() -> runtime::Task<void> {
+            if (buf.size() < MessageHeader::Size)
+            {
+              log::warning(logcat, "got truncated dns response from upstream {}", from);
+              co_return;
+            }
 
-      // Read the DNS message ID from the response
-      std::span<byte_t> hdr_buf{buf};
-      MessageHeader hdr;
-      if (not hdr.Decode(hdr_buf))
-      {
-        log::warning(logcat, "got malformed dns response from upstream {}", from);
-        co_return;
-      }
+            // Read the DNS message ID from the response
+            std::span<byte_t> hdr_buf{buf};
+            MessageHeader hdr;
+            if (not hdr.Decode(hdr_buf))
+            {
+              log::warning(logcat, "got malformed dns response from upstream {}", from);
+              co_return;
+            }
 
-      if (expected_id and hdr.id != *expected_id)
-      {
-        log::warning(
-            logcat,
-            "got dns tcp response from {} with mismatched id {:#06x} (expected {:#06x}), ignoring",
-            from,
-            hdr.id,
-            *expected_id);
-        co_return;
-      }
+            if (expected_id and hdr.id != *expected_id)
+            {
+              log::warning(
+                  logcat,
+                  "got dns tcp response from {} with mismatched id {:#06x} (expected {:#06x}), "
+                  "ignoring",
+                  from,
+                  hdr.id,
+                  *expected_id);
+              co_return;
+            }
 
-      auto it = m_Pending.find(hdr.id);
-      if (it == m_Pending.end())
-      {
-        log::trace(
-            logcat, "got dns response from {} with unknown id {:#06x}, ignoring", from, hdr.id);
-        co_return;
-      }
+            auto it = m_Pending.find(hdr.id);
+            if (it == m_Pending.end())
+            {
+              log::trace(
+                  logcat,
+                  "got dns response from {} with unknown id {:#06x}, ignoring",
+                  from,
+                  hdr.id);
+              co_return;
+            }
 
-      if (from != it->second.upstream)
-      {
-        log::warning(
-            logcat,
-            "got dns response for id {:#06x} from unexpected upstream {} (expected {}), "
-            "ignoring",
-            hdr.id,
-            from,
-            it->second.upstream);
-        co_return;
-      }
+            if (from != it->second.upstream)
+            {
+              log::warning(
+                  logcat,
+                  "got dns response for id {:#06x} from unexpected upstream {} (expected {}), "
+                  "ignoring",
+                  hdr.id,
+                  from,
+                  it->second.upstream);
+              co_return;
+            }
 
-      if (not from_tcp and (hdr.fields & flags_TC))
-      {
-        if (not it->second.tcp_inflight)
-        {
-          it->second.tcp_inflight = true;
-          log::debug(
-              logcat,
-              "dns response for id {:#06x} from {} is truncated; retrying via tcp",
-              hdr.id,
-              from);
-          std::vector<byte_t> query_bytes(it->second.raw_query.sz);
-          std::ranges::copy(
-              std::span{it->second.raw_query.buf.get(), it->second.raw_query.sz},
-              query_bytes.data());
-          m_Actor.dispatch([self = shared_from_this(),
-                            id = hdr.id,
-                            q = std::weak_ptr<Query>{it->second.query},
-                            dst = it->second.upstream,
-                            qbytes = std::move(query_bytes)]() mutable {
-            return self->StartTCPFallback(id, std::move(q), std::move(dst), std::move(qbytes));
+            if (not from_tcp and (hdr.fields & flags_TC))
+            {
+              if (not it->second.tcp_inflight)
+              {
+                it->second.tcp_inflight = true;
+                log::debug(
+                    logcat,
+                    "dns response for id {:#06x} from {} is truncated; retrying via tcp",
+                    hdr.id,
+                    from);
+                std::vector<byte_t> query_bytes(it->second.raw_query.sz);
+                std::ranges::copy(
+                    std::span{it->second.raw_query.buf.get(), it->second.raw_query.sz},
+                    query_bytes.data());
+                m_Actor.dispatch([self = shared_from_this(),
+                                  id = hdr.id,
+                                  q = std::weak_ptr<Query>{it->second.query},
+                                  dst = it->second.upstream,
+                                  qbytes = std::move(query_bytes)]() mutable {
+                  return self->StartTCPFallback(
+                      id, std::move(q), std::move(dst), std::move(qbytes));
+                });
+              }
+              co_return;
+            }
+
+            auto pending = std::move(it->second);
+            m_Pending.erase(it);
+
+            log::trace(logcat, "got dns response from upstream {}, forwarding to userland", from);
+
+            // Rewrite the response ID to match the original query ID
+            uint16_t orig_id = pending.query->Underlying().hdr_id;
+            if (hdr.id != orig_id)
+            {
+              auto rewrite_buf = buf;
+              MessageHeader rewrite_hdr;
+              rewrite_hdr.Decode(rewrite_buf);
+              rewrite_hdr.id = orig_id;
+              rewrite_buf = buf;
+              rewrite_hdr.Encode(rewrite_buf);
+            }
+
+            co_await pending.query->SendReply(buf);
           });
-        }
-        co_return;
-      }
-
-      auto pending = std::move(it->second);
-      m_Pending.erase(it);
-
-      log::trace(logcat, "got dns response from upstream {}, forwarding to userland", from);
-
-      // Rewrite the response ID to match the original query ID
-      uint16_t orig_id = pending.query->Underlying().hdr_id;
-      if (hdr.id != orig_id)
-      {
-        auto rewrite_buf = buf;
-        MessageHeader rewrite_hdr;
-        rewrite_hdr.Decode(rewrite_buf);
-        rewrite_hdr.id = orig_id;
-        rewrite_buf = buf;
-        rewrite_hdr.Encode(rewrite_buf);
-      }
-
-      co_await pending.query->SendReply(buf);
     }
 
     runtime::Task<void>
@@ -708,149 +722,157 @@ namespace llarp::dns::forwarder
         const SockAddr& to,
         const SockAddr& from) override
     {
-      co_await m_Actor.schedule();
-      auto tmp = std::make_shared<Query>(weak_from_this(), query, source, to, from);
+      co_return co_await m_Actor.invoke(
+          [this, &query, &source, &to, &from]() -> runtime::Task<bool> {
+            auto tmp = std::make_shared<Query>(weak_from_this(), query, source, to, from);
 
-      if (query.questions.empty())
-      {
-        log::info(
-            logcat, "dns from {} to {} has empty query questions, sending failure reply", from, to);
-        co_await tmp->Cancel();
-        co_return true;
-      }
+            if (query.questions.empty())
+            {
+              log::info(
+                  logcat,
+                  "dns from {} to {} has empty query questions, sending failure reply",
+                  from,
+                  to);
+              co_await tmp->Cancel();
+              co_return true;
+            }
 
-      for (const auto& q : query.questions)
-      {
-        if (q.HasTLD(".loki") or q.HasTLD(".snode"))
-        {
-          log::warning(
-              logcat,
-              "dns from {} to {} is for .loki or .snode but got to the forwarder resolver, "
-              "sending failure reply",
-              from,
-              to);
-          co_await tmp->Cancel();
-          co_return true;
-        }
-      }
+            for (const auto& q : query.questions)
+            {
+              if (q.HasTLD(".loki") or q.HasTLD(".snode"))
+              {
+                log::warning(
+                    logcat,
+                    "dns from {} to {} is for .loki or .snode but got to the forwarder resolver, "
+                    "sending failure reply",
+                    from,
+                    to);
+                co_await tmp->Cancel();
+                co_return true;
+              }
+            }
 
-      if (not m_up or (not m_upstream_udp4 and not m_upstream_udp6) or m_conf.m_upstreamDNS.empty())
-      {
-        log::debug(
-            logcat,
-            "dns from {} to {} got to the forwarder resolver, but it isn't set up, "
-            "sending failure reply",
-            from,
-            to);
-        co_await tmp->Cancel();
-        co_return true;
-      }
+            if (not m_up or (not m_upstream_udp4 and not m_upstream_udp6)
+                or m_conf.m_upstreamDNS.empty())
+            {
+              log::debug(
+                  logcat,
+                  "dns from {} to {} got to the forwarder resolver, but it isn't set up, "
+                  "sending failure reply",
+                  from,
+                  to);
+              co_await tmp->Cancel();
+              co_return true;
+            }
 
-      // Pick the next upstream server (round-robin)
-      const auto upstream = m_conf.m_upstreamDNS[m_next_upstream % m_conf.m_upstreamDNS.size()];
-      m_next_upstream++;
+            // Pick the next upstream server (round-robin)
+            const auto upstream =
+                m_conf.m_upstreamDNS[m_next_upstream % m_conf.m_upstreamDNS.size()];
+            m_next_upstream++;
 
-      auto udp = upstream.isIPv6() ? m_upstream_udp6 : m_upstream_udp4;
-      if (not udp)
-      {
-        log::warning(
-            logcat,
-            "no {} upstream socket available for dns upstream {}, sending failure reply",
-            upstream.isIPv6() ? "IPv6" : "IPv4",
-            upstream);
-        co_await tmp->Cancel();
-        co_return true;
-      }
+            auto udp = upstream.isIPv6() ? m_upstream_udp6 : m_upstream_udp4;
+            if (not udp)
+            {
+              log::warning(
+                  logcat,
+                  "no {} upstream socket available for dns upstream {}, sending failure reply",
+                  upstream.isIPv6() ? "IPv6" : "IPv4",
+                  upstream);
+              co_await tmp->Cancel();
+              co_return true;
+            }
 
-      // Build raw DNS query packet
-      std::optional<OwnedBuffer> raw_opt;
-      try
-      {
-        raw_opt.emplace(query.ToBuffer());
-      }
-      catch (const std::exception& e)
-      {
-        log::warning(logcat, "failed to encode dns query for forwarding: {}", e.what());
-      }
-      if (not raw_opt)
-      {
-        co_await tmp->Cancel();
-        co_return true;
-      }
-      auto& raw = *raw_opt;
+            // Build raw DNS query packet
+            std::optional<OwnedBuffer> raw_opt;
+            try
+            {
+              raw_opt.emplace(query.ToBuffer());
+            }
+            catch (const std::exception& e)
+            {
+              log::warning(logcat, "failed to encode dns query for forwarding: {}", e.what());
+            }
+            if (not raw_opt)
+            {
+              co_await tmp->Cancel();
+              co_return true;
+            }
+            auto& raw = *raw_opt;
 
-      // Reserve a unique upstream DNS message ID and rewrite if needed
-      uint16_t msg_id = query.hdr_id;
-      if (m_Pending.count(msg_id))
-      {
-        bool found = false;
-        for (size_t i = 0; i < 65536; ++i)
-        {
-          const auto candidate = static_cast<uint16_t>(m_next_msg_id++);
-          if (not m_Pending.count(candidate))
-          {
-            msg_id = candidate;
-            found = true;
-            break;
-          }
-        }
+            // Reserve a unique upstream DNS message ID and rewrite if needed
+            uint16_t msg_id = query.hdr_id;
+            if (m_Pending.count(msg_id))
+            {
+              bool found = false;
+              for (size_t i = 0; i < 65536; ++i)
+              {
+                const auto candidate = static_cast<uint16_t>(m_next_msg_id++);
+                if (not m_Pending.count(candidate))
+                {
+                  msg_id = candidate;
+                  found = true;
+                  break;
+                }
+              }
 
-        if (not found)
-        {
-          log::warning(logcat, "dns pending table is full, sending failure reply");
-          co_await tmp->Cancel();
-          co_return true;
-        }
+              if (not found)
+              {
+                log::warning(logcat, "dns pending table is full, sending failure reply");
+                co_await tmp->Cancel();
+                co_return true;
+              }
 
-        auto rewrite_storage = std::span<byte_t>{raw};
-        auto rewrite_buf = rewrite_storage;
-        MessageHeader rewrite_hdr;
-        if (not rewrite_hdr.Decode(rewrite_buf))
-        {
-          log::warning(logcat, "failed to decode dns query header for id rewrite");
-          co_await tmp->Cancel();
-          co_return true;
-        }
+              auto rewrite_storage = std::span<byte_t>{raw};
+              auto rewrite_buf = rewrite_storage;
+              MessageHeader rewrite_hdr;
+              if (not rewrite_hdr.Decode(rewrite_buf))
+              {
+                log::warning(logcat, "failed to decode dns query header for id rewrite");
+                co_await tmp->Cancel();
+                co_return true;
+              }
 
-        rewrite_hdr.id = msg_id;
-        rewrite_buf = rewrite_storage;
-        if (not rewrite_hdr.Encode(rewrite_buf))
-        {
-          log::warning(logcat, "failed to encode dns query header for id rewrite");
-          co_await tmp->Cancel();
-          co_return true;
-        }
-      }
+              rewrite_hdr.id = msg_id;
+              rewrite_buf = rewrite_storage;
+              if (not rewrite_hdr.Encode(rewrite_buf))
+              {
+                log::warning(logcat, "failed to encode dns query header for id rewrite");
+                co_await tmp->Cancel();
+                co_return true;
+              }
+            }
 
-      log::trace(logcat, "dns from {} to {} forwarding to upstream {}", from, to, upstream);
+            log::trace(logcat, "dns from {} to {} forwarding to upstream {}", from, to, upstream);
 
-      // Track the pending query before sending so an immediate response can match it
-      auto raw_copy = OwnedBuffer::copy_from(raw);
-      m_Pending.emplace(
-          msg_id,
-          PendingQuery{.query = tmp, .upstream = upstream, .raw_query = std::move(raw_copy)});
+            // Track the pending query before sending so an immediate response can match it
+            auto raw_copy = OwnedBuffer::copy_from(raw);
+            m_Pending.emplace(
+                msg_id,
+                PendingQuery{.query = tmp, .upstream = upstream, .raw_query = std::move(raw_copy)});
 
-      // Send the raw query to the upstream DNS server
-      if (not co_await udp->send(upstream, raw))
-      {
-        co_await m_Actor.schedule();
-        log::warning(logcat, "failed to send dns query to upstream {}", upstream);
-        auto it = m_Pending.find(msg_id);
-        if (it != m_Pending.end() and it->second.query == tmp)
-        {
-          auto failed = std::move(it->second.query);
-          m_Pending.erase(it);
-          co_await failed->Cancel();
-        }
-        co_return true;
-      }
+            // Send the raw query to the upstream DNS server
+            if (not co_await udp->send(upstream, raw))
+            {
+              co_await m_Actor.invoke([this, &upstream, &msg_id, &tmp]() -> runtime::Task<void> {
+                log::warning(logcat, "failed to send dns query to upstream {}", upstream);
+                auto it = m_Pending.find(msg_id);
+                if (it != m_Pending.end() and it->second.query == tmp)
+                {
+                  auto failed = std::move(it->second.query);
+                  m_Pending.erase(it);
+                  co_await failed->Cancel();
+                }
+              });
+              co_return true;
+            }
 
-      if (auto loop = m_Loop.lock())
-      {
-        loop->spawn(ExpirePendingQuery(loop, m_Actor, weak_from_this(), tmp, msg_id));
-      }
+            if (auto loop = m_Loop.lock())
+            {
+              loop->spawn(ExpirePendingQuery(loop, m_Actor, weak_from_this(), tmp, msg_id));
+            }
 
-      co_return true;
+            co_return true;
+          });
     }
   };
 
