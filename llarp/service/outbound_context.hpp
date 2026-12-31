@@ -1,6 +1,7 @@
 #pragma once
 
 #include <llarp/path/pathbuilder.hpp>
+#include <llarp/service/outbound_intro_selector.hpp>
 #include <llarp/service/sendcontext.hpp>
 
 #include <unordered_map>
@@ -77,7 +78,7 @@ namespace llarp::service
     const Introduction&
     NextIntro() const noexcept
     {
-      return m_NextIntro;
+      return m_Intros.nextIntro;
     }
 
     /// return true if we are ready to send
@@ -173,28 +174,10 @@ namespace llarp::service
     bool
     HandleStoppedHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame);
 
-    void
-    PruneBadIntros(llarp_time_t now);
-
-    std::optional<Introduction>
-    SelectDiverseIntro(const RouterID& avoidRouter, llarp_time_t now, bool preferSameRouter) const;
-
-    struct BadIntroEntry
-    {
-      llarp_time_t expiresAt = 0s;
-      uint32_t strikes = 0;
-    };
-
-    static constexpr llarp_time_t BadIntroBaseTTL = 30s;
-    static constexpr llarp_time_t BadIntroMaxTTL = 120s;
-
     const dht::Key_t location;
     const Address addr;
     uint64_t m_UpdateIntrosetTX = 0;
-    IntroSet currentIntroSet;
-    Introduction m_NextIntro;
-    std::unordered_map<Introduction, BadIntroEntry> m_BadIntros;
-    llarp_time_t lastShift = 0s;
+    OutboundIntroSelector m_Intros;
     llarp_time_t m_LastInboundTraffic = 0s;
     llarp_time_t m_LastIntrosetUpdateAt = 0s;
     llarp_time_t m_LastKeepAliveAt = 0s;

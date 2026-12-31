@@ -10,6 +10,7 @@
 #include <llarp/service/auth.hpp>
 #include <llarp/service/endpoint.hpp>
 #include <llarp/service/outbound_context.hpp>
+#include <llarp/service/outbound_intro_selector.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/fairness_metrics.hpp>
 
@@ -1359,4 +1360,60 @@ TEST_CASE_METHOD(
       actor);
   builder.HandlePathDied(introPath);
   CHECK(introDiedCount == 1);
+}
+
+TEST_CASE(
+    "OutboundIntroSelector penalties, TTL decay, and introset updates",
+    "[service][outbound_intro_selector]")
+{
+  auto makeIntro = [](uint8_t fill, llarp_time_t expiresAt) {
+    llarp::service::Introduction intro{};
+    intro.router.Fill(fill);
+    intro.pathID.Fill(fill);
+    intro.expiresAt = expiresAt;
+    return intro;
+  };
+
+  const llarp_time_t now = 1000s;
+  llarp::service::IntroSet initial{};
+  initial.timestampSignedAt = now;
+  const auto introA = makeIntro(0x11, now + 600s);
+  const auto introB = makeIntro(0x22, now + 600s);
+  initial.intros = {introA, introB};
+
+  llarp::service::OutboundIntroSelector selector{initial, 0, now};
+  REQUIRE(selector.nextIntro == introA);
+
+  // Mark introA bad: first strike expires after BadIntroBaseTTL (30s).
+  selector.MarkIntroBad(introA, now);
+  CHECK(selector.IsIntroBad(introA, now));
+  CHECK(selector.IsIntroBad(introA, now + 29s));
+  CHECK_FALSE(selector.IsIntroBad(introA, now + 30s));
+
+  // Avoid introA while healthy alternative introB exists.
+  const std::set<llarp::RouterID> emptyBlacklist;
+  auto picked = selector.SelectDiverseIntro(introA.router, now, false, introA, emptyBlacklist);
+  REQUIRE(picked.has_value());
+  CHECK(*picked == introB);
+
+  // Stale and zero-timestamp updates are ignored.
+  llarp::service::IntroSet zeroTs = initial;
+  zeroTs.timestampSignedAt = 0s;
+  CHECK(
+      selector.ApplyIntroSetUpdate(zeroTs, now + 5s, introA, emptyBlacklist)
+      == llarp::service::OutboundIntroSelector::UpdateOutcome::IgnoredZeroTimestamp);
+
+  llarp::service::IntroSet stale = initial;
+  stale.timestampSignedAt = now - 10s;
+  CHECK(
+      selector.ApplyIntroSetUpdate(stale, now + 5s, introA, emptyBlacklist)
+      == llarp::service::OutboundIntroSelector::UpdateOutcome::IgnoredStale);
+
+  // Fresher introset keeps healthy preferred router introB.
+  llarp::service::IntroSet fresher = initial;
+  fresher.timestampSignedAt = now + 20s;
+  CHECK(
+      selector.ApplyIntroSetUpdate(fresher, now + 20s, introB, emptyBlacklist)
+      == llarp::service::OutboundIntroSelector::UpdateOutcome::Applied);
+  CHECK(selector.nextIntro == introB);
 }

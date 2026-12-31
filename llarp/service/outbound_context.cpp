@@ -74,22 +74,16 @@ namespace llarp::service
             Builder{parent->Router(), OutboundContextNumPaths, parent->Paths().numHops, parent->actor()}
       , location{introset.addressKeys.Addr().ToKey()}
       , addr{introset.addressKeys.Addr()}
-      , currentIntroSet{introset}
+      , m_Intros{
+            introset,
+            introset.intros.size() > 1
+                ? parent->NextIntroSelectionIndex(addr, introset.intros.size())
+                : size_t{0},
+            Now()}
 
   {
-    assert(not introset.intros.empty());
     updatingIntroSet = false;
-
-    // Distribute initial intro selections round-robin per destination from a random
-    // per-Endpoint starting offset so concurrent contexts on one endpoint cannot clump
-    // onto the same intro while independent endpoints still start at random intros.
-    auto it = introset.intros.begin();
-    if (introset.intros.size() > 1)
-      it += static_cast<std::ptrdiff_t>(
-          parent->NextIntroSelectionIndex(addr, introset.intros.size()));
-    m_NextIntro = *it;
     Randomize(currentConvoTag);
-    lastShift = Now();
     // add send and connect timeouts to the parent endpoints path alignment timeout
     // this will make it so that there is less of a chance for timing races
     sendTimeout += parent->PathAlignmentTimeout();
@@ -102,10 +96,10 @@ namespace llarp::service
   void
   OutboundContext::SwapIntros()
   {
-    if (remoteIntro != m_NextIntro)
+    if (remoteIntro != m_Intros.nextIntro)
     {
-      remoteIntro = m_NextIntro;
-      m_DataHandler->PutSenderFor(currentConvoTag, currentIntroSet.addressKeys, false);
+      remoteIntro = m_Intros.nextIntro;
+      m_DataHandler->PutSenderFor(currentConvoTag, m_Intros.currentIntroSet.addressKeys, false);
       m_DataHandler->PutIntroFor(currentConvoTag, remoteIntro);
       // if we have not made a handshake to the remote endpoint do so
       if (not IntroGenerated())
@@ -134,49 +128,14 @@ namespace llarp::service
     updatingIntroSet = false;
     if (foundIntro)
     {
-      if (foundIntro->timestampSignedAt == 0s)
-      {
+      const auto outcome = m_Intros.ApplyIntroSetUpdate(
+          *foundIntro, Now(), remoteIntro, m_Endpoint->SnodeBlacklist());
+      if (outcome == OutboundIntroSelector::UpdateOutcome::IgnoredZeroTimestamp)
         log::warning(logcat, "{} got introset with zero timestamp: {}", Name(), *foundIntro);
-        return true;
-      }
-      if (currentIntroSet.timestampSignedAt > foundIntro->timestampSignedAt)
-      {
+      else if (outcome == OutboundIntroSelector::UpdateOutcome::IgnoredStale)
         log::info(logcat, "introset is old, dropping");
-        return true;
-      }
-
-      const llarp_time_t now = Now();
-      if (foundIntro->IsExpired(now))
-      {
+      else if (outcome == OutboundIntroSelector::UpdateOutcome::IgnoredExpired)
         log::error(logcat, "got expired introset from lookup from {}", endpoint);
-        return true;
-      }
-      currentIntroSet = *foundIntro;
-      PruneBadIntros(now);
-      // Preserve our current intro router when it still has a healthy, non-penalized intro in
-      // the refreshed IntroSet so concurrent clients do not herd onto a single newest intro.
-      const RouterID preferredRouter =
-          not remoteIntro.router.IsZero() ? remoteIntro.router : m_NextIntro.router;
-      Introduction kept{};
-      if (not preferredRouter.IsZero() and m_Endpoint->SnodeBlacklist().count(preferredRouter) == 0)
-      {
-        for (const auto& intro : currentIntroSet.intros)
-        {
-          if (intro.router == preferredRouter and not intro.ExpiresSoon(now)
-              and not IsIntroBad(intro, now) and intro.expiresAt > kept.expiresAt)
-          {
-            kept = intro;
-          }
-        }
-      }
-      if (not kept.router.IsZero())
-      {
-        m_NextIntro = kept;
-      }
-      else
-      {
-        ShiftIntroRouter(RouterID{});
-      }
     }
     else if (relayOrder > 0)
     {
@@ -200,13 +159,7 @@ namespace llarp::service
   void
   OutboundContext::ShiftIntroRouter(const RouterID r)
   {
-    const auto now = Now();
-    PruneBadIntros(now);
-    const auto selected = SelectDiverseIntro(r, now, /*preferSameRouter=*/false);
-    if (not selected or selected->router.IsZero() or selected->ExpiresSoon(now))
-      return;
-    m_NextIntro = *selected;
-    lastShift = now;
+    m_Intros.ShiftIntroRouter(r, Now(), remoteIntro, m_Endpoint->SnodeBlacklist());
   }
 
   void
@@ -286,7 +239,7 @@ namespace llarp::service
       p->EnterState(path::ePathIgnore, Now());
       return;
     }
-    if (p->Endpoint() == m_NextIntro.router)
+    if (p->Endpoint() == m_Intros.nextIntro.router)
     {
       SwapIntros();
       return;
@@ -295,14 +248,11 @@ namespace llarp::service
     // we have no send intro yet, adopt whichever published intro this path hit.
     if (remoteIntro.router.IsZero())
     {
-      for (const auto& intro : currentIntroSet.intros)
+      if (auto intro = m_Intros.FindIntroForRouter(p->Endpoint()))
       {
-        if (intro.router == p->Endpoint())
-        {
-          m_NextIntro = intro;
-          SwapIntros();
-          return;
-        }
+        m_Intros.nextIntro = *intro;
+        SwapIntros();
+        return;
       }
     }
   }
@@ -334,7 +284,7 @@ namespace llarp::service
         m_Endpoint->Loop(),
         remoteIdent,
         m_Endpoint->GetIdentity(),
-        currentIntroSet.sntrupKey,
+        m_Intros.currentIntroSet.sntrupKey,
         remoteIntro,
         m_DataHandler,
         currentConvoTag,
@@ -348,7 +298,7 @@ namespace llarp::service
     if (t == ProtocolType::Auth)
       m_AuthState = AuthState::Pending;
     // ensure we have a sender put for this convo tag
-    m_DataHandler->PutSenderFor(currentConvoTag, currentIntroSet.addressKeys, false);
+    m_DataHandler->PutSenderFor(currentConvoTag, m_Intros.currentIntroSet.addressKeys, false);
     // encrypt frame async
     auto& epActor = m_Endpoint->actor();
     auto epRef = m_Endpoint->GetSelf();
@@ -387,7 +337,7 @@ namespace llarp::service
   std::string
   OutboundContext::Name() const
   {
-    return "OBContext:" + currentIntroSet.addressKeys.Addr().ToString();
+    return "OBContext:" + m_Intros.currentIntroSet.addressKeys.Addr().ToString();
   }
 
   void
@@ -480,7 +430,7 @@ namespace llarp::service
     // check for stale intros
     // update the introset if we think we need to
     if (remoteIntro.ExpiresSoon(now, path::intro_path_spread)
-        or currentIntroSet.HasStaleIntros(now, path::intro_path_spread))
+        or m_Intros.currentIntroSet.HasStaleIntros(now, path::intro_path_spread))
     {
       UpdateIntroSet();
       ShiftIntroduction(false);
@@ -495,15 +445,8 @@ namespace llarp::service
           return;
         if (not path or not path->IsReady() or path->ExpiresSoon(now, path::intro_path_spread))
           return;
-        for (const auto& intro : currentIntroSet.intros)
-        {
-          if (intro.router == path->Endpoint() and intro != remoteIntro
-              and not intro.ExpiresSoon(now))
-          {
-            chosen = intro;
-            return;
-          }
-        }
+        if (auto intro = m_Intros.FindAlternateIntroForRouter(path->Endpoint(), remoteIntro, now))
+          chosen = *intro;
       });
       if (not chosen.router.IsZero())
       {
@@ -512,8 +455,8 @@ namespace llarp::service
       }
     }
     // lookup router in intro if set and unknown
-    if (not m_NextIntro.router.IsZero())
-      m_Endpoint->EnsureRouterIsKnown(m_NextIntro.router);
+    if (not m_Intros.nextIntro.router.IsZero())
+      m_Endpoint->EnsureRouterIsKnown(m_Intros.nextIntro.router);
 
     const auto timeout = std::max(lastGoodSend, m_LastInboundTraffic);
     if (lastGoodSend > 0s and now >= timeout + (sendTimeout / 2))
@@ -547,13 +490,14 @@ namespace llarp::service
   runtime::Task<std::optional<std::vector<RouterContact>>>
   OutboundContext::GetHopsForBuild()
   {
-    if (m_NextIntro.router.IsZero())
+    if (m_Intros.nextIntro.router.IsZero())
     {
       ShiftIntroduction(false);
     }
-    if (m_NextIntro.router.IsZero())
+    if (m_Intros.nextIntro.router.IsZero())
       co_return std::nullopt;
-    co_return co_await GetHopsAlignedToForBuild(m_NextIntro.router, m_Endpoint->SnodeBlacklist());
+    co_return co_await GetHopsAlignedToForBuild(
+        m_Intros.nextIntro.router, m_Endpoint->SnodeBlacklist());
   }
 
   bool
@@ -573,12 +517,12 @@ namespace llarp::service
       if (path->intro.ExpiresSoon(now, path::default_lifetime - path::intro_path_spread))
         return;
       ++numValidPaths;
-      if (path->intro.router == m_NextIntro.router)
+      if (path->intro.router == m_Intros.nextIntro.router)
         havePathToNextIntro = true;
     });
     if (numValidPaths < numDesiredPaths)
       return true;
-    // HandlePathBuilt -> SwapIntros immediately selects a new m_NextIntro, so a
+    // HandlePathBuilt -> SwapIntros immediately selects a new nextIntro, so a
     // missing next-intro path with no cap would keep building for the session.
     return not havePathToNextIntro and numValidPaths < numDesiredPaths + 1;
   }
@@ -589,112 +533,16 @@ namespace llarp::service
     MarkIntroBad(remoteIntro, now);
   }
 
-  void
-  OutboundContext::PruneBadIntros(llarp_time_t now)
-  {
-    std::erase_if(m_BadIntros, [now](const auto& kv) { return kv.second.expiresAt <= now; });
-  }
-
   bool
   OutboundContext::IsIntroBad(const Introduction& intro, llarp_time_t now) const
   {
-    if (const auto itr = m_BadIntros.find(intro); itr != m_BadIntros.end())
-      return now < itr->second.expiresAt;
-    return false;
-  }
-
-  std::optional<Introduction>
-  OutboundContext::SelectDiverseIntro(
-      const RouterID& avoidRouter, llarp_time_t now, bool preferSameRouter) const
-  {
-    const auto& blacklist = m_Endpoint->SnodeBlacklist();
-    std::vector<Introduction> healthyOther;
-    std::vector<Introduction> healthyAny;
-    std::vector<std::pair<uint32_t, Introduction>> penalizedOther;
-    std::vector<std::pair<uint32_t, Introduction>> penalizedAny;
-    Introduction renewedSame{};
-
-    for (const auto& intro : currentIntroSet.intros)
-    {
-      if (intro.router.IsZero() or intro.ExpiresSoon(now))
-        continue;
-      if (blacklist.count(intro.router) != 0)
-        continue;
-
-      const auto badItr = m_BadIntros.find(intro);
-      const bool isBad = (badItr != m_BadIntros.end() and now < badItr->second.expiresAt);
-      const bool avoided = (not avoidRouter.IsZero() and intro.router == avoidRouter);
-
-      if (not isBad)
-      {
-        if (preferSameRouter and not remoteIntro.router.IsZero() and not avoided
-            and intro.router == remoteIntro.router and intro.expiresAt > m_NextIntro.expiresAt
-            and intro.expiresAt > renewedSame.expiresAt)
-        {
-          renewedSame = intro;
-        }
-        if (not avoided)
-          healthyOther.push_back(intro);
-        healthyAny.push_back(intro);
-      }
-      else
-      {
-        const uint32_t strikes = badItr->second.strikes;
-        if (not avoided)
-          penalizedOther.emplace_back(strikes, intro);
-        penalizedAny.emplace_back(strikes, intro);
-      }
-    }
-
-    if (not renewedSame.router.IsZero())
-      return renewedSame;
-
-    auto pickRandom = [](const std::vector<Introduction>& pool) -> std::optional<Introduction> {
-      if (pool.empty())
-        return std::nullopt;
-      if (pool.size() == 1)
-        return pool.front();
-      CSRNG rng{};
-      const size_t idx = std::uniform_int_distribution<size_t>{0, pool.size() - 1}(rng);
-      return pool[idx];
-    };
-
-    if (not healthyOther.empty())
-      return pickRandom(healthyOther);
-    if (not healthyAny.empty())
-      return pickRandom(healthyAny);
-
-    auto pickLeastPenalized = [&](const std::vector<std::pair<uint32_t, Introduction>>& pool)
-        -> std::optional<Introduction> {
-      if (pool.empty())
-        return std::nullopt;
-      uint32_t minStrikes = pool.front().first;
-      for (const auto& [s, _] : pool)
-        minStrikes = std::min(minStrikes, s);
-      std::vector<Introduction> best;
-      for (const auto& [s, intro] : pool)
-      {
-        if (s == minStrikes)
-          best.push_back(intro);
-      }
-      return pickRandom(best);
-    };
-
-    if (auto fallback = pickLeastPenalized(penalizedOther))
-      return fallback;
-    return pickLeastPenalized(penalizedAny);
+    return m_Intros.IsIntroBad(intro, now);
   }
 
   void
   OutboundContext::MarkIntroBad(const Introduction& marked, llarp_time_t now)
   {
-    if (marked.router.IsZero())
-      return;
-    PruneBadIntros(now);
-    auto& entry = m_BadIntros[marked];
-    entry.strikes = std::min<uint32_t>(entry.strikes + 1, 8);
-    const auto ttl = std::min(BadIntroMaxTTL, BadIntroBaseTTL * entry.strikes);
-    entry.expiresAt = now + ttl;
+    m_Intros.MarkIntroBad(marked, now);
   }
 
   bool
@@ -712,33 +560,20 @@ namespace llarp::service
   bool
   OutboundContext::ShiftIntroduction(bool rebuild)
   {
-    const auto now = Now();
-    if (abs(now - lastShift) < shiftTimeout)
-      return false;
-    PruneBadIntros(now);
-
-    const bool currentBad = IsIntroBad(remoteIntro, now);
-    const RouterID avoidRouter = currentBad ? remoteIntro.router : RouterID{};
-    const auto selected = SelectDiverseIntro(avoidRouter, now, /*preferSameRouter=*/not currentBad);
-    if (not selected or selected->router.IsZero())
-      return false;
-
-    m_Endpoint->EnsureRouterIsKnown(selected->router);
-    const bool changed = (*selected != m_NextIntro or (currentBad and *selected != remoteIntro));
-    const bool shifted = (selected->router != m_NextIntro.router);
-    m_NextIntro = *selected;
-    if (shifted)
-      lastShift = now;
+    const auto res =
+        m_Intros.ShiftIntroduction(Now(), shiftTimeout, remoteIntro, m_Endpoint->SnodeBlacklist());
+    if (not res.selectedRouter.IsZero())
+      m_Endpoint->EnsureRouterIsKnown(res.selectedRouter);
     if (rebuild && !BuildCooldownHit(Now()))
     {
       auto& builderActor = BuilderActor();
       builderActor.dispatch(
-          [weak = weak_from_this(), r = m_NextIntro.router]() -> runtime::Task<void> {
+          [weak = weak_from_this(), r = m_Intros.nextIntro.router]() -> runtime::Task<void> {
             if (auto self = weak.lock())
               co_await self->BuildOneAlignedTo(r);
           });
     }
-    return changed;
+    return res.changed;
   }
 
   void
@@ -763,11 +598,11 @@ namespace llarp::service
         // we have no more paths to this endpoint so we want to pivot off of it
         MarkCurrentIntroBad(Now());
         ShiftIntroRouter(endpoint);
-        if (m_NextIntro.router != endpoint)
+        if (m_Intros.nextIntro.router != endpoint)
         {
           auto& builderActor = BuilderActor();
           builderActor.dispatch(
-              [weak = weak_from_this(), r = m_NextIntro.router]() -> runtime::Task<void> {
+              [weak = weak_from_this(), r = m_Intros.nextIntro.router]() -> runtime::Task<void> {
                 if (auto self = weak.lock())
                   co_await self->BuildOneAlignedTo(r);
               });
@@ -800,7 +635,7 @@ namespace llarp::service
     co_await path::Builder::Tick(now);
     if (IsStopped())
       co_return;
-    PruneBadIntros(now);
+    m_Intros.PruneBadIntros(now);
     TickOrderedSend();
     if (ShouldKeepAlive(now))
       KeepAlive();
@@ -962,7 +797,7 @@ namespace llarp::service
   const IntroSet&
   OutboundContext::GetCurrentIntroSet() const
   {
-    return currentIntroSet;
+    return m_Intros.currentIntroSet;
   }
 
 }  // namespace llarp::service
