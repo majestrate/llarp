@@ -119,7 +119,7 @@ namespace
     AddRemoteSession(std::shared_ptr<llarp::service::OutboundContext> ctx)
     {
       const auto addr = ctx->Addr();
-      m_state->m_RemoteSessions.emplace(addr, std::move(ctx));
+      m_Sessions.remoteSessions.emplace(addr, std::move(ctx));
     }
   };
 

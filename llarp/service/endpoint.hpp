@@ -8,6 +8,7 @@
 #include <llarp/service/endpoint_crypto.hpp>
 #include <llarp/service/endpoint_exit.hpp>
 #include <llarp/service/endpoint_introset.hpp>
+#include <llarp/service/endpoint_sessions.hpp>
 
 // --- begin kitchen sink headers ----
 #include <llarp/service/address.hpp>
@@ -530,7 +531,6 @@ namespace llarp::service
     static constexpr size_t MaxPendingAckPacketsPerRemote = 256;
 
     CryptoPipeline m_Crypto;
-    std::unordered_set<ConvoTag> m_InFlightIntroTags;
     std::unordered_set<Address> m_PendingOutboundFlushes;
     size_t m_InboundDrainCursor{0};
     size_t m_SendDrainCursor{0};
@@ -544,6 +544,7 @@ namespace llarp::service
     AuthManager m_Auth;
     ExitMapper m_Exit;
     IntroSetManager m_IntroSet;
+    SessionTable m_Sessions;
     std::unique_ptr<EndpointState> m_state;
 
     /// (lns name, optional exit range, optional auth info) for looking up on startup

@@ -1337,7 +1337,7 @@ namespace llarp::handlers
     auto& ownActor = actor();
 
     auto findReadySession = [this, &addr]() -> service::OutboundContext* {
-      auto [first, last] = m_state->m_RemoteSessions.equal_range(addr);
+      auto [first, last] = m_Sessions.remoteSessions.equal_range(addr);
       for (auto itr = first; itr != last; ++itr)
       {
         if (itr->second and itr->second->ReadyToSend())

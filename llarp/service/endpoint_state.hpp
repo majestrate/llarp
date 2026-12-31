@@ -28,20 +28,10 @@ namespace llarp::service
 
     PendingTraffic m_PendingTraffic;
 
-    Sessions m_RemoteSessions;
-    Sessions m_DeadSessions;
-
-    SNodeSessions m_SNodeSessions;
-
     PendingRouters m_PendingRouters;
 
     /// pending remote service lookups by id
     PendingLookups m_PendingLookups;
-
-    /// conversations
-    ConvoMap m_Sessions;
-
-    OutboundSessions_t m_OutboundSessions;
 
     util::DecayingHashTable<std::string, std::variant<Address, RouterID>, std::hash<std::string>>
         nameCache;

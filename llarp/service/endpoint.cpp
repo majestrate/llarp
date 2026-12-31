@@ -363,21 +363,7 @@ namespace llarp::service
   std::optional<std::variant<Address, RouterID>>
   Endpoint::GetEndpointWithConvoTag(ConvoTag tag) const
   {
-    auto itr = Sessions().find(tag);
-    if (itr != Sessions().end())
-    {
-      return itr->second.remote.Addr();
-    }
-
-    for (const auto& item : m_state->m_SNodeSessions)
-    {
-      if (const auto maybe = item.second->CurrentPath())
-      {
-        if (ConvoTag{maybe->as_array()} == tag)
-          return item.first;
-      }
-    }
-    return std::nullopt;
+    return m_Sessions.GetEndpointWithConvoTag(tag);
   }
 
   runtime::Task<std::pair<bool, std::string>>
@@ -458,7 +444,7 @@ namespace llarp::service
         [this, &maybe_addr, &service]() -> runtime::Task<std::vector<dns::SRVData>> {
           if (auto* addr = std::get_if<Address>(&*maybe_addr))
           {
-            const auto& container = m_state->m_RemoteSessions;
+            const auto& container = m_Sessions.remoteSessions;
             if (auto itr = container.find(*addr); itr != container.end())
               co_return itr->second->GetCurrentIntroSet().GetMatchingSRVRecords(service);
             co_return {};
@@ -514,17 +500,17 @@ namespace llarp::service
       // expire name cache
       m_state->nameCache.Decay(now);
       // expire snode sessions
-      co_await EndpointUtil::ExpireSNodeSessions(now, m_state->m_SNodeSessions);
+      co_await EndpointUtil::ExpireSNodeSessions(now, m_Sessions.snodeSessions);
       // expire pending tx
       EndpointUtil::ExpirePendingTx(now, m_state->m_PendingLookups);
       // expire pending router lookups
       EndpointUtil::ExpirePendingRouterLookups(now, m_state->m_PendingRouters);
 
       // deregister dead sessions
-      EndpointUtil::DeregisterDeadSessions(now, m_state->m_DeadSessions);
+      EndpointUtil::DeregisterDeadSessions(now, m_Sessions.deadSessions);
       // tick remote sessions
       co_await EndpointUtil::TickRemoteSessions(
-          now, m_state->m_RemoteSessions, m_state->m_DeadSessions, Sessions());
+          now, m_Sessions.remoteSessions, m_Sessions.deadSessions, Sessions());
       // expire convotags
       EndpointUtil::ExpireConvoSessions(now, Sessions());
       m_Crypto.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
@@ -579,10 +565,10 @@ namespace llarp::service
   {
     // stop remote sessions
     log::debug(logcat, "Endpoint stopping remote sessions.");
-    EndpointUtil::StopRemoteSessions(m_state->m_RemoteSessions);
+    EndpointUtil::StopRemoteSessions(m_Sessions.remoteSessions);
     // stop snode sessions
     log::debug(logcat, "Endpoint stopping snode sessions.");
-    EndpointUtil::StopSnodeSessions(m_state->m_SNodeSessions);
+    EndpointUtil::StopSnodeSessions(m_Sessions.snodeSessions);
     // cancel any pending lookup waiters so suspended coroutines do not leak
     auto pendingRouters = std::exchange(m_state->m_PendingRouters, {});
     for (auto& [rid, job] : pendingRouters)
@@ -675,37 +661,25 @@ namespace llarp::service
   bool
   Endpoint::HasInboundConvo(const Address& addr) const
   {
-    for (const auto& item : Sessions())
-    {
-      if (item.second.remote.Addr() == addr and item.second.inbound)
-        return true;
-    }
-    return false;
+    return m_Sessions.HasInboundConvo(addr);
   }
 
   bool
   Endpoint::HasOutboundConvo(const Address& addr) const
   {
-    for (const auto& item : Sessions())
-    {
-      if (item.second.remote.Addr() == addr && not item.second.inbound)
-        return true;
-    }
-    return false;
+    return m_Sessions.HasOutboundConvo(addr);
   }
 
   bool
   Endpoint::BeginIntroAuth(const ConvoTag& tag)
   {
-    if (tag.IsZero() or HasConvoTag(tag))
-      return false;
-    return m_InFlightIntroTags.insert(tag).second;
+    return m_Sessions.BeginIntroAuth(tag);
   }
 
   void
   Endpoint::EndIntroAuth(const ConvoTag& tag)
   {
-    m_InFlightIntroTags.erase(tag);
+    m_Sessions.EndIntroAuth(tag);
   }
 
   bool
@@ -716,138 +690,79 @@ namespace llarp::service
       const Introduction& replyIntro,
       const SharedSecret& sharedKey)
   {
-    if (tag.IsZero() or info.Addr().IsZero())
-    {
-      log::error(logcat, "{} cannot insert invalid session {} T={}", Name(), info, tag);
-      return false;
-    }
-    Session session{};
-    session.remote = info;
-    session.inbound = inbound;
-    session.replyIntro = replyIntro;
-    session.sharedKey = sharedKey;
-    return Sessions().try_emplace(tag, std::move(session)).second;
+    return m_Sessions.InsertSessionIfAbsent(tag, info, inbound, replyIntro, sharedKey, Name());
   }
 
   void
   Endpoint::NotifyVerifiedInboundTraffic(const ConvoTag& tag, const Address& remote)
   {
-    auto [first, last] = m_state->m_RemoteSessions.equal_range(remote);
-    for (auto itr = first; itr != last; ++itr)
-    {
-      if (itr->second and itr->second->currentConvoTag == tag)
-      {
-        itr->second->MarkInboundTrafficVerified(Now());
-        break;
-      }
-    }
+    m_Sessions.NotifyVerifiedInboundTraffic(tag, remote, Now());
   }
 
   void
   Endpoint::PutSenderFor(const ConvoTag& tag, const ServiceInfo& info, bool inbound)
   {
-    if (info.Addr().IsZero())
-    {
-      log::error(logcat, "{} cannot put invalid service info {} T={}", Name(), info, tag);
-      return;
-    }
-    auto itr = Sessions().find(tag);
-    if (itr == Sessions().end())
-    {
-      itr = Sessions().emplace(tag, Session{}).first;
-      itr->second.inbound = inbound;
-      itr->second.remote = info;
-    }
+    m_Sessions.PutSenderFor(tag, info, inbound, Name());
   }
 
   bool
   Endpoint::GetSenderFor(const ConvoTag& tag, ServiceInfo& si) const
   {
-    auto itr = Sessions().find(tag);
-    if (itr == Sessions().end())
-      return false;
-    si = itr->second.remote;
-    si.UpdateAddr();
-    return true;
+    return m_Sessions.GetSenderFor(tag, si);
   }
 
   void
   Endpoint::PutIntroFor(const ConvoTag& tag, const Introduction& intro)
   {
-    auto& s = Sessions()[tag];
-    s.intro = intro;
+    m_Sessions.PutIntroFor(tag, intro);
   }
 
   bool
   Endpoint::GetIntroFor(const ConvoTag& tag, Introduction& intro) const
   {
-    auto itr = Sessions().find(tag);
-    if (itr == Sessions().end())
-      return false;
-    intro = itr->second.intro;
-    return true;
+    return m_Sessions.GetIntroFor(tag, intro);
   }
 
   void
   Endpoint::PutReplyIntroFor(const ConvoTag& tag, const Introduction& intro)
   {
-    auto itr = Sessions().find(tag);
-    if (itr == Sessions().end())
-    {
-      return;
-    }
-    itr->second.replyIntro = intro;
+    m_Sessions.PutReplyIntroFor(tag, intro);
   }
 
   bool
   Endpoint::GetReplyIntroFor(const ConvoTag& tag, Introduction& intro) const
   {
-    auto itr = Sessions().find(tag);
-    if (itr == Sessions().end())
-      return false;
-    intro = itr->second.replyIntro;
-    return true;
+    return m_Sessions.GetReplyIntroFor(tag, intro);
   }
 
   bool
   Endpoint::GetConvoTagsForService(const Address& addr, std::set<ConvoTag>& tags) const
   {
-    return EndpointUtil::GetConvoTagsForService(Sessions(), addr, tags);
+    return m_Sessions.GetConvoTagsForService(addr, tags);
   }
 
   bool
   Endpoint::GetCachedSessionKeyFor(const ConvoTag& tag, SharedSecret& secret) const
   {
-    auto itr = Sessions().find(tag);
-    if (itr == Sessions().end())
-      return false;
-    secret = itr->second.sharedKey;
-    return true;
+    return m_Sessions.GetCachedSessionKeyFor(tag, secret);
   }
 
   void
   Endpoint::PutCachedSessionKeyFor(const ConvoTag& tag, const SharedSecret& k)
   {
-    auto itr = Sessions().find(tag);
-    if (itr == Sessions().end())
-    {
-      itr = Sessions().emplace(tag, Session{}).first;
-    }
-    itr->second.sharedKey = k;
+    m_Sessions.PutCachedSessionKeyFor(tag, k);
   }
 
   void
   Endpoint::ConvoTagTX(const ConvoTag& tag)
   {
-    if (Sessions().count(tag))
-      Sessions()[tag].TX();
+    m_Sessions.ConvoTagTX(tag);
   }
 
   void
   Endpoint::ConvoTagRX(const ConvoTag& tag)
   {
-    if (Sessions().count(tag))
-      Sessions()[tag].RX();
+    m_Sessions.ConvoTagRX(tag);
   }
 
   bool
@@ -991,7 +906,7 @@ namespace llarp::service
   size_t
   Endpoint::UniqueEndpoints() const
   {
-    return m_state->m_RemoteSessions.size() + m_state->m_SNodeSessions.size();
+    return m_Sessions.UniqueEndpoints();
   }
 
   constexpr auto PublishIntrosetTimeout = 20s;
@@ -1029,12 +944,7 @@ namespace llarp::service
   Endpoint::ResetInternalState()
   {
     path::Builder::ResetInternalState();
-    static auto resetState = [](auto& container, auto getter) {
-      for (auto& item : container)
-        getter(item)->ResetInternalState();
-    };
-    resetState(m_state->m_RemoteSessions, [](const auto& item) { return item.second; });
-    resetState(m_state->m_SNodeSessions, [](const auto& item) { return item.second; });
+    m_Sessions.ResetInternalState();
   }
 
   bool
@@ -1091,7 +1001,7 @@ namespace llarp::service
   {
     const Address addr{introset.addressKeys.Addr()};
 
-    auto& remoteSessions = m_state->m_RemoteSessions;
+    auto& remoteSessions = m_Sessions.remoteSessions;
 
     if (remoteSessions.count(addr) < MaxOutboundContextPerRemote)
     {
@@ -1667,7 +1577,7 @@ namespace llarp::service
     {
       remote.insert(item.second.remote.Addr());
     }
-    for (const auto& item : m_state->m_SNodeSessions)
+    for (const auto& item : m_Sessions.snodeSessions)
     {
       remote.insert(item.first);
     }
@@ -1779,7 +1689,7 @@ namespace llarp::service
   void
   Endpoint::RemoveConvoTag(const ConvoTag& t)
   {
-    Sessions().erase(t);
+    m_Sessions.RemoveConvoTag(t);
     m_Crypto.EraseKey(t);
   }
 
@@ -1863,7 +1773,7 @@ namespace llarp::service
     const auto now = Router()->Now();
     if (introset)
     {
-      auto& sessions = m_state->m_RemoteSessions;
+      auto& sessions = m_Sessions.remoteSessions;
       auto range = sessions.equal_range(addr);
       auto itr = range.first;
       while (itr != range.second)
@@ -1888,13 +1798,13 @@ namespace llarp::service
 
       // a sibling lookup may already have created a session; do not clear the
       // lookup filter while that handshake is still in progress.
-      if (pendingForAddr == 0 and m_state->m_RemoteSessions.count(addr) == 0)
+      if (pendingForAddr == 0 and m_Sessions.remoteSessions.count(addr) == 0)
         m_IntrosetLookupFilter.Remove(addr);
       return false;
     }
     // check for established outbound context
 
-    if (m_state->m_RemoteSessions.count(addr) > 0)
+    if (m_Sessions.remoteSessions.count(addr) > 0)
       return true;
 
     PutNewOutboundContext(*introset, timeLeft);
@@ -1904,14 +1814,13 @@ namespace llarp::service
   void
   Endpoint::MarkAddressOutbound(AddressVariant_t addr)
   {
-    if (auto* ptr = std::get_if<Address>(&addr))
-      m_state->m_OutboundSessions.insert(*ptr);
+    m_Sessions.MarkAddressOutbound(addr);
   }
 
   bool
   Endpoint::WantsOutboundSession(const Address& addr) const
   {
-    return m_state->m_OutboundSessions.count(addr) > 0;
+    return m_Sessions.WantsOutboundSession(addr);
   }
 
   runtime::Task<void>
@@ -2006,7 +1915,7 @@ namespace llarp::service
           const auto deadline = Now() + timeout;
 
           auto readySession = [this, remote]() -> OutboundContext* {
-            auto [first, last] = m_state->m_RemoteSessions.equal_range(remote);
+            auto [first, last] = m_Sessions.remoteSessions.equal_range(remote);
             for (auto itr = first; itr != last; ++itr)
             {
               if (itr->second->ReadyToSend())
@@ -2023,7 +1932,7 @@ namespace llarp::service
             const bool hasPending = std::ranges::any_of(
                 m_state->m_PendingLookups,
                 [remote](const auto& item) { return item.second->IsFor(remote); });
-            const bool hasSession = m_state->m_RemoteSessions.count(remote) > 0;
+            const bool hasSession = m_Sessions.remoteSessions.count(remote) > 0;
             if (not hasPending and not hasSession)
             {
               const auto remaining = deadline > Now() ? deadline - Now() : 0s;
@@ -2086,7 +1995,7 @@ namespace llarp::service
         [this,
          &snode,
          &session]() -> std::optional<std::pair<std::shared_ptr<exit::BaseSession>, ConvoTag>> {
-          auto& nodeSessions = m_state->m_SNodeSessions;
+          auto& nodeSessions = m_Sessions.snodeSessions;
 
           if (nodeSessions.count(snode) == 0)
           {
@@ -2122,8 +2031,8 @@ namespace llarp::service
                     }
                     pkt.UpdateIPv4Address(m_Src, m_Dst);
                     /// TODO: V6
-                    auto itr = m_Endpoint->m_state->m_SNodeSessions.find(m_SNode);
-                    if (itr == m_Endpoint->m_state->m_SNodeSessions.end())
+                    auto itr = m_Endpoint->m_Sessions.snodeSessions.find(m_SNode);
+                    if (itr == m_Endpoint->m_Sessions.snodeSessions.end())
                       co_return false;
                     if (const auto maybe = itr->second->CurrentPath())
                     {
@@ -2155,7 +2064,7 @@ namespace llarp::service
                 numHops,
                 false,
                 this);
-            m_state->m_SNodeSessions[snode] = new_session;
+            m_Sessions.snodeSessions[snode] = new_session;
           }
           EnsureRouterIsKnown(snode);
           auto itr = nodeSessions.find(snode);
@@ -2339,14 +2248,14 @@ namespace llarp::service
 
       // TODO: locking on this container
       std::vector<std::shared_ptr<OutboundContext>> toFlush;
-      for (auto itr = m_state->m_RemoteSessions.begin(); itr != m_state->m_RemoteSessions.end();)
+      for (auto itr = m_Sessions.remoteSessions.begin(); itr != m_Sessions.remoteSessions.end();)
       {
         if (itr->second->Pump(now))
         {
           itr->second->Stop();
           RemoveConvoTag(itr->second->currentConvoTag);
-          m_state->m_DeadSessions.emplace(itr->first, itr->second);
-          itr = m_state->m_RemoteSessions.erase(itr);
+          m_Sessions.deadSessions.emplace(itr->first, itr->second);
+          itr = m_Sessions.remoteSessions.erase(itr);
         }
         else
         {
@@ -2370,10 +2279,10 @@ namespace llarp::service
       try
       {
         // send downstream packets to user for snode, writes on TUN.
-        for (const auto& [router, session] : m_state->m_SNodeSessions)
+        for (const auto& [router, session] : m_Sessions.snodeSessions)
           session->FlushDownstream();
         // send upstream traffic to snode from what is currently queued.
-        for (const auto& [router, session] : m_state->m_SNodeSessions)
+        for (const auto& [router, session] : m_Sessions.snodeSessions)
           session->FlushUpstream();
       }
       catch (std::exception& e)
@@ -2422,110 +2331,15 @@ namespace llarp::service
   std::optional<ConvoTag>
   Endpoint::GetBestConvoTagFor(std::variant<Address, RouterID> remote) const
   {
-    // get convotag with lowest estimated RTT
-    if (auto ptr = std::get_if<Address>(&remote))
-    {
-      llarp_time_t rtt = 30s;
-      std::optional<ConvoTag> ret = std::nullopt;
-      for (const auto& [tag, session] : Sessions())
-      {
-        if (tag.IsZero())
-          continue;
-        if (session.remote.Addr() == *ptr)
-        {
-          if (*ptr == m_Identity.pub.Addr())
-          {
-            return tag;
-          }
-          if (session.inbound)
-          {
-            auto path = GetPathByRouter(session.replyIntro.router);
-            // if we have no path to the remote router that's fine still use it just in case this
-            // is the ONLY one we have
-            if (path == nullptr)
-            {
-              if (not ret)
-                ret = tag;
-              continue;
-            }
-
-            if (path and path->IsReady())
-            {
-              const auto rttEstimate = (session.replyIntro.latency + path->intro.latency) * 2;
-              if (rttEstimate < rtt)
-              {
-                ret = tag;
-                rtt = rttEstimate;
-              }
-            }
-          }
-          else
-          {
-            auto range = m_state->m_RemoteSessions.equal_range(*ptr);
-            bool foundReady = false;
-            auto itr = range.first;
-            while (itr != range.second)
-            {
-              if (itr->second->ReadyToSend() and itr->second->estimatedRTT > 0s)
-              {
-                foundReady = true;
-                if (itr->second->estimatedRTT < rtt)
-                {
-                  ret = tag;
-                  rtt = itr->second->estimatedRTT;
-                }
-              }
-              itr++;
-            }
-            // incoming handshake on a mapped outbound peer is stored as
-            // inbound=false with no OutboundContext; still a usable convo.
-            if (not foundReady and not ret)
-              ret = tag;
-          }
-        }
-      }
-      return ret;
-    }
-    if (auto* ptr = std::get_if<RouterID>(&remote))
-    {
-      auto itr = m_state->m_SNodeSessions.find(*ptr);
-      if (itr == m_state->m_SNodeSessions.end())
-        return std::nullopt;
-      if (auto maybe = itr->second->CurrentPath())
-        return ConvoTag{maybe->as_array()};
-    }
-    return std::nullopt;
+    return m_Sessions.GetBestConvoTagFor(
+        remote, m_Identity.pub.Addr(), [this](const RouterID& id) { return GetPathByRouter(id); });
   }
 
   std::optional<ConvoTag>
   Endpoint::GetBestInboundConvoTagFor(const Address& remote) const
   {
-    llarp_time_t rtt = 30s;
-    std::optional<ConvoTag> ret = std::nullopt;
-    for (const auto& [tag, session] : Sessions())
-    {
-      if (tag.IsZero() or not session.inbound or session.remote.Addr() != remote)
-        continue;
-      if (remote == m_Identity.pub.Addr())
-        return tag;
-      auto path = GetPathByRouter(session.replyIntro.router);
-      if (path == nullptr)
-      {
-        if (not ret)
-          ret = tag;
-        continue;
-      }
-      if (path->IsReady())
-      {
-        const auto rttEstimate = (session.replyIntro.latency + path->intro.latency) * 2;
-        if (rttEstimate < rtt)
-        {
-          ret = tag;
-          rtt = rttEstimate;
-        }
-      }
-    }
-    return ret;
+    return m_Sessions.GetBestInboundConvoTagFor(
+        remote, m_Identity.pub.Addr(), [this](const RouterID& id) { return GetPathByRouter(id); });
   }
 
   runtime::Task<std::optional<ConvoTag>>
@@ -2987,7 +2801,7 @@ namespace llarp::service
 
     // Failed to find a suitable inbound convo, look for outbound
     log::trace(logcat, "Not an inbound convo");
-    auto& sessions = m_state->m_RemoteSessions;
+    auto& sessions = m_Sessions.remoteSessions;
     auto range = sessions.equal_range(remote);
     for (auto itr = range.first; itr != range.second; ++itr)
     {
@@ -3073,16 +2887,13 @@ namespace llarp::service
   bool
   Endpoint::HasConvoTag(const ConvoTag& t) const
   {
-    return Sessions().find(t) != Sessions().end();
+    return m_Sessions.HasConvoTag(t);
   }
 
   std::optional<uint64_t>
   Endpoint::GetSeqNoForConvo(const ConvoTag& tag)
   {
-    auto itr = Sessions().find(tag);
-    if (itr == Sessions().end())
-      return std::nullopt;
-    return itr->second.seqno++;
+    return m_Sessions.GetSeqNoForConvo(tag);
   }
 
   bool
@@ -3143,13 +2954,13 @@ namespace llarp::service
   const ConvoMap&
   Endpoint::Sessions() const
   {
-    return m_state->m_Sessions;
+    return m_Sessions.sessions;
   }
 
   ConvoMap&
   Endpoint::Sessions()
   {
-    return m_state->m_Sessions;
+    return m_Sessions.sessions;
   }
 
   void
@@ -3166,7 +2977,7 @@ namespace llarp::service
   bool
   Endpoint::HasFlowToService(Address addr) const
   {
-    return HasOutboundConvo(addr) or HasInboundConvo(addr);
+    return m_Sessions.HasFlowToService(addr);
   }
 
   std::optional<AuthInfo>
