@@ -1265,3 +1265,48 @@ TEST_CASE("KeyedOrderedCompletionQueue bounds dropped-only gaps when another flo
           .has_value());
   REQUIRE(delivered == std::vector<int>{106});
 }
+
+TEST_CASE("KeyedOrderedCompletionQueue Drop skips ticket immediately without stalling flow")
+{
+  KeyedOrderedCompletionQueue<int, int, 16, 8> queue;
+  using Clock_t = decltype(queue)::Clock;
+  const auto start = Clock_t::now();
+
+  const auto t0 = queue.AllocateTicket(1);
+  const auto t1 = queue.AllocateTicket(1);
+  const auto t2 = queue.AllocateTicket(1);
+  const auto t3 = queue.AllocateTicket(1);
+
+  int flushes = 0;
+  auto schedule = [&flushes]() { ++flushes; };
+
+  // Completing t1 while t0 is missing stalls delivery behind a gap deadline.
+  queue.Complete(1, t1, 101, schedule);
+  REQUIRE(flushes == 1);
+  std::vector<int> delivered;
+  REQUIRE(queue.Drain([&delivered](int&& v) { delivered.push_back(v); }, start).has_value());
+  REQUIRE(delivered.empty());
+
+  // Dropping t0 releases t1 immediately on the same timestamp with no gap remaining.
+  queue.Drop(1, t0, schedule);
+  REQUIRE(flushes == 2);
+  REQUIRE_FALSE(queue.Drain([&delivered](int&& v) { delivered.push_back(v); }, start).has_value());
+  REQUIRE(delivered == std::vector<int>{101});
+
+  // Dropping t2 then completing t3 coalesces the flush trigger and delivers only t3.
+  delivered.clear();
+  queue.Drop(1, t2, schedule);
+  queue.Complete(1, t3, 103, schedule);
+  REQUIRE(flushes == 3);
+  REQUIRE_FALSE(queue.Drain([&delivered](int&& v) { delivered.push_back(v); }, start).has_value());
+  REQUIRE(delivered == std::vector<int>{103});
+
+  // Stale Drop after EraseKey and key reuse must not discard the new generation's ticket.
+  queue.EraseKey(1);
+  const auto new_t0 = queue.AllocateTicket(1);
+  delivered.clear();
+  queue.Drop(1, t0, schedule);
+  queue.Complete(1, new_t0, 200, schedule);
+  REQUIRE_FALSE(queue.Drain([&delivered](int&& v) { delivered.push_back(v); }, start).has_value());
+  REQUIRE(delivered == std::vector<int>{200});
+}
