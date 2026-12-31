@@ -293,8 +293,8 @@ add_library(lokinet-layer-routing
   serialize/routing.cpp
 )
 
-# kitchen sink to be removed after refactor
-add_library(lokinet-service-deprecated-kitchensink
+# flow layer (formerly lokinet-service-deprecated-kitchensink)
+add_library(lokinet-flow-layer
   STATIC
   endpoint_base.cpp
   exit/context.cpp
@@ -466,8 +466,8 @@ link_lokinet_layers(
 # set me to OFF to disable old codepath
 set(use_old_impl ON)
 if(use_old_impl)
-  # flow layer deprecated-kitchensink (remove me after refactor)
-  lokinet_link_lib(lokinet-service-deprecated-kitchensink
+  # flow layer (formerly lokinet-service-deprecated-kitchensink)
+  lokinet_link_lib(lokinet-flow-layer
     lokinet-dns
     lokinet-nodedb
     lokinet-context
@@ -476,7 +476,7 @@ if(use_old_impl)
     lokinet-dht
     lokinet-platform
   )
-  target_link_libraries(lokinet-layers INTERFACE lokinet-service-deprecated-kitchensink)
+  target_link_libraries(lokinet-layers INTERFACE lokinet-flow-layer)
 endif()
 
 target_link_libraries(lokinet-layers INTERFACE
