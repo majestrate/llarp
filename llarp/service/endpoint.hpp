@@ -1,59 +1,85 @@
 #pragma once
-#include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/ev/ev.hpp>
-#include <llarp/path/path.hpp>
-#include <llarp/runtime/actor.hpp>
 
 // --- begin kitchen sink headers ----
 #include <llarp/service/address.hpp>
 #include <llarp/service/handler.hpp>
-#include <llarp/service/identity.hpp>
-#include <llarp/service/protocol.hpp>
 #include <llarp/service/protocol_type.hpp>
-#include <llarp/service/session.hpp>
 #include <llarp/service/lookup.hpp>
 #include <llarp/service/endpoint_types.hpp>
 #include <llarp/endpoint_base.hpp>
-#include <llarp/service/auth.hpp>
 // ----- end kitchen sink headers -----
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
 #include <vector>
 
-#include <llarp/vpn/egres_packet_router.hpp>
-#include <llarp/dns/srv_data.hpp>
-#include <llarp/runtime/actor.hpp>
-
 namespace llarp
 {
-  struct NetworkConfig;
   struct DnsConfig;
+  struct NetworkConfig;
+  struct RouterContact;
 }  // namespace llarp
+
+namespace llarp::dht
+{
+  struct GotRouterMessage;
+  using GotRouterMessage_constptr = std::shared_ptr<const GotRouterMessage>;
+}  // namespace llarp::dht
+
+namespace llarp::dns
+{
+  struct SRVData;
+}  // namespace llarp::dns
 
 namespace llarp::exit
 {
   struct BaseSession;
 }  // namespace llarp::exit
 
+namespace llarp::path
+{
+  struct Path;
+  struct PathSet;
+  using Path_ptr = std::shared_ptr<Path>;
+  using PathSet_ptr = std::shared_ptr<PathSet>;
+}  // namespace llarp::path
+
+namespace llarp::runtime
+{
+  class Actor;
+}  // namespace llarp::runtime
+
+namespace llarp::vpn
+{
+  class EgresPacketRouter;
+}  // namespace llarp::vpn
+
 namespace llarp::service
 {
+  struct AuthInfo;
   struct AuthManager;
+  struct AuthResult;
   struct Context;
   struct Endpoint;
   struct EndpointPathBuilder;
   struct EndpointTestPeer;
   struct ExitMapper;
+  struct Identity;
   struct IntroSetManager;
   struct OutboundContext;
   struct OutboundTX;
+  struct ProtocolFrame;
+  struct ProtocolMessage;
+  struct Session;
   struct SessionTable;
 
   /// how aggressively should we retry looking up introsets

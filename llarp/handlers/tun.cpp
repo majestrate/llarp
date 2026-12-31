@@ -8,6 +8,7 @@
 #include <llarp/service/endpoint_auth.hpp>
 #include <llarp/service/endpoint_exit.hpp>
 #include <llarp/service/endpoint_introset.hpp>
+#include <llarp/service/identity.hpp>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netdb.h>

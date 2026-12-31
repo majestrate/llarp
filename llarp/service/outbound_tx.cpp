@@ -7,7 +7,9 @@
 #include <llarp/path/pathset.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
+#include <llarp/service/auth.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/identity.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/logging.hpp>
 

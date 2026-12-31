@@ -12,6 +12,7 @@
 #include <llarp/service/endpoint_auth.hpp>
 #include <llarp/service/endpoint_path_builder.hpp>
 #include <llarp/service/endpoint_sessions.hpp>
+#include <llarp/service/identity.hpp>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/service/outbound_intro_selector.hpp>
 #include <llarp/service/protocol.hpp>

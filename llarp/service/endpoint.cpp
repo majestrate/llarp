@@ -14,6 +14,7 @@
 #include <llarp/service/endpoint_rx.hpp>
 #include <llarp/service/endpoint_sessions.hpp>
 #include <llarp/service/endpoint_tx.hpp>
+#include <llarp/service/identity.hpp>
 #include <llarp/service/endpoint_util.hpp>
 #include <llarp/service/hidden_service_address_lookup.hpp>
 #include <llarp/service/auth.hpp>
