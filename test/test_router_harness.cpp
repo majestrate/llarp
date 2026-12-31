@@ -209,7 +209,7 @@ namespace llarp::test
     llarp_dht_context_start(_dht, pubkey());
     if (isServiceNode)
       llarp_dht_allow_transit(_dht);
-    _rcLookupHandler.Init(_dht, _nodedb, &_hiddenServiceContext, {}, {}, false, isServiceNode);
+    _rcLookupHandler.Init(_dht, _nodedb, &_hiddenServiceContext, {}, {}, isServiceNode);
   }
 
   TestRouter::~TestRouter()

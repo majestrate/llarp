@@ -119,15 +119,6 @@ namespace llarp
     void
     ModifyOurRC(std::function<std::optional<RouterContact>(RouterContact)> modify) override;
 
-    void
-    SetRouterWhitelist(
-        const std::vector<RouterID>& whitelist,
-        const std::vector<RouterID>& greylist,
-        const std::vector<RouterID>& unfunded) override;
-
-    std::unordered_set<RouterID>
-    GetRouterWhitelist() const override;
-
     exit::Context&
     exitContext() override;
 
@@ -544,9 +535,6 @@ namespace llarp
 
     std::atomic<bool> _stopping;
     std::atomic<bool> _running;
-
-    /// should we obey the service node whitelist?
-    bool whitelistRouters = false;
 
     bool m_isServiceNode = false;
   };

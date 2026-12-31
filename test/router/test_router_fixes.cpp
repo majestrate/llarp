@@ -501,25 +501,6 @@ namespace
       return false;
     }
 
-    void
-    AddValidRouter(const llarp::RouterID& r) override
-    {
-      disallowed.erase(r);
-    }
-
-    void
-    RemoveValidRouter(const llarp::RouterID& r) override
-    {
-      disallowed.insert(r);
-    }
-
-    void
-    SetRouterWhitelist(
-        const std::vector<llarp::RouterID>&,
-        const std::vector<llarp::RouterID>&,
-        const std::vector<llarp::RouterID>&) override
-    {}
-
     llarp::runtime::Task<llarp::RCRequestOutcome>
     GetRC(llarp::RouterID r, bool) override
     {
@@ -542,34 +523,10 @@ namespace
       return disallowed.count(r) == 0;
     }
 
-    bool
-    IsGreylisted(const llarp::RouterID&) const override
-    {
-      return false;
-    }
-
-    bool
-    IsGreenlisted(const llarp::RouterID&) const override
-    {
-      return false;
-    }
-
-    bool
-    IsRegistered(const llarp::RouterID&) const override
-    {
-      return true;
-    }
-
     llarp::runtime::Task<bool>
     CheckRC(llarp::RouterContact) const override
     {
       co_return true;
-    }
-
-    bool
-    GetRandomWhitelistRouter(llarp::RouterID&) const override
-    {
-      return false;
     }
 
     bool
@@ -594,12 +551,6 @@ namespace
     NumberOfStrictConnectRouters() const override
     {
       return 0;
-    }
-
-    bool
-    HaveReceivedWhitelist() const override
-    {
-      return true;
     }
   };
 
@@ -901,11 +852,10 @@ TEST_CASE_METHOD(
   {
     std::atomic<bool> resumed{false};
     auto coro = MakeManualWaiterCoro(resumed);
-    llarp::RCLookupHandler::LookupWaiter waiter{
-        .owner = router._rcLookupHandler, .router = unknown};
+    llarp::runtime::Resolver<llarp::RCRequestOutcome> resolver{.handle = coro.h};
 
     const bool suspended = llarp::test::run_fn(logicActor, [&] {
-      const bool s = waiter.await_suspend(coro.h);
+      const bool s = router._rcLookupHandler.RegisterLookup(unknown, &resolver);
       REQUIRE(s);
       REQUIRE_FALSE(resumed.load(std::memory_order_seq_cst));
       return s;
@@ -914,7 +864,7 @@ TEST_CASE_METHOD(
 
     llarp::test::wait_idle(logicActor);
     REQUIRE(resumed.load(std::memory_order_seq_cst));
-    REQUIRE(waiter.outcome.result == llarp::RCRequestResult::RouterNotFound);
+    REQUIRE(resolver.status.result == llarp::RCRequestResult::RouterNotFound);
   }
 
   SECTION("GetRC completes cleanly when DHT routing table is empty")
@@ -933,11 +883,10 @@ TEST_CASE_METHOD(
     auto releaseFut = release.get_future().share();
     std::atomic<bool> resumed{false};
     auto coro = MakeManualWaiterCoro(resumed);
-    llarp::RCLookupHandler::LookupWaiter waiter{
-        .owner = router._rcLookupHandler, .router = unknown};
+    llarp::runtime::Resolver<llarp::RCRequestOutcome> resolver{.handle = coro.h};
 
     logicActor.dispatch([&]() -> llarp::runtime::Task<void> {
-      REQUIRE(waiter.await_suspend(coro.h));
+      REQUIRE(router._rcLookupHandler.RegisterLookup(unknown, &resolver));
       entered.set_value();
       releaseFut.wait();
       co_return;
@@ -952,7 +901,7 @@ TEST_CASE_METHOD(
     stopper.join();
 
     REQUIRE(resumed.load(std::memory_order_seq_cst));
-    REQUIRE(waiter.outcome.result == llarp::RCRequestResult::RouterNotFound);
+    REQUIRE(resolver.status.result == llarp::RCRequestResult::RouterNotFound);
   }
 }
 
@@ -1069,7 +1018,7 @@ TEST_CASE_METHOD(
   auto& profiler = fx.router.routerProfiling();
   auto& profilerActor = profiler.Actor();
   auto disallowed = MakePublicRelay(1121);
-  fx.rcLookup.RemoveValidRouter(disallowed.id());
+  fx.rcLookup.disallowed.insert(disallowed.id());
   auto inboundSess = std::make_shared<StubLinkSession>(disallowed.rc, fx.link.get(), true);
 
   // Unsolicited disallowed inbound sessions have no pending outbound attempt; they must not
