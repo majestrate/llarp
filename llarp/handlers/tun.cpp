@@ -314,7 +314,8 @@ namespace llarp::handlers
 
     if (conf.m_AuthType == service::AuthType::eAuthTypeFile)
     {
-      m_AuthPolicy = service::MakeFileAuthPolicy(m_router, conf.m_AuthFiles, conf.m_AuthFileType);
+      m_Auth.SetPolicy(
+          service::MakeFileAuthPolicy(m_router, conf.m_AuthFiles, conf.m_AuthFileType));
     }
 
     m_DnsConfig = dnsConf;
@@ -657,7 +658,7 @@ namespace llarp::handlers
                 if (HasExit())
                 {
                   std::string s;
-                  m_ExitMap.ForEachEntry([&s](const auto& range, const auto& exit) {
+                  m_Exit.exitMap.ForEachEntry([&s](const auto& range, const auto& exit) {
                     fmt::format_to(std::back_inserter(s), "{}={}; ", range, exit);
                   });
                   msg.AddTXTReply(std::move(s));
@@ -727,7 +728,7 @@ namespace llarp::handlers
               const auto subdomain = msg.questions[0].Subdomains();
               if (subdomain == "exit" and HasExit())
               {
-                m_ExitMap.ForEachEntry([&msg](const auto&, const auto& exit) {
+                m_Exit.exitMap.ForEachEntry([&msg](const auto&, const auto& exit) {
                   msg.AddCNAMEReply(exit.ToString(), 1);
                 });
               }
@@ -785,7 +786,7 @@ namespace llarp::handlers
                 {
                   if (HasExit())
                   {
-                    m_ExitMap.ForEachEntry([&msg](const auto&, const auto& exit) {
+                    m_Exit.exitMap.ForEachEntry([&msg](const auto&, const auto& exit) {
                       msg.AddCNAMEReply(exit.ToString());
                     });
                     msg.AddINReply(net::ToHost(ip), isV6);
@@ -1196,7 +1197,7 @@ namespace llarp::handlers
     // build up our candidates to choose
 
     std::unordered_set<service::Address> candidates;
-    for (const auto& entry : m_ExitMap.FindAllEntries(ip))
+    for (const auto& entry : m_Exit.exitMap.FindAllEntries(ip))
     {
       // in the event the exit's range is a bogon range, make sure the ip is located in that range
       // to allow it
@@ -1236,7 +1237,7 @@ namespace llarp::handlers
       src = pkt.srcv6();
     }
 
-    if (m_state->m_ExitEnabled and pkt.IsV4())
+    if (m_Exit.enabled and pkt.IsV4())
     {
       dst = net::ExpandV4(net::TruncateV6(dst));
     }
@@ -1285,9 +1286,8 @@ namespace llarp::handlers
     else
     {
       to = service::Address{itr->second};
-      type = m_state->m_ExitEnabled and src != m_OurIP and src != m_OurIPv6
-          ? service::ProtocolType::Exit
-          : pkt.ServiceProtocol();
+      type = m_Exit.enabled and src != m_OurIP and src != m_OurIPv6 ? service::ProtocolType::Exit
+                                                                    : pkt.ServiceProtocol();
     }
 
     // prepare packet for insertion into network
@@ -1509,7 +1509,7 @@ namespace llarp::handlers
       return false;
     net::ipv6addr_t src, dst;
 
-    if (m_state->m_ExitEnabled)
+    if (m_Exit.enabled)
     {
       // exit side from exit
 

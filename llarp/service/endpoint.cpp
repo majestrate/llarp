@@ -265,6 +265,9 @@ namespace llarp::service
     if (conf.m_Hops.has_value())
       numHops = *conf.m_Hops;
 
+    m_Exit.enabled = conf.m_AllowExit;
+    m_Exit.snodeBlacklist = conf.m_snodeBlacklist;
+
     conf.m_ExitMap.ForEachEntry(
         [&](const IPRange& range, const service::Address& addr) { MapExitRange(range, addr); });
 
@@ -325,7 +328,7 @@ namespace llarp::service
       }
 
       // exit related stuffo
-      if (m_state->m_ExitEnabled)
+      if (m_Exit.enabled)
       {
         introSet().supportedProtocols.push_back(ProtocolType::Exit);
         introSet().exitTrafficPolicy = GetExitPolicy();
@@ -507,7 +510,7 @@ namespace llarp::service
         if (auto* addr = std::get_if<service::Address>(&*maybe_addr))
         {
           if (maybe_range.has_value())
-            m_ExitMap.Insert(*maybe_range, *addr);
+            m_Exit.exitMap.Insert(*maybe_range, *addr);
           if (maybe_auth.has_value())
             SetAuthInfoForEndpoint(*addr, *maybe_auth);
         }
@@ -1256,7 +1259,7 @@ namespace llarp::service
         return true;
     }
 
-    return not m_ExitMap.Empty();
+    return m_Exit.HasMappedExits();
   }
 
   path::Path::UniqueEndpointSet_t
@@ -1724,7 +1727,7 @@ namespace llarp::service
   Endpoint::ProcessDataMessage(std::shared_ptr<ProtocolMessage> msg)
   {
     if ((msg->proto == ProtocolType::Exit
-         && (m_state->m_ExitEnabled || m_ExitMap.ContainsValue(msg->sender.Addr())))
+         && (m_Exit.enabled || m_Exit.ContainsExit(msg->sender.Addr())))
         || msg->proto == ProtocolType::TrafficV4 || msg->proto == ProtocolType::TrafficV6)
     {
       if (IsTunnelECNMarked(msg->tunnel_flags))
@@ -1761,22 +1764,14 @@ namespace llarp::service
   runtime::Task<std::optional<AuthResult>>
   Endpoint::AsyncProcessAuthMessage(std::shared_ptr<ProtocolMessage> msg)
   {
-    if (m_AuthPolicy)
-    {
-      if (m_AuthPolicy->AsyncAuthPending(msg->tag))
-        co_return std::nullopt;
-      // do 1 authentication attempt and drop everything else
-      co_return co_await m_AuthPolicy->AuthenticateAsync(std::move(msg));
-    }
-    co_await Router()->loop()->schedule();
-    co_return AuthResult{AuthResultCode::eAuthAccepted, "OK"};
+    return m_Auth.ProcessAuthMessage(std::move(msg), Router()->loop());
   }
 
   void
   Endpoint::SendAuthResult(path::Path_ptr path, PathID_t replyPath, ConvoTag tag, AuthResult result)
   {
     // not applicable because we are not an exit or don't have an endpoint auth policy
-    if ((not m_state->m_ExitEnabled) or m_AuthPolicy == nullptr)
+    if ((not m_Exit.enabled) or not m_Auth.HasPolicy())
       return;
     ProtocolFrame f{};
     f.R = AuthResultCodeAsInt(result.code);
@@ -1791,10 +1786,7 @@ namespace llarp::service
       reason.resize(result.reason.size());
       std::ranges::copy(result.reason, reason.data());
       msg.PutBuffer(reason);
-      if (m_AuthPolicy)
-        msg.proto = ProtocolType::Auth;
-      else
-        msg.proto = ProtocolType::Control;
+      msg.proto = m_Auth.HasPolicy() ? ProtocolType::Auth : ProtocolType::Control;
 
       if (not GetReplyIntroFor(tag, msg.introReply))
       {
@@ -3169,13 +3161,13 @@ namespace llarp::service
   void
   Endpoint::BlacklistSNode(const RouterID snode)
   {
-    m_state->m_SnodeBlacklist.insert(snode);
+    m_Exit.BlacklistSNode(snode);
   }
 
   const std::set<RouterID>&
   Endpoint::SnodeBlacklist() const
   {
-    return m_state->m_SnodeBlacklist;
+    return m_Exit.SnodeBlacklist();
   }
 
   const IntroSet&
@@ -3205,20 +3197,13 @@ namespace llarp::service
   void
   Endpoint::SetAuthInfoForEndpoint(Address addr, AuthInfo info)
   {
-    if (info.token.empty())
-    {
-      m_RemoteAuthInfos.erase(addr);
-      return;
-    }
-    m_RemoteAuthInfos[addr] = std::move(info);
+    m_Auth.SetAuthInfo(addr, std::move(info));
   }
 
   void
   Endpoint::MapExitRange(IPRange range, Address exit)
   {
-    if (not exit.IsZero())
-      log::info(logcat, "{} map {} to exit at {}", Name(), range, exit);
-    m_ExitMap.Insert(range, exit);
+    m_Exit.MapRange(range, exit, Name());
   }
   bool
   Endpoint::HasFlowToService(Address addr) const
@@ -3229,10 +3214,7 @@ namespace llarp::service
   std::optional<AuthInfo>
   Endpoint::MaybeGetAuthInfoForEndpoint(Address remote)
   {
-    const auto itr = m_RemoteAuthInfos.find(remote);
-    if (itr == m_RemoteAuthInfos.end())
-      return std::nullopt;
-    return itr->second;
+    return m_Auth.MaybeGetAuthInfo(remote);
   }
 
   void

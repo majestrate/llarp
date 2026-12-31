@@ -4,7 +4,9 @@
 #include <llarp/net/ip_range_map.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/path/pathbuilder.hpp>
+#include <llarp/service/endpoint_auth.hpp>
 #include <llarp/service/endpoint_crypto.hpp>
+#include <llarp/service/endpoint_exit.hpp>
 
 // --- begin kitchen sink headers ----
 #include <llarp/service/address.hpp>
@@ -541,10 +543,9 @@ namespace llarp::service
    protected:
     IDataHandler* m_DataHandler = nullptr;
     Identity m_Identity;
-    net::IPRangeMap<service::Address> m_ExitMap;
+    AuthManager m_Auth;
+    ExitMapper m_Exit;
     std::unique_ptr<EndpointState> m_state;
-    std::shared_ptr<IAuthPolicy> m_AuthPolicy;
-    std::unordered_map<Address, AuthInfo> m_RemoteAuthInfos;
 
     /// (lns name, optional exit range, optional auth info) for looking up on startup
     std::unordered_map<std::string, std::pair<std::optional<IPRange>, std::optional<AuthInfo>>>

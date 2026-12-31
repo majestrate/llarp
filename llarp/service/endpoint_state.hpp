@@ -22,12 +22,9 @@ namespace llarp::service
 {
   struct EndpointState
   {
-    std::set<RouterID> m_SnodeBlacklist;
-
     AbstractRouter* m_Router;
     std::string m_Keyfile;
     std::string m_Name;
-    bool m_ExitEnabled = false;
 
     PendingTraffic m_PendingTraffic;
 

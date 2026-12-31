@@ -106,7 +106,7 @@ namespace
     void
     SetAuthPolicy(std::shared_ptr<llarp::service::IAuthPolicy> policy)
     {
-      m_AuthPolicy = std::move(policy);
+      m_Auth.SetPolicy(std::move(policy));
     }
 
     void
