@@ -22,7 +22,7 @@ namespace llarp::service
   /// context needed to initiate an outbound hidden service session
   struct OutboundContext : public std::enable_shared_from_this<OutboundContext>
   {
-    OutboundContext(const IntroSet& introSet, Endpoint* parent);
+    OutboundContext(const IntroSet& introSet, Endpoint& parent);
 
     ~OutboundContext();
 

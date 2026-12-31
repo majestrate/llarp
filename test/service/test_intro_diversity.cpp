@@ -29,6 +29,24 @@
 
 using namespace std::chrono_literals;
 
+namespace llarp::service
+{
+  struct EndpointTestPeer
+  {
+    static bool
+    SendQueueEmpty(Endpoint& ep)
+    {
+      return ep.m_TX.sendQueue.empty();
+    }
+
+    static auto
+    DrainSendQueue(Endpoint& ep)
+    {
+      return ep.m_TX.sendQueue.drain();
+    }
+  };
+}  // namespace llarp::service
+
 namespace
 {
   struct TestEndpoint final : public llarp::service::Endpoint,
@@ -331,7 +349,7 @@ TEST_CASE_METHOD(
   std::map<llarp::RouterID, size_t> afterUpdateCounts;
   for (int i = 0; i < 30; ++i)
   {
-    auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+    auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
     const auto initialRouter = ctx->NextIntro().router;
     REQUIRE(not initialRouter.IsZero());
 
@@ -350,7 +368,7 @@ TEST_CASE_METHOD(
 
   // Calling ShiftIntroRouter(RouterID{}) repeatedly must distribute across multiple healthy
   // intros rather than deterministically picking the single maximum-expiresAt intro.
-  auto shiftCtx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto shiftCtx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   std::set<llarp::RouterID> shiftChoices;
   for (int i = 0; i < 40; ++i)
   {
@@ -374,7 +392,7 @@ TEST_CASE_METHOD(
   const auto t0 = router.Now();
   std::vector<llarp::RouterID> routers;
   const auto introset = MakeIntroSet(4, t0, routers);
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
 
   // Mark 3 of the 4 intros bad; the only remaining healthy intro must be selected every time.
   for (size_t i = 0; i < 3; ++i)
@@ -526,7 +544,7 @@ TEST_CASE_METHOD(
   // OutboundContext::AsyncGenIntro and UpdateIntroSet retain Endpoint self references.
   std::vector<llarp::RouterID> routers;
   auto introset = MakeIntroSet(1, now, routers);
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   auto ctxHop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = ctxHop.id();
   ctx->remoteIntro = introset.intros[0];
@@ -609,7 +627,7 @@ TEST_CASE_METHOD(
   auto introset = MakeIntroSet(1, now, routers);
   auto hop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = hop.id();
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   ctx->remoteIntro = introset.intros[0];
   auto path = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), hop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
@@ -651,7 +669,7 @@ TEST_CASE_METHOD(
   CHECK(cached.reason == "welcome");
 
   // Cached rejection is also returned immediately without hanging.
-  auto ctxRej = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctxRej = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   llarp::test::run_fn(ep->actor(), [&]() {
     ctxRej->ResolveAuth(
         llarp::service::AuthResult{llarp::service::AuthResultCode::eAuthRejected, "denied"});
@@ -661,7 +679,7 @@ TEST_CASE_METHOD(
   CHECK(cachedRej.reason == "denied");
 
   // If an intro was already generated without auth, AsyncSendAuth fails instead of hanging.
-  auto ctxNoAuth = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctxNoAuth = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   ctxNoAuth->remoteIntro = introset.intros[0];
   auto path2 = MakeReadyPath(router, ctxNoAuth->Paths().GetSelf(), ep->actor(), hop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
@@ -774,7 +792,7 @@ TEST_CASE_METHOD(
   const auto now = router.Now();
   std::vector<llarp::RouterID> routers;
   const auto introset = MakeIntroSet(1, now, routers);
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   REQUIRE(ctx->Stop());
 
   const auto hop = llarp::test::MakeKeyedRC();
@@ -804,7 +822,7 @@ TEST_CASE_METHOD(
   CHECK(llarp::test::run_fn(ep->actor(), [&]() {
     return ctx->HandlePathHiddenServiceFrameFast(path, std::move(wrongFrame));
   }));
-  CHECK(ep->m_TX.sendQueue.empty());
+  CHECK(llarp::service::EndpointTestPeer::SendQueueEmpty(*ep));
   CHECK(ep->HasConvoTag(unrelatedTag));
   CHECK(ep->HasConvoTag(ctx->currentConvoTag));
 
@@ -817,7 +835,7 @@ TEST_CASE_METHOD(
   CHECK(llarp::test::run_fn(ep->actor(), [&]() {
     return ctx->HandlePathHiddenServiceFrameFast(path, std::move(matchFrame));
   }));
-  auto sent = ep->m_TX.sendQueue.drain();
+  auto sent = llarp::service::EndpointTestPeer::DrainSendQueue(*ep);
   REQUIRE(sent.size() == 1);
   CHECK(sent[0].first->T.R == 1);
   CHECK(sent[0].first->T.T == ctx->currentConvoTag);
@@ -844,7 +862,7 @@ TEST_CASE_METHOD(
   llarp::service::Identity remoteIdent;
   remoteIdent.RegenerateKeys();
   introset.addressKeys = remoteIdent.pub;
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   const auto hop = llarp::test::MakeKeyedRC();
   auto path = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop, now);
 
@@ -911,7 +929,7 @@ TEST_CASE_METHOD(
   llarp::service::Identity remoteIdent;
   remoteIdent.RegenerateKeys();
   introset.addressKeys = remoteIdent.pub;
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   const auto hop = llarp::test::MakeKeyedRC();
   auto path = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop, now);
 
@@ -933,7 +951,7 @@ TEST_CASE_METHOD(
   llarp::test::run_on(ep->actor(), ep->HandleHiddenServiceFrame(path, forged));
   llarp::test::run_on(ep->actor(), ctx->HandleHiddenServiceFrame(path, forged));
   CHECK(ep->HasConvoTag(ctx->currentConvoTag));
-  CHECK(ep->m_TX.sendQueue.empty());
+  CHECK(llarp::service::EndpointTestPeer::SendQueueEmpty(*ep));
 
   // Genuinely unknown non-zero tag still emits an R=1 reset frame.
   llarp::service::ProtocolFrame unknown{};
@@ -941,7 +959,7 @@ TEST_CASE_METHOD(
   llarp::Randomize(unknown.T);
   llarp::Randomize(unknown.F);
   llarp::test::run_on(ep->actor(), ep->HandleHiddenServiceFrame(path, unknown));
-  auto resets = ep->m_TX.sendQueue.drain();
+  auto resets = llarp::service::EndpointTestPeer::DrainSendQueue(*ep);
   REQUIRE(resets.size() == 1);
   CHECK(resets[0].first->T.R == 1);
   CHECK(resets[0].first->T.T == unknown.T);
@@ -958,7 +976,7 @@ TEST_CASE_METHOD(
     CHECK(ep->TryFastHiddenServiceFrame(path, pendingFrame));
   });
   CHECK(ep->HasConvoTag(incompleteTag));
-  CHECK(ep->m_TX.sendQueue.empty());
+  CHECK(llarp::service::EndpointTestPeer::SendQueueEmpty(*ep));
 
   ep->actor().stop();
 }
@@ -1083,7 +1101,7 @@ TEST_CASE_METHOD(
   const auto hop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = hop.id();
   introset.intros[0].expiresAt = now + 10min;
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   ctx->remoteIntro = introset.intros[0];
   ctx->markedBad = true;
 
@@ -1175,7 +1193,7 @@ TEST_CASE_METHOD(
       introset.sntrupKey.begin());
   auto hop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = hop.id();
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   ctx->remoteIntro = introset.intros[0];
   auto path = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), hop, now);
 
@@ -1428,7 +1446,7 @@ TEST_CASE(
   const auto now = router.Now();
   std::vector<llarp::RouterID> routers;
   const auto introset = MakeIntroSet(2, now, routers);
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
 
   auto selfPtr = ctx->Paths().GetSelf();
   auto weakPtr = ctx->Paths().GetWeak();

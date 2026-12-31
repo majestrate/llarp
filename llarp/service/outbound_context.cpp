@@ -66,18 +66,18 @@ namespace llarp::service
 
   constexpr auto OutboundContextNumPaths = 4;
 
-  OutboundContext::OutboundContext(const IntroSet& introset, Endpoint* parent)
-      : createdAt{parent->Now()}
+  OutboundContext::OutboundContext(const IntroSet& introset, Endpoint& parent)
+      : createdAt{parent.Now()}
       , remoteIdent{introset.addressKeys}
       , location{introset.addressKeys.Addr().ToKey()}
       , addr{introset.addressKeys.Addr()}
-      , m_DataHandler{*parent}
-      , m_Endpoint{*parent}
+      , m_DataHandler{parent}
+      , m_Endpoint{parent}
       , m_Paths{
-            parent->Router(),
+            parent.Router(),
             OutboundContextNumPaths,
-            parent->Paths().numHops,
-            parent->actor(),
+            parent.Paths().numHops,
+            parent.actor(),
             OutboundPathBuilder::Hooks{
                 .name = [this]() { return Name(); },
                 .shouldBundleRC = [this]() { return ShouldBundleRC(); },
@@ -120,12 +120,12 @@ namespace llarp::service
       , m_Intros{
             introset,
             introset.intros.size() > 1
-                ? parent->NextIntroSelectionIndex(addr, introset.intros.size())
+                ? parent.NextIntroSelectionIndex(addr, introset.intros.size())
                 : size_t{0},
             m_Paths.Now()}
       , m_TX{
             m_Paths,
-            *parent,
+            parent,
             OutboundTX::Hooks{
                 .selfRef = [this]() -> std::shared_ptr<void> { return shared_from_this(); },
                 .weakRef = [this]() -> std::weak_ptr<void> { return weak_from_this(); },
@@ -140,9 +140,9 @@ namespace llarp::service
                 .sendWriteQueues = [this]() { SendPacketsToRemote(); },
             }}
       , m_RX{
-            *parent,
-            *parent,
-            *parent->Router(),
+            parent,
+            parent,
+            *parent.Router(),
             OutboundRX::Hooks{
                 .selfRef = [this]() -> std::shared_ptr<void> { return shared_from_this(); },
                 .isStopped = [this]() { return m_Paths.IsStopped(); },
@@ -155,8 +155,8 @@ namespace llarp::service
     Randomize(currentConvoTag);
     // add send and connect timeouts to the parent endpoints path alignment timeout
     // this will make it so that there is less of a chance for timing races
-    sendTimeout += parent->PathAlignmentTimeout();
-    connectTimeout += parent->PathAlignmentTimeout();
+    sendTimeout += parent.PathAlignmentTimeout();
+    connectTimeout += parent.PathAlignmentTimeout();
   }
 
   OutboundContext::~OutboundContext() = default;

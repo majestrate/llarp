@@ -550,11 +550,10 @@ namespace llarp::service
     bool
     ReadyToDoLookup(size_t num_paths) const;
 
-   public:
+   private:
+    friend struct EndpointTestPeer;
     EndpointRX m_RX;
     EndpointTX m_TX;
-
-   private:
     AbstractRouter& m_router;
 
    protected:

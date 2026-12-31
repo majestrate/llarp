@@ -1065,7 +1065,7 @@ namespace llarp::service
 
     if (remoteSessions.count(addr) < MaxOutboundContextPerRemote)
     {
-      remoteSessions.emplace(addr, std::make_shared<OutboundContext>(introset, this));
+      remoteSessions.emplace(addr, std::make_shared<OutboundContext>(introset, *this));
       log::info(logcat, "Created New outbound context for {}", addr.ToString());
     }
   }

@@ -66,8 +66,10 @@ namespace llarp::path
     runtime::Task<void>
     RefreshTimedOutRouter(RouterID router);
 
-   public:
+   protected:
     AbstractRouter& m_router;
+
+   public:
     SecretKey enckey;
     size_t numHops;
     llarp_time_t lastBuild = 0s;
