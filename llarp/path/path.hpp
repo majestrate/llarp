@@ -9,6 +9,7 @@
 #include <llarp/path/pathset.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/routing/handler.hpp>
+#include <llarp/runtime/waiter.hpp>
 #include <llarp/service/intro.hpp>
 #include <llarp/util/thread/queue.hpp>
 
@@ -393,13 +394,9 @@ namespace llarp::path
     bool
     InformExitResult(std::optional<llarp_time_t> b);
 
-    struct ObtainExitWaiter
-    {
-      std::coroutine_handle<> handle{};
-      std::optional<llarp_time_t> backoff{};
-    };
+    using ObtainExitResolver = runtime::Resolver<std::optional<llarp_time_t>>;
 
-    std::vector<ObtainExitWaiter*> m_ObtainExitWaiters;
+    std::vector<ObtainExitResolver*> m_ObtainExitResolvers;
     llarp_time_t m_LastRecvMessage = 0s;
     llarp_time_t m_LastLatencyTestTime = 0s;
     uint64_t m_LastLatencyTestID = 0;

@@ -702,10 +702,10 @@ namespace llarp::path
         break;
       try
       {
-        if (not co_await actor.schedule())
+        if (not co_await actor.invoke([] { return true; }))
           break;
       }
-      catch (const std::exception&)
+      catch (const runtime::ActorNotRunning&)
       {
         break;
       }
@@ -732,58 +732,59 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    if (not co_await actor.schedule())
-      co_return;
-    if (IsEndpoint(r->PublicKey()))
-    {
-      for (const auto& msg : msgs)
-      {
-        const byte_t inbound_flags = ExtractTunnelNonceFlags(msg.Y, msg.version);
-        const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
-        bool parsed = false;
-        try
-        {
-          parsed = co_await r->ParseRoutingMessageBuffer(buf, this, info.rxID, inbound_flags);
-        }
-        catch (const std::exception& e)
-        {
-          log::error(logcat, "exception parsing upstream data on endpoint {}: {}", info, e.what());
-        }
-        catch (...)
-        {
-          log::error(logcat, "non-standard exception parsing upstream data on endpoint {}", info);
-        }
-        if (parsed)
-        {
-          if (IsTunnelECNVersion(msg.version)
-              and m_RelayVersion.load(std::memory_order_relaxed) != RELAY_VERSION_ECN)
-            m_RelayVersion.store(RELAY_VERSION_ECN, std::memory_order_relaxed);
-        }
-        else
-        {
-          log::warning(logcat, "invalid upstream data on endpoint {}", info);
-        }
-        if (not actor.running())
-          co_return;
-        if (not co_await actor.schedule())
-          co_return;
-        m_LastActivity = r->Now();
-      }
-      co_return;
-    }
-    std::vector<const ILinkMessage*> batch;
-    batch.reserve(msgs.size());
-    for (const auto& msg : msgs)
-    {
-      log::debug(
-          logcat,
-          "relay {} bytes upstream from {} to {}",
-          msg.X.size(),
-          info.downstream,
-          info.upstream);
-      batch.push_back(&msg);
-    }
-    co_await r->QueueManyToOrQueue(info.upstream, batch);
+    co_await actor.invoke(
+        [this, msgs = std::move(msgs), r, &actor]() mutable -> runtime::Task<void> {
+          if (IsEndpoint(r->PublicKey()))
+          {
+            for (const auto& msg : msgs)
+            {
+              const byte_t inbound_flags = msg.Flags();
+              const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
+              bool parsed = false;
+              try
+              {
+                parsed = co_await r->ParseRoutingMessageBuffer(buf, this, info.rxID, inbound_flags);
+              }
+              catch (const std::exception& e)
+              {
+                log::error(
+                    logcat, "exception parsing upstream data on endpoint {}: {}", info, e.what());
+              }
+              catch (...)
+              {
+                log::error(
+                    logcat, "non-standard exception parsing upstream data on endpoint {}", info);
+              }
+              if (parsed)
+              {
+                if (IsTunnelECNVersion(msg.version)
+                    and m_RelayVersion.load(std::memory_order_relaxed) != RELAY_VERSION_ECN)
+                  m_RelayVersion.store(RELAY_VERSION_ECN, std::memory_order_relaxed);
+              }
+              else
+              {
+                log::warning(logcat, "invalid upstream data on endpoint {}", info);
+              }
+              co_await actor.invoke([this, r]() { m_LastActivity = r->Now(); });
+              if (not actor.on_actor())
+                co_return;
+            }
+            co_return;
+          }
+          std::vector<const ILinkMessage*> batch;
+          batch.reserve(msgs.size());
+          for (const auto& msg : msgs)
+          {
+            log::debug(
+                logcat,
+                "relay {} bytes upstream from {} to {}",
+                msg.X.size(),
+                info.downstream,
+                info.upstream);
+            batch.push_back(&msg);
+          }
+          co_await r->QueueManyToOrQueue(info.upstream, batch);
+        });
   }
 
   runtime::Task<void>
@@ -791,21 +792,25 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    if (not actor.on_actor() and not co_await actor.schedule())
-      co_return;
-    std::vector<const ILinkMessage*> batch;
-    batch.reserve(msgs.size());
-    for (const auto& msg : msgs)
-    {
-      log::debug(
-          logcat,
-          "relay {} bytes downstream from {} to {}",
-          msg.X.size(),
-          info.upstream,
-          info.downstream);
-      batch.push_back(&msg);
-    }
-    co_await r->QueueManyToOrQueue(info.downstream, batch);
+    auto run = [this, msgs = std::move(msgs), r]() mutable -> runtime::Task<void> {
+      std::vector<const ILinkMessage*> batch;
+      batch.reserve(msgs.size());
+      for (const auto& msg : msgs)
+      {
+        log::debug(
+            logcat,
+            "relay {} bytes downstream from {} to {}",
+            msg.X.size(),
+            info.upstream,
+            info.downstream);
+        batch.push_back(&msg);
+      }
+      co_await r->QueueManyToOrQueue(info.downstream, batch);
+    };
+    if (actor.on_actor())
+      co_await run();
+    else
+      co_await actor.invoke(std::move(run));
   }
 
   /// this is where a DHT message is handled at the end of a path, that is,
@@ -888,10 +893,10 @@ namespace llarp::path
         if (co_await SendRoutingMessage(reply, r))
         {
           auto& logicActor = r->logicActor();
-          if (not co_await logicActor.schedule())
-            co_return false;
-          ep->Close();
-          co_return true;
+          co_return co_await logicActor.invoke([&ep]() -> bool {
+            ep->Close();
+            return true;
+          });
         }
         co_return co_await SendRoutingMessage(discard, r);
       }

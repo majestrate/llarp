@@ -391,14 +391,19 @@ namespace llarp::path
     for (auto& hop : hopsToDecay)
     {
       auto& hopActor = hop->owningActor();
-      if (not co_await hopActor.schedule())
-        continue;
-      hop->DecayFilters(now);
+      co_await hopActor.invoke([&hop, now]() { hop->DecayFilters(now); });
     }
 
     auto& logicActor = m_Router->logicActor();
-    if (not co_await logicActor.schedule())
+    try
+    {
+      if (not co_await logicActor.invoke([] { return true; }))
+        co_return;
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
       co_return;
+    }
   }
 
   routing::MessageHandler_ptr
