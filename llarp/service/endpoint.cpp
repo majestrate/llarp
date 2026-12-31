@@ -2067,113 +2067,24 @@ namespace llarp::service
   {
     auto self = GetSelf();
     co_await m_Actor.invoke([this, &now]() -> runtime::Task<void> {
-      // Handle inbound traffic sorted by seqno within each conversation and interleaved
-      // round-robin across conversations so lower-seqno clients cannot starve higher-seqno ones.
-      for (const auto& msg_ptr : util::OrderRoundRobinByFlow(
-               m_RX.inboundTrafficQueue.drain(),
-               m_RX.inboundDrainCursor,
-               [](const ProtocolMessagePtr& m) { return m->tag; },
-               [](const ProtocolMessagePtr& a, const ProtocolMessagePtr& b) {
-                 return a->seqno < b->seqno;
-               }))
-      {
-        auto& msg = *msg_ptr;
-        log::debug(
-            logcat,
-            "{} handle inbound packet on {} {} bytes seqno={}",
-            Name(),
-            msg.tag,
-            msg.payload.size(),
-            msg.seqno);
-        if (HandleInboundPacket(msg.tag, std::move(msg.payload), msg.proto, msg.seqno))
-        {
-          ConvoTagRX(msg.tag);
-        }
-        else
-        {
-          log::warning(logcat, "Failed to handle inbound message");
-        }
-      }
-
-      // TODO: locking on this container
-      std::vector<std::shared_ptr<OutboundContext>> toFlush;
-      for (auto itr = m_Sessions.remoteSessions.begin(); itr != m_Sessions.remoteSessions.end();)
-      {
-        if (itr->second->Pump(now))
-        {
-          itr->second->Stop();
-          RemoveConvoTag(itr->second->currentConvoTag);
-          m_Sessions.deadSessions.emplace(itr->first, itr->second);
-          itr = m_Sessions.remoteSessions.erase(itr);
-        }
-        else
-        {
-          toFlush.push_back(itr->second);
-          ++itr;
-        }
-      }
-      for (auto& ctx : toFlush)
-      {
-        co_await ctx->FlushUpstreamAsync();
-        try
-        {
-          if (not co_await m_Actor.invoke([] { return true; }))
-            co_return;
-        }
-        catch (const runtime::ActorNotRunning&)
-        {
-          co_return;
-        }
-      }
-      try
-      {
-        // send downstream packets to user for snode, writes on TUN.
-        for (const auto& [router, session] : m_Sessions.snodeSessions)
-          session->FlushDownstream();
-        // send upstream traffic to snode from what is currently queued.
-        for (const auto& [router, session] : m_Sessions.snodeSessions)
-          session->FlushUpstream();
-      }
-      catch (std::exception& e)
-      {
-        log::warning(logcat, "Pump() Flush: {}", e.what());
-      }
-
-      // Send queue flush: preserve sequence ordering within each conversation while
-      // interleaving round-robin across conversations.
-      auto pendingSends = m_TX.sendQueue.drain();
-      for (const auto& item : pendingSends)
-        m_Overhead.RecordOverhead(*item.first);
-      std::vector<ConvoTag> sentTags;
-      auto orderedSends = util::OrderRoundRobinByFlow(
-          std::move(pendingSends),
-          m_TX.sendDrainCursor,
-          [](const SendEvent_t& e) { return e.first->T.T; },
-          [](const SendEvent_t& a, const SendEvent_t& b) { return a.first->S < b.first->S; });
-      if (not orderedSends.empty())
-      {
-        for (auto& item : orderedSends)
-        {
-          auto& path = item.second;
-          auto& msg = item.first;
-          auto& path_actor = path->owningActor();
-          bool ran = false;
-          const bool sent =
-              co_await path_actor.invoke([this, &ran, &msg, &path]() -> runtime::Task<bool> {
-                ran = true;
-                msg->S = path->NextSeqNo();
-                co_return co_await path->SendRoutingMessage(*msg, Router());
-              });
-          if (not ran)
-            co_return;
-          if (sent)
-            sentTags.push_back(msg->T.T);
-        }
-        co_await m_Actor.invoke([this, &sentTags]() {
-          for (const auto& tag : sentTags)
-            ConvoTagTX(tag);
-        });
-      }
+      m_RX.PumpInbound(
+          Name(),
+          [this](
+              const ConvoTag& tag,
+              std::vector<byte_t>&& payload,
+              ProtocolType proto,
+              uint64_t seqno) {
+            return HandleInboundPacket(tag, std::move(payload), proto, seqno);
+          },
+          [this](const ConvoTag& tag) { ConvoTagRX(tag); });
+      if (not co_await m_Sessions.PumpSessions(
+              now, m_Actor, [this](const ConvoTag& tag) { RemoveConvoTag(tag); }))
+        co_return;
+      co_await m_TX.PumpSendQueue(
+          m_Actor,
+          Router(),
+          [this](const routing::PathTransferMessage& msg) { m_Overhead.RecordOverhead(msg); },
+          [this](const ConvoTag& tag) { ConvoTagTX(tag); });
     });
   }
 

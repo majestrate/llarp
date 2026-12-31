@@ -1,11 +1,13 @@
 #include <llarp/service/endpoint_sessions.hpp>
 
 #include <llarp/exit/session.hpp>
+#include <llarp/runtime/actor.hpp>
 #include <llarp/service/endpoint_util.hpp>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/util/logging.hpp>
 
 #include <utility>
+#include <vector>
 
 namespace llarp::service
 {
@@ -368,6 +370,55 @@ namespace llarp::service
     };
     resetState(remoteSessions, [](const auto& item) { return item.second; });
     resetState(snodeSessions, [](const auto& item) { return item.second; });
+  }
+
+  runtime::Task<bool>
+  SessionTable::PumpSessions(
+      llarp_time_t now, runtime::Actor& actor, const RemoveConvoTagFn& onRemoveConvoTag)
+  {
+    std::vector<std::shared_ptr<OutboundContext>> toFlush;
+    for (auto itr = remoteSessions.begin(); itr != remoteSessions.end();)
+    {
+      if (itr->second->Pump(now))
+      {
+        itr->second->Stop();
+        onRemoveConvoTag(itr->second->currentConvoTag);
+        deadSessions.emplace(itr->first, itr->second);
+        itr = remoteSessions.erase(itr);
+      }
+      else
+      {
+        toFlush.push_back(itr->second);
+        ++itr;
+      }
+    }
+    for (auto& ctx : toFlush)
+    {
+      co_await ctx->FlushUpstreamAsync();
+      try
+      {
+        if (not co_await actor.invoke([] { return true; }))
+          co_return false;
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return false;
+      }
+    }
+    try
+    {
+      // send downstream packets to user for snode, writes on TUN.
+      for (const auto& [router, session] : snodeSessions)
+        session->FlushDownstream();
+      // send upstream traffic to snode from what is currently queued.
+      for (const auto& [router, session] : snodeSessions)
+        session->FlushUpstream();
+    }
+    catch (std::exception& e)
+    {
+      log::warning(logcat, "Pump() Flush: {}", e.what());
+    }
+    co_return true;
   }
 
 }  // namespace llarp::service

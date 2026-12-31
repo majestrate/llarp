@@ -2,11 +2,14 @@
 
 #include <llarp/runtime/task.hpp>
 #include <llarp/service/protocol.hpp>
+#include <llarp/util/fair_queue.hpp>
+#include <llarp/util/logging.hpp>
 
 #include <utility>
 
 namespace llarp::service
 {
+  static auto logcat = log::Cat("endpoint");
   EndpointRX::EndpointRX()
   {
     recvQueue.enable();
@@ -50,6 +53,41 @@ namespace llarp::service
       if (not ev.msg or not ev.fromPath)
         continue;
       ProtocolMessage::ProcessAsync(ev.fromPath, ev.pathid, ev.msg);
+    }
+  }
+
+  void
+  EndpointRX::PumpInbound(
+      std::string_view endpointName,
+      const HandleInboundFn& handleInbound,
+      const ConvoRXFn& onConvoRX)
+  {
+    // Handle inbound traffic sorted by seqno within each conversation and interleaved
+    // round-robin across conversations so lower-seqno clients cannot starve higher-seqno ones.
+    for (const auto& msg_ptr : util::OrderRoundRobinByFlow(
+             inboundTrafficQueue.drain(),
+             inboundDrainCursor,
+             [](const ProtocolMessagePtr& m) { return m->tag; },
+             [](const ProtocolMessagePtr& a, const ProtocolMessagePtr& b) {
+               return a->seqno < b->seqno;
+             }))
+    {
+      auto& msg = *msg_ptr;
+      log::debug(
+          logcat,
+          "{} handle inbound packet on {} {} bytes seqno={}",
+          endpointName,
+          msg.tag,
+          msg.payload.size(),
+          msg.seqno);
+      if (handleInbound(msg.tag, std::move(msg.payload), msg.proto, msg.seqno))
+      {
+        onConvoRX(msg.tag);
+      }
+      else
+      {
+        log::warning(logcat, "Failed to handle inbound message");
+      }
     }
   }
 

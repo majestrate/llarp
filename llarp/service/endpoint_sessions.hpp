@@ -2,6 +2,7 @@
 
 #include <llarp/path/path.hpp>
 #include <llarp/router_id.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/service/address.hpp>
 #include <llarp/service/convotag.hpp>
 #include <llarp/service/endpoint_types.hpp>
@@ -20,6 +21,11 @@
 #include <unordered_set>
 #include <variant>
 
+namespace llarp::runtime
+{
+  class Actor;
+}  // namespace llarp::runtime
+
 namespace llarp::service
 {
   /// Owns all active conversation tags, outbound/dead/snode sessions, and
@@ -27,6 +33,7 @@ namespace llarp::service
   struct SessionTable
   {
     using PathByRouterFn = std::function<path::Path_ptr(const RouterID&)>;
+    using RemoveConvoTagFn = std::function<void(const ConvoTag&)>;
 
     ConvoMap sessions;
     Sessions remoteSessions;
@@ -131,6 +138,10 @@ namespace llarp::service
 
     void
     ResetInternalState();
+
+    /// Returns false if the owning actor stopped while flushing upstream sessions.
+    runtime::Task<bool>
+    PumpSessions(llarp_time_t now, runtime::Actor& actor, const RemoveConvoTagFn& onRemoveConvoTag);
   };
 
 }  // namespace llarp::service

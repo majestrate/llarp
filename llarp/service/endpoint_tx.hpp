@@ -1,7 +1,9 @@
 #pragma once
 
 #include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/service/address.hpp>
+#include <llarp/service/convotag.hpp>
 #include <llarp/service/endpoint_types.hpp>
 
 #include <atomic>
@@ -11,6 +13,11 @@
 #include <memory>
 #include <string_view>
 #include <unordered_set>
+
+namespace llarp
+{
+  struct AbstractRouter;
+}  // namespace llarp
 
 namespace llarp::service
 {
@@ -22,6 +29,8 @@ namespace llarp::service
     static constexpr size_t MaxPendingAckPacketsPerRemote = 256;
 
     using VoidCallback = std::function<void()>;
+    using RecordOverheadFn = std::function<void(const routing::PathTransferMessage&)>;
+    using ConvoTXFn = std::function<void(const ConvoTag&)>;
 
     SendMessageQueue_t sendQueue{2048};
     PendingTraffic pendingTraffic;
@@ -43,6 +52,13 @@ namespace llarp::service
 
     void
     LogDropStatsIfChanged(std::string_view endpointName);
+
+    runtime::Task<void>
+    PumpSendQueue(
+        runtime::Actor& actor,
+        AbstractRouter* router,
+        const RecordOverheadFn& onRecordOverhead,
+        const ConvoTXFn& onConvoTX);
   };
 
 }  // namespace llarp::service
