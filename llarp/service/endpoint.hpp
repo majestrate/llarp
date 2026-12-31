@@ -7,7 +7,10 @@
 #include <llarp/service/endpoint_auth.hpp>
 #include <llarp/service/endpoint_crypto.hpp>
 #include <llarp/service/endpoint_exit.hpp>
+#include <llarp/service/endpoint_intro_lookup.hpp>
 #include <llarp/service/endpoint_introset.hpp>
+#include <llarp/service/endpoint_lns.hpp>
+#include <llarp/service/endpoint_router_lookup.hpp>
 #include <llarp/service/endpoint_sessions.hpp>
 
 // --- begin kitchen sink headers ----
@@ -545,18 +548,10 @@ namespace llarp::service
     ExitMapper m_Exit;
     IntroSetManager m_IntroSet;
     SessionTable m_Sessions;
+    LNSResolver m_LNS;
+    RouterLookupState m_RouterLookups;
+    IntroLookupState m_IntroLookups;
     std::unique_ptr<EndpointState> m_state;
-
-    /// (lns name, optional exit range, optional auth info) for looking up on startup
-    std::unordered_map<std::string, std::pair<std::optional<IPRange>, std::optional<AuthInfo>>>
-        m_StartupLNSMappings;
-
-   protected:
-    /// for rate limiting introset lookups
-    util::DecayingHashSet<Address> m_IntrosetLookupFilter;
-
-    /// for rate limiting NodeDB router checks on inbound traffic
-    util::DecayingHashSet<RouterID> m_KnownRoutersFilter{60s};
 
    private:
     void

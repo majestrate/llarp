@@ -28,16 +28,6 @@ namespace llarp::service
 
     PendingTraffic m_PendingTraffic;
 
-    PendingRouters m_PendingRouters;
-
-    /// pending remote service lookups by id
-    PendingLookups m_PendingLookups;
-
-    util::DecayingHashTable<std::string, std::variant<Address, RouterID>, std::hash<std::string>>
-        nameCache;
-
-    LNSLookupTracker lnsTracker;
-
     bool
     Configure(const NetworkConfig& conf);
   };

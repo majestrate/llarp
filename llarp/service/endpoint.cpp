@@ -61,7 +61,6 @@ namespace llarp::service
       , m_InboundTrafficQueue{2048}
       , m_SendQueue{2048}
       , m_RecvQueue{2048}
-      , m_IntrosetLookupFilter{5s}
   {
     m_state = std::make_unique<EndpointState>();
     m_state->m_Router = r;
@@ -257,7 +256,7 @@ namespace llarp::service
       const auto itr = conf.m_LNSExitAuths.find(name);
       if (itr != conf.m_LNSExitAuths.end())
         auth = itr->second;
-      m_StartupLNSMappings[name] = std::make_pair(range, auth);
+      m_LNS.startupMappings[name] = std::make_pair(range, auth);
     });
 
     for (const auto& record : conf.m_SRVRecords)
@@ -471,7 +470,7 @@ namespace llarp::service
         const auto& maybe_range = info.first;
         const auto& maybe_auth = info.second;
 
-        m_StartupLNSMappings.erase(name);
+        m_LNS.startupMappings.erase(name);
         if (auto* addr = std::get_if<service::Address>(&*maybe_addr))
         {
           if (maybe_range.has_value())
@@ -496,15 +495,15 @@ namespace llarp::service
         RegenAndPublishIntroSet();
       }
       // decay introset lookup filter
-      m_IntrosetLookupFilter.Decay(now);
+      m_IntroLookups.Decay(now);
       // expire name cache
-      m_state->nameCache.Decay(now);
+      m_LNS.Decay(now);
       // expire snode sessions
       co_await EndpointUtil::ExpireSNodeSessions(now, m_Sessions.snodeSessions);
       // expire pending tx
-      EndpointUtil::ExpirePendingTx(now, m_state->m_PendingLookups);
+      m_IntroLookups.Expire(now);
       // expire pending router lookups
-      EndpointUtil::ExpirePendingRouterLookups(now, m_state->m_PendingRouters);
+      m_RouterLookups.Expire(now);
 
       // deregister dead sessions
       EndpointUtil::DeregisterDeadSessions(now, m_Sessions.deadSessions);
@@ -526,7 +525,7 @@ namespace llarp::service
 
       if (NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
       {
-        for (const auto& item : m_StartupLNSMappings)
+        for (const auto& item : m_LNS.startupMappings)
         {
           m_Actor.dispatch(
               [weak = GetWeak(), this, name = item.first, info = item.second]()
@@ -570,14 +569,9 @@ namespace llarp::service
     log::debug(logcat, "Endpoint stopping snode sessions.");
     EndpointUtil::StopSnodeSessions(m_Sessions.snodeSessions);
     // cancel any pending lookup waiters so suspended coroutines do not leak
-    auto pendingRouters = std::exchange(m_state->m_PendingRouters, {});
-    for (auto& [rid, job] : pendingRouters)
-    {
-      job.nodedb.reset();
-      job.InformResult({});
-    }
-    m_state->lnsTracker.CancelAll();
-    m_state->m_PendingLookups.clear();
+    m_RouterLookups.CancelAll();
+    m_LNS.CancelAll();
+    m_IntroLookups.Clear();
     log::debug(logcat, "Endpoint stopping its path builder.");
     return path::Builder::Stop();
   }
@@ -601,11 +595,7 @@ namespace llarp::service
   uint64_t
   Endpoint::GenTXID()
   {
-    uint64_t txid = randint();
-    const auto& lookups = m_state->m_PendingLookups;
-    while (lookups.find(txid) != lookups.end())
-      ++txid;
-    return txid;
+    return m_IntroLookups.GenTXID();
   }
 
   std::string
@@ -617,7 +607,7 @@ namespace llarp::service
   void
   Endpoint::PutLookup(IServiceLookup* lookup, uint64_t txid)
   {
-    m_state->m_PendingLookups.emplace(txid, std::unique_ptr<IServiceLookup>(lookup));
+    m_IntroLookups.PutLookup(lookup, txid);
   }
 
   bool
@@ -631,31 +621,7 @@ namespace llarp::service
       });
       return true;
     }
-    std::set<EncryptedIntroSet> remote;
-    for (const auto& introset : msg->found)
-    {
-      if (not introset.Verify(Now()))
-      {
-        log::error(logcat, "{} got invalid introset", Name());
-        return false;
-      }
-      remote.insert(introset);
-    }
-    auto& lookups = m_state->m_PendingLookups;
-    auto itr = lookups.find(msg->txid);
-    if (itr == lookups.end())
-    {
-      log::warning(
-          logcat,
-          "invalid lookup response for hidden service endpoint {} txid={}",
-          Name(),
-          msg->txid);
-      return true;
-    }
-    std::unique_ptr<IServiceLookup> lookup = std::move(itr->second);
-    lookups.erase(itr);
-    lookup->HandleIntrosetResponse(remote);
-    return true;
+    return m_IntroLookups.HandleGotIntro(msg, Now(), Name());
   }
 
   bool
@@ -799,14 +765,9 @@ namespace llarp::service
     m_Alive.reset();
     if (m_state)
     {
-      auto pendingRouters = std::exchange(m_state->m_PendingRouters, {});
-      for (auto& [rid, job] : pendingRouters)
-      {
-        job.nodedb.reset();
-        job.InformResult({});
-      }
-      m_state->lnsTracker.CancelAll();
-      m_state->m_PendingLookups.clear();
+      m_RouterLookups.CancelAll();
+      m_LNS.CancelAll();
+      m_IntroLookups.Clear();
     }
   }
 
@@ -1014,19 +975,8 @@ namespace llarp::service
   Endpoint::HandleVerifyGotRouter(dht::GotRouterMessage_constptr msg, RouterID id, bool valid)
   {
     auto self = GetSelf();
-    co_await m_Actor.invoke([this, &id, &valid, &msg]() {
-      auto& pendingRouters = m_state->m_PendingRouters;
-      auto itr = pendingRouters.find(id);
-      if (itr != pendingRouters.end())
-      {
-        auto job = std::move(itr->second);
-        pendingRouters.erase(itr);
-        if (valid)
-          job.InformResult(msg->foundRCs);
-        else
-          job.InformResult({});
-      }
-    });
+    co_await m_Actor.invoke(
+        [this, &id, &valid, &msg]() { m_RouterLookups.ResolveVerified(id, msg->foundRCs, valid); });
   }
 
   runtime::Task<void>
@@ -1060,20 +1010,7 @@ namespace llarp::service
     }
     else
     {
-      auto& routers = m_state->m_PendingRouters;
-      std::vector<RouterLookupJob> matched;
-      for (auto itr = routers.begin(); itr != routers.end();)
-      {
-        if (itr->second.txid == msg->txid)
-        {
-          matched.push_back(std::move(itr->second));
-          itr = routers.erase(itr);
-        }
-        else
-          ++itr;
-      }
-      for (auto& job : matched)
-        job.InformResult({});
+      m_RouterLookups.ResolveEmptyByTxID(msg->txid);
     }
     return true;
   }
@@ -1121,11 +1058,8 @@ namespace llarp::service
   bool
   Endpoint::HasExit() const
   {
-    for (const auto& [name, info] : m_StartupLNSMappings)
-    {
-      if (info.first.has_value())
-        return true;
-    }
+    if (m_LNS.HasExitMapping())
+      return true;
 
     return m_Exit.HasMappedExits();
   }
@@ -1158,33 +1092,9 @@ namespace llarp::service
       co_return co_await job->Run(std::move(path), ep->Router());
     }
 
-    std::optional<LNSLookupTracker::Addr_t>
-    HydrateCache(
-        EndpointState* state,
-        const std::string& name,
-        std::optional<LNSLookupTracker::Addr_t> result)
-    {
-      auto& name_cache = state->nameCache;
-      if (result)
-      {
-        var::visit(
-            [&result, &name_cache, &name](auto&& value) {
-              if (value.IsZero())
-              {
-                name_cache.Remove(name);
-                result = std::nullopt;
-              }
-            },
-            *result);
-      }
-      if (result)
-        name_cache.Put(name, *result);
-      return result;
-    }
-
     runtime::Task<std::optional<LNSLookupTracker::Addr_t>>
     PerformLNSLookup(
-        Endpoint* ep, EndpointState* state, std::string name, std::vector<path::Path_ptr> chosen)
+        Endpoint* ep, LNSResolver* lns, std::string name, std::vector<path::Path_ptr> chosen)
     {
       auto& actor = ep->actor();
       auto make_lookup = [ep, &name](path::Path_ptr path) {
@@ -1204,14 +1114,13 @@ namespace llarp::service
         result = *unique.begin();
 
       co_return co_await actor.invoke(
-          [state, &result, &name]() { return HydrateCache(state, name, std::move(result)); });
+          [lns, &result, &name]() { return lns->HydrateCache(name, std::move(result)); });
     }
 
     runtime::Task<std::optional<LNSLookupTracker::Addr_t>>
-    LookupNameOnActor(Endpoint* ep, EndpointState* state, const std::string& name)
+    LookupNameOnActor(Endpoint* ep, LNSResolver* lns, const std::string& name)
     {
-      auto& cache = state->nameCache;
-      if (const auto maybe = cache.Get(name); maybe.has_value())
+      if (const auto maybe = lns->GetCached(name); maybe.has_value())
         co_return maybe;
 
       log::info(logcat, "{} looking up LNS name: {}", ep->Name(), name);
@@ -1239,8 +1148,8 @@ namespace llarp::service
       std::shuffle(chosenpaths.begin(), chosenpaths.end(), CSRNG{});
       chosenpaths.resize(std::min(paths.size(), max_lns_lookup_endpoints));
 
-      co_return co_await state->lnsTracker.Lookup(
-          name, PerformLNSLookup(ep, state, name, std::move(chosenpaths)));
+      co_return co_await lns->tracker.Lookup(
+          name, PerformLNSLookup(ep, lns, name, std::move(chosenpaths)));
     }
   }  // namespace
 
@@ -1252,24 +1161,13 @@ namespace llarp::service
       co_return ParseAddress(name);
 
     co_return co_await m_Actor.invoke(
-        [this, &name]() { return LookupNameOnActor(this, m_state.get(), name); });
+        [this, &name]() { return LookupNameOnActor(this, &m_LNS, name); });
   }
 
   bool
   Endpoint::HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage> msg)
   {
-    auto& lookups = m_state->m_PendingLookups;
-    auto itr = lookups.find(msg->TxID);
-    if (itr == lookups.end())
-      return false;
-
-    // decrypt entry
-    const auto maybe = msg->result.Decrypt(itr->second->name);
-    // extract and erase before informing result so resumed coroutines see clean state
-    auto lookup = std::move(itr->second);
-    lookups.erase(itr);
-    lookup->HandleNameResponse(maybe);
-    return true;
+    return m_IntroLookups.HandleGotName(msg);
   }
 
   void
@@ -1277,7 +1175,7 @@ namespace llarp::service
   {
     if (not router.IsValidIdentity())
       return;
-    if (not m_KnownRoutersFilter.Insert(router))
+    if (not m_RouterLookups.ShouldCheckKnown(router))
       return;
     auto db = Router()->nodedb();
     auto& dbActor = db->actor();
@@ -1301,8 +1199,7 @@ namespace llarp::service
     path::Path_ptr path;
     uint64_t txid{};
     co_await m_Actor.invoke([this, &router, &path, &txid]() {
-      auto& routers = m_state->m_PendingRouters;
-      if (routers.find(router) != routers.end())
+      if (m_RouterLookups.HasPending(router))
         return;
       path = GetEstablishedPathClosestTo(router);
       if (path)
@@ -1324,7 +1221,7 @@ namespace llarp::service
 
     co_return co_await m_Actor.invoke(
         [this, &router, &txid]() -> runtime::Task<std::optional<std::vector<RouterContact>>> {
-          if (m_state->m_PendingRouters.find(router) != m_state->m_PendingRouters.end())
+          if (m_RouterLookups.HasPending(router))
             co_return std::nullopt;
 
           struct RouterLookupAwaiter
@@ -1344,7 +1241,7 @@ namespace llarp::service
             await_suspend(std::coroutine_handle<> h)
             {
               resolver.handle = h;
-              ep->m_state->m_PendingRouters.emplace(
+              ep->m_RouterLookups.pendingRouters.emplace(
                   router,
                   RouterLookupJob{
                       txid,
@@ -1793,13 +1690,13 @@ namespace llarp::service
           relayOrder);
 
       const auto pendingForAddr = std::ranges::count_if(
-          m_state->m_PendingLookups,
+          m_IntroLookups.pendingLookups,
           [addr](const auto& item) -> bool { return item.second->IsFor(addr); });
 
       // a sibling lookup may already have created a session; do not clear the
       // lookup filter while that handshake is still in progress.
       if (pendingForAddr == 0 and m_Sessions.remoteSessions.count(addr) == 0)
-        m_IntrosetLookupFilter.Remove(addr);
+        m_IntroLookups.RemoveFilter(addr);
       return false;
     }
     // check for established outbound context
@@ -1879,7 +1776,7 @@ namespace llarp::service
       const auto paths = GetManyPathsWithUniqueEndpoints(this, NumParallelLookups);
       if (paths.empty())
         return;
-      if (not m_IntrosetLookupFilter.Insert(remote))
+      if (not m_IntroLookups.InsertFilter(remote))
         return;
       inserted = true;
 
@@ -1898,7 +1795,7 @@ namespace llarp::service
     co_await runtime::gather(m_Actor, std::move(lookups));
     co_await m_Actor.invoke([this, &foundPtr, &remote]() {
       if (foundPtr->empty())
-        m_IntrosetLookupFilter.Remove(remote);
+        m_IntroLookups.RemoveFilter(remote);
     });
     co_return std::move(*foundPtr);
   }
@@ -1930,7 +1827,7 @@ namespace llarp::service
               co_return ctx;
 
             const bool hasPending = std::ranges::any_of(
-                m_state->m_PendingLookups,
+                m_IntroLookups.pendingLookups,
                 [remote](const auto& item) { return item.second->IsFor(remote); });
             const bool hasSession = m_Sessions.remoteSessions.count(remote) > 0;
             if (not hasPending and not hasSession)
