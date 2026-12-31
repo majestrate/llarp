@@ -88,7 +88,7 @@ namespace llarp::service
   {
     const std::set<fs::path> m_Files;
     const AuthFileType m_Type;
-    AbstractRouter* const m_Router;
+    AbstractRouter& m_Router;
     mutable util::Mutex m_Access;
     std::unordered_set<ConvoTag> m_Pending;
     /// returns an auth result for a auth info challange, opens every file until it finds a token
@@ -134,7 +134,7 @@ namespace llarp::service
 
    public:
     FileAuthPolicy(AbstractRouter* r, std::set<fs::path> files, AuthFileType filetype)
-        : m_Files{std::move(files)}, m_Type{filetype}, m_Router{r}
+        : m_Files{std::move(files)}, m_Type{filetype}, m_Router{*r}
     {}
 
     runtime::Task<AuthResult>
@@ -151,7 +151,7 @@ namespace llarp::service
       {
         AuthInfo auth{
             std::string{reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()}};
-        co_await m_Router->ScheduleDiskIO();
+        co_await m_Router.ScheduleDiskIO();
         try
         {
           result = CheckFiles(auth);
@@ -165,7 +165,7 @@ namespace llarp::service
       {
         result = AuthResult{AuthResultCode::eAuthRejected, "protocol error"};
       }
-      co_await m_Router->loop()->schedule();
+      co_await m_Router.loop()->schedule();
       {
         util::Lock _lock{m_Access};
         m_Pending.erase(tag);

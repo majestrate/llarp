@@ -60,7 +60,7 @@ namespace llarp::handlers
   }
 
   TunEndpoint::TunEndpoint(AbstractRouter* r, service::Context* parent)
-      : m_router{r}, m_Context{parent}
+      : m_router{*r}, m_Context{*parent}
   {
     m_NetIfState.packetRouter = std::make_shared<vpn::PacketRouter>([this](net::IPPacket pkt) {
       try
@@ -78,7 +78,7 @@ namespace llarp::handlers
   TunEndpoint::AttachEndpoint()
   {
     if (not m_Endpoint)
-      m_Endpoint = tun::MakeServiceEndpoint(m_router, m_Context, weak_from_this());
+      m_Endpoint = tun::MakeServiceEndpoint(&m_router, &m_Context, weak_from_this());
   }
 
   const std::shared_ptr<service::Endpoint>&
@@ -102,7 +102,7 @@ namespace llarp::handlers
   AbstractRouter*
   TunEndpoint::Router()
   {
-    return m_router;
+    return &m_router;
   }
 
   const EventLoop_ptr&
@@ -186,7 +186,7 @@ namespace llarp::handlers
     if (conf.m_AuthType == service::AuthType::eAuthTypeFile)
     {
       m_Endpoint->Auth().SetPolicy(
-          service::MakeFileAuthPolicy(m_router, conf.m_AuthFiles, conf.m_AuthFileType));
+          service::MakeFileAuthPolicy(&m_router, conf.m_AuthFiles, conf.m_AuthFileType));
     }
 
     m_DNSState.dnsConfig = dnsConf;
@@ -211,7 +211,7 @@ namespace llarp::handlers
     m_NetIfState.ifName = conf.m_ifname;
     if (m_NetIfState.ifName.empty())
     {
-      const auto maybe = m_router->Net().FindFreeTun();
+      const auto maybe = m_router.Net().FindFreeTun();
       if (not maybe.has_value())
         throw std::runtime_error("cannot find free interface name");
       m_NetIfState.ifName = *maybe;
@@ -220,7 +220,7 @@ namespace llarp::handlers
     m_AddrMap.ourRange = conf.m_ifaddr;
     if (!m_AddrMap.ourRange.addr.n)
     {
-      const auto maybe = m_router->Net().FindFreeRange();
+      const auto maybe = m_router.Net().FindFreeRange();
       if (not maybe.has_value())
       {
         throw std::runtime_error("cannot find free address range");
@@ -278,8 +278,8 @@ namespace llarp::handlers
     return m_DNSState.HandleHookedDNSMessage(
         shared_from_this(),
         *m_Endpoint,
-        m_Context,
-        m_router,
+        &m_Context,
+        &m_router,
         m_AddrMap,
         SupportsV6(),
         PathAlignmentTimeout(),
@@ -370,7 +370,7 @@ namespace llarp::handlers
         llarp::uint128_t{
             0xfd2e'6c6f'6b69'0000, net::ToHost(llarp::net::TruncateV6(m_AddrMap.ourRange.addr)).h});
 
-    if (auto maybe = m_router->Net().GetInterfaceIPv6Address(m_NetIfState.ifName))
+    if (auto maybe = m_router.Net().GetInterfaceIPv6Address(m_NetIfState.ifName))
     {
       m_AddrMap.ourIPv6 = *maybe;
       log::info(logcat, "{} has ipv6 address {}", Name(), m_AddrMap.ourIPv6);
@@ -381,7 +381,7 @@ namespace llarp::handlers
 
     log::info(logcat, "{} setting up dns...", Name());
     SetupDNS();
-    Loop()->spawn(tun::DNSManager::ResetDNSModeOnLoop(Loop(), m_router));
+    Loop()->spawn(tun::DNSManager::ResetDNSModeOnLoop(Loop(), &m_router));
     return HasAddress(ourAddr.as_array());
   }
 
@@ -423,7 +423,7 @@ namespace llarp::handlers
       std::function<service::Address(std::unordered_set<service::Address>)> exitSelectionStrat)
   {
     return m_Exit.ObtainExitAddressFor(
-        ip, m_router->Net(), m_Endpoint->Exit().exitMap, std::move(exitSelectionStrat));
+        ip, m_router.Net(), m_Endpoint->Exit().exitMap, std::move(exitSelectionStrat));
   }
 
   void

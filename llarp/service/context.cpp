@@ -45,7 +45,7 @@ namespace llarp::service
          }}};
 
   }  // namespace
-  Context::Context(AbstractRouter* r) : m_Router(r)
+  Context::Context(AbstractRouter* r) : m_Router(*r)
   {}
 
   Context::~Context() = default;
@@ -206,7 +206,7 @@ namespace llarp::service
     if (itr == endpointConstructors.end())
       throw std::invalid_argument{fmt::format("Endpoint type {} does not exist", endpointType)};
 
-    auto created = itr->second(m_Router, this);
+    auto created = itr->second(&m_Router, this);
     auto service = std::move(created.endpoint);
     if (not service)
       throw std::runtime_error{

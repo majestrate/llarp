@@ -62,7 +62,7 @@ namespace llarp::service
     StartAll();
 
    private:
-    AbstractRouter* const m_Router;
+    AbstractRouter& m_Router;
     std::unordered_map<std::string, std::pair<std::shared_ptr<Endpoint>, std::shared_ptr<void>>>
         m_Endpoints;
     std::list<std::shared_ptr<Endpoint>> m_Stopped;

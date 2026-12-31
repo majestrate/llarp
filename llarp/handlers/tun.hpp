@@ -289,8 +289,8 @@ namespace llarp::handlers
 
    protected:
     std::shared_ptr<service::Endpoint> m_Endpoint;
-    AbstractRouter* const m_router;
-    service::Context* const m_Context;
+    AbstractRouter& m_router;
+    service::Context& m_Context;
   };
 
 }  // namespace llarp::handlers

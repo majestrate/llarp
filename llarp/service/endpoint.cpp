@@ -58,7 +58,7 @@ namespace llarp::service
 
   Endpoint::Endpoint(AbstractRouter* r, Context* parent)
       : context{parent}
-      , m_router{r}
+      , m_router{*r}
       , m_Paths{
             r,
             m_Actor,
@@ -552,7 +552,7 @@ namespace llarp::service
         for (const auto& range : ranges)
           MapExitRange(range, addr);
 
-        if (auto poker = m_router->routePoker())
+        if (auto poker = m_router.routePoker())
           co_await poker->Up();
         mapped = true;
       });
@@ -1335,8 +1335,8 @@ namespace llarp::service
                       txid,
                       ep->Now(),
                       router,
-                      ep->m_router->nodedb(),
-                      &ep->m_router->logicActor(),
+                      ep->m_router.nodedb(),
+                      &ep->m_router.logicActor(),
                       &resolver});
             }
 
@@ -2067,7 +2067,7 @@ namespace llarp::service
         if (*ptr == m_Identity.pub.Addr())
         {
           ConvoTagTX(tag);
-          m_router->TriggerPump();
+          m_router.TriggerPump();
           if (not HandleInboundPacket(tag, pkt, t, 0))
             return false;
           ConvoTagRX(tag);
@@ -2098,7 +2098,7 @@ namespace llarp::service
         if (*ptr == m_Identity.pub.Addr())
         {
           ConvoTagTX(tag);
-          m_router->TriggerPump();
+          m_router.TriggerPump();
           if (not HandleInboundPacket(tag, std::span<const byte_t>{pkt}, t, 0))
             return false;
           ConvoTagRX(tag);
@@ -2768,7 +2768,7 @@ namespace llarp::service
   AbstractRouter*
   Endpoint::Router()
   {
-    return m_router;
+    return &m_router;
   }
 
   const EventLoop_ptr&

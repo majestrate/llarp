@@ -554,9 +554,11 @@ namespace llarp::service
     ReadyToDoLookup(size_t num_paths) const;
 
    public:
-    AbstractRouter* const m_router;
     EndpointRX m_RX;
     EndpointTX m_TX;
+
+   private:
+    AbstractRouter& m_router;
 
    protected:
     void
