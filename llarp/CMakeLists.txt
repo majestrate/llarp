@@ -269,6 +269,7 @@ add_library(lokinet-context
   STATIC
   context.cpp
   link/link_manager.cpp
+  router/i_outbound_message_handler.cpp
   router/outbound_message_handler.cpp
   router/connect_reachability_tracker.cpp
   router/outbound_session_maker.cpp
