@@ -1,5 +1,6 @@
 #pragma once
 
+#include <llarp/ev/ev.hpp>
 #include <llarp/router/i_outbound_session_maker.hpp>
 
 #include <llarp/router/i_rc_lookup_handler.hpp>

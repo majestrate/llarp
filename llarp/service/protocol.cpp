@@ -12,6 +12,7 @@
 #include <llarp/service/endpoint.hpp>
 #include <llarp/service/identity.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/wire_type_helper.hpp>
 #include <utility>
 
 namespace llarp::service
@@ -38,9 +39,7 @@ namespace llarp::service
   void
   ProtocolMessage::PutBuffer(std::span<const byte_t> buf)
   {
-    payload.resize(buf.size());
-    if (not buf.empty())
-      memcpy(payload.data(), buf.data(), buf.size());
+    WireTypeHelpers::PutBuffer(*this, buf);
   }
 
   void
@@ -94,73 +93,10 @@ namespace llarp::service
     return std::vector<char>{view.begin(), view.end()};
   }
 
-  ProtocolPayload::ProtocolPayload() = default;
-
-  ProtocolPayload::ProtocolPayload(const byte_t* buf, size_t sz)
-  {
-    if (sz <= MaxSize)
-    {
-      if (buf)
-        _buf.assign(buf, buf + sz);
-      else
-        _buf.assign(sz, byte_t{0});
-    }
-  }
-
-  ProtocolPayload::ProtocolPayload(const ProtocolPayload&) = default;
-  ProtocolPayload::ProtocolPayload(ProtocolPayload&&) noexcept = default;
-  ProtocolPayload&
-  ProtocolPayload::operator=(const ProtocolPayload&) = default;
-  ProtocolPayload&
-  ProtocolPayload::operator=(ProtocolPayload&&) noexcept = default;
-  ProtocolPayload::~ProtocolPayload() = default;
-
-  ProtocolPayload&
-  ProtocolPayload::operator=(std::span<const byte_t> buf)
-  {
-    if (buf.size() <= MaxSize)
-      _buf.assign(buf.begin(), buf.end());
-    else
-      _buf.clear();
-    return *this;
-  }
-
-  ProtocolPayload&
-  ProtocolPayload::operator=(std::vector<byte_t>&& buf)
-  {
-    if (buf.size() <= MaxSize)
-      _buf = std::move(buf);
-    else
-      _buf.clear();
-    return *this;
-  }
-
-  void
-  ProtocolPayload::Clear()
-  {
-    if (not _buf.empty())
-    {
-      llarp::Zero(_buf);
-      _buf.clear();
-    }
-  }
-
   byte_t*
   ProtocolPayload::data() noexcept
   {
     return _buf.data();
-  }
-
-  const byte_t*
-  ProtocolPayload::data() const noexcept
-  {
-    return _buf.data();
-  }
-
-  size_t
-  ProtocolPayload::size() const noexcept
-  {
-    return _buf.size();
   }
 
   bool
@@ -197,51 +133,6 @@ namespace llarp::service
   ProtocolPayload::Buffer() noexcept
   {
     return _buf;
-  }
-
-  ProtocolFrame::ProtocolFrame() : IMessage{}
-  {
-    Clear();
-  }
-
-  ProtocolFrame::ProtocolFrame(const ProtocolFrame& other)
-      : IMessage{other}
-      , C(other.C)
-      , D(other.D)
-      , R(other.R)
-      , N(other.N)
-      , Z(other.Z)
-      , F(other.F)
-      , T(other.T)
-  {
-    S = other.S;
-    version = other.version;
-  }
-
-  ProtocolFrame::ProtocolFrame(ProtocolFrame&& other) noexcept
-      : IMessage{std::move(other)}
-      , C(other.C)
-      , D(std::move(other.D))
-      , R(other.R)
-      , N(other.N)
-      , Z(other.Z)
-      , F(other.F)
-      , T(other.T)
-  {}
-
-  ProtocolFrame::~ProtocolFrame() = default;
-
-  void
-  ProtocolFrame::Clear()
-  {
-    Zero(C);
-    D.Clear();
-    F.Zero();
-    T.Zero();
-    N.Zero();
-    Z.Zero();
-    R = 0;
-    version = constants::proto_version;
   }
 
   namespace
@@ -722,40 +613,6 @@ namespace llarp::service
     }
   };
 
-  ProtocolFrame&
-  ProtocolFrame::operator=(const ProtocolFrame& other)
-  {
-    if (this == &other)
-      return *this;
-    IMessage::operator=(other);
-    C = other.C;
-    D = other.D;
-    F = other.F;
-    N = other.N;
-    Z = other.Z;
-    T = other.T;
-    R = other.R;
-    S = other.S;
-    version = other.version;
-    return *this;
-  }
-
-  ProtocolFrame&
-  ProtocolFrame::operator=(ProtocolFrame&& other) noexcept
-  {
-    if (this == &other)
-      return *this;
-    IMessage::operator=(std::move(other));
-    C = other.C;
-    D = std::move(other.D);
-    F = other.F;
-    N = other.N;
-    Z = other.Z;
-    T = other.T;
-    R = other.R;
-    return *this;
-  }
-
   namespace
   {
     runtime::Task<void>
@@ -985,38 +842,6 @@ namespace llarp::service
     return not(*this == other);
   }
 
-  size_t
-  ProtocolFrame::overhead() const noexcept
-  {
-    return IMessage::overhead() + overhead_for(C) + overhead_for(R) + overhead_for(N)
-        + overhead_for(F) + overhead_for(T) + overhead_for(Z);
-  }
-
-  size_t
-  ProtocolFrame::total_size() const noexcept
-  {
-    using routing::detail::bencode_int_size;
-    using routing::detail::bencode_span_size;
-    // Matches BEncode::encode(bt_dict_producer&, const service::ProtocolFrame&):
-    // 'd' + "1:A1:H" + optional C, D, N, R, T + mandatory F, V, Z + 'e'
-    constexpr size_t KeySize = 3;  // "1:<single-char key>"
-    size_t sz = 2 + KeySize + 3;   // "d1:A1:H...e"
-    if (not IsZero(C))
-      sz += KeySize + bencode_span_size(C.size());
-    if (D.size() > 0)
-      sz += KeySize + bencode_span_size(D.size());
-    sz += KeySize + bencode_span_size(F.size());
-    if (not N.IsZero())
-      sz += KeySize + bencode_span_size(N.size());
-    if (R)
-      sz += KeySize + bencode_int_size(R);
-    if (not T.IsZero())
-      sz += KeySize + bencode_span_size(T.size());
-    sz += KeySize + bencode_int_size(version);
-    sz += KeySize + bencode_span_size(Z.size());
-    return sz;
-  }
-
   bool
   ProtocolFrame::Verify(const ServiceInfo& svc) const
   {
@@ -1035,11 +860,5 @@ namespace llarp::service
       log::error(logcat, "bencode fail");
       return false;
     }
-  }
-
-  runtime::Task<bool>
-  ProtocolFrame::HandleMessage(routing::IMessageHandler* h, AbstractRouter* /*r*/)
-  {
-    return h->HandleHiddenServiceFrame(std::move(*this));
   }
 }  // namespace llarp::service

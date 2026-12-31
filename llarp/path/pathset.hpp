@@ -3,7 +3,7 @@
 #include <llarp/path/path_types.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/router_id.hpp>
-#include <llarp/routing/message.hpp>
+#include <llarp/routing/message_header.hpp>
 #include <llarp/service/intro.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/util/time.hpp>

@@ -1,12 +1,13 @@
 #pragma once
 
 #include <llarp/crypto/types.hpp>
-#include <llarp/messages/link_message.hpp>
+#include <llarp/messages/link_message_header.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/runtime/task.hpp>
 
 namespace llarp
 {
+  struct AbstractRouter;
   struct ILinkEventHandler;
   struct ILinkSession;
 }  // namespace llarp
@@ -19,7 +20,7 @@ namespace llarp::runtime
 namespace llarp
 {
 
-  struct LinkIntroMessage : public ILinkMessage
+  struct LinkIntroMessage : public LinkMessageHeader
   {
     static constexpr size_t MaxSize = MAX_RC_SIZE + 256;
 
@@ -30,7 +31,7 @@ namespace llarp
     operator=(const LinkIntroMessage&);
     LinkIntroMessage&
     operator=(LinkIntroMessage&&) noexcept;
-    ~LinkIntroMessage() override;
+    ~LinkIntroMessage();
 
     RouterContact rc;
     KeyExchangeNonce N;
@@ -38,7 +39,7 @@ namespace llarp
     uint64_t P;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) override;
+    HandleMessage(AbstractRouter* router);
 
     runtime::Task<bool>
     Sign(ILinkEventHandler& events);
@@ -47,13 +48,13 @@ namespace llarp
     Verify(runtime::Actor& worker) const;
 
     void
-    Clear() override;
+    Clear();
 
     const char*
-    Name() const override;
+    Name() const;
 
     // always first
     uint16_t
-    Priority() const override;
+    Priority() const;
   };
 }  // namespace llarp

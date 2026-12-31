@@ -1,96 +1,91 @@
 #include <llarp/util/alloc.h>
 #include <llarp/dht/context.hpp>
+#include <llarp/dht/message.hpp>
 #include <llarp/dht/messages/findintro.hpp>
 #include <llarp/dht/messages/gotintro.hpp>
-#include <llarp/routing/message.hpp>
-#include <llarp/router/abstractrouter.hpp>
 #include <llarp/nodedb.hpp>
+#include <llarp/router/abstractrouter.hpp>
 
 namespace llarp::dht
 {
   static auto logcat = log::Cat("dht");
 
-  FindIntroMessage::~FindIntroMessage() = default;
-
   runtime::Task<bool>
-  FindIntroMessage::HandleMessage(
-      llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const
+  HandleMessage(const FindIntroMessage& msg, llarp_dht_context* ctx, std::vector<Message>& replies)
   {
     auto& dht = *ctx->impl;
-    if (dht.pendingIntrosetLookups().HasPendingLookupFrom(TXOwner{From, txID}))
+    if (dht.pendingIntrosetLookups().HasPendingLookupFrom(TXOwner{msg.From, msg.txID}))
     {
-      log::warning(logcat, "duplicate FIM from {} txid={}", From, txID);
+      log::warning(logcat, "duplicate FIM from {} txid={}", msg.From, msg.txID);
       co_return false;
     }
 
-    if (not tagName.Empty())
+    if (not msg.tagName.Empty())
     {
       co_return false;
     }
     // bad request (request for zero-key)
-    if (location.IsZero())
+    if (msg.location.IsZero())
     {
       // we dont got it
-      replies.emplace_back(new GotIntroMessage({}, txID));
+      replies.emplace_back(GotIntroMessage({}, msg.txID));
       co_return true;
     }
 
     // we are relaying this message for e.g. a client
-    if (relayed)
+    if (msg.relayed)
     {
-      if (relayOrder >= IntroSetStorageRedundancy)
+      if (msg.relayOrder >= IntroSetStorageRedundancy)
       {
-        log::warning(logcat, "Invalid relayOrder received: {}", relayOrder);
-        replies.emplace_back(new GotIntroMessage({}, txID));
+        log::warning(logcat, "Invalid relayOrder received: {}", msg.relayOrder);
+        replies.emplace_back(GotIntroMessage({}, msg.txID));
         co_return true;
       }
 
       auto closestRCs = co_await dht.GetRouter()->nodedb()->FindManyClosestTo(
-          location, IntroSetStorageRedundancy);
+          msg.location, IntroSetStorageRedundancy);
       auto& logicActor = dht.GetRouter()->logicActor();
-      co_return co_await logicActor.invoke([this, &closestRCs, &replies, &dht] {
-        if (closestRCs.size() <= relayOrder)
+      co_return co_await logicActor.invoke([&msg, &closestRCs, &replies, &dht] {
+        if (closestRCs.size() <= msg.relayOrder)
         {
-          log::warning(logcat, "Can't fulfill FindIntro for relayOrder: {}", relayOrder);
-          replies.emplace_back(new GotIntroMessage({}, txID));
+          log::warning(logcat, "Can't fulfill FindIntro for relayOrder: {}", msg.relayOrder);
+          replies.emplace_back(GotIntroMessage({}, msg.txID));
           return true;
         }
 
-        const auto& entry = closestRCs[relayOrder];
+        const auto& entry = closestRCs[msg.relayOrder];
         Key_t peer = Key_t(entry.pubkey);
-        dht.LookupIntroSetForPath(location, txID, pathID, peer, 0);
+        dht.LookupIntroSetForPath(msg.location, msg.txID, msg.pathID, peer, 0);
         return true;
       });
     }
     else
     {
       // we should have this value if introset was propagated properly
-      const auto maybe = dht.GetIntroSetByLocation(location);
+      const auto maybe = dht.GetIntroSetByLocation(msg.location);
       if (maybe)
       {
-        replies.emplace_back(new GotIntroMessage({*maybe}, txID));
+        replies.emplace_back(GotIntroMessage({*maybe}, msg.txID));
       }
       else
       {
         log::warning(logcat, "Got FIM with relayed == false and we don't have entry");
-        replies.emplace_back(new GotIntroMessage({}, txID));
+        replies.emplace_back(GotIntroMessage({}, msg.txID));
       }
     }
     co_return true;
   }
 
-  FindIntroMessage::FindIntroMessage(const Key_t& from, bool relay, uint64_t order) : IMessage(from)
-  {
-    relayed = relay;
-    relayOrder = order;
-  }
+  FindIntroMessage::FindIntroMessage(const Key_t& from, bool relay, uint64_t order)
+      : MessageHeader(from), relayed(relay), relayOrder(order)
+  {}
 
   FindIntroMessage::FindIntroMessage(const llarp::service::Tag& tag, uint64_t txid)
-      : IMessage({}), tagName(tag), txID(txid)
+      : MessageHeader{}, tagName(tag), txID(txid)
   {}
 
   FindIntroMessage::FindIntroMessage(uint64_t txid, const Key_t& addr, uint64_t order)
-      : IMessage({}), location(addr), txID(txid), relayOrder(order)
+      : MessageHeader{}, location(addr), txID(txid), relayOrder(order)
   {
     tagName.Zero();
   }

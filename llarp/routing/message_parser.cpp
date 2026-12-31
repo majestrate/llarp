@@ -53,10 +53,6 @@ namespace llarp::routing
     }
   }  // namespace
 
-  InboundMessageParser::InboundMessageParser() = default;
-
-  InboundMessageParser::~InboundMessageParser() = default;
-
   runtime::Task<bool>
   InboundMessageParser::ParseMessageBuffer(
       std::span<const byte_t> buf,

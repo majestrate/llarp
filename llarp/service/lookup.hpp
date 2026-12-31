@@ -78,7 +78,7 @@ namespace llarp::service
     ComputeTimeLeft(llarp_time_t created, llarp_time_t timeout, llarp_time_t now);
 
     /// build request message for service lookup
-    virtual std::shared_ptr<routing::IMessage>
+    virtual std::optional<routing::Message>
     BuildRequestMessage() = 0;
 
     /// build a new request message and send it via a path on the event loop

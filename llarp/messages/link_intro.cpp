@@ -83,7 +83,7 @@ namespace llarp
     });
   }
 
-  LinkIntroMessage::LinkIntroMessage() : ILinkMessage()
+  LinkIntroMessage::LinkIntroMessage() : LinkMessageHeader()
   {}
   LinkIntroMessage::LinkIntroMessage(const LinkIntroMessage&) = default;
   LinkIntroMessage::LinkIntroMessage(LinkIntroMessage&&) noexcept = default;

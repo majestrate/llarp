@@ -10,7 +10,7 @@ namespace llarp::exit
   struct Context
   {
     Context(AbstractRouter* r);
-    ~Context();
+    virtual ~Context();
 
     runtime::Task<void>
     Tick(llarp_time_t now);
@@ -23,10 +23,10 @@ namespace llarp::exit
     AddExitEndpoint(
         const std::string& name, const NetworkConfig& networkConfig, const DnsConfig& dnsConfig);
 
-    bool
+    virtual bool
     ObtainNewExit(const PubKey& remote, const PathID_t& path, bool permitInternet);
 
-    exit::Endpoint*
+    virtual exit::Endpoint*
     FindEndpointForPath(const PathID_t& path) const;
 
     /// calculate (pk, tx, rx) for all exit traffic

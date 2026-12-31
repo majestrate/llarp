@@ -1,13 +1,12 @@
 #pragma once
 
-#include <llarp/dht/message.hpp>
-#include <llarp/routing/message.hpp>
+#include <llarp/dht/message_header.hpp>
 #include <llarp/service/address.hpp>
 #include <llarp/service/tag.hpp>
 
 namespace llarp::dht
 {
-  struct FindIntroMessage final : public IMessage
+  struct FindIntroMessage final : public MessageHeader
   {
     Key_t location;
     llarp::service::Tag tagName;
@@ -20,10 +19,5 @@ namespace llarp::dht
     FindIntroMessage(const llarp::service::Tag& tag, uint64_t txid);
 
     explicit FindIntroMessage(uint64_t txid, const Key_t& addr, uint64_t order);
-
-    ~FindIntroMessage() override;
-
-    runtime::Task<bool>
-    HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;
   };
 }  // namespace llarp::dht

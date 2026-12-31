@@ -2,6 +2,7 @@
 #include <llarp/messages/relay_status.hpp>
 
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/link/session.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/ihophandler.hpp>
 #include <llarp/router/abstractrouter.hpp>
@@ -215,7 +216,7 @@ namespace llarp
   }
 
   LR_StatusMessage::LR_StatusMessage(std::array<EncryptedFrame, 8> _frames)
-      : ILinkMessage(), frames(std::move(_frames))
+      : LinkMessageHeader(), frames(std::move(_frames))
   {}
 
   const char*

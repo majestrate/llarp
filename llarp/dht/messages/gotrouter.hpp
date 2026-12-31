@@ -1,14 +1,16 @@
 #pragma once
 #include <llarp/constants/proto.hpp>
-#include <llarp/dht/message.hpp>
+#include <llarp/dht/message_header.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/util/copy_or_nullptr.hpp>
+
+#include <memory>
 #include <utility>
 #include <vector>
 
 namespace llarp::dht
 {
-  struct GotRouterMessage final : public IMessage
+  struct GotRouterMessage final : public MessageHeader
   {
     GotRouterMessage(const Key_t& from, bool tunneled);
     GotRouterMessage(
@@ -22,12 +24,9 @@ namespace llarp::dht
     GotRouterMessage(const RouterContact rc);
 
     GotRouterMessage(const GotRouterMessage& other);
-
-    ~GotRouterMessage() override;
-
-    runtime::Task<bool>
-    HandleMessage(
-        llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const override;
+    GotRouterMessage(GotRouterMessage&&) noexcept = default;
+    GotRouterMessage&
+    operator=(GotRouterMessage&&) noexcept = default;
 
     std::vector<RouterContact> foundRCs;
     std::vector<RouterID> nearKeys;

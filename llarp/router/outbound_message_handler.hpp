@@ -1,5 +1,6 @@
 #pragma once
 
+#include <llarp/messages/relay.hpp>
 #include <llarp/router/i_outbound_message_handler.hpp>
 
 #include <llarp/ev/ev.hpp>
@@ -50,13 +51,14 @@ namespace llarp
      * completes with the resulting SendStatus.
      */
     runtime::Task<SendStatus>
-    QueueMessage(const RouterID& remote, const ILinkMessage& msg) override EXCLUDES(_mutex);
+    QueueMessage(const RouterID& remote, const LinkMessageView& msg) override EXCLUDES(_mutex);
 
     runtime::Task<bool>
-    QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg) override EXCLUDES(_mutex);
+    QueueMessageNoWait(const RouterID& remote, const LinkMessageView& msg) override
+        EXCLUDES(_mutex);
 
     runtime::Task<bool>
-    QueueMessagesNoWait(const RouterID& remote, std::span<const ILinkMessage* const> msgs) override
+    QueueMessagesNoWait(const RouterID& remote, std::span<const LinkMessageView> msgs) override
         EXCLUDES(_mutex);
 
     /* Called when pumping output queues, typically scheduled via a call to Router::TriggerPump().
@@ -114,7 +116,7 @@ namespace llarp
       std::vector<byte_t> message;
       /// Unencoded relay v1 message retained until dequeue so ECN flags are read via Flags()
       /// and updated on the nonce without patching or dereferencing encoded bytes.
-      std::unique_ptr<ILinkMessage> relayECNMsg;
+      std::optional<std::variant<RelayUpstreamMessage, RelayDownstreamMessage>> relayECNMsg;
       SendResolver* resolver = nullptr;
       PathID_t pathid;
       uint64_t flowKey = 0;
@@ -229,10 +231,10 @@ namespace llarp
     QueueSessionCreation(RouterID remote);
 
     bool
-    EncodeBuffer(const ILinkMessage& msg, std::span<byte_t>& buf);
+    EncodeBuffer(const LinkMessageView& msg, std::span<byte_t>& buf);
 
     bool
-    EncodeEntry(MessageQueueEntry& entry, const ILinkMessage& msg, std::span<byte_t> scratch);
+    EncodeEntry(MessageQueueEntry& entry, const LinkMessageView& msg, std::span<byte_t> scratch);
 
     bool
     FinalizeEntry(MessageQueueEntry& entry);

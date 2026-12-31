@@ -13,14 +13,10 @@ namespace llarp
 
 namespace llarp::routing
 {
-  struct IMessage;
   struct IMessageHandler;
 
   struct InboundMessageParser
   {
-    InboundMessageParser();
-    ~InboundMessageParser();
-
     runtime::Task<bool>
     ParseMessageBuffer(
         std::span<const byte_t> buf,

@@ -1,22 +1,21 @@
 #pragma once
 
-#include <llarp/routing/message.hpp>
+#include <llarp/routing/message_header.hpp>
 
 namespace llarp::routing
 {
-  struct PathConfirmMessage final : public IMessage
+  struct PathConfirmMessage final : public MessageHeader
   {
     llarp_time_t pathLifetime = 0s;
     llarp_time_t pathCreated = 0s;
 
     PathConfirmMessage() = default;
     PathConfirmMessage(llarp_time_t lifetime);
-    ~PathConfirmMessage() override = default;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
 
     void
-    Clear() override;
+    Clear();
   };
 }  // namespace llarp::routing

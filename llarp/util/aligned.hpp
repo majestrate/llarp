@@ -119,13 +119,13 @@ namespace llarp
 
 namespace llarp::routing
 {
-  struct IMessage;
+  struct MessageHeader;
 }
 
 namespace llarp
 {
   template <typename Msg_t>
-    requires std::is_base_of_v<routing::IMessage, Msg_t>
+    requires std::is_base_of_v<routing::MessageHeader, Msg_t>
   size_t
   overhead_for(const Msg_t& msg) noexcept
   {

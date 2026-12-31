@@ -154,9 +154,6 @@ namespace llarp::routing
     return h->HandleCloseExitMessage(*this, r);
   }
 
-  ObtainExitMessage::ObtainExitMessage() : IMessage()
-  {}
-
   void
   ObtainExitMessage::Clear()
   {

@@ -1,12 +1,14 @@
 #pragma once
 
-#include <llarp/messages/link_message.hpp>
+#include <llarp/messages/link_message_header.hpp>
 #include <llarp/routing/handler.hpp>
-#include <llarp/routing/message.hpp>
+#include <llarp/routing/message_header.hpp>
 
 namespace llarp
 {
-  struct DiscardMessage final : public ILinkMessage
+  struct AbstractRouter;
+
+  struct DiscardMessage final : public LinkMessageHeader
   {
     DiscardMessage();
     DiscardMessage(const DiscardMessage&);
@@ -15,22 +17,25 @@ namespace llarp
     operator=(const DiscardMessage&);
     DiscardMessage&
     operator=(DiscardMessage&&) noexcept;
-    ~DiscardMessage() override;
+    ~DiscardMessage();
 
     void
-    Clear() override;
+    Clear();
 
     const char*
-    Name() const override;
+    Name() const;
+
+    uint16_t
+    Priority() const;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* /*router*/) override;
+    HandleMessage(AbstractRouter* /*router*/);
   };
 }  // namespace llarp
 
 namespace llarp::routing
 {
-  struct DataDiscardMessage final : public IMessage
+  struct DataDiscardMessage final : public MessageHeader
   {
     PathID_t P;
 
@@ -39,9 +44,9 @@ namespace llarp::routing
     DataDiscardMessage(const PathID_t& dst, uint64_t s);
 
     void
-    Clear() override;
+    Clear();
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
   };
 }  // namespace llarp::routing

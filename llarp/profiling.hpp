@@ -7,6 +7,7 @@
 #include <llarp/util/fs.hpp>
 
 #include <atomic>
+#include <compare>
 #include <map>
 #include <optional>
 #include <set>
@@ -66,8 +67,8 @@ namespace llarp
     PairKey() = default;
     PairKey(RouterID from_, RouterID to_);
 
-    bool
-    operator<(const PairKey& other) const;
+    std::strong_ordering
+    operator<=>(const PairKey& other) const = default;
   };
 
   struct RemotePairKey

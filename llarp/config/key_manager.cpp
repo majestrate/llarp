@@ -5,6 +5,7 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/config/config.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/crypto/keyfile.hpp>
 #include <llarp/crypto/types.hpp>
 
 namespace llarp
@@ -191,14 +192,14 @@ namespace llarp
       log::info(logcat, "Generating new key {}", path);
       keygen(key);
 
-      if (!key.SaveToFile(path))
+      if (!SaveKeyToFile(key, path))
       {
         log::error(logcat, "Failed to save new key");
         return false;
       }
     }
     log::debug(logcat, "Loading key from file {}", path);
-    return key.LoadFromFile(path);
+    return LoadKeyFromFile(key, path);
   }
 
   bool

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <llarp/routing/message.hpp>
+#include <llarp/routing/message_header.hpp>
 #include <llarp/service/protocol_type.hpp>
 
 #include <vector>
@@ -10,7 +10,7 @@ namespace llarp::routing
   constexpr size_t ExitPadSize = 512 - 48;
   constexpr size_t MaxExitMTU = 1500;
   constexpr size_t ExitOverhead = sizeof(uint64_t);
-  struct TransferTrafficMessage final : public IMessage
+  struct TransferTrafficMessage final : public MessageHeader
   {
     static constexpr size_t MaxEntrySize = MaxExitMTU + ExitOverhead;
     std::vector<std::vector<byte_t>> X;
@@ -24,10 +24,10 @@ namespace llarp::routing
     operator=(const TransferTrafficMessage&);
     TransferTrafficMessage&
     operator=(TransferTrafficMessage&&) noexcept;
-    ~TransferTrafficMessage() override;
+    ~TransferTrafficMessage();
 
     void
-    Clear() override;
+    Clear();
 
     size_t
     Size() const;
@@ -41,6 +41,6 @@ namespace llarp::routing
     PutBuffer(std::vector<byte_t>&& buf, uint64_t counter);
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
   };
 }  // namespace llarp::routing

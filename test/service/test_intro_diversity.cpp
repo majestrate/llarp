@@ -974,7 +974,7 @@ TEST_CASE_METHOD(
 {
   llarp::test::TestRouter router;
   std::atomic<size_t> sentCount{0};
-  router.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+  router.onQueue = [&](const llarp::RouterID&, const llarp::LinkMessageView&) {
     sentCount.fetch_add(1, std::memory_order_relaxed);
     return true;
   };

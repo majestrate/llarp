@@ -374,13 +374,13 @@ namespace llarp
     /// NOT threadsafe
     /// MUST be called in the logic thread
     runtime::Task<SendStatus>
-    SendToOrQueue(const RouterID& remote, const ILinkMessage& msg) override;
+    SendToOrQueue(const RouterID& remote, const LinkMessageView& msg) override;
 
     runtime::Task<bool>
-    QueueToOrQueue(const RouterID& remote, const ILinkMessage& msg) override;
+    QueueToOrQueue(const RouterID& remote, const LinkMessageView& msg) override;
 
     runtime::Task<bool>
-    QueueManyToOrQueue(const RouterID& remote, std::span<const ILinkMessage* const> msgs) override;
+    QueueManyToOrQueue(const RouterID& remote, std::span<const LinkMessageView> msgs) override;
 
     runtime::Task<std::vector<PeerInfo>>
     GetPeers(bool randomize = false) const override;

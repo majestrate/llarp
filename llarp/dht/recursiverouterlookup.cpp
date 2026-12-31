@@ -40,7 +40,7 @@ namespace llarp::dht
   void
   RecursiveRouterLookup::Start(const TXOwner& peer)
   {
-    parent->DHTSendTo(peer.node.Router(), new FindRouterMessage(peer.txid, target));
+    parent->DHTSendTo(peer.node.Router(), FindRouterMessage(peer.txid, target));
   }
 
   runtime::Task<void>
@@ -61,9 +61,7 @@ namespace llarp::dht
     if (whoasked.node != parent->OurKey())
     {
       parent->DHTSendTo(
-          whoasked.node.Router(),
-          new GotRouterMessage({}, whoasked.txid, valuesFound, false),
-          false);
+          whoasked.node.Router(), GotRouterMessage({}, whoasked.txid, valuesFound, false), false);
     }
     co_return;
   }

@@ -11,7 +11,7 @@ namespace llarp
 
 namespace llarp::dht
 {
-  struct IMessage;
+  struct Message;
 }  // namespace llarp::dht
 
 namespace llarp::service
@@ -73,7 +73,7 @@ namespace llarp::routing
     HandlePathLatencyMessage(const PathLatencyMessage& msg, AbstractRouter* r) = 0;
 
     virtual runtime::Task<bool>
-    HandleDHTMessage(const dht::IMessage& msg, AbstractRouter* r) = 0;
+    HandleDHTMessage(const dht::Message& msg, AbstractRouter* r) = 0;
   };
 
   using MessageHandler_ptr = std::shared_ptr<IMessageHandler>;

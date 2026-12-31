@@ -1,87 +1,80 @@
 #include <llarp/util/alloc.h>
 #include <llarp/dht/context.hpp>
-
-#include <memory>
-#include <llarp/dht/messages/findhopstats.hpp>
-#include <llarp/dht/messages/findintro.hpp>
-#include <llarp/dht/messages/findrouter.hpp>
-#include <llarp/dht/messages/gothopstats.hpp>
-#include <llarp/dht/messages/gotintro.hpp>
-#include <llarp/dht/messages/gotrouter.hpp>
-#include <llarp/dht/messages/pubintro.hpp>
-#include <llarp/dht/messages/findname.hpp>
-#include <llarp/dht/messages/gotname.hpp>
+#include <llarp/dht/message.hpp>
 #include <llarp/serialize.hpp>
 #include <llarp/util/logging.hpp>
+
+#include <optional>
+#include <variant>
 
 namespace llarp::dht
 {
   static auto logcat = log::Cat("dht");
 
+  MessageHeader&
+  MessageHeaderOf(Message& msg)
+  {
+    return std::visit(
+        [](auto& m) -> MessageHeader& { return m; }, static_cast<MessageVariant&>(msg));
+  }
+
+  runtime::Task<bool>
+  HandleMessage(const Message& msg, llarp_dht_context* dht, std::vector<Message>& replies)
+  {
+    return std::visit(
+        [dht, &replies](const auto& m) -> runtime::Task<bool> {
+          return HandleMessage(m, dht, replies);
+        },
+        static_cast<const MessageVariant&>(msg));
+  }
+
   namespace
   {
-    IMessage::Ptr_t
+    template <typename MsgT, typename... Args>
+    Message
+    decode_as(bt_dict_consumer& in, Args&&... args)
+    {
+      MsgT msg{std::forward<Args>(args)...};
+      serialize::BEncode::decode(in, msg);
+      return msg;
+    }
+
+    std::optional<Message>
     decode_message(const Key_t& from, bt_dict_consumer& in, bool relayed)
     {
       auto peek = bt_dict_consumer{in};
       auto [key, type] = peek.next_string();
       if (key != "A" or type.size() != 1)
-        return nullptr;
+        return std::nullopt;
 
-      IMessage::Ptr_t msg;
       switch (type.front())
       {
         case 'N':
-          msg = std::make_unique<FindNameMessage>(from, Key_t{}, 0);
-          serialize::BEncode::decode(in, static_cast<FindNameMessage&>(*msg));
-          break;
+          return decode_as<FindNameMessage>(in, from, Key_t{}, uint64_t{0});
         case 'M':
-          msg = std::make_unique<GotNameMessage>(from, 0, service::EncryptedName{});
-          serialize::BEncode::decode(in, static_cast<GotNameMessage&>(*msg));
-          break;
+          return decode_as<GotNameMessage>(in, from, uint64_t{0}, service::EncryptedName{});
         case 'F':
-          msg = std::make_unique<FindIntroMessage>(from, relayed, 0);
-          serialize::BEncode::decode(in, static_cast<FindIntroMessage&>(*msg));
-          break;
+          return decode_as<FindIntroMessage>(in, from, relayed, uint64_t{0});
         case 'R':
-          if (relayed)
-            msg = std::make_unique<RelayedFindRouterMessage>(from);
-          else
-            msg = std::make_unique<FindRouterMessage>(from);
-          serialize::BEncode::decode(in, static_cast<FindRouterMessage&>(*msg));
-          break;
+          return decode_as<FindRouterMessage>(in, from, relayed);
         case 'S':
-          msg = std::make_unique<GotRouterMessage>(from, relayed);
-          serialize::BEncode::decode(in, static_cast<GotRouterMessage&>(*msg));
-          break;
+          return decode_as<GotRouterMessage>(in, from, relayed);
         case 'I':
-          msg = std::make_unique<PublishIntroMessage>(from, relayed);
-          serialize::BEncode::decode(in, static_cast<PublishIntroMessage&>(*msg));
-          break;
+          return decode_as<PublishIntroMessage>(in, from, relayed);
         case 'G':
-          if (relayed)
-            msg = std::make_unique<RelayedGotIntroMessage>();
-          else
-            msg = std::make_unique<GotIntroMessage>(from);
-          serialize::BEncode::decode(in, static_cast<GotIntroMessage&>(*msg));
-          break;
+          return decode_as<GotIntroMessage>(in, relayed ? Key_t{} : from, relayed);
         case 'H':
-          msg = std::make_unique<FindHopStatsMessage>(from);
-          serialize::BEncode::decode(in, static_cast<FindHopStatsMessage&>(*msg));
-          break;
+          return decode_as<FindHopStatsMessage>(in, from);
         case 'Q':
-          msg = std::make_unique<GotHopStatsMessage>(from);
-          serialize::BEncode::decode(in, static_cast<GotHopStatsMessage&>(*msg));
-          break;
+          return decode_as<GotHopStatsMessage>(in, from);
         default:
           log::warning(logcat, "unknown dht message type: {}", type.front());
-          return nullptr;
+          return std::nullopt;
       }
-      return msg;
     }
   }  // namespace
 
-  IMessage::Ptr_t
+  std::optional<Message>
   DecodeMesssage(const Key_t& from, std::span<const byte_t> buf, bool relayed)
   {
     try
@@ -89,20 +82,20 @@ namespace llarp::dht
       bt_dict_consumer in{buf};
       auto msg = decode_message(from, in, relayed);
       if (not msg)
-        return nullptr;
+        return std::nullopt;
       in.consume_end();
       return msg;
     }
     catch (const std::exception& e)
     {
       log::warning(logcat, "failed to decode dht message: {}", e.what());
-      return nullptr;
+      return std::nullopt;
     }
   }
 
   bool
   DecodeMesssageList(
-      Key_t from, std::span<const byte_t> buf, std::vector<IMessage::Ptr_t>& list, bool relayed)
+      Key_t from, std::span<const byte_t> buf, std::vector<Message>& list, bool relayed)
   {
     try
     {
@@ -114,7 +107,7 @@ namespace llarp::dht
         if (not msg)
           return false;
         nested.consume_end();
-        list.emplace_back(std::move(msg));
+        list.emplace_back(std::move(*msg));
       }
       in.consume_end();
       return true;
@@ -125,7 +118,4 @@ namespace llarp::dht
       return false;
     }
   }
-
-  IMessage::IMessage(const Key_t& from) : From(from)
-  {}
 }  // namespace llarp::dht

@@ -2,7 +2,8 @@
 
 #include <llarp/crypto/encrypted_frame.hpp>
 #include <llarp/crypto/types.hpp>
-#include <llarp/messages/link_message.hpp>
+#include <llarp/messages/link_message_header.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/path/path_types.hpp>
 
 #include <array>
@@ -47,7 +48,9 @@ namespace llarp
   std::string
   LRStatusCodeToString(uint64_t status);
 
-  struct LR_StatusMessage : public ILinkMessage
+  struct AbstractRouter;
+
+  struct LR_StatusMessage : public LinkMessageHeader
   {
     std::array<EncryptedFrame, 8> frames;
 
@@ -65,13 +68,11 @@ namespace llarp
     LR_StatusMessage&
     operator=(LR_StatusMessage&&) noexcept;
 
-    ~LR_StatusMessage() override = default;
-
     void
-    Clear() override;
+    Clear();
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) override;
+    HandleMessage(AbstractRouter* router);
 
     void
     SetDummyFrames();
@@ -103,8 +104,8 @@ namespace llarp
         std::shared_ptr<path::TransitHop> hop);
 
     const char*
-    Name() const override;
+    Name() const;
     uint16_t
-    Priority() const override;
+    Priority() const;
   };
 }  // namespace llarp

@@ -163,15 +163,11 @@ namespace llarp::path
 
     // send routing message when end of path
     runtime::Task<bool>
-    SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
+    SendRoutingMessage(routing::MessageView msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
     SendRoutingMessageWithFlags(
-        const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags) override;
-
-    // handle routing message when end of path
-    bool
-    HandleRoutingMessage(const routing::IMessage& msg, AbstractRouter* r);
+        routing::MessageView msg, AbstractRouter* r, byte_t tunnel_flags) override;
 
     runtime::Task<bool>
     HandleDataDiscardMessage(const routing::DataDiscardMessage& msg, AbstractRouter* r) override;
@@ -214,7 +210,7 @@ namespace llarp::path
     HandleGotIntroMessage(const dht::GotIntroMessage& msg);
 
     runtime::Task<bool>
-    HandleDHTMessage(const dht::IMessage& msg, AbstractRouter* r) override;
+    HandleDHTMessage(const dht::Message& msg, AbstractRouter* r) override;
 
     void
     QueueDestroySelf(AbstractRouter* r);

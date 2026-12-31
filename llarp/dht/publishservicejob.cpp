@@ -39,13 +39,13 @@ namespace llarp::dht
   PublishServiceJob::Start(const TXOwner& peer)
   {
     parent->DHTSendTo(
-        peer.node.Router(), new PublishIntroMessage(introset, peer.txid, false, relayOrder));
+        peer.node.Router(), PublishIntroMessage(introset, peer.txid, false, relayOrder));
   }
 
   runtime::Task<void>
   PublishServiceJob::SendReply()
   {
-    parent->DHTSendTo(whoasked.node.Router(), new GotIntroMessage({introset}, whoasked.txid));
+    parent->DHTSendTo(whoasked.node.Router(), GotIntroMessage({introset}, whoasked.txid));
     co_return;
   }
 
@@ -73,7 +73,7 @@ namespace llarp::dht
       co_return;
     }
     routing::DHTMessage msg;
-    msg.M.emplace_back(new GotIntroMessage({introset}, txid));
+    msg.M.emplace_back(GotIntroMessage({introset}, txid));
     if (not co_await path->SendRoutingMessage(msg, parent->GetRouter()))
     {
       log::warning(

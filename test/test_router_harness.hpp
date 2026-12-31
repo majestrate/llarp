@@ -138,8 +138,8 @@ namespace llarp::test
     std::vector<llarp::PeerInfo> peers;
     std::set<llarp::RouterID> sessions;
     std::set<llarp::RouterID> invalidRelays;
-    std::function<llarp::SendStatus(const llarp::RouterID&, const llarp::ILinkMessage&)> onSend;
-    std::function<bool(const llarp::RouterID&, const llarp::ILinkMessage&)> onQueue;
+    std::function<llarp::SendStatus(const llarp::RouterID&, const llarp::LinkMessageView&)> onSend;
+    std::function<bool(const llarp::RouterID&, const llarp::LinkMessageView&)> onQueue;
     std::function<void(const llarp::RouterID&, const std::optional<llarp::RouterID>&)>
         onQueryHopStats;
     bool delegatePersistSession = false;
@@ -177,14 +177,14 @@ namespace llarp::test
     PersistSessionUntil(const llarp::RouterID&, llarp_time_t) override;
 
     llarp::runtime::Task<llarp::SendStatus>
-    SendToOrQueue(const llarp::RouterID& remote, const llarp::ILinkMessage& msg) override;
+    SendToOrQueue(const llarp::RouterID& remote, const llarp::LinkMessageView& msg) override;
 
     llarp::runtime::Task<bool>
-    QueueToOrQueue(const llarp::RouterID& remote, const llarp::ILinkMessage& msg) override;
+    QueueToOrQueue(const llarp::RouterID& remote, const llarp::LinkMessageView& msg) override;
 
     llarp::runtime::Task<bool>
     QueueManyToOrQueue(
-        const llarp::RouterID& remote, std::span<const llarp::ILinkMessage* const> msgs) override;
+        const llarp::RouterID& remote, std::span<const llarp::LinkMessageView> msgs) override;
 
     llarp::runtime::Task<void>
     QueryHopStats(

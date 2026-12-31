@@ -475,9 +475,9 @@ namespace
     using llarp::path::TransitHop::TransitHop;
 
     llarp::runtime::Task<bool>
-    SendRoutingMessage(const llarp::routing::IMessage& msg, llarp::AbstractRouter*) override
+    SendRoutingMessage(llarp::routing::MessageView msg, llarp::AbstractRouter*) override
     {
-      if (const auto* ttm = dynamic_cast<const llarp::routing::TransferTrafficMessage*>(&msg))
+      if (const auto* ttm = msg.as<llarp::routing::TransferTrafficMessage>())
       {
         std::scoped_lock lk{mtx};
         captured_protocols.push_back(ttm->protocol);

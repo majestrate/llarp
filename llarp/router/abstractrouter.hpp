@@ -25,7 +25,7 @@ namespace llarp
   class NodeDB;
   struct Config;
   struct RouterID;
-  struct ILinkMessage;
+#include <llarp/messages/link_message_view.hpp>
   struct ILinkSession;
   struct PathID_t;
   struct Profiling;
@@ -286,13 +286,13 @@ namespace llarp
     GetRandomGoodRouter() = 0;
 
     virtual runtime::Task<SendStatus>
-    SendToOrQueue(const RouterID& remote, const ILinkMessage& msg) = 0;
+    SendToOrQueue(const RouterID& remote, const LinkMessageView& msg) = 0;
 
     virtual runtime::Task<bool>
-    QueueToOrQueue(const RouterID& remote, const ILinkMessage& msg) = 0;
+    QueueToOrQueue(const RouterID& remote, const LinkMessageView& msg) = 0;
 
     virtual runtime::Task<bool>
-    QueueManyToOrQueue(const RouterID& remote, std::span<const ILinkMessage* const> msgs) = 0;
+    QueueManyToOrQueue(const RouterID& remote, std::span<const LinkMessageView> msgs) = 0;
 
     virtual runtime::Task<void>
     PersistSessionUntil(const RouterID& remote, llarp_time_t until) = 0;

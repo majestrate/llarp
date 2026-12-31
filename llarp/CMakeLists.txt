@@ -26,6 +26,34 @@ add_library(llarp-types
   util/aligned.cpp
 )
 
+add_library(llarp-keyfile
+  STATIC
+  crypto/keyfile.cpp
+)
+
+add_library(llarp-coroutines
+  STATIC
+  runtime/actor.cpp
+  runtime/completion_promise.cpp
+)
+
+add_library(llarp-network-types
+  STATIC
+  net/ip.cpp
+  net/ip_range.cpp
+  net/net_bits.cpp
+  net/net_int.cpp
+  net/sock_addr.cpp
+)
+
+add_library(llarp-geoip
+  STATIC
+  util/geoip.cpp
+)
+if(TARGET GeoIP)
+  target_link_libraries(llarp-geoip PRIVATE GeoIP)
+endif()
+
 add_library(llarp-util
   STATIC
   constants/files.cpp
@@ -34,7 +62,6 @@ add_library(llarp-util
   util/buffer.cpp
   util/fd.cpp
   util/file.cpp
-  util/geoip.cpp
   util/logging.cpp
   util/logging/buffer.cpp
   util/ioctl.cpp
@@ -50,8 +77,6 @@ add_library(llarp-util
   util/thread/queue_manager.cpp
   util/thread/threading.cpp
   util/time.cpp
-  runtime/actor.cpp
-  runtime/completion_promise.cpp
 )
 
 
@@ -61,7 +86,6 @@ target_compile_definitions(llarp-util PUBLIC
   LOGGING_SOURCE_ROOT="${path_escaped}"
 )
 add_dependencies(llarp-util genversion)
-target_link_libraries(llarp-util PRIVATE GeoIP)
 
 # llarp-platform holds all platform specific code
 add_library(llarp-platform
@@ -71,12 +95,7 @@ add_library(llarp-platform
   ev/udp_handle.cpp
   net/bogon_ranges.cpp
   net/interface_info.cpp
-  net/ip.cpp
   net/ip_packet.cpp
-  net/ip_range.cpp
-  net/net_bits.cpp
-  net/net_int.cpp
-  net/sock_addr.cpp
   vpn/common.cpp
   vpn/packet_router.cpp
   vpn/egres_packet_router.cpp
@@ -122,8 +141,7 @@ add_library(llarp-dns
   dns/question.cpp
   dns/rr.cpp
   dns/serialize.cpp
-  dns/server.cpp
-  dns/srv_data.cpp)
+  dns/server.cpp)
 
 # platform specific bits and bobs for setting dns
 add_library(llarp-dns-platform INTERFACE)
@@ -144,7 +162,6 @@ add_library(llarp-nodedb
   dht/kademlia.cpp
   net/address_info.cpp
   net/exit_info.cpp
-  net/traffic_policy.cpp
   nodedb.cpp
   profiling.cpp
   router_contact.cpp
@@ -196,6 +213,7 @@ add_library(llarp-dht
   dht/relayedrouterlookup.cpp
   dht/relayedserviceaddresslookup.cpp
   dht/message.cpp
+  dht/message_header.cpp
   dht/messages/findintro.cpp
   dht/messages/findrouter.cpp
   dht/messages/findhopstats.cpp
@@ -239,13 +257,13 @@ add_library(llarp-layer-wire
   iwp/message_buffer.cpp
   iwp/session.cpp
   iwp/worker.cpp
+  link/factory.cpp
 )
 
 # llarp-layer-link is for our layer 2 analog which splits up layer 2 frames into
 # a series of layer 1 symbols which are then transmitted between lokinet instances
 add_library(llarp-layer-link
   STATIC
-  link/factory.cpp
   link/i_link_manager.cpp
   link/link_manager.cpp
   link/session.cpp
@@ -255,6 +273,7 @@ add_library(llarp-layer-link
   messages/link_intro.cpp
   messages/link_message.cpp
   messages/link_message_parser.cpp
+  messages/link_message_view.cpp
 )
 
 # llarp-context holds the contextualized god objects for a lokinet instance
@@ -276,24 +295,26 @@ add_library(llarp-context
 # routing layer is anonymized over the onion layer
 add_library(llarp-layer-routing
   STATIC
+  exit/exit_messages.cpp
+  routing/data_discard_message.cpp
   routing/dht_message.cpp
   routing/message_parser.cpp
   routing/path_confirm_message.cpp
   routing/path_latency_message.cpp
   routing/path_transfer_message.cpp
+  routing/protocol_frame.cpp
   routing/transfer_traffic_message.cpp
-  routing/message.cpp
+  routing/message_header.cpp
+  routing/message_view.cpp
 )
 
 # flow layer (formerly llarp-service-deprecated-kitchensink)
 add_library(llarp-layer-flow
   STATIC
   endpoint_base.cpp
-  service/address.cpp
+  exit/session.cpp
   service/async_key_exchange.cpp
   service/auth.cpp
-  service/convotag.cpp
-  service/context.cpp
   service/endpoint_auth.cpp
   service/endpoint_crypto.cpp
   service/endpoint_exit.cpp
@@ -310,9 +331,7 @@ add_library(llarp-layer-flow
   service/endpoint.cpp
   service/hidden_service_address_lookup.cpp
   service/identity.cpp
-  service/info.cpp
   service/intro_set.cpp
-  service/intro.cpp
   service/lns_tracker.cpp
   service/lookup.cpp
   service/name.cpp
@@ -327,7 +346,19 @@ add_library(llarp-layer-flow
   service/protocol.cpp
   service/router_lookup_job.cpp
   service/session.cpp
+)
+
+add_library(llarp-wire-types
+  STATIC
+  dns/srv_data.cpp
+  messages/relay_payload.cpp
+  net/traffic_policy.cpp
+  service/address.cpp
+  service/convotag.cpp
+  service/info.cpp
+  service/intro.cpp
   service/tag.cpp
+  wire_type_helper.cpp
 )
 
 add_library(llarp-serialize
@@ -346,9 +377,8 @@ add_library(llarp-layer-platform
   STATIC
   exit/context.cpp
   exit/endpoint.cpp
-  exit/exit_messages.cpp
   exit/policy.cpp
-  exit/session.cpp
+  service/context.cpp
   handlers/exit.cpp
   handlers/null.cpp
   handlers/tun.cpp
@@ -365,9 +395,12 @@ add_library(llarp-layer-platform
 # interface library for setting commone includes, linkage and flags.
 add_library(llarp-base INTERFACE)
 target_include_directories(llarp-base
-  INTERFACE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/include
+  INTERFACE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/crypto/libntrup/include
 )
-target_link_libraries(llarp-base INTERFACE spdlog::spdlog fmt::fmt llarp-cryptography)
+target_link_libraries(llarp-base INTERFACE spdlog::spdlog fmt::fmt)
+if(WARNINGS_AS_ERRORS)
+  target_compile_options(llarp-base INTERFACE -Wall -Wextra -Werror)
+endif()
 
 # interface libraries for internal linkage
 add_library(llarp-layers INTERFACE)
@@ -382,153 +415,129 @@ function(llarp_link_lib libname)
   target_link_libraries(llarp-amalgum INTERFACE ${libname})
 endfunction()
 
-# internal public linkages of components
-llarp_link_lib(llarp-cryptography llarp-libcrypt llarp-util llarp-types llarp-encoding)
-llarp_link_lib(llarp-consensus llarp-context)
-llarp_link_lib(llarp-layer-routing llarp-dht llarp-serialize llarp-encoding)
+# internal public linkages of components (ordered top-down for static link resolution in llarp-amalgum)
+llarp_link_lib(llarp-context
+  llarp-config
+  llarp-consensus
+  llarp-layers
+)
 
+llarp_link_lib(llarp-config
+  llarp-geoip
+  llarp-keyfile
+  llarp-dns
+  llarp-nodedb
+)
+
+llarp_link_lib(llarp-consensus
+  llarp-cryptography
+)
+
+# acyclic protocol layer DAG:
+#   llarp-layer-wire     -> llarp-layer-link -> llarp-layer-onion -> llarp-layer-routing
+#   llarp-layer-platform -> llarp-layer-flow -> llarp-layer-onion -> llarp-layer-routing
+llarp_link_lib(llarp-layer-platform
+  llarp-layer-flow
+  llarp-keyfile
+)
+
+llarp_link_lib(llarp-layer-flow
+  llarp-layer-onion
+  llarp-dns
+)
+
+llarp_link_lib(llarp-layer-wire
+  llarp-layer-link
+)
+
+llarp_link_lib(llarp-layer-link
+  llarp-layer-onion
+)
+
+llarp_link_lib(llarp-layer-onion
+  llarp-layer-routing
+)
+
+llarp_link_lib(llarp-layer-routing
+  llarp-dht
+)
+
+target_link_libraries(llarp-layers INTERFACE
+  llarp-layer-platform
+  llarp-layer-wire
+)
+
+llarp_link_lib(llarp-serialize
+  llarp-wire-types
+)
+
+llarp_link_lib(llarp-wire-types
+  llarp-types
+  llarp-network-types
+)
+
+llarp_link_lib(llarp-dht
+  llarp-nodedb
+)
+
+llarp_link_lib(llarp-nodedb
+  llarp-cryptography
+  llarp-platform
+  llarp-serialize
+)
+
+llarp_link_lib(llarp-dns
+  llarp-dns-platform
+  llarp-platform
+)
 
 if(TARGET llarp-dns-systemd)
   llarp_link_lib(llarp-dns-systemd
-    llarp-dns
     llarp-platform
   )
 endif()
 
 if(TARGET llarp-dns-apple)
   llarp_link_lib(llarp-dns-apple
-    llarp-dns
     llarp-platform
   )
 endif()
 
-llarp_link_lib(llarp-platform llarp-util llarp-encoding)
-
-llarp_link_lib(llarp-config
-  llarp-util
-  llarp-nodedb
-  llarp-dns
-  llarp-platform
+llarp_link_lib(llarp-geoip
+  llarp-network-types
 )
 
-llarp_link_lib(llarp-context
-  llarp-config
-  llarp-platform
-  llarp-layers
-  llarp-consensus
-  llarp-cryptography
-  llarp-serialize
+llarp_link_lib(llarp-platform
+  llarp-network-types
+  llarp-coroutines
 )
 
-llarp_link_lib(llarp-dht
-  llarp-util
+llarp_link_lib(llarp-network-types
+  llarp-encoding
+)
+
+llarp_link_lib(llarp-cryptography
+  llarp-libcrypt
   llarp-types
-  llarp-nodedb
-  llarp-serialize
-  llarp-encoding
 )
 
-llarp_link_lib(llarp-dns
-  llarp-platform
-  llarp-dns-platform
-  llarp-config
-  llarp-encoding
-)
-
-llarp_link_lib(llarp-nodedb
-  llarp-cryptography
+llarp_link_lib(llarp-coroutines
   llarp-util
+)
+
+llarp_link_lib(llarp-keyfile
   llarp-types
-  llarp-platform
-  llarp-serialize
-  llarp-encoding
-)
-
-llarp_link_lib(llarp-util
-  llarp-types
-  llarp-encoding
-  llarp-nodedb
-  llarp-platform
-)
-
-# inter llarp-layer public/private linkage.
-# when linking each layer, we consider the layer directly below private linkage and the layer above public linkage.
-# this lets us hide functionality of layers below us when depended on by another component.
-#
-# from highest to lowest layer, the above layers are stacked as follows:
-#
-# platform (what lokinet snapps interact with, be it l3 os interaction or embedded lokinet)
-# flow     (how we want to route and stripe over our onion routing)
-# routing  (what we are onion routing)
-# onion    (how the onion routing happens)
-# link     (what we want to send over the wire and to where)
-# wire     (what is actually sent over the wire)
-#
-function(link_llarp_layers)
-  set(lib ${ARGV0})
-  if(${ARGC} GREATER 1)
-    llarp_link_lib(${ARGV1} ${lib})
-    list(REMOVE_AT ARGV 1)
-    target_link_libraries(${lib} PRIVATE ${ARGV1})
-    # recursion :D
-    link_llarp_layers(${ARGV})
-  else()
-    llarp_link_lib(${lib})
-  endif()
-endfunction()
-
-link_llarp_layers(
-  llarp-layer-platform
-  llarp-layer-flow
-  llarp-layer-routing
-  llarp-layer-onion
-  llarp-layer-link
-  llarp-layer-wire
-)
-
-# set me to OFF to disable old codepath
-set(use_old_impl ON)
-if(use_old_impl)
-  # flow layer (formerly llarp-service-deprecated-kitchensink)
-  llarp_link_lib(llarp-layer-flow
-    llarp-dns
-    llarp-nodedb
-    llarp-context
-    llarp-layer-routing
-    llarp-layer-onion
-    llarp-dht
-    llarp-platform
-  )
-  target_link_libraries(llarp-layers INTERFACE llarp-layer-flow)
-endif()
-
-target_link_libraries(llarp-layers INTERFACE
-  llarp-layer-platform
-  llarp-layer-flow
-  llarp-layer-routing
-  llarp-layer-onion
-  llarp-layer-link
-  llarp-layer-wire
-)
-
-llarp_link_lib(llarp-serialize
-  llarp-types
-  llarp-encoding
-  llarp-util
-  llarp-cryptography
-  llarp-platform
-  llarp-dns
-  llarp-nodedb
-  llarp-dht
-  llarp-layers
 )
 
 llarp_link_lib(llarp-types
   llarp-encoding
+)
+
+llarp_link_lib(llarp-encoding
   llarp-util
 )
 
-llarp_link_lib(llarp-encoding)
+llarp_link_lib(llarp-util)
 
 
 # per component external deps
@@ -537,6 +546,10 @@ llarp_link_lib(llarp-encoding)
 
 target_link_libraries(llarp-cryptography PUBLIC
   sodium
+)
+
+target_link_libraries(llarp-coroutines PUBLIC
+  Threads::Threads
 )
 
 target_link_libraries(llarp-types PUBLIC

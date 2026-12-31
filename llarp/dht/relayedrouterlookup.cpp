@@ -54,7 +54,7 @@ namespace llarp::dht
       }
     }
     routing::DHTMessage msg;
-    msg.M.emplace_back(new GotRouterMessage(parent->OurKey(), whoasked.txid, valuesFound, true));
+    msg.M.emplace_back(GotRouterMessage(parent->OurKey(), whoasked.txid, valuesFound, true));
     if (not co_await path->SendRoutingMessage(msg, parent->GetRouter()))
     {
       log::warning(

@@ -2,7 +2,9 @@
 
 #include <llarp/constants/link_layer.hpp>
 #include <llarp/crypto/types.hpp>
-#include <llarp/messages/link_message.hpp>
+#include <llarp/messages/link_message_header.hpp>
+#include <llarp/messages/relay_payload.hpp>
+#include <llarp/runtime/task.hpp>
 #include <llarp/path/path_types.hpp>
 
 #include <cstdint>
@@ -125,69 +127,9 @@ namespace llarp
   TunnelNonce
   ReplayFilterNonce(const TunnelNonce& nonce, uint64_t version) noexcept;
 
-  /// Dynamically sized relay ciphertext payload bounded by MaxSize so moving
-  /// RelayUpstreamMessage / RelayDownstreamMessage across worker and gather queues
-  /// is an O(1) vector move instead of copying an inline 8 KiB Encrypted<> buffer.
-  struct RelayPayload
-  {
-    static constexpr size_t MaxSize = MAX_LINK_MSG_SIZE - 128;
+  struct AbstractRouter;
 
-    RelayPayload() = default;
-    RelayPayload(const RelayPayload&);
-    RelayPayload(RelayPayload&&) noexcept;
-    RelayPayload&
-    operator=(const RelayPayload&);
-    RelayPayload&
-    operator=(RelayPayload&&) noexcept;
-    ~RelayPayload();
-
-    RelayPayload&
-    operator=(std::span<const byte_t> buf);
-
-    RelayPayload&
-    operator=(std::vector<byte_t>&& buf) noexcept;
-
-    std::vector<byte_t>
-    TakeBuffer() noexcept;
-
-    void
-    Clear() noexcept;
-
-    byte_t*
-    data() noexcept;
-
-    const byte_t*
-    data() const noexcept;
-
-    size_t
-    size() const noexcept;
-
-    bool
-    empty() const noexcept;
-
-    byte_t*
-    begin() noexcept;
-
-    byte_t*
-    end() noexcept;
-
-    const byte_t*
-    begin() const noexcept;
-
-    const byte_t*
-    end() const noexcept;
-
-    std::span<byte_t>
-    Buffer() noexcept;
-
-    bool
-    operator==(const RelayPayload& other) const = default;
-
-   private:
-    std::vector<byte_t> _buf;
-  };
-
-  struct RelayUpstreamMessage : public ILinkMessage
+  struct RelayUpstreamMessage : public LinkMessageHeader
   {
     RelayPayload X;
     TunnelNonce Y;
@@ -201,23 +143,23 @@ namespace llarp
     operator=(const RelayUpstreamMessage&);
     RelayUpstreamMessage&
     operator=(RelayUpstreamMessage&&) noexcept;
-    ~RelayUpstreamMessage() override;
+    ~RelayUpstreamMessage();
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) override;
+    HandleMessage(AbstractRouter* router);
 
     void
-    Clear() override;
+    Clear();
     const char*
-    Name() const override;
+    Name() const;
     uint16_t
-    Priority() const override;
+    Priority() const;
 
     byte_t
     Flags() const noexcept;
   };
 
-  struct RelayDownstreamMessage : public ILinkMessage
+  struct RelayDownstreamMessage : public LinkMessageHeader
   {
     RelayPayload X;
     TunnelNonce Y;
@@ -229,19 +171,19 @@ namespace llarp
     operator=(const RelayDownstreamMessage&);
     RelayDownstreamMessage&
     operator=(RelayDownstreamMessage&&) noexcept;
-    ~RelayDownstreamMessage() override;
+    ~RelayDownstreamMessage();
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) override;
+    HandleMessage(AbstractRouter* router);
 
     void
-    Clear() override;
+    Clear();
 
     const char*
-    Name() const override;
+    Name() const;
 
     uint16_t
-    Priority() const override;
+    Priority() const;
 
     byte_t
     Flags() const noexcept;

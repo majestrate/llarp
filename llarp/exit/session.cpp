@@ -2,6 +2,7 @@
 #include <llarp/exit/session.hpp>
 
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/crypto/keyfile.hpp>
 #include <llarp/endpoint_base.hpp>
 #include <llarp/exit/exit_messages.hpp>
 #include <llarp/messages/relay.hpp>
@@ -62,7 +63,7 @@ namespace llarp::exit
   bool
   BaseSession::LoadIdentityFromFile(const char* fname)
   {
-    return m_ExitIdentity.LoadFromFile(fs::path{fname});
+    return LoadKeyFromFile(m_ExitIdentity, fs::path{fname});
   }
 
   bool

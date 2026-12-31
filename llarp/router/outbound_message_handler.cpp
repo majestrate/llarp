@@ -21,23 +21,18 @@ namespace llarp
 
   namespace
   {
+    using RelayECNVariant = std::variant<RelayUpstreamMessage, RelayDownstreamMessage>;
+
     byte_t
-    GetRelayFlags(const ILinkMessage& msg) noexcept
+    GetRelayFlags(const RelayECNVariant& msg)
     {
-      if (const auto* up = dynamic_cast<const RelayUpstreamMessage*>(&msg))
-        return up->Flags();
-      if (const auto* down = dynamic_cast<const RelayDownstreamMessage*>(&msg))
-        return down->Flags();
-      return byte_t{0};
+      return std::visit([](const auto& m) noexcept { return m.Flags(); }, msg);
     }
 
     void
-    SetRelayFlags(ILinkMessage& msg, byte_t flags) noexcept
+    SetRelayFlags(RelayECNVariant& msg, byte_t flags)
     {
-      if (auto* up = dynamic_cast<RelayUpstreamMessage*>(&msg))
-        SetTunnelNonceFlags(up->Y, flags);
-      else if (auto* down = dynamic_cast<RelayDownstreamMessage*>(&msg))
-        SetTunnelNonceFlags(down->Y, flags);
+      std::visit([flags](auto& m) noexcept { SetTunnelNonceFlags(m.Y, flags); }, msg);
     }
   }  // namespace
 
@@ -177,13 +172,14 @@ namespace llarp
   {}
 
   runtime::Task<SendStatus>
-  OutboundMessageHandler::QueueMessage(const RouterID& remote, const ILinkMessage& msg)
+  OutboundMessageHandler::QueueMessage(const RouterID& remote, const LinkMessageView& msg)
   {
-    // ILinkMessage is only valid for the duration of this call, so encode first.
+    // LinkMessageView is only valid for the duration of this call, so encode first.
+    const auto& hdr = msg.Header();
     MessageQueueEntry ent;
     ent.router = remote;
-    ent.pathid = msg.pathid;
-    ent.flowKey = msg.pathid.IsZero() ? 0 : msg.flow_key;
+    ent.pathid = hdr.pathid;
+    ent.flowKey = hdr.pathid.IsZero() ? 0 : hdr.flow_key;
     ent.priority = msg.Priority();
     ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
     ent.enqueuedAt = util::CoDelState::Clock::now();
@@ -198,15 +194,14 @@ namespace llarp
   }
 
   runtime::Task<bool>
-  OutboundMessageHandler::QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg)
+  OutboundMessageHandler::QueueMessageNoWait(const RouterID& remote, const LinkMessageView& msg)
   {
-    const ILinkMessage* ptr = &msg;
-    return QueueMessagesNoWait(remote, std::span<const ILinkMessage* const>{&ptr, 1});
+    return QueueMessagesNoWait(remote, std::span<const LinkMessageView>{&msg, 1});
   }
 
   runtime::Task<bool>
   OutboundMessageHandler::QueueMessagesNoWait(
-      const RouterID& remote, std::span<const ILinkMessage* const> msgs)
+      const RouterID& remote, std::span<const LinkMessageView> msgs)
   {
     if (msgs.empty())
       return runtime::make_ready_task(true);
@@ -226,25 +221,24 @@ namespace llarp
         bool all_queued = true;
         bool queued_any = false;
         size_t encoded_count = 0;
-        for (const ILinkMessage* msg : msgs)
+        for (const LinkMessageView& msg : msgs)
         {
-          if (not msg)
-            continue;
-          if (recentlyRemovedPaths.Contains(msg->pathid))
+          const auto& hdr = msg.Header();
+          if (recentlyRemovedPaths.Contains(hdr.pathid))
           {
             ++encoded_count;
             all_queued = false;
             continue;
           }
           MessageQueueEntry ent;
-          if (not EncodeEntry(ent, *msg, linkmsg_buffer))
+          if (not EncodeEntry(ent, msg, linkmsg_buffer))
             continue;
           ++encoded_count;
 
           ent.router = remote;
-          ent.pathid = msg->pathid;
-          ent.flowKey = msg->pathid.IsZero() ? 0 : msg->flow_key;
-          ent.priority = msg->Priority();
+          ent.pathid = hdr.pathid;
+          ent.flowKey = hdr.pathid.IsZero() ? 0 : hdr.flow_key;
+          ent.priority = msg.Priority();
           ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
           ent.enqueuedAt = now;
           ent.link = link;
@@ -271,18 +265,17 @@ namespace llarp
     std::array<byte_t, MAX_LINK_MSG_SIZE> linkmsg_buffer;
     const auto now = util::CoDelState::Clock::now();
 
-    for (const ILinkMessage* msg : msgs)
+    for (const LinkMessageView& msg : msgs)
     {
-      if (not msg)
-        continue;
       MessageQueueEntry ent;
-      if (not EncodeEntry(ent, *msg, linkmsg_buffer))
+      if (not EncodeEntry(ent, msg, linkmsg_buffer))
         continue;
 
+      const auto& hdr = msg.Header();
       ent.router = remote;
-      ent.pathid = msg->pathid;
-      ent.flowKey = msg->pathid.IsZero() ? 0 : msg->flow_key;
-      ent.priority = msg->Priority();
+      ent.pathid = hdr.pathid;
+      ent.flowKey = hdr.pathid.IsZero() ? 0 : hdr.flow_key;
+      ent.priority = msg.Priority();
       ent.seqno = m_NextSeqNo.fetch_add(1, std::memory_order_relaxed);
       ent.enqueuedAt = now;
       entries.emplace_back(std::move(ent));
@@ -946,7 +939,7 @@ namespace llarp
   }
 
   bool
-  OutboundMessageHandler::EncodeBuffer(const ILinkMessage& msg, std::span<byte_t>& buf)
+  OutboundMessageHandler::EncodeBuffer(const LinkMessageView& msg, std::span<byte_t>& buf)
   {
     try
     {
@@ -962,23 +955,23 @@ namespace llarp
 
   bool
   OutboundMessageHandler::EncodeEntry(
-      MessageQueueEntry& entry, const ILinkMessage& msg, std::span<byte_t> scratch)
+      MessageQueueEntry& entry, const LinkMessageView& msg, std::span<byte_t> scratch)
   {
     auto buf = scratch;
     if (not EncodeBuffer(msg, buf))
       return false;
     auto written = llarp::span_consumed(scratch, buf);
     entry.encodedSize = static_cast<uint32_t>(written.size());
-    if (IsTunnelECNVersion(msg.version))
+    if (IsTunnelECNVersion(msg.Header().version))
     {
-      if (const auto* up = dynamic_cast<const RelayUpstreamMessage*>(&msg))
+      if (const auto* up = msg.as<RelayUpstreamMessage>())
       {
-        entry.relayECNMsg = std::make_unique<RelayUpstreamMessage>(*up);
+        entry.relayECNMsg.emplace(*up);
         return true;
       }
-      if (const auto* down = dynamic_cast<const RelayDownstreamMessage*>(&msg))
+      if (const auto* down = msg.as<RelayDownstreamMessage>())
       {
-        entry.relayECNMsg = std::make_unique<RelayDownstreamMessage>(*down);
+        entry.relayECNMsg.emplace(*down);
         return true;
       }
     }
@@ -994,7 +987,9 @@ namespace llarp
     std::array<byte_t, MAX_LINK_MSG_SIZE> linkmsg_buffer;
     auto buf_storage = std::span<byte_t>{linkmsg_buffer};
     auto buf = buf_storage;
-    const bool ok = EncodeBuffer(*entry.relayECNMsg, buf);
+    const LinkMessageView view =
+        std::visit([](const auto& m) -> LinkMessageView { return m; }, *entry.relayECNMsg);
+    const bool ok = EncodeBuffer(view, buf);
     entry.relayECNMsg.reset();
     if (not ok)
       return false;
@@ -1484,7 +1479,7 @@ namespace llarp
                     m_queueStats.smallPacketProtected++;
                     ++drops;
                   }
-                  else if (sojourn < CODEL_ECN_DROP_CEILING and entry.relayECNMsg != nullptr)
+                  else if (sojourn < CODEL_ECN_DROP_CEILING and entry.relayECNMsg.has_value())
                   {
                     // 1-bit ECN CE: feed local congestion into the per-path CE mixer instead of
                     // dropping while sojourn remains below CODEL_ECN_DROP_CEILING. Count against

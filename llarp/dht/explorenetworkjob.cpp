@@ -14,8 +14,7 @@ namespace llarp::dht
   void
   ExploreNetworkJob::Start(const TXOwner& peer)
   {
-    auto msg = new FindRouterMessage(peer.txid);
-    parent->DHTSendTo(peer.node.Router(), msg);
+    parent->DHTSendTo(peer.node.Router(), FindRouterMessage(peer.txid));
   }
 
   runtime::Task<void>

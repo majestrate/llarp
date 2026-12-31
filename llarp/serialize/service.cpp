@@ -7,6 +7,7 @@
 #include <llarp/service/intro.hpp>
 #include <llarp/service/intro_set.hpp>
 #include <llarp/service/protocol.hpp>
+#include <llarp/wire_type_helper.hpp>
 #include <llarp/util/mem.hpp>
 
 #include <algorithm>
@@ -255,7 +256,7 @@ namespace llarp::serialize
     if (in.skip_until("d"))
     {
       auto bytes = in.consume_bytespan();
-      msg.PutBuffer(bytes);
+      WireTypeHelpers::PutBuffer(msg, bytes);
     }
     if (in.skip_until("i"))
     {

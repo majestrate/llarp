@@ -2,7 +2,7 @@
 
 #include <llarp/crypto/types.hpp>
 #include <llarp/dht/message.hpp>
-#include <llarp/routing/message.hpp>
+#include <llarp/routing/message_header.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/service/info.hpp>
 #include <llarp/service/intro.hpp>
@@ -13,6 +13,11 @@
 #include <deque>
 #include <span>
 #include <vector>
+
+namespace llarp
+{
+  struct WireTypeHelpers;
+}  // namespace llarp
 
 namespace llarp::path
 {
@@ -130,11 +135,12 @@ namespace llarp::service
     operator==(const ProtocolPayload& other) const = default;
 
    private:
+    friend struct llarp::WireTypeHelpers;
     std::vector<byte_t> _buf;
   };
 
   /// outer message
-  struct ProtocolFrame final : routing::IMessage
+  struct ProtocolFrame final : public routing::MessageHeader
   {
     using Encrypted_t = ProtocolPayload;
     PQCipherBlock C{};
@@ -146,16 +152,16 @@ namespace llarp::service
     ConvoTag T{};
 
     size_t
-    overhead() const noexcept override;
+    overhead() const noexcept;
 
     size_t
-    total_size() const noexcept override;
+    total_size() const noexcept;
 
     ProtocolFrame();
     ProtocolFrame(const ProtocolFrame& other);
     ProtocolFrame(ProtocolFrame&& other) noexcept;
 
-    ~ProtocolFrame() override;
+    ~ProtocolFrame();
 
     bool
     operator==(const ProtocolFrame& other) const;
@@ -209,13 +215,13 @@ namespace llarp::service
     DecryptPayloadInPlaceInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into);
 
     void
-    Clear() override;
+    Clear();
 
     bool
     Verify(const ServiceInfo& from) const;
 
     runtime::Task<bool>
-    HandleMessage(routing::IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(routing::IMessageHandler* h, AbstractRouter* r);
   };
 
 }  // namespace llarp::service

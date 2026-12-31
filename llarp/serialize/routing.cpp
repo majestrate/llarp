@@ -6,12 +6,14 @@
 #include <llarp/exit/policy.hpp>
 #include <llarp/messages/discard.hpp>
 #include <llarp/routing/dht_message.hpp>
+#include <llarp/routing/message_view.hpp>
 #include <llarp/routing/path_confirm_message.hpp>
 #include <llarp/routing/path_latency_message.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/routing/transfer_traffic_message.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/mem.hpp>
+#include <llarp/wire_type_helper.hpp>
 
 #include <stdexcept>
 
@@ -169,30 +171,11 @@ namespace llarp::serialize
       for (const auto& inner : msg.M)
       {
         auto nested = list.append_dict();
-        encode(nested, *inner);
+        encode(nested, inner);
       }
     }
     out.append("S", msg.S);
     out.append("V", llarp::constants::proto_version);
-  }
-
-  void
-  BEncode::decode(bt_dict_consumer& in, routing::DHTMessage& msg)
-  {
-    if (not in.skip_until("A") or in.consume_string() != "M")
-      throw bt_deserialize_invalid{"unexpected dht routing type"};
-    if (in.skip_until("M"))
-    {
-      auto span = in.consume_list_data();
-      dht::Key_t fromKey;
-      fromKey.Zero();
-      if (not dht::DecodeMesssageList(fromKey, span, msg.M, true))
-        throw bt_deserialize_invalid{"dht routing message list"};
-    }
-    if (in.skip_until("S"))
-      msg.S = in.consume_integer<uint64_t>();
-    if (in.skip_until("V"))
-      msg.V = in.consume_integer<uint64_t>();
   }
 
   void
@@ -420,8 +403,9 @@ namespace llarp::serialize
     out.append("A", "H");
     if (not IsZero(frame.C))
       out.append("C", frame.C);
-    if (frame.D.size() > 0)
-      out.append("D", frame.D);
+    const auto payload = WireTypeHelpers::PayloadSpan(frame.D);
+    if (not payload.empty())
+      out.append("D", payload);
     out.append("F", frame.F);
     if (not frame.N.IsZero())
       out.append("N", frame.N);
@@ -451,8 +435,7 @@ namespace llarp::serialize
     if (in.skip_until("D"))
     {
       auto bytes = in.consume_bytespan();
-      frame.D = bytes;
-      if (frame.D.size() != bytes.size())
+      if (not WireTypeHelpers::AssignPayload(frame.D, bytes))
         throw bt_deserialize_invalid{"protocol frame payload too large"};
     }
     if (in.skip_until("F"))
@@ -476,36 +459,8 @@ namespace llarp::serialize
   }
 
   void
-  BEncode::encode(bt_dict_producer& out, const routing::IMessage& msg)
+  BEncode::encode(bt_dict_producer& out, const routing::MessageView& msg)
   {
-    // Check hot data-plane routing message types first to avoid cascading RTTI checks.
-    if (const auto* m = dynamic_cast<const routing::PathTransferMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::TransferTrafficMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const service::ProtocolFrame*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::PathLatencyMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::DHTMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::DataDiscardMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::PathConfirmMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::ObtainExitMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::GrantExitMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::RejectExitMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::UpdateExitMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::UpdateExitVerifyMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const routing::CloseExitMessage*>(&msg))
-      encode(out, *m);
-    else
-      throw std::invalid_argument{"unhandled routing message type"};
+    std::visit([&out](const auto* m) { encode(out, *m); }, msg.value);
   }
 }  // namespace llarp::serialize

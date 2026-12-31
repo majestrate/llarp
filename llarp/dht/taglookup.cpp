@@ -30,13 +30,13 @@ namespace llarp::dht
   void
   TagLookup::Start(const TXOwner& peer)
   {
-    parent->DHTSendTo(peer.node.Router(), new FindIntroMessage(target, peer.txid));
+    parent->DHTSendTo(peer.node.Router(), FindIntroMessage(target, peer.txid));
   }
 
   runtime::Task<void>
   TagLookup::SendReply()
   {
-    parent->DHTSendTo(whoasked.node.Router(), new GotIntroMessage({}, whoasked.txid));
+    parent->DHTSendTo(whoasked.node.Router(), GotIntroMessage({}, whoasked.txid));
     co_return;
   }
 

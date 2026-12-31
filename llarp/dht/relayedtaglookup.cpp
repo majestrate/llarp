@@ -30,7 +30,7 @@ namespace llarp::dht
       co_return;
     }
     routing::DHTMessage msg;
-    msg.M.emplace_back(new GotIntroMessage(valuesFound, whoasked.txid));
+    msg.M.emplace_back(GotIntroMessage(valuesFound, whoasked.txid));
     if (not co_await path->SendRoutingMessage(msg, parent->GetRouter()))
     {
       log::warning(

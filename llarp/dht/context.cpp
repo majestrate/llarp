@@ -125,7 +125,7 @@ namespace llarp::dht
     /// send a dht message to peer, if keepalive is true then keep the session
     /// with that peer alive for 10 seconds
     void
-    DHTSendTo(const RouterID& peer, IMessage* msg, bool keepalive = true) override;
+    DHTSendTo(const RouterID& peer, Message msg, bool keepalive = true) override;
 
     /// get routers closest to target excluding requester
     runtime::Task<bool>
@@ -133,7 +133,7 @@ namespace llarp::dht
         const Key_t& requester,
         uint64_t txid,
         const RouterID& target,
-        std::vector<std::unique_ptr<IMessage>>& reply) override;
+        std::vector<Message>& reply) override;
 
     /// handle rc lookup from requester for target
     runtime::Task<void>
@@ -142,11 +142,11 @@ namespace llarp::dht
         uint64_t txid,
         const Key_t& target,
         bool recursive,
-        std::vector<std::unique_ptr<IMessage>>& replies) override;
+        std::vector<Message>& replies) override;
 
     /// relay a dht message from a local path to the main network
     runtime::Task<bool>
-    RelayRequestForPath(const llarp::PathID_t& localPath, const IMessage& msg) override;
+    RelayRequestForPath(const llarp::PathID_t& localPath, const Message& msg) override;
 
     /// send introset to peer as R/S
     void
@@ -435,18 +435,18 @@ namespace llarp::dht
       uint64_t txid,
       const Key_t& target,
       bool recursive,
-      std::vector<std::unique_ptr<IMessage>>& replies)
+      std::vector<Message>& replies)
   {
     if (target == ourKey)
     {
       // we are the target, give them our RC
-      replies.emplace_back(new GotRouterMessage(requester, txid, {router->rc()}, false));
+      replies.emplace_back(GotRouterMessage(requester, txid, {router->rc()}, false));
       co_return;
     }
     if (not GetRouter()->SessionToRouterAllowed(target.Router()))
     {
       // explicitly not allowed
-      replies.emplace_back(new GotRouterMessage(requester, txid, {}, false));
+      replies.emplace_back(GotRouterMessage(requester, txid, {}, false));
       co_return;
     }
     const auto rc = co_await GetRouter()->nodedb()->FindClosestTo(target);
@@ -464,7 +464,7 @@ namespace llarp::dht
         else
         {
           // send reply with rc we know of
-          replies.emplace_back(new GotRouterMessage(requester, txid, {rc}, false));
+          replies.emplace_back(GotRouterMessage(requester, txid, {rc}, false));
         }
       }
       else if (recursive)  // are we doing a recursive lookup?
@@ -479,13 +479,13 @@ namespace llarp::dht
         {
           // no we are closer to the target so tell requester it's not there
           // so they switch to iterative lookup
-          replies.emplace_back(new GotRouterMessage(requester, txid, {}, false));
+          replies.emplace_back(GotRouterMessage(requester, txid, {}, false));
         }
       }
       else
       {
         // iterative lookup and we don't have it tell them who is closer
-        replies.emplace_back(new GotRouterMessage(requester, next, txid, false));
+        replies.emplace_back(GotRouterMessage(requester, next, txid, false));
       }
     });
   }
@@ -526,10 +526,10 @@ namespace llarp::dht
   }
 
   void
-  Context::DHTSendTo(const RouterID& peer, IMessage* msg, bool)
+  Context::DHTSendTo(const RouterID& peer, Message msg, bool)
   {
     llarp::DHTImmediateMessage m;
-    m.msgs.emplace_back(msg);
+    m.msgs.emplace_back(std::move(msg));
     auto task = router->QueueToOrQueue(peer, m);
     auto now = Now();
     auto& logicActor = router->logicActor();
@@ -542,14 +542,11 @@ namespace llarp::dht
   }
 
   // this function handles incoming DHT messages sent down a path by a client
-  // note that IMessage here is different than that found in the routing
-  // namespace. by the time this is called, we are inside
-  // llarp::routing::DHTMessage::HandleMessage()
   runtime::Task<bool>
-  Context::RelayRequestForPath(const llarp::PathID_t& id, const IMessage& msg)
+  Context::RelayRequestForPath(const llarp::PathID_t& id, const Message& msg)
   {
     llarp::routing::DHTMessage reply;
-    if (not co_await msg.HandleMessage(router->dht(), reply.M))
+    if (not co_await HandleMessage(msg, router->dht(), reply.M))
       co_return false;
     auto& logicActor = router->logicActor();
     co_return co_await logicActor.invoke([this, &reply, &id]() -> runtime::Task<bool> {
@@ -653,10 +650,7 @@ namespace llarp::dht
 
   runtime::Task<bool>
   Context::HandleExploritoryRouterLookup(
-      const Key_t& requester,
-      uint64_t txid,
-      const RouterID& target,
-      std::vector<std::unique_ptr<IMessage>>& reply)
+      const Key_t& requester, uint64_t txid, const RouterID& target, std::vector<Message>& reply)
   {
     std::vector<RouterID> closer;
     const Key_t t(target.as_array());
@@ -699,7 +693,7 @@ namespace llarp::dht
     auto& logicActor = router->logicActor();
     co_return co_await logicActor.invoke([&closer, &reply, &txid] {
       log::debug(logcat, "Gave {} routers for exploration", closer.size());
-      reply.emplace_back(new GotRouterMessage(txid, std::move(closer), false));
+      reply.emplace_back(GotRouterMessage(txid, std::move(closer), false));
       return true;
     });
   }

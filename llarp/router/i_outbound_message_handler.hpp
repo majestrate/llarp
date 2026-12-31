@@ -1,4 +1,5 @@
 #pragma once
+#include <llarp/messages/link_message_view.hpp>
 #include <llarp/path/path_types.hpp>
 #include <llarp/runtime/task.hpp>
 #include <functional>
@@ -38,7 +39,6 @@ namespace llarp
     return "Unknown";
   }
 
-  struct ILinkMessage;
   struct RouterID;
 
   static constexpr size_t MAX_PATH_QUEUE_SIZE = 512;
@@ -93,13 +93,13 @@ namespace llarp
     virtual ~IOutboundMessageHandler() = default;
 
     virtual runtime::Task<SendStatus>
-    QueueMessage(const RouterID& remote, const ILinkMessage& msg) = 0;
+    QueueMessage(const RouterID& remote, const LinkMessageView& msg) = 0;
 
     virtual runtime::Task<bool>
-    QueueMessageNoWait(const RouterID& remote, const ILinkMessage& msg) = 0;
+    QueueMessageNoWait(const RouterID& remote, const LinkMessageView& msg) = 0;
 
     virtual runtime::Task<bool>
-    QueueMessagesNoWait(const RouterID& remote, std::span<const ILinkMessage* const> msgs) = 0;
+    QueueMessagesNoWait(const RouterID& remote, std::span<const LinkMessageView> msgs) = 0;
 
     virtual runtime::Task<void>
     Pump() = 0;

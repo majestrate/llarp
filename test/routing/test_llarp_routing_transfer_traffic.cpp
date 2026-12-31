@@ -43,8 +43,8 @@ TEST_CASE("PathTransferMessage and ProtocolFrame total_size matches BEncode", "[
     msg.T.version = 0;
     msg.T.F.Fill(0x33);
     msg.T.Z.Fill(0x44);
-    REQUIRE(msg.T.total_size() == msg.T.llarp::routing::IMessage::total_size());
-    REQUIRE(msg.total_size() == msg.llarp::routing::IMessage::total_size());
+    REQUIRE(msg.T.total_size() == llarp::routing::MessageView{msg.T}.total_size());
+    REQUIRE(msg.total_size() == llarp::routing::MessageView{msg}.total_size());
   }
 
   SECTION("all optional fields populated")
@@ -60,8 +60,8 @@ TEST_CASE("PathTransferMessage and ProtocolFrame total_size matches BEncode", "[
     msg.T.R = 42;
     msg.T.T.Fill(0x99);
     msg.T.Z.Fill(0xaa);
-    REQUIRE(msg.T.total_size() == msg.T.llarp::routing::IMessage::total_size());
-    REQUIRE(msg.total_size() == msg.llarp::routing::IMessage::total_size());
+    REQUIRE(msg.T.total_size() == llarp::routing::MessageView{msg.T}.total_size());
+    REQUIRE(msg.total_size() == llarp::routing::MessageView{msg}.total_size());
   }
 }
 
@@ -204,7 +204,7 @@ namespace
     }
 
     llarp::runtime::Task<bool>
-    HandleDHTMessage(const llarp::dht::IMessage&, llarp::AbstractRouter*) override
+    HandleDHTMessage(const llarp::dht::Message&, llarp::AbstractRouter*) override
     {
       co_return false;
     }

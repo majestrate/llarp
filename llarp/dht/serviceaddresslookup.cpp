@@ -38,7 +38,7 @@ namespace llarp::dht
   void
   ServiceAddressLookup::Start(const TXOwner& peer)
   {
-    parent->DHTSendTo(peer.node.Router(), new FindIntroMessage(peer.txid, location, relayOrder));
+    parent->DHTSendTo(peer.node.Router(), FindIntroMessage(peer.txid, location, relayOrder));
   }
 
   runtime::Task<void>
@@ -56,7 +56,7 @@ namespace llarp::dht
       valuesFound.clear();
       valuesFound.emplace_back(found);
     }
-    parent->DHTSendTo(whoasked.node.Router(), new GotIntroMessage(valuesFound, whoasked.txid));
+    parent->DHTSendTo(whoasked.node.Router(), GotIntroMessage(valuesFound, whoasked.txid));
     co_return;
   }
 }  // namespace llarp::dht

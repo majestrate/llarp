@@ -3,6 +3,7 @@
 #include <llarp/messages/relay_status.hpp>
 
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/link/session.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/transit_hop.hpp>
@@ -407,7 +408,7 @@ namespace llarp
   }
 
   LR_CommitMessage::LR_CommitMessage(std::array<EncryptedFrame, 8> _frames)
-      : ILinkMessage(), frames(std::move(_frames))
+      : LinkMessageHeader(), frames(std::move(_frames))
   {}
 
   const char*

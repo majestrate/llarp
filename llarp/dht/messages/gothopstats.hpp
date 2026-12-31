@@ -1,7 +1,7 @@
 #pragma once
 
 #include <llarp/crypto/types.hpp>
-#include <llarp/dht/message.hpp>
+#include <llarp/dht/message_header.hpp>
 #include <llarp/profiling.hpp>
 #include <llarp/router_id.hpp>
 
@@ -9,7 +9,7 @@
 
 namespace llarp::dht
 {
-  struct GotHopStatsMessage final : public IMessage
+  struct GotHopStatsMessage final : public MessageHeader
   {
     explicit GotHopStatsMessage(const Key_t& from);
 
@@ -23,10 +23,6 @@ namespace llarp::dht
     /// Verify the reply signature against the claimed answerer identity.
     bool
     Verify() const;
-
-    runtime::Task<bool>
-    HandleMessage(
-        llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const override;
 
     RouterID answerer;
     std::vector<HopStatsRecord> records;

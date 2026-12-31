@@ -1,23 +1,21 @@
 #pragma once
 
 #include <llarp/dht/message.hpp>
-#include <llarp/routing/message.hpp>
+#include <llarp/routing/message_header.hpp>
 
 #include <vector>
 
 namespace llarp::routing
 {
-  struct DHTMessage final : public IMessage
+  struct DHTMessage final : public MessageHeader
   {
-    std::vector<llarp::dht::IMessage::Ptr_t> M;
+    std::vector<llarp::dht::Message> M;
     uint64_t V = 0;
 
-    ~DHTMessage() override = default;
-
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
 
     void
-    Clear() override;
+    Clear();
   };
 }  // namespace llarp::routing

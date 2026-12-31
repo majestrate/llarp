@@ -1,16 +1,16 @@
 #pragma once
 
-#include <llarp/dht/message.hpp>
+#include <llarp/dht/message_header.hpp>
 #include <llarp/service/intro_set.hpp>
-#include <llarp/util/copy_or_nullptr.hpp>
 
-#include <vector>
+#include <memory>
 #include <optional>
+#include <vector>
 
 namespace llarp::dht
 {
   /// acknowledgement to PublishIntroMessage or reply to FindIntroMessage
-  struct GotIntroMessage : public IMessage
+  struct GotIntroMessage final : public MessageHeader
   {
     /// the found introsets
     std::vector<service::EncryptedIntroSet> found;
@@ -18,29 +18,22 @@ namespace llarp::dht
     uint64_t txid = 0;
     /// the key of a router closer in keyspace if iterative lookup
     std::optional<Key_t> closer;
+    bool relayed = false;
 
-    GotIntroMessage(const Key_t& from);
+    explicit GotIntroMessage(const Key_t& from, bool relayed_ = false);
 
     GotIntroMessage(const GotIntroMessage& other);
+    GotIntroMessage(GotIntroMessage&&) noexcept = default;
+    GotIntroMessage&
+    operator=(const GotIntroMessage&) = default;
+    GotIntroMessage&
+    operator=(GotIntroMessage&&) noexcept = default;
 
     /// for iterative reply
     GotIntroMessage(const Key_t& from, const Key_t& _closer, uint64_t _txid);
 
     /// for recursive reply
     GotIntroMessage(std::vector<service::EncryptedIntroSet> results, uint64_t txid);
-
-    ~GotIntroMessage() override = default;
-
-    runtime::Task<bool>
-    HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;
-  };
-
-  struct RelayedGotIntroMessage final : public GotIntroMessage
-  {
-    RelayedGotIntroMessage();
-
-    runtime::Task<bool>
-    HandleMessage(llarp_dht_context* ctx, std::vector<IMessage::Ptr_t>& replies) const override;
   };
 
   using GotIntroMessage_constptr = std::shared_ptr<const GotIntroMessage>;

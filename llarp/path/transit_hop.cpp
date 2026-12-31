@@ -157,14 +157,14 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  TransitHop::SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r)
+  TransitHop::SendRoutingMessage(routing::MessageView msg, AbstractRouter* r)
   {
     return SendRoutingMessageWithFlags(msg, r, 0);
   }
 
   runtime::Task<bool>
   TransitHop::SendRoutingMessageWithFlags(
-      const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags)
+      routing::MessageView msg, AbstractRouter* r, byte_t tunnel_flags)
   {
     if (!IsEndpoint(r->PublicKey()))
       return runtime::make_ready_task(false);
@@ -768,7 +768,7 @@ namespace llarp::path
             }
             co_return;
           }
-          std::vector<const ILinkMessage*> batch;
+          std::vector<LinkMessageView> batch;
           batch.reserve(msgs.size());
           for (const auto& msg : msgs)
           {
@@ -778,7 +778,7 @@ namespace llarp::path
                 msg.X.size(),
                 info.downstream,
                 info.upstream);
-            batch.push_back(&msg);
+            batch.emplace_back(msg);
           }
           co_await r->QueueManyToOrQueue(info.upstream, batch);
         });
@@ -790,7 +790,7 @@ namespace llarp::path
     auto self = shared_from_this();
     auto& actor = owningActor();
     auto run = [this, msgs = std::move(msgs), r]() mutable -> runtime::Task<void> {
-      std::vector<const ILinkMessage*> batch;
+      std::vector<LinkMessageView> batch;
       batch.reserve(msgs.size());
       for (const auto& msg : msgs)
       {
@@ -800,7 +800,7 @@ namespace llarp::path
             msg.X.size(),
             info.upstream,
             info.downstream);
-        batch.push_back(&msg);
+        batch.emplace_back(msg);
       }
       co_await r->QueueManyToOrQueue(info.downstream, batch);
     };
@@ -813,7 +813,7 @@ namespace llarp::path
   /// this is where a DHT message is handled at the end of a path, that is,
   /// where a SNode receives a DHT message from a client along a path.
   runtime::Task<bool>
-  TransitHop::HandleDHTMessage(const llarp::dht::IMessage& msg, AbstractRouter* r)
+  TransitHop::HandleDHTMessage(const llarp::dht::Message& msg, AbstractRouter* r)
   {
     co_return co_await r->dht()->impl->RelayRequestForPath(info.rxID, msg);
   }
