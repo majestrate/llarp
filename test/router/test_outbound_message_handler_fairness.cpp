@@ -1710,3 +1710,40 @@ TEST_CASE_METHOD(
   CHECK(bulkAIdx > ackIdx);
   CHECK(sawB);
 }
+
+TEST_CASE(
+    "OutboundMessageHandler stopActor safely clears state on a running shared actor",
+    "[router][outbound]")
+{
+  OMHTestFixture fx;
+  // Shared actor stays running throughout stopActor().
+  llarp::runtime::Actor sharedActor;
+  sharedActor.start("test-omh-shared");
+
+  llarp::OutboundMessageHandler omh;
+  omh.Init(&fx.router, &sharedActor);
+  omh.startActor();
+
+  llarp::PathID_t pid{};
+  llarp::Randomize(pid);
+  const auto msg = MakeRelayMsg(pid, 128, 0);
+
+  std::promise<llarp::SendStatus> statusProm;
+  auto statusFut = statusProm.get_future();
+  sharedActor.dispatch(
+      [&omh, id = fx.peer.id(), msg, &statusProm]() -> llarp::runtime::Task<void> {
+        const auto st = co_await omh.QueueMessage(id, msg);
+        statusProm.set_value(st);
+      });
+  llarp::test::wait_idle(sharedActor);
+
+  // Calling stopActor() from a non-actor thread while sharedActor is still running must
+  // hop onto sharedActor, clear state, and resolve any pending waiter cleanly.
+  REQUIRE_NOTHROW(omh.stopActor());
+  REQUIRE(statusFut.wait_for(5s) == std::future_status::ready);
+  const auto st = statusFut.get();
+  CHECK((st == llarp::SendStatus::NoLink or st == llarp::SendStatus::Success));
+  CHECK(sharedActor.running());
+
+  sharedActor.stop();
+}

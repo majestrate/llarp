@@ -549,11 +549,8 @@ namespace llarp::path
   void
   TransitWorker::TriggerGather()
   {
-    if (not m_GatherScheduled.exchange(true, std::memory_order_seq_cst))
-    {
-      const bool need_defer = m_Actor.on_actor();
-      m_Actor.dispatch([this, need_defer] { return GatherLoop(need_defer); });
-    }
+    const bool need_defer = m_Actor.on_actor();
+    m_Actor.dispatch_once(m_GatherScheduled, [this, need_defer] { return GatherLoop(need_defer); });
   }
 
   runtime::Task<void>
