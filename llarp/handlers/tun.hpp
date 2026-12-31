@@ -6,6 +6,7 @@
 #include <llarp/handlers/tun_exit.hpp>
 #include <llarp/handlers/tun_netif.hpp>
 #include <llarp/handlers/tun_rx.hpp>
+#include <llarp/handlers/tun_tx.hpp>
 #include <llarp/endpoint_base.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/ip.hpp>
@@ -255,6 +256,7 @@ namespace llarp::handlers
     TunExitRouter m_Exit;
     TunNetIf m_NetIfState;
     TunRX m_RX;
+    TunTX m_TX;
 
    private:
     /// given an ip address that is not mapped locally find the address it shall be forwarded to
@@ -281,41 +283,14 @@ namespace llarp::handlers
         query.AddNXReply();
     }
 
-    struct PendingExitSend
-    {
-      std::deque<net::IPPacket> packets;
-      bool bringRoutePokerUp = false;
-    };
-
-    struct PendingEnsureSend
-    {
-      net::IPPacket pkt;
-      service::ProtocolType type;
-      net::ipv6addr_t dst;
-    };
-
-    static constexpr size_t MaxPendingPacketsPerDest = 256;
-
     static runtime::Task<void>
     ResetDNSModeOnLoop(EventLoop_ptr loop, AbstractRouter* router);
 
     runtime::Task<void>
     DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query);
 
-    runtime::Task<void>
-    SendPacketToExitAsync(service::Address addr);
-
-    runtime::Task<void>
-    EnsureAndSendPacketAsync(std::variant<service::Address, RouterID> to);
-
     /// how long to wait for path alignment
     llarp_time_t m_PathAlignmentTimeout;
-
-    thread::Queue<net::IPPacket> m_PendingUserPackets{1024};
-
-    std::unordered_map<service::Address, PendingExitSend> m_PendingExitSends;
-    std::unordered_map<std::variant<service::Address, RouterID>, std::deque<PendingEnsureSend>>
-        m_PendingEnsureSends;
 
     /// dns subsystem for this endpoint
     std::shared_ptr<dns::Server> m_DNS;
@@ -325,13 +300,8 @@ namespace llarp::handlers
     void
     QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt);
 
-    runtime::Task<void>
-    DrainUserPacketsAsync(std::shared_ptr<vpn::PacketRouter> pkt_router);
-
     /// for raw packet dns
     std::shared_ptr<vpn::I_Packet_IO> m_RawDNS;
-
-    std::atomic<bool> m_UserPacketDrainScheduled{false};
 
    protected:
     std::shared_ptr<service::Endpoint> m_Endpoint;

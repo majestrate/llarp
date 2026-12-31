@@ -310,6 +310,7 @@ add_library(lokinet-flow-layer
   handlers/tun_netif.cpp
   handlers/tun_rx.cpp
   handlers/tun_service_adapter.cpp
+  handlers/tun_tx.cpp
   service/name.cpp
   service/address.cpp
   service/async_key_exchange.cpp

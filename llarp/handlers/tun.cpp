@@ -945,39 +945,7 @@ namespace llarp::handlers
   void
   TunEndpoint::QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt)
   {
-    m_PendingUserPackets.tryPushBack(std::move(pkt));
-    if (not m_UserPacketDrainScheduled.exchange(true, std::memory_order_seq_cst))
-    {
-      auto& ownActor = actor();
-      ownActor.dispatch(
-          [weak = weak_from_this(),
-           router = std::move(pkt_router)]() mutable -> runtime::Task<void> {
-            auto self = weak.lock();
-            if (not self)
-              co_return;
-            co_await self->DrainUserPacketsAsync(std::move(router));
-          });
-    }
-  }
-
-  runtime::Task<void>
-  TunEndpoint::DrainUserPacketsAsync(std::shared_ptr<vpn::PacketRouter> pkt_router)
-  {
-    auto self = shared_from_this();
-    auto& ownActor = actor();
-    co_await ownActor.invoke([this, &pkt_router]() {
-      while (true)
-      {
-        while (auto maybe = m_PendingUserPackets.tryPopFront())
-          pkt_router->HandleIPPacket(std::move(*maybe));
-
-        m_UserPacketDrainScheduled.store(false, std::memory_order_seq_cst);
-        if (m_PendingUserPackets.empty())
-          return;
-        if (m_UserPacketDrainScheduled.exchange(true, std::memory_order_seq_cst))
-          return;
-      }
-    });
+    m_TX.QueueIPPacket(actor(), weak_from_this(), std::move(pkt_router), std::move(pkt));
   }
 
   runtime::Task<void>
@@ -1081,228 +1049,28 @@ namespace llarp::handlers
   void
   TunEndpoint::HandleGotUserPacket(net::IPPacket pkt)
   {
-    auto& ownActor = actor();
-    net::ipv6addr_t dst, src;
-    if (pkt.IsV4())
-    {
-      dst = pkt.dst4to6();
-      src = pkt.src4to6();
-    }
-    else
-    {
-      dst = pkt.dstv6();
-      src = pkt.srcv6();
-    }
-
-    if (m_Endpoint->Exit().enabled and pkt.IsV4())
-    {
-      dst = net::ExpandV4(net::TruncateV6(dst));
-    }
-    auto itr = m_AddrMap.ipToAddr.find(dst);
-    if (itr == m_AddrMap.ipToAddr.end())
-    {
-      service::Address addr{};
-
-      if (auto maybe = ObtainExitAddressFor(dst))
-        addr = *maybe;
-      else
-      {
-        // send icmp unreachable as we dont have any exits for this ip
-        if (const auto icmp = pkt.MakeICMPUnreachable())
-          HandleWriteIPPacket(icmp->ConstBuffer(), dst, src, 0);
-
-        return;
-      }
-      const bool bringRoutePokerUp = not m_Endpoint->HasFlowToService(addr);
-      pkt.ZeroSourceAddress();
-      MarkAddressOutbound(addr);
-      auto [pending_itr, started] = m_PendingExitSends.try_emplace(addr);
-      pending_itr->second.bringRoutePokerUp =
-          pending_itr->second.bringRoutePokerUp or bringRoutePokerUp;
-      if (pending_itr->second.packets.size() >= MaxPendingPacketsPerDest)
-        pending_itr->second.packets.pop_front();
-      pending_itr->second.packets.emplace_back(std::move(pkt));
-      if (started)
-      {
-        ownActor.dispatch([weak = weak_from_this(), addr]() -> runtime::Task<void> {
-          auto self = weak.lock();
-          if (not self)
-            co_return;
-          co_await self->SendPacketToExitAsync(addr);
+    m_TX.HandleGotUserPacket(
+        std::move(pkt),
+        *m_Endpoint,
+        m_AddrMap,
+        weak_from_this(),
+        TunTX::Callbacks{
+            .name = [this]() { return Name(); },
+            .alignmentTimeout = [this]() { return PathAlignmentTimeout(); },
+            .obtainExitAddress =
+                [this](const net::ipv6addr_t& ip) { return ObtainExitAddressFor(ip); },
+            .writeICMPUnreachable =
+                [this](
+                    std::span<const byte_t> buf,
+                    const net::ipv6addr_t& dst,
+                    const net::ipv6addr_t& src) { HandleWriteIPPacket(buf, dst, src, 0); },
+            .sendToOrQueue =
+                [this](
+                    service::ConvoTag tag,
+                    std::vector<byte_t>& payload,
+                    service::ProtocolType type) { return SendToOrQueue(tag, payload, type); },
+            .markIPActive = [this](const net::ipv6addr_t& ip) { MarkIPActive(ip); },
         });
-      }
-      return;
-    }
-    std::variant<service::Address, RouterID> to;
-    service::ProtocolType type;
-    if (m_AddrMap.IsSNode(itr->second))
-    {
-      to = RouterID{itr->second};
-      type = service::ProtocolType::TrafficV4;
-    }
-    else
-    {
-      to = service::Address{itr->second};
-      type = m_Endpoint->Exit().enabled and src != m_AddrMap.ourIP and src != m_AddrMap.ourIPv6
-          ? service::ProtocolType::Exit
-          : pkt.ServiceProtocol();
-    }
-
-    // prepare packet for insertion into network
-    // this includes clearing IP addresses, recalculating checksums, etc
-    // this does not happen for exits because the point is they don't rewrite addresses
-    if (type != service::ProtocolType::Exit)
-    {
-      if (pkt.IsV4())
-        pkt.UpdateIPv4Address({0}, {0});
-      else
-        pkt.UpdateIPv6Address({0}, {0});
-    }
-    // try sending it on an existing convotag
-    // this succeds for inbound convos, probably.
-    if (auto maybe = GetBestConvoTagFor(to))
-    {
-      auto raw = pkt.steal();
-      if (SendToOrQueue(*maybe, raw, type))
-      {
-        MarkIPActive(dst);
-        return;
-      }
-      pkt = net::IPPacket{std::move(raw)};
-    }
-    // try establishing a path to this guy
-    // will fail if it's an inbound convo
-    auto [pending_itr, started] = m_PendingEnsureSends.try_emplace(to);
-    if (pending_itr->second.size() >= MaxPendingPacketsPerDest)
-      pending_itr->second.pop_front();
-    pending_itr->second.push_back(PendingEnsureSend{std::move(pkt), type, dst});
-    if (started)
-    {
-      ownActor.dispatch([weak = weak_from_this(), to]() -> runtime::Task<void> {
-        auto self = weak.lock();
-        if (not self)
-          co_return;
-        co_await self->EnsureAndSendPacketAsync(to);
-      });
-    }
-  }
-
-  runtime::Task<void>
-  TunEndpoint::SendPacketToExitAsync(service::Address addr)
-  {
-    auto self = shared_from_this();
-    const bool ensured =
-        (co_await m_Endpoint->EnsurePathToService(addr, PathAlignmentTimeout())) != nullptr;
-    auto& ownActor = actor();
-
-    auto findReadySession = [this, &addr]() -> service::OutboundContext* {
-      auto [first, last] = m_Endpoint->SessionState().remoteSessions.equal_range(addr);
-      for (auto itr = first; itr != last; ++itr)
-      {
-        if (itr->second and itr->second->ReadyToSend())
-          return itr->second.get();
-      }
-      return nullptr;
-    };
-
-    std::optional<PendingExitSend> pending;
-    co_await ownActor.invoke([this, &addr, ensured, &pending, &findReadySession]() {
-      auto itr = m_PendingExitSends.find(addr);
-      if (itr == m_PendingExitSends.end())
-        return;
-      auto taken = std::move(itr->second);
-      m_PendingExitSends.erase(itr);
-      if (not ensured)
-      {
-        log::warning(
-            logcat,
-            "cannot ensure path to exit {} so we drop {} packets",
-            addr,
-            taken.packets.size());
-        return;
-      }
-      if (taken.bringRoutePokerUp)
-      {
-        pending = std::move(taken);
-        return;
-      }
-      auto* live_ctx = findReadySession();
-      if (not live_ctx)
-      {
-        log::warning(
-            logcat,
-            "exit session to {} gone before sending, dropping {} packets",
-            addr,
-            taken.packets.size());
-        return;
-      }
-      for (auto& pkt : taken.packets)
-        live_ctx->SendPacketToRemote(pkt.steal(), service::ProtocolType::Exit);
-    });
-    if (not pending)
-      co_return;
-
-    co_await Router()->routePoker()->Up();
-    co_await ownActor.invoke([&addr, &pending, &findReadySession]() {
-      auto* live_ctx = findReadySession();
-      if (not live_ctx)
-      {
-        log::warning(
-            logcat,
-            "exit session to {} gone after RoutePoker::Up(), dropping {} packets",
-            addr,
-            pending->packets.size());
-        return;
-      }
-      for (auto& pkt : pending->packets)
-        live_ctx->SendPacketToRemote(pkt.steal(), service::ProtocolType::Exit);
-    });
-  }
-
-  runtime::Task<void>
-  TunEndpoint::EnsureAndSendPacketAsync(std::variant<service::Address, RouterID> to)
-  {
-    auto self = shared_from_this();
-    auto maybe = co_await m_Endpoint->EnsurePathTo(to, PathAlignmentTimeout());
-    auto& ownActor = actor();
-    co_await ownActor.invoke([this, &to, &maybe]() {
-      auto itr = m_PendingEnsureSends.find(to);
-      if (itr == m_PendingEnsureSends.end())
-        return;
-      auto queue = std::move(itr->second);
-      m_PendingEnsureSends.erase(itr);
-      if (not maybe)
-        maybe = GetBestConvoTagFor(to);
-      if (not maybe)
-      {
-        var::visit(
-            [this, count = queue.size()](auto&& addr) {
-              log::warning(
-                  logcat,
-                  "{} failed to ensure path to {} no convo tag found, dropping {} packets",
-                  Name(),
-                  addr,
-                  count);
-            },
-            to);
-        return;
-      }
-      for (auto& item : queue)
-      {
-        if (SendToOrQueue(*maybe, item.pkt.steal(), item.type))
-        {
-          MarkIPActive(item.dst);
-        }
-        else
-        {
-          var::visit(
-              [this](auto&& addr) {
-                log::warning(logcat, "{} failed to send to {}, SendToOrQueue failed", Name(), addr);
-              },
-              to);
-        }
-      }
-    });
   }
 
   bool
