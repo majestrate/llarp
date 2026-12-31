@@ -341,6 +341,7 @@ add_library(lokinet-flow-layer
   service/lookup.cpp
   service/name.cpp
   service/outbound_context.cpp
+  service/outbound_handshake.cpp
   service/outbound_intro_lookup.cpp
   service/outbound_intro_selector.cpp
   service/pendingbuffer.cpp

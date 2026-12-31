@@ -1,6 +1,5 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/outbound_context.hpp>
-#include <llarp/service/async_key_exchange.hpp>
 #include <llarp/service/endpoint.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/service/endpoint_util.hpp>
@@ -253,78 +252,50 @@ namespace llarp::service
   void
   OutboundContext::AsyncGenIntro(std::span<const byte_t> payload, ProtocolType t)
   {
-    if (generatedIntro)
-    {
-      log::warning(logcat, "{} dropping packet as we are not fully handshaked right now", Name());
-      return;
-    }
-    if (remoteIntro.router.IsZero())
-    {
-      log::warning(logcat, "{} dropping intro frame we have no intro ready yet", Name());
-      return;
-    }
-
-    auto path = GetPathByRouter(remoteIntro.router);
-    if (path == nullptr)
-    {
-      log::error(
-          logcat, "{} has no path to {} when we should have had one", Name(), remoteIntro.router);
-      return;
-    }
-    auto frame = std::make_shared<ProtocolFrame>();
-    frame->Clear();
-    auto ex = std::make_shared<AsyncKeyExchange>(
-        m_Endpoint->Loop(),
-        remoteIdent,
-        m_Endpoint->GetIdentity(),
-        m_Intros.currentIntroSet.sntrupKey,
-        remoteIntro,
+    auto path =
+        remoteIntro.router.IsZero() ? path::Path_ptr{} : GetPathByRouter(remoteIntro.router);
+    m_Handshake.AsyncGenIntro(
+        payload,
+        t,
+        m_Endpoint,
         m_DataHandler,
+        remoteIdent,
+        m_Intros.currentIntroSet,
+        remoteIntro,
         currentConvoTag,
-        t);
-
-    ex->msg.PutBuffer(payload);
-    ex->msg.introReply = path->intro;
-    frame->F = ex->msg.introReply.pathID;
-    frame->R = 0;
-    generatedIntro = true;
-    if (t == ProtocolType::Auth)
-      m_AuthState = AuthState::Pending;
-    // ensure we have a sender put for this convo tag
-    m_DataHandler->PutSenderFor(currentConvoTag, m_Intros.currentIntroSet.addressKeys, false);
-    // encrypt frame async
-    auto& epActor = m_Endpoint->actor();
-    auto epRef = m_Endpoint->GetSelf();
-    epActor.dispatch(
-        [self = shared_from_this(),
-         ep = std::move(epRef),
-         &epActor,
-         p = std::move(path),
-         keyex = std::move(ex),
-         f = std::move(frame),
-         proto = t]() mutable -> runtime::Task<void> {
-          (void)ep;
-          auto encrypted = co_await keyex->EncryptAsync(self->m_Endpoint->Router(), std::move(f));
-          co_await epActor.invoke(
-              [&encrypted, &self, &p, &proto, &epActor]() -> runtime::Task<void> {
-                if (not encrypted or not self->Send(std::move(encrypted), p))
-                {
-                  self->generatedIntro = false;
-                  if (proto == ProtocolType::Auth)
-                    self->FailPendingAuth(
-                        AuthResult{
-                            .code = AuthResultCode::eAuthFailed,
-                            .reason = "failed to send auth intro"});
-                  co_return;
-                }
-                co_await self->m_Endpoint->Loop()->sleep(self->remoteIntro.latency, epActor);
-                if (not epActor.on_actor())
-                  co_return;
-                self->sentIntro = true;
-              });
+        std::move(path),
+        Name(),
+        shared_from_this(),
+        [this](std::shared_ptr<ProtocolFrame> f, path::Path_ptr p) {
+          return Send(std::move(f), std::move(p));
         });
+  }
 
-    log::info(logcat, "{} send intro frame T={}", Name(), currentConvoTag);
+  bool
+  OutboundContext::AwaitingAuth() const noexcept
+  {
+    return m_Handshake.AwaitingAuth();
+  }
+
+  void
+  OutboundContext::ResolveAuth(AuthResult result)
+  {
+    m_Handshake.ResolveAuth(std::move(result));
+  }
+
+  void
+  OutboundContext::FailPendingAuth(AuthResult result)
+  {
+    m_Handshake.FailPendingAuth(std::move(result));
+  }
+
+  runtime::Task<AuthResult>
+  OutboundContext::AsyncSendAuth()
+  {
+    co_return co_await m_Handshake.AsyncSendAuth(
+        m_Endpoint, remoteIdent.Addr(), [this](std::span<const byte_t> data, ProtocolType proto) {
+          AsyncGenIntro(data, proto);
+        });
   }
 
   std::string
@@ -513,13 +484,13 @@ namespace llarp::service
   bool
   OutboundContext::IntroSent() const
   {
-    return sentIntro;
+    return m_Handshake.IntroSent();
   }
 
   bool
   OutboundContext::IntroGenerated() const
   {
-    return generatedIntro;
+    return m_Handshake.IntroGenerated();
   }
 
   bool

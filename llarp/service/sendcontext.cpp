@@ -400,45 +400,6 @@ namespace llarp::service
     (void)epRef;
   }
 
-  runtime::Task<AuthResult>
-  SendContext::AsyncSendAuth()
-  {
-    auto completedResult = [this]() -> AuthResult {
-      if (m_AuthResult)
-        return *m_AuthResult;
-      return AuthResult{
-          .code = m_AuthState == AuthState::Accepted ? AuthResultCode::eAuthAccepted
-                                                     : AuthResultCode::eAuthRejected,
-          .reason = "auth completed"};
-    };
-
-    if (m_AuthState == AuthState::Accepted or m_AuthState == AuthState::Rejected)
-      co_return completedResult();
-
-    if (m_AuthState == AuthState::None)
-    {
-      const auto maybe = m_Endpoint->MaybeGetAuthInfoForEndpoint(remoteIdent.Addr());
-      if (not maybe)
-        co_return AuthResult{.code = AuthResultCode::eAuthAccepted, .reason = "no auth needed"};
-      if (IntroGenerated())
-        co_return AuthResult{
-            .code = AuthResultCode::eAuthFailed, .reason = "intro already generated without auth"};
-      const std::span<const byte_t> authdata{
-          reinterpret_cast<const byte_t*>(maybe->token.data()), maybe->token.size()};
-      // Initiate auth before registering a waiter so a synchronous completion updates
-      // m_AuthState/m_AuthResult without re-entrantly resuming this coroutine frame.
-      AsyncGenIntro(authdata, ProtocolType::Auth);
-      if (m_AuthState == AuthState::Accepted or m_AuthState == AuthState::Rejected)
-        co_return completedResult();
-      if (m_AuthState == AuthState::None)
-        co_return AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "failed to send auth"};
-    }
-
-    co_return co_await runtime::Waiter<AuthResult>{
-        .resolvers = m_AuthResolvers,
-        .resolver = {.status = {.code = AuthResultCode::eAuthFailed, .reason = "unknown reason"}}};
-  }
-
   void
   SendContext::AsyncEncryptAndSendTo(std::vector<std::vector<byte_t>> msgs, ProtocolType protocol)
   {
@@ -475,47 +436,12 @@ namespace llarp::service
     }
   }
 
-  SendContext::~SendContext()
-  {
-    if (not m_AuthResolvers.empty())
-      ResolveAuth(AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "context destroyed"});
-  }
+  SendContext::~SendContext() = default;
 
   std::shared_ptr<void>
   SendContext::SelfRef()
   {
     return {};
-  }
-
-  void
-  SendContext::ResolveAuth(AuthResult result)
-  {
-    if (m_AuthState != AuthState::Accepted and m_AuthState != AuthState::Rejected)
-    {
-      m_AuthState = (result.code == AuthResultCode::eAuthAccepted) ? AuthState::Accepted
-                                                                   : AuthState::Rejected;
-      m_AuthResult = std::move(result);
-    }
-    auto resolvers = std::move(m_AuthResolvers);
-    m_AuthResolvers.clear();
-    const AuthResult cached = m_AuthResult.value_or(
-        AuthResult{
-            .code = m_AuthState == AuthState::Accepted ? AuthResultCode::eAuthAccepted
-                                                       : AuthResultCode::eAuthRejected,
-            .reason = "auth completed"});
-    runtime::broadcast(resolvers, cached);
-  }
-
-  void
-  SendContext::FailPendingAuth(AuthResult result)
-  {
-    if (m_AuthState == AuthState::Accepted or m_AuthState == AuthState::Rejected)
-      return;
-    m_AuthState = AuthState::None;
-    m_AuthResult.reset();
-    auto resolvers = std::move(m_AuthResolvers);
-    m_AuthResolvers.clear();
-    runtime::broadcast(resolvers, result);
   }
 
   bool

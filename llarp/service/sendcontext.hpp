@@ -56,17 +56,6 @@ namespace llarp::service
     path::PathSet* const m_PathSet;
     IDataHandler* const m_DataHandler;
     Endpoint* const m_Endpoint;
-    enum class AuthState : uint8_t
-    {
-      None,
-      Pending,
-      Accepted,
-      Rejected,
-    };
-
-    AuthState m_AuthState = AuthState::None;
-    std::optional<AuthResult> m_AuthResult;
-    std::vector<runtime::Resolver<AuthResult>*> m_AuthResolvers;
     std::atomic<uint64_t> sequenceNo{0};
     llarp_time_t lastGoodSend = 0s;
     const llarp_time_t createdAt;
@@ -103,18 +92,6 @@ namespace llarp::service
     ConvoTag currentConvoTag;
     bool markedBad = false;
 
-    bool
-    AwaitingAuth() const noexcept
-    {
-      return m_AuthState == AuthState::Pending or not m_AuthResolvers.empty();
-    }
-
-    void
-    ResolveAuth(AuthResult result);
-
-    void
-    FailPendingAuth(AuthResult result);
-
     virtual bool
     ShiftIntroduction(bool rebuild = true);
 
@@ -126,9 +103,6 @@ namespace llarp::service
 
     virtual void
     MarkCurrentIntroBad(llarp_time_t now) = 0;
-
-    runtime::Task<AuthResult>
-    AsyncSendAuth();
 
    protected:
     void

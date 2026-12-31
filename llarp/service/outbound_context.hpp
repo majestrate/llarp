@@ -1,6 +1,7 @@
 #pragma once
 
 #include <llarp/path/pathbuilder.hpp>
+#include <llarp/service/outbound_handshake.hpp>
 #include <llarp/service/outbound_intro_lookup.hpp>
 #include <llarp/service/outbound_intro_selector.hpp>
 #include <llarp/service/sendcontext.hpp>
@@ -105,6 +106,18 @@ namespace llarp::service
     void
     AsyncGenIntro(std::span<const byte_t>, ProtocolType t) override;
 
+    bool
+    AwaitingAuth() const noexcept;
+
+    void
+    ResolveAuth(AuthResult result);
+
+    void
+    FailPendingAuth(AuthResult result);
+
+    runtime::Task<AuthResult>
+    AsyncSendAuth();
+
     /// issues a lookup to find the current intro set of the remote service
     void
     UpdateIntroSet() override;
@@ -176,6 +189,7 @@ namespace llarp::service
     const Address addr;
     OutboundIntroSelector m_Intros;
     OutboundIntroLookup m_IntroLookup;
+    OutboundHandshake m_Handshake;
     llarp_time_t m_LastInboundTraffic = 0s;
     llarp_time_t m_LastKeepAliveAt = 0s;
     llarp_time_t m_LastDeadResetAt = 0s;
@@ -183,8 +197,6 @@ namespace llarp::service
     std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
     uint16_t m_BuildFails = 0;
     bool m_GotInboundTraffic = false;
-    bool generatedIntro = false;
-    bool sentIntro = false;
     std::atomic<bool> m_SendScheduled{false};
   };
 
