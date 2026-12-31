@@ -6,6 +6,7 @@
 #include <llarp/path/pathbuilder.hpp>
 #include <llarp/routing/transfer_traffic_message.hpp>
 #include <llarp/constants/path.hpp>
+#include <llarp/runtime/waiter.hpp>
 #include <llarp/vpn/i_packet_sink.hpp>
 
 #include <coroutine>
@@ -113,8 +114,7 @@ namespace llarp::exit
     struct ReadyWaiter
     {
       BaseSession& owner;
-      BaseSession_ptr session{};
-      std::coroutine_handle<> handle{};
+      runtime::Resolver<BaseSession_ptr> resolver{};
 
       bool
       await_ready() const noexcept;
