@@ -58,10 +58,9 @@ namespace llarp
     if (not m_Actor.running())
       return;
     m_PumpDirty.store(true, std::memory_order_seq_cst);
-    if (m_PumpScheduled.exchange(true, std::memory_order_seq_cst))
-      return;
     const bool need_defer = m_Actor.on_actor();
-    m_Actor.dispatch([this, need_defer] { return RunScheduledPump(need_defer); });
+    m_Actor.dispatch_once(
+        m_PumpScheduled, [this, need_defer] { return RunScheduledPump(need_defer); });
   }
 
   runtime::Task<void>

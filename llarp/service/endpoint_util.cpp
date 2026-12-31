@@ -105,7 +105,6 @@ namespace llarp::service
     auto itr = remoteSessions.begin();
     while (itr != remoteSessions.end())
     {
-      toTick.push_back(itr->second);
       if (itr->second->Pump(now))
       {
         log::info(
@@ -120,6 +119,7 @@ namespace llarp::service
       }
       else
       {
+        toTick.push_back(itr->second);
         ++itr;
       }
     }

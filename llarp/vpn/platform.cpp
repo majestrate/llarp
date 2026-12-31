@@ -2,6 +2,7 @@
 #include <llarp/vpn/platform.hpp>
 #include <cerrno>
 #include <cstdint>
+#include <mutex>
 #include <stdexcept>
 #include <system_error>
 #include <queue>
@@ -30,12 +31,18 @@ namespace llarp::vpn
 
   class DummyInterface : public NetworkInterface
   {
+    std::mutex m_Mutex;
     std::queue<net::IPPacket> m_GottenPackets;
     std::array<int, 2> m_PipeFD{-1, -1};
 
    public:
     DummyInterface(InterfaceInfo info) : NetworkInterface{std::move(info)}
     {}
+
+    ~DummyInterface() override
+    {
+      Stop();
+    }
 
     void
     Start() override
@@ -107,10 +114,18 @@ namespace llarp::vpn
       // reply to icmp ping.
       auto pkt = net::IPPacket::make_icmp_reply(_pkt);
 
+      {
+        std::scoped_lock lock{m_Mutex};
+        m_GottenPackets.emplace(std::move(pkt));
+      }
       byte_t x{};
       if (::write(m_PipeFD[1], &x, sizeof(x)) != sizeof(x))
+      {
+        std::scoped_lock lock{m_Mutex};
+        if (not m_GottenPackets.empty())
+          m_GottenPackets.pop();
         return false;
-      m_GottenPackets.emplace(std::move(pkt));
+      }
 
       return true;
     }
@@ -119,6 +134,7 @@ namespace llarp::vpn
     ReadNextPacket() override
     {
       net::IPPacket pkt{};
+      std::scoped_lock lock{m_Mutex};
       if (not m_GottenPackets.empty())
       {
         byte_t x{};

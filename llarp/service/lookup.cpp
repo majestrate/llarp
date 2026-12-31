@@ -14,12 +14,18 @@ namespace llarp
 namespace llarp::service
 {
   IServiceLookup::IServiceLookup(
-      ILookupHolder* p, runtime::Actor& actor, uint64_t tx, std::string n, llarp_time_t timeout)
+      ILookupHolder* p,
+      runtime::Actor& actor,
+      uint64_t tx,
+      std::string n,
+      llarp_time_t timeout,
+      LookupResponse_t timeoutResponse)
       : txid(tx)
       , name(std::move(n))
       , m_Actor{actor}
       , m_created{time_now_ms()}
       , m_timeout{timeout}
+      , m_TimeoutResponse{std::move(timeoutResponse)}
       , m_State{std::make_shared<ResponseState>(&actor)}
   {
     p->PutLookup(this, tx);
@@ -157,7 +163,7 @@ namespace llarp::service
   LookupResponse_t
   IServiceLookup::TimeoutResponse() const
   {
-    return std::set<EncryptedIntroSet>{};
+    return m_TimeoutResponse;
   }
 
 }  // namespace llarp::service

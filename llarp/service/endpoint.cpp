@@ -89,8 +89,8 @@ namespace llarp::service
     OverheadStats m_Overhead{};
     std::atomic<bool> m_PumpFlushScheduled{false};
     std::atomic<bool> m_PumpFlushDirty{false};
-    mutable runtime::Actor m_Actor;
     EndpointPathBuilder m_Paths;
+    mutable runtime::Actor m_Actor;
 
     Impl(Endpoint& owner, AbstractRouter& r)
         : m_router{r}
@@ -943,6 +943,7 @@ namespace llarp::service
 
   Endpoint::~Endpoint()
   {
+    m_Impl->m_Actor.stop();
     m_Impl->m_Alive.reset();
     m_Impl->m_RouterLookups.CancelAll();
     m_Impl->m_LNS.CancelAll();
@@ -1165,7 +1166,8 @@ namespace llarp::service
     ShortHash namehash;
 
     LookupNameJob(Endpoint* parent, uint64_t id, std::string lnsName)
-        : IServiceLookup(parent, parent->actor(), id, std::move(lnsName))
+        : IServiceLookup(
+              parent, parent->actor(), id, std::move(lnsName), 10s, std::optional<Address>{})
     {
       CryptoManager::instance()->shorthash(
           namehash,
@@ -1190,13 +1192,6 @@ namespace llarp::service
         co_return std::nullopt;
       auto resp = co_await std::move(wait);
       co_return std::get<std::optional<Address>>(resp);
-    }
-
-   protected:
-    LookupResponse_t
-    TimeoutResponse() const override
-    {
-      return std::optional<Address>{std::nullopt};
     }
   };
 
@@ -1893,7 +1888,15 @@ namespace llarp::service
     });
     if (not inserted)
       co_return {};
-    co_await runtime::gather(m_Impl->m_Actor, std::move(lookups));
+    try
+    {
+      co_await runtime::gather(m_Impl->m_Actor, std::move(lookups));
+    }
+    catch (const std::exception& e)
+    {
+      log::warning(
+          logcat, "{} parallel introset lookup failed for {}: {}", Name(), remote, e.what());
+    }
     co_await m_Impl->m_Actor.invoke([this, &foundPtr, &remote]() {
       if (foundPtr->empty())
         m_Impl->m_IntroLookups.RemoveFilter(remote);
@@ -2191,9 +2194,13 @@ namespace llarp::service
     auto pkt = std::make_shared<net::IPPacket>();
     if (!pkt->Load(buf))
       return false;
-    m_Impl->m_Actor.dispatch([this, addr, pkt = std::move(pkt), t]() mutable {
-      return SendToSNodeAsync(addr, std::move(pkt), t);
-    });
+    m_Impl->m_Actor.dispatch(
+        [weak = GetWeak(), this, addr, pkt = std::move(pkt), t]() mutable -> runtime::Task<void> {
+          auto keepalive = weak.lock();
+          if (not keepalive)
+            co_return;
+          co_await SendToSNodeAsync(addr, std::move(pkt), t);
+        });
     return true;
   }
 
@@ -2206,9 +2213,13 @@ namespace llarp::service
     auto pkt = std::make_shared<net::IPPacket>(std::move(buf));
     if (pkt->empty())
       return false;
-    m_Impl->m_Actor.dispatch([this, addr, pkt = std::move(pkt), t]() mutable {
-      return SendToSNodeAsync(addr, std::move(pkt), t);
-    });
+    m_Impl->m_Actor.dispatch(
+        [weak = GetWeak(), this, addr, pkt = std::move(pkt), t]() mutable -> runtime::Task<void> {
+          auto keepalive = weak.lock();
+          if (not keepalive)
+            co_return;
+          co_await SendToSNodeAsync(addr, std::move(pkt), t);
+        });
     return true;
   }
 

@@ -262,6 +262,9 @@ namespace llarp
     void
     PumpImpl();
 
+    void
+    ClearActorState();
+
     runtime::Task<void>
     RefreshSessionCache(RouterID remote);
 

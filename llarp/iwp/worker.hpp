@@ -141,7 +141,8 @@ namespace llarp::iwp
         std::shared_ptr<Session> session, const EventLoop_ptr& loop, std::vector<Packet_t> pkts);
 
     static runtime::Task<void>
-    DrainDeferredTXAsync(std::shared_ptr<Session> session, EventLoop_ptr loop);
+    DrainDeferredTXAsync(
+        std::shared_ptr<Session> session, std::weak_ptr<LinkLayer> linkWeak, EventLoop_ptr loop);
   };
 
   class DecryptWorker

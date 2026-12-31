@@ -43,6 +43,8 @@ namespace llarp::runtime
           std::conditional_t<is_sized, std::vector<T>, std::deque<T>>>;
 
       std::atomic<size_t> remaining{1};
+      std::atomic<bool> has_exception{false};
+      std::exception_ptr exception{};
       Resolver<bool> resolver{};
       Result_t results{};
       size_t dispatched{0};
@@ -52,22 +54,56 @@ namespace llarp::runtime
       {}
 
       void
-      arrive()
+      capture_exception(std::exception_ptr ex) noexcept
       {
-        if (remaining.fetch_sub(1, std::memory_order_acq_rel) != 1)
+        if (not has_exception.exchange(true, std::memory_order_acq_rel))
+          exception = std::move(ex);
+      }
+
+      static void
+      arrive(std::shared_ptr<GatherState> self)
+      {
+        if (self->remaining.fetch_sub(1, std::memory_order_acq_rel) != 1)
           return;
-        if (actor.on_actor() or not actor.running())
+        auto& ownActor = self->actor;
+        if (ownActor.on_actor() or not ownActor.running())
         {
-          resolver.Resolve(true);
+          self->resolver.Resolve(true);
           return;
         }
+        struct ResumeGuard
+        {
+          std::shared_ptr<GatherState> st;
+          bool resolved{false};
+
+          explicit ResumeGuard(std::shared_ptr<GatherState> s) noexcept : st{std::move(s)}
+          {}
+          ResumeGuard(const ResumeGuard&) = delete;
+          ResumeGuard&
+          operator=(const ResumeGuard&) = delete;
+          ResumeGuard(ResumeGuard&& other) noexcept
+              : st{std::move(other.st)}, resolved{std::exchange(other.resolved, true)}
+          {}
+          ResumeGuard&
+          operator=(ResumeGuard&&) = delete;
+
+          ~ResumeGuard()
+          {
+            if (not resolved and st)
+              st->resolver.Resolve(true);
+          }
+        };
         try
         {
-          resolver.Resolve(actor, true);
+          ownActor.dispatch([guard = ResumeGuard{std::move(self)}]() mutable {
+            guard.resolved = true;
+            guard.st->resolver.Resolve(true);
+          });
         }
         catch (const ActorNotRunning&)
         {
-          resolver.Resolve(true);
+          // ~ResumeGuard() resolves the waiter directly.
+          return;
         }
       }
     };
@@ -76,9 +112,21 @@ namespace llarp::runtime
     struct GatherArriveGuard
     {
       std::shared_ptr<GatherState<Range>> st;
+
+      explicit GatherArriveGuard(std::shared_ptr<GatherState<Range>> s) noexcept : st{std::move(s)}
+      {}
+      GatherArriveGuard(const GatherArriveGuard&) = delete;
+      GatherArriveGuard&
+      operator=(const GatherArriveGuard&) = delete;
+      GatherArriveGuard(GatherArriveGuard&& other) noexcept : st{std::move(other.st)}
+      {}
+      GatherArriveGuard&
+      operator=(GatherArriveGuard&&) = delete;
+
       ~GatherArriveGuard()
       {
-        st->arrive();
+        if (st)
+          GatherState<Range>::arrive(std::move(st));
       }
     };
 
@@ -123,22 +171,23 @@ namespace llarp::runtime
       {
         try
         {
-          state->actor.dispatch([st = state, t = std::move(task)]() mutable -> Task<void> {
-            GatherArriveGuard<Range> guard{.st = st};
-            try
-            {
-              co_await std::move(t);
-            }
-            catch (...)
-            {
-              log_unhandled_task_exception(std::current_exception());
-            }
-          });
+          state->actor.dispatch(
+              [guard = GatherArriveGuard<Range>{state},
+               t = std::move(task)]() mutable -> Task<void> {
+                try
+                {
+                  co_await std::move(t);
+                }
+                catch (...)
+                {
+                  guard.st->capture_exception(std::current_exception());
+                }
+                (void)guard;
+              });
           return true;
         }
         catch (const ActorNotRunning&)
         {
-          state->remaining.fetch_sub(1, std::memory_order_acq_rel);
           return false;
         }
       }
@@ -150,23 +199,24 @@ namespace llarp::runtime
         const size_t i = state->dispatched;
         try
         {
-          state->actor.dispatch([st = state, t = std::move(task), i]() mutable -> Task<void> {
-            GatherArriveGuard<Range> guard{.st = st};
-            try
-            {
-              st->results[i] = co_await std::move(t);
-            }
-            catch (...)
-            {
-              log_unhandled_task_exception(std::current_exception());
-            }
-          });
+          state->actor.dispatch(
+              [guard = GatherArriveGuard<Range>{state},
+               t = std::move(task),
+               i]() mutable -> Task<void> {
+                try
+                {
+                  guard.st->results[i] = co_await std::move(t);
+                }
+                catch (...)
+                {
+                  guard.st->capture_exception(std::current_exception());
+                }
+              });
           ++state->dispatched;
           return true;
         }
         catch (const ActorNotRunning&)
         {
-          state->remaining.fetch_sub(1, std::memory_order_acq_rel);
           return false;
         }
       }
@@ -178,24 +228,26 @@ namespace llarp::runtime
         auto& slot = state->results.emplace_back();
         try
         {
-          state->actor.dispatch([st = state, t = std::move(task), &slot]() mutable -> Task<void> {
-            GatherArriveGuard<Range> guard{.st = st};
-            try
-            {
-              slot = co_await std::move(t);
-            }
-            catch (...)
-            {
-              log_unhandled_task_exception(std::current_exception());
-            }
-          });
+          state->actor.dispatch(
+              [guard = GatherArriveGuard<Range>{state},
+               t = std::move(task),
+               &slot]() mutable -> Task<void> {
+                try
+                {
+                  slot = co_await std::move(t);
+                }
+                catch (...)
+                {
+                  guard.st->capture_exception(std::current_exception());
+                }
+                (void)guard;
+              });
           ++state->dispatched;
           return true;
         }
         catch (const ActorNotRunning&)
         {
           state->results.pop_back();
-          state->remaining.fetch_sub(1, std::memory_order_acq_rel);
           return false;
         }
       }
@@ -222,6 +274,8 @@ namespace llarp::runtime
     using T = typename State::T;
     auto state = std::make_shared<State>(actor);
     co_await detail::GatherAwaiter<Range>{.state = state, .tasks = std::move(tasks)};
+    if (state->exception)
+      std::rethrow_exception(state->exception);
     if constexpr (State::is_void)
     {
       co_return;

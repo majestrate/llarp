@@ -96,7 +96,8 @@ namespace llarp
         AbstractRouter* router,
         std::shared_ptr<path::TransitHop> path,
         const PathID_t pathid,
-        const RouterID nextHop,
+        const RouterID replyHop,
+        const RouterID profilePeer,
         const SharedSecret pathKey,
         SendStatus sendStatus)
     {
@@ -105,7 +106,8 @@ namespace llarp
       switch (sendStatus)
       {
         case SendStatus::Success:
-          co_await router->routerProfiling().MarkPairSuccess(RouterID{router->pubkey()}, nextHop);
+          co_await router->routerProfiling().MarkPairSuccess(
+              RouterID{router->pubkey()}, profilePeer);
           co_return;
         case SendStatus::Timeout:
           status = LR_StatusRecord::FAIL_TIMEOUT;
@@ -128,11 +130,11 @@ namespace llarp
           break;
       }
       if (status == LR_StatusRecord::FAIL_TIMEOUT)
-        co_await router->routerProfiling().MarkPairTimeout(RouterID{router->pubkey()}, nextHop);
+        co_await router->routerProfiling().MarkPairTimeout(RouterID{router->pubkey()}, profilePeer);
       else
-        co_await router->routerProfiling().MarkPairFail(RouterID{router->pubkey()}, nextHop);
+        co_await router->routerProfiling().MarkPairFail(RouterID{router->pubkey()}, profilePeer);
       co_await router->ScheduleWork();
-      co_await LR_StatusMessage::CreateAndSend(router, path, pathid, nextHop, pathKey, status);
+      co_await LR_StatusMessage::CreateAndSend(router, path, pathid, replyHop, pathKey, status);
     }
 
     /// this is done from logic thread
@@ -165,6 +167,7 @@ namespace llarp
               self->hop,
               self->hop->info.rxID,
               self->hop->info.downstream,
+              self->hop->info.downstream,
               self->hop->pathKey,
               SendStatus::Congestion);
           self->hop = nullptr;
@@ -184,6 +187,7 @@ namespace llarp
             self->hop,
             self->hop->info.rxID,
             self->hop->info.downstream,
+            self->hop->info.upstream,
             self->hop->pathKey,
             SendStatus::InvalidRouter);
         self->hop = nullptr;
@@ -235,6 +239,7 @@ namespace llarp
           self->hop,
           self->hop->info.rxID,
           self->hop->info.downstream,
+          self->hop->info.upstream,
           self->hop->pathKey,
           status);
       self->hop = nullptr;

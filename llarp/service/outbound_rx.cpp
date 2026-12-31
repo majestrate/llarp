@@ -97,6 +97,9 @@ namespace llarp::service
   OutboundRX::HandleFrame(path::Path_ptr p, ProtocolFrame frame)
   {
     auto self = m_Hooks.selfRef();
+    auto epRef = m_Endpoint.GetSelf();
+    if (not epRef)
+      co_return;
     auto& epActor = m_Endpoint.actor();
     co_await epActor.invoke([this, &epActor, &p, &frame]() -> runtime::Task<void> {
       if (HandleStoppedFrame(p, frame))

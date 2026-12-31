@@ -1,4 +1,7 @@
 #include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/broadcast.hpp>
+#include <llarp/runtime/gather.hpp>
+#include <llarp/runtime/single_flight.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/util/logging.hpp>
 #include <actor_test_util.hpp>
@@ -445,4 +448,364 @@ TEST_CASE("Actor::invoke supports resume_on actor and stopped actors", "[runtime
   CHECK_THROWS_AS(caller.invoke(target, [&]() { return 123; }), llarp::runtime::ActorNotRunning);
 
   caller.stop();
+}
+
+TEST_CASE("Actor::invoke hops back to resume_on when fn throws", "[runtime][actor]")
+{
+  llarp::runtime::Actor caller;
+  llarp::runtime::Actor target;
+  caller.start("test-inv-ex-caller");
+  target.start("test-inv-ex-target");
+
+  std::promise<void> done;
+  auto fut = done.get_future();
+
+  bool sync_void_catch_on_caller = false;
+  bool sync_val_catch_on_caller = false;
+  bool task_void_catch_on_caller = false;
+  bool task_val_catch_on_caller = false;
+
+  caller.dispatch([&]() -> llarp::runtime::Task<void> {
+    try
+    {
+      co_await target.invoke(caller, []() -> void { throw std::runtime_error{"sync-void"}; });
+    }
+    catch (const std::runtime_error&)
+    {
+      sync_void_catch_on_caller = caller.on_actor();
+    }
+
+    try
+    {
+      (void)co_await target.invoke(caller, []() -> int { throw std::runtime_error{"sync-val"}; });
+    }
+    catch (const std::runtime_error&)
+    {
+      sync_val_catch_on_caller = caller.on_actor();
+    }
+
+    try
+    {
+      co_await target.invoke(caller, []() -> llarp::runtime::Task<void> {
+        throw std::runtime_error{"task-void"};
+        co_return;
+      });
+    }
+    catch (const std::runtime_error&)
+    {
+      task_void_catch_on_caller = caller.on_actor();
+    }
+
+    try
+    {
+      (void)co_await target.invoke(caller, []() -> llarp::runtime::Task<int> {
+        throw std::runtime_error{"task-val"};
+        co_return 0;
+      });
+    }
+    catch (const std::runtime_error&)
+    {
+      task_val_catch_on_caller = caller.on_actor();
+    }
+
+    done.set_value();
+  });
+
+  REQUIRE(fut.wait_for(5s) == std::future_status::ready);
+  CHECK(sync_void_catch_on_caller);
+  CHECK(sync_val_catch_on_caller);
+  CHECK(task_void_catch_on_caller);
+  CHECK(task_val_catch_on_caller);
+
+  target.stop();
+  caller.stop();
+}
+
+TEST_CASE("invoke does not throw non-ActorNotRunning during concurrent stop", "[runtime][actor]")
+{
+  for (int iter = 0; iter < 50; ++iter)
+  {
+    llarp::runtime::Actor caller;
+    llarp::runtime::Actor target;
+    caller.start("test-trysched-caller");
+    target.start("test-trysched-target");
+
+    std::atomic<bool> threw_unexpected{false};
+    std::promise<void> done;
+    auto fut = done.get_future();
+
+    caller.dispatch([&]() -> llarp::runtime::Task<void> {
+      try
+      {
+        for (int i = 0; i < 64; ++i)
+        {
+          co_await target.invoke(caller, []() {});
+        }
+      }
+      catch (const llarp::runtime::ActorNotRunning&)
+      {
+        done.set_value();
+        co_return;
+      }
+      catch (...)
+      {
+        threw_unexpected.store(true, std::memory_order_release);
+      }
+      done.set_value();
+    });
+
+    target.stop();
+    REQUIRE(fut.wait_for(5s) == std::future_status::ready);
+    CHECK(not threw_unexpected.load(std::memory_order_acquire));
+    caller.stop();
+  }
+}
+
+TEST_CASE("gather completes without hanging when actor stops while draining", "[runtime][gather]")
+{
+  llarp::runtime::Actor worker;
+  llarp::runtime::Actor driver;
+  worker.start("test-gather-worker");
+  driver.start("test-gather-driver");
+
+  std::atomic<bool> in_blocker{false};
+  std::atomic<bool> release_blocker{false};
+  worker.dispatch([&in_blocker, &release_blocker]() {
+    in_blocker.store(true, std::memory_order_release);
+    in_blocker.notify_all();
+    release_blocker.wait(false, std::memory_order_acquire);
+  });
+  in_blocker.wait(false, std::memory_order_acquire);
+
+  std::promise<void> gather_done;
+  auto gather_fut = gather_done.get_future();
+  std::atomic<bool> started_gather{false};
+
+  driver.dispatch([&]() -> llarp::runtime::Task<void> {
+    std::vector<llarp::runtime::Task<int>> tasks;
+    for (int i = 0; i < 8; ++i)
+    {
+      tasks.push_back([i]() -> llarp::runtime::Task<int> { co_return i + 1; }());
+    }
+    started_gather.store(true, std::memory_order_release);
+    started_gather.notify_all();
+    (void)co_await llarp::runtime::gather(worker, std::move(tasks));
+    gather_done.set_value();
+  });
+
+  started_gather.wait(false, std::memory_order_acquire);
+  // Give driver a brief moment to enqueue gather tasks behind the blocker on worker.
+  std::this_thread::sleep_for(10ms);
+
+  std::thread releaser([&release_blocker]() {
+    std::this_thread::sleep_for(10ms);
+    release_blocker.store(true, std::memory_order_release);
+    release_blocker.notify_all();
+  });
+
+  worker.stop();
+  releaser.join();
+
+  REQUIRE(gather_fut.wait_for(5s) == std::future_status::ready);
+  driver.stop();
+}
+
+TEST_CASE("gather rethrows task exceptions on the receiving actor", "[runtime][gather]")
+{
+  llarp::runtime::Actor actor;
+  actor.start("test-gather-throw");
+
+  std::promise<void> done;
+  auto fut = done.get_future();
+  bool void_caught_on_actor = false;
+  bool sized_caught_on_actor = false;
+  bool unsized_caught_on_actor = false;
+
+  actor.dispatch([&]() -> llarp::runtime::Task<void> {
+    // 1. void tasks
+    try
+    {
+      std::vector<llarp::runtime::Task<void>> tasks;
+      tasks.push_back([]() -> llarp::runtime::Task<void> { co_return; }());
+      tasks.push_back([]() -> llarp::runtime::Task<void> {
+        throw std::runtime_error{"void-boom"};
+        co_return;
+      }());
+      co_await llarp::runtime::gather(actor, std::move(tasks));
+    }
+    catch (const std::runtime_error&)
+    {
+      void_caught_on_actor = actor.on_actor();
+    }
+
+    // 2. sized non-void tasks
+    try
+    {
+      std::vector<llarp::runtime::Task<int>> tasks;
+      tasks.push_back([]() -> llarp::runtime::Task<int> { co_return 1; }());
+      tasks.push_back([]() -> llarp::runtime::Task<int> {
+        throw std::runtime_error{"sized-boom"};
+        co_return 2;
+      }());
+      (void)co_await llarp::runtime::gather(actor, std::move(tasks));
+    }
+    catch (const std::runtime_error&)
+    {
+      sized_caught_on_actor = actor.on_actor();
+    }
+
+    // 3. unsized non-void tasks (filter_view is not a sized_range)
+    try
+    {
+      std::vector<int> inputs{1, 2};
+      auto range = inputs | std::views::filter([](int) { return true; })
+          | std::views::transform([](int v) -> llarp::runtime::Task<int> {
+                     if (v == 2)
+                       throw std::runtime_error{"unsized-boom"};
+                     co_return v;
+                   });
+      (void)co_await llarp::runtime::gather(actor, std::move(range));
+    }
+    catch (const std::runtime_error&)
+    {
+      unsized_caught_on_actor = actor.on_actor();
+    }
+
+    done.set_value();
+  });
+
+  REQUIRE(fut.wait_for(5s) == std::future_status::ready);
+  CHECK(void_caught_on_actor);
+  CHECK(sized_caught_on_actor);
+  CHECK(unsized_caught_on_actor);
+
+  actor.stop();
+}
+
+TEST_CASE("SingleFlight::wait cleans up pending resolver if on_first throws", "[runtime][single_flight]")
+{
+  llarp::runtime::Actor actor;
+  actor.start("test-sf-throw");
+
+  llarp::runtime::SingleFlight<int, int> sf;
+  std::promise<void> done;
+  auto fut = done.get_future();
+  bool caught = false;
+
+  actor.dispatch([&]() -> llarp::runtime::Task<void> {
+    try
+    {
+      (void)co_await sf.wait(
+          42, []() { throw std::runtime_error{"start failed"}; }, -1);
+    }
+    catch (const std::runtime_error&)
+    {
+      caught = true;
+    }
+    done.set_value();
+  });
+
+  REQUIRE(fut.wait_for(5s) == std::future_status::ready);
+  CHECK(caught);
+  CHECK(not sf.contains(42));
+  // Resolving after the failed start must not dereference any dangling resolver.
+  REQUIRE_NOTHROW(sf.resolve(42, 99));
+  REQUIRE_NOTHROW(sf.resolve_all(100));
+
+  actor.stop();
+}
+
+TEST_CASE(
+    "broadcast(actor, ...) wakes waiters even when actor stops and drains queue",
+    "[runtime][broadcast]")
+{
+  llarp::runtime::Actor actor;
+  llarp::runtime::Actor driver;
+  actor.start("test-bcast-drain");
+  driver.start("test-bcast-drv");
+
+  std::vector<llarp::runtime::Resolver<int>*> waiters;
+  std::atomic<int> sum{0};
+  std::atomic<int> resumed{0};
+
+  for (int i = 0; i < 3; ++i)
+  {
+    driver.dispatch([&waiters, &sum, &resumed]() -> llarp::runtime::Task<void> {
+      const int v = co_await llarp::runtime::Waiter<int>{.resolvers = waiters};
+      sum.fetch_add(v, std::memory_order_relaxed);
+      resumed.fetch_add(1, std::memory_order_release);
+      resumed.notify_all();
+    });
+  }
+  llarp::test::wait_idle(driver);
+  REQUIRE(waiters.size() == 3);
+
+  // Hold actor so broadcast's dispatched Resolve tasks sit in m_Queue when actor.stop() drains.
+  std::atomic<bool> inBlocker{false};
+  std::atomic<bool> releaseBlocker{false};
+  actor.dispatch([&inBlocker, &releaseBlocker]() {
+    inBlocker.store(true, std::memory_order_release);
+    inBlocker.notify_all();
+    releaseBlocker.wait(false, std::memory_order_acquire);
+  });
+  inBlocker.wait(false, std::memory_order_acquire);
+
+  llarp::runtime::broadcast(actor, waiters, 77);
+
+  std::thread releaser([&releaseBlocker]() {
+    std::this_thread::sleep_for(10ms);
+    releaseBlocker.store(true, std::memory_order_release);
+    releaseBlocker.notify_all();
+  });
+
+  actor.stop();
+  releaser.join();
+
+  CHECK(resumed.load(std::memory_order_acquire) == 3);
+  CHECK(sum.load(std::memory_order_relaxed) == 231);
+  driver.stop();
+}
+
+TEST_CASE("Actor::dispatch_once coalesces and handles stopped actors", "[runtime][actor]")
+{
+  llarp::runtime::Actor actor;
+  std::atomic<bool> scheduled{false};
+  std::atomic<int> runs{0};
+
+  // Stopped actor: returns false and leaves flag false.
+  CHECK_FALSE(actor.dispatch_once(scheduled, [&runs]() -> llarp::runtime::Task<void> {
+    runs.fetch_add(1, std::memory_order_relaxed);
+    co_return;
+  }));
+  CHECK_FALSE(scheduled.load(std::memory_order_acquire));
+  CHECK(runs.load(std::memory_order_relaxed) == 0);
+
+  actor.start("test-disp-once");
+  std::atomic<bool> inTask{false};
+  std::atomic<bool> releaseTask{false};
+
+  CHECK(actor.dispatch_once(
+      scheduled, [&runs, &inTask, &releaseTask, &scheduled]() -> llarp::runtime::Task<void> {
+        runs.fetch_add(1, std::memory_order_relaxed);
+        inTask.store(true, std::memory_order_release);
+        inTask.notify_all();
+        releaseTask.wait(false, std::memory_order_acquire);
+        scheduled.store(false, std::memory_order_release);
+        co_return;
+      }));
+  inTask.wait(false, std::memory_order_acquire);
+
+  // Second call while flag is true coalesces and returns false.
+  CHECK_FALSE(actor.dispatch_once(scheduled, [&runs]() -> llarp::runtime::Task<void> {
+    runs.fetch_add(1, std::memory_order_relaxed);
+    co_return;
+  }));
+
+  releaseTask.store(true, std::memory_order_release);
+  releaseTask.notify_all();
+  llarp::test::wait_idle(actor);
+
+  CHECK(runs.load(std::memory_order_relaxed) == 1);
+  CHECK_FALSE(scheduled.load(std::memory_order_acquire));
+  actor.stop();
 }

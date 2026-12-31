@@ -771,21 +771,22 @@ namespace llarp
   {
     if (auto* value = std::get_if<uint64_t>(&v))
     {
-      if constexpr (!std::is_same_v<IntType, uint64_t>)
-        if (*value > static_cast<uint64_t>(std::numeric_limits<IntType>::max()))
-          throw std::overflow_error(
-              "Unable to extract integer value: stored value is too large for the "
-              "requested type");
+      if (std::cmp_greater(*value, std::numeric_limits<IntType>::max()))
+        throw std::overflow_error(
+            "Unable to extract integer value: stored value is too large for the "
+            "requested type");
       return static_cast<IntType>(*value);
     }
 
     int64_t value = var::get<int64_t>(v);  // throws if no int contained
-    if constexpr (!std::is_same_v<IntType, int64_t>)
-      if (value > static_cast<int64_t>(std::numeric_limits<IntType>::max())
-          || value < static_cast<int64_t>(std::numeric_limits<IntType>::min()))
-        throw std::overflow_error(
-            "Unable to extract integer value: stored value is outside the range of the "
-            "requested type");
+    if (std::cmp_less(value, std::numeric_limits<IntType>::min()))
+      throw std::underflow_error(
+          "Unable to extract integer value: stored value is too small for the "
+          "requested type");
+    if (std::cmp_greater(value, std::numeric_limits<IntType>::max()))
+      throw std::overflow_error(
+          "Unable to extract integer value: stored value is too large for the "
+          "requested type");
     return static_cast<IntType>(value);
   }
 

@@ -41,7 +41,17 @@ namespace llarp::exit
     CryptoManager::instance()->identity_keygen(m_ExitIdentity);
   }
 
-  BaseSession::~BaseSession() = default;
+  BaseSession::~BaseSession()
+  {
+    try
+    {
+      CallPendingCallbacks(false);
+    }
+    catch (const std::exception& e)
+    {
+      log::debug(logcat, "ignoring exception in ~BaseSession: {}", e.what());
+    }
+  }
 
   void
   BaseSession::HandlePathDied(path::Path_ptr p)
@@ -118,11 +128,24 @@ namespace llarp::exit
         });
   }
 
+  BaseSession::ReadyWaiter::ReadyWaiter(BaseSession& o) noexcept : owner{o}
+  {}
+
+  BaseSession::ReadyWaiter::~ReadyWaiter()
+  {
+    if (registered)
+    {
+      std::erase(owner.m_PendingWaiters, this);
+      registered = false;
+    }
+  }
+
   void
   BaseSession::ReadyWaiter::await_suspend(std::coroutine_handle<> h)
   {
     resolver.handle = h;
     owner.m_PendingWaiters.push_back(this);
+    registered = true;
   }
 
   BaseSession_ptr
@@ -152,6 +175,8 @@ namespace llarp::exit
       return;
 
     auto waiters = std::exchange(m_PendingWaiters, {});
+    for (auto* w : waiters)
+      w->registered = false;
     auto self = success ? shared_from_this() : nullptr;
     runtime::broadcast(
         waiters | std::views::transform([](ReadyWaiter* w) { return &w->resolver; }), self);
@@ -520,7 +545,7 @@ namespace llarp::exit
   BaseSession::ReadyWaiter
   BaseSession::WaitReady()
   {
-    return ReadyWaiter{.owner = *this};
+    return ReadyWaiter{*this};
   }
 
   bool

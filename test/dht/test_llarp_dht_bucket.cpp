@@ -1,4 +1,5 @@
 #include <llarp/dht/bucket.hpp>
+#include <llarp/dht/tx.hpp>
 
 #include <catch2/catch.hpp>
 
@@ -119,4 +120,46 @@ TEST_CASE("DHT Bucket FindClosest handles empty bucket and maximal XOR distance"
   bucket.PutNode(TestNode{opposite});
   REQUIRE(bucket.FindClosest(target, closest));
   REQUIRE(closest == opposite);
+}
+
+TEST_CASE("dht::TX::Wait clears waiter handle when destroyed while suspended", "[dht][tx]")
+{
+  struct DummyTX final : llarp::dht::TX<llarp::dht::Key_t, int>
+  {
+    DummyTX() : TX{llarp::dht::TXOwner{}, llarp::dht::Key_t{}, nullptr}
+    {}
+
+    bool
+    Validate(const int&) const override
+    {
+      return true;
+    }
+
+    void
+    Start(const llarp::dht::TXOwner&) override
+    {}
+
+    llarp::runtime::Task<void>
+    SendReply() override
+    {
+      co_return;
+    }
+  };
+
+  DummyTX tx;
+  bool resumed = false;
+  auto makeWait = [&tx, &resumed]() -> llarp::runtime::Task<void> {
+    co_await tx.Wait();
+    resumed = true;
+  };
+  auto task = makeWait();
+  auto h = task.release();
+  h.resume();
+  REQUIRE_FALSE(resumed);
+
+  // Destroy the suspended coroutine frame before Complete()/Cancel() runs.
+  h.destroy();
+
+  REQUIRE_NOTHROW(tx.Complete());
+  CHECK_FALSE(resumed);
 }

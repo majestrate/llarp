@@ -9,7 +9,9 @@
 #include <chrono>
 #include <coroutine>
 #include <cstdint>
+#include <exception>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -113,16 +115,38 @@ namespace llarp::runtime
           {
             if (not co_await self.try_schedule())
               co_return;
-            co_await f();
+            std::exception_ptr ex;
+            try
+            {
+              co_await f();
+            }
+            catch (...)
+            {
+              ex = std::current_exception();
+            }
             (void)co_await resume_to.try_schedule();
+            if (ex)
+              std::rethrow_exception(ex);
           }
           else
           {
             if (not co_await self.try_schedule())
               co_return {};
-            auto result = co_await f();
+            using Value_t = std::remove_cvref_t<decltype(std::declval<R>().await_resume())>;
+            std::optional<Value_t> result;
+            std::exception_ptr ex;
+            try
+            {
+              result.emplace(co_await f());
+            }
+            catch (...)
+            {
+              ex = std::current_exception();
+            }
             (void)co_await resume_to.try_schedule();
-            co_return result;
+            if (ex)
+              std::rethrow_exception(ex);
+            co_return std::move(*result);
           }
         }(*this, resume_on, std::forward<F>(fn));
       }
@@ -133,17 +157,38 @@ namespace llarp::runtime
           {
             if (not co_await self.try_schedule())
               co_return;
-            f();
+            std::exception_ptr ex;
+            try
+            {
+              f();
+            }
+            catch (...)
+            {
+              ex = std::current_exception();
+            }
             (void)co_await resume_to.try_schedule();
+            if (ex)
+              std::rethrow_exception(ex);
             co_return;
           }
           else
           {
             if (not co_await self.try_schedule())
               co_return {};
-            auto result = f();
+            std::optional<std::remove_cvref_t<R>> result;
+            std::exception_ptr ex;
+            try
+            {
+              result.emplace(f());
+            }
+            catch (...)
+            {
+              ex = std::current_exception();
+            }
             (void)co_await resume_to.try_schedule();
-            co_return result;
+            if (ex)
+              std::rethrow_exception(ex);
+            co_return std::move(*result);
           }
         }(*this, resume_on, std::forward<F>(fn));
       }
@@ -184,6 +229,29 @@ namespace llarp::runtime
           (void)f();
           co_return;
         }(*this, std::move(fn)));
+      }
+    }
+
+    /// If this actor is running and `scheduled` transitions from false to true,
+    /// dispatch `fn` on this actor. Resets `scheduled` to false if the actor
+    /// stops before `fn` can be queued. Returns true if `fn` was scheduled.
+    template <typename F>
+    bool
+    dispatch_once(std::atomic<bool>& scheduled, F&& fn)
+    {
+      if (not running())
+        return false;
+      if (scheduled.exchange(true, std::memory_order_seq_cst))
+        return false;
+      try
+      {
+        dispatch(std::forward<F>(fn));
+        return true;
+      }
+      catch (const ActorNotRunning&)
+      {
+        scheduled.store(false, std::memory_order_seq_cst);
+        return false;
       }
     }
 

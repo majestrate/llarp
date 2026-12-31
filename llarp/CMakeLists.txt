@@ -260,7 +260,6 @@ add_library(lokinet-layer-link
 add_library(lokinet-context
   STATIC
   context.cpp
-  link/link_manager.cpp
   router/i_outbound_message_handler.cpp
   router/outbound_message_handler.cpp
   router/connect_reachability_tracker.cpp
@@ -289,7 +288,6 @@ add_library(lokinet-layer-routing
 add_library(lokinet-layer-flow
   STATIC
   endpoint_base.cpp
-  service/name.cpp
   service/address.cpp
   service/async_key_exchange.cpp
   service/auth.cpp

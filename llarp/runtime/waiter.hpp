@@ -27,7 +27,36 @@ namespace llarp::runtime
     void
     Resolve(Actor& actor, T value)
     {
-      actor.dispatch([this, v = std::move(value)]() mutable { Resolve(std::move(v)); });
+      struct ResolveGuard
+      {
+        Resolver* self;
+        T value;
+        bool resolved{false};
+
+        ResolveGuard(Resolver* r, T v) : self{r}, value{std::move(v)}
+        {}
+        ResolveGuard(const ResolveGuard&) = delete;
+        ResolveGuard&
+        operator=(const ResolveGuard&) = delete;
+        ResolveGuard(ResolveGuard&& other) noexcept(std::is_nothrow_move_constructible_v<T>)
+            : self{other.self}
+            , value{std::move(other.value)}
+            , resolved{std::exchange(other.resolved, true)}
+        {}
+        ResolveGuard&
+        operator=(ResolveGuard&&) = delete;
+
+        ~ResolveGuard()
+        {
+          if (not resolved and self)
+            self->Resolve(std::move(value));
+        }
+      };
+
+      actor.dispatch([guard = ResolveGuard{this, std::move(value)}]() mutable {
+        guard.resolved = true;
+        guard.self->Resolve(std::move(guard.value));
+      });
     }
   };
 

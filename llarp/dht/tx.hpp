@@ -106,6 +106,13 @@ namespace llarp::dht
     struct Awaiter
     {
       TX* self;
+      std::coroutine_handle<> handle{};
+
+      ~Awaiter() noexcept
+      {
+        if (handle and self and self->m_Waiter == handle)
+          self->m_Waiter = {};
+      }
 
       bool
       await_ready() const noexcept
@@ -116,12 +123,15 @@ namespace llarp::dht
       void
       await_suspend(std::coroutine_handle<> h) noexcept
       {
+        handle = h;
         self->m_Waiter = h;
       }
 
       void
-      await_resume() const noexcept
-      {}
+      await_resume() noexcept
+      {
+        handle = {};
+      }
     };
 
     co_await Awaiter{.self = this};

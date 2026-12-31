@@ -16,6 +16,7 @@
 #include <netinet/udp.h>
 
 #include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/completion_promise.hpp>
 #include <llarp/util/atomic_shared_ptr.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/vpn/platform.hpp>
@@ -1360,6 +1361,35 @@ namespace llarp::uv
       return std::nullopt;
     }
 
+    std::optional<detail::SendMMsgResult>
+    TrySendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs) override
+    {
+      struct FDUserGuard
+      {
+        UDPHandle& self;
+        ~FDUserGuard() noexcept
+        {
+          if (self.m_ActiveFDUsers.fetch_sub(1, std::memory_order_seq_cst) == 1)
+          {
+            if (auto ftr = self.m_CloseWaiter.exchange(nullptr, std::memory_order_seq_cst))
+            {
+              runtime::CompletionPromise prom{std::move(ftr)};
+              prom.finish(true);
+            }
+          }
+        }
+      };
+
+      m_ActiveFDUsers.fetch_add(1, std::memory_order_seq_cst);
+      FDUserGuard guard{*this};
+      if (m_Closed.load(std::memory_order_seq_cst))
+        return std::nullopt;
+      const int fd = m_FD.load(std::memory_order_acquire);
+      if (fd < 0)
+        return std::nullopt;
+      return detail::udp_sendmmsg(fd, dest, bufs);
+    }
+
     void
     close() override;
 
@@ -1395,6 +1425,8 @@ namespace llarp::uv
     std::shared_ptr<std::atomic<CloseState>> m_CloseState =
         std::make_shared<std::atomic<CloseState>>(CloseState::Open);
     std::atomic<bool> m_Closed{false};
+    std::atomic<size_t> m_ActiveFDUsers{0};
+    util::AtomicSharedPtr<runtime::CompletionFuture> m_CloseWaiter;
     util::AtomicSharedPtr<RecvWaiter> m_RecvWaiter;
 
     std::vector<Event_t> m_SendQueue;
@@ -2332,6 +2364,13 @@ namespace llarp::uv
     log::debug(logcat, "UDPHandle close(): joined {}/{} threads", joined, m_ReaderThreads.size());
     m_ReaderThreads.clear();
     log::debug(logcat, "UDPHandle close(): m_ReadThreads.clear() complete");
+    {
+      auto done = std::make_shared<runtime::CompletionFuture>();
+      m_CloseWaiter.store(done, std::memory_order_seq_cst);
+      if (m_ActiveFDUsers.load(std::memory_order_seq_cst) > 0)
+        done->wait();
+      m_CloseWaiter.store(nullptr, std::memory_order_release);
+    }
     if (const int fd = m_FD.exchange(-1, std::memory_order_acq_rel); fd >= 0)
       ::close(fd);
     if (m_RecvWakeup)

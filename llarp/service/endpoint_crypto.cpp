@@ -122,12 +122,20 @@ namespace llarp::service
       recv.CancelScheduledFlush();
       return;
     }
-    actor.dispatch([this, &actor, weak = weakKeepalive, getLoop, deliver]() -> runtime::Task<void> {
-      auto keepalive = weak.lock();
-      if (not keepalive)
-        co_return;
-      FlushRecv(actor, [keepalive]() { return keepalive; }, getLoop, deliver);
-    });
+    try
+    {
+      actor.dispatch(
+          [this, &actor, weak = weakKeepalive, getLoop, deliver]() -> runtime::Task<void> {
+            auto keepalive = weak.lock();
+            if (not keepalive)
+              co_return;
+            FlushRecv(actor, [keepalive]() { return keepalive; }, getLoop, deliver);
+          });
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      recv.CancelScheduledFlush();
+    }
   }
 
   void
@@ -183,14 +191,23 @@ namespace llarp::service
       send.CancelScheduledFlush();
       return;
     }
-    actor.dispatch(
-        [this, &actor, weak = weakKeepalive, getLoop, deliver, onFreedInFlight]()
-            -> runtime::Task<void> {
-          auto keepalive = weak.lock();
-          if (not keepalive)
-            co_return;
-          FlushSend(actor, [keepalive]() { return keepalive; }, getLoop, deliver, onFreedInFlight);
-        });
+    try
+    {
+      actor.dispatch(
+          [this, &actor, weak = weakKeepalive, getLoop, deliver, onFreedInFlight]()
+              -> runtime::Task<void> {
+            auto keepalive = weak.lock();
+            if (not keepalive)
+              co_return;
+            FlushSend(
+                actor, [keepalive]() { return keepalive; }, getLoop, deliver, onFreedInFlight);
+          });
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      ackSend.CancelScheduledFlush();
+      send.CancelScheduledFlush();
+    }
   }
 
   void

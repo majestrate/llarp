@@ -364,13 +364,6 @@ namespace llarp::handlers
             Router(), m_AddrMap.ourRange, m_AddrMap.baseV6Address, Name()))
       return false;
 
-    m_NetIfState.StartPacketLoop(
-        Router(),
-        weak_from_this(),
-        [this](std::shared_ptr<vpn::PacketRouter> pktRouter, net::IPPacket pkt) {
-          QueueIPPacket(std::move(pktRouter), std::move(pkt));
-        });
-
     m_AddrMap.ourIPv6 = net::ipv6addr_t::from_host(
         llarp::uint128_t{
             0xfd2e'6c6f'6b69'0000, net::ToHost(llarp::net::TruncateV6(m_AddrMap.ourRange.addr)).h});
@@ -386,6 +379,12 @@ namespace llarp::handlers
 
     log::info(logcat, "{} setting up dns...", Name());
     SetupDNS();
+    m_NetIfState.StartPacketLoop(
+        Router(),
+        weak_from_this(),
+        [this](std::shared_ptr<vpn::PacketRouter> pktRouter, net::IPPacket pkt) {
+          QueueIPPacket(std::move(pktRouter), std::move(pkt));
+        });
     Loop()->spawn(tun::DNSManager::ResetDNSModeOnLoop(Loop(), &m_router));
     return HasAddress(ourAddr.as_array());
   }

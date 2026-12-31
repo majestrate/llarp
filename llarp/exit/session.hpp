@@ -123,6 +123,13 @@ namespace llarp::exit
     {
       BaseSession& owner;
       runtime::Resolver<BaseSession_ptr> resolver{};
+      bool registered = false;
+
+      explicit ReadyWaiter(BaseSession& o) noexcept;
+      ReadyWaiter(const ReadyWaiter&) = delete;
+      ReadyWaiter&
+      operator=(const ReadyWaiter&) = delete;
+      ~ReadyWaiter();
 
       bool
       await_ready() const noexcept;

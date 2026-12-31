@@ -1014,3 +1014,38 @@ TEST_CASE_METHOD(
 
   actor.stop();
 }
+
+TEST_CASE("TransitWorker and PathWorker triggers ignore stopped actor", "[path]")
+{
+  llarp::test::TestRouter router;
+  llarp::runtime::Actor stoppedActor;
+  llarp::path::TransitWorker transitWorker{router.pathContext(), stoppedActor};
+  llarp::path::PathWorker pathWorker{router.pathContext(), stoppedActor};
+
+  transitWorker.Start(1, 1);
+  pathWorker.Start(1, 1);
+
+  auto hop = std::make_shared<llarp::path::TransitHop>(stoppedActor);
+  llarp::Randomize(hop->pathKey);
+  llarp::Randomize(hop->info.rxID);
+  llarp::Randomize(hop->info.txID);
+  hop->info.upstream = router.PublicKey();
+  hop->info.downstream = router.PublicKey();
+
+  const std::vector<RC_t> hops{MakeHop('x'), MakeHop('y')};
+  auto path = std::make_shared<Path_t>(
+      hops, std::weak_ptr<llarp::path::PathSet>{}, llarp::path::ePathRoleIntro, "w", stoppedActor);
+
+  llarp::path::IHopHandler::TrafficEvent_t ev{};
+  ev.payload = std::vector<byte_t>(64, byte_t{0x55});
+  llarp::Randomize(ev.nonce);
+
+  // Enqueuing work while stoppedActor is not running drives worker jthreads into
+  // TriggerGather()/TriggerWakeup() without throwing ActorNotRunning / std::terminate().
+  REQUIRE_NOTHROW(transitWorker.SubmitUpstream(hop, ev));
+  REQUIRE_NOTHROW(pathWorker.SubmitUpstream(path, ev, 0, 0));
+
+  std::this_thread::sleep_for(20ms);
+  transitWorker.Stop();
+  pathWorker.Stop();
+}

@@ -270,7 +270,7 @@ namespace llarp::iwp
     ShortHash gotten;
     const std::span<const byte_t> buf(m_Data);
     CryptoManager::instance()->shorthash(gotten, buf);
-    return gotten == m_Digset;
+    return ConstTimeEq(gotten, m_Digset);
   }
 
   size_t

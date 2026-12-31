@@ -41,6 +41,7 @@ namespace llarp::service
 
     // derive ntru session key component
     SharedSecret K;
+    MemWipe wipeK{&K};
     auto crypto = CryptoManager::instance();
     crypto->pqe_encrypt(frame->C, K, self->introPubKey);
     // randomize Nonce
@@ -48,6 +49,7 @@ namespace llarp::service
     // compute post handshake session key
     // PKE (A, B, N)
     SharedSecret sharedSecret;
+    MemWipe wipeShared{&sharedSecret};
     path_dh_func dh_client = [crypto](
                                  SharedSecret& shared,
                                  const PubKey& pk,
@@ -61,6 +63,7 @@ namespace llarp::service
       co_return nullptr;
     }
     std::array<byte_t, 64> tmp = {{0}};
+    MemWipe wipeTmp{&tmp};
     // K
     std::ranges::copy(K, tmp.begin());
     // H (K + PKE(A, B, N))

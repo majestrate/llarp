@@ -703,8 +703,7 @@ namespace llarp::path
   void
   PathWorker::TriggerWakeup()
   {
-    if (not m_WakeupScheduled.exchange(true, std::memory_order_seq_cst))
-      m_Actor.dispatch([this] { return WakeupLoop(); });
+    m_Actor.dispatch_once(m_WakeupScheduled, [this] { return WakeupLoop(); });
   }
 
   runtime::Task<void>

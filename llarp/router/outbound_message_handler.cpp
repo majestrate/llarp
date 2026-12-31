@@ -5,6 +5,7 @@
 #include <llarp/messages/link_message.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/router/router.hpp>
+#include <llarp/runtime/completion_promise.hpp>
 #include <llarp/constants/link_layer.hpp>
 #include <llarp/serialize.hpp>
 #include <llarp/util/splitmix64.hpp>
@@ -574,7 +575,38 @@ namespace llarp
         if (shouldCreateSession)
         {
           auto& selfActor = self.actor();
-          selfActor.dispatch([&s = self, dst] { return s.QueueSessionCreation(dst); });
+          try
+          {
+            selfActor.dispatch([&s = self, dst] { return s.QueueSessionCreation(dst); });
+          }
+          catch (const runtime::ActorNotRunning&)
+          {
+            std::vector<MessageQueueEntry> toFail;
+            {
+              util::Lock l{self._mutex};
+              if (auto itr = self.pendingSessionMessageQueues.find(dst);
+                  itr != self.pendingSessionMessageQueues.end())
+              {
+                while (not itr->second.empty())
+                {
+                  auto entry = std::move(const_cast<MessageQueueEntry&>(itr->second.top()));
+                  itr->second.pop();
+                  if (entry.resolver == &resolver)
+                    continue;
+                  toFail.push_back(std::move(entry));
+                }
+                self.pendingSessionMessageQueues.erase(itr);
+              }
+            }
+            for (auto& entry : toFail)
+            {
+              if (entry.resolver)
+                entry.resolver->Resolve(SendStatus::NoLink);
+            }
+            resolver.handle = {};
+            resolver.status = SendStatus::NoLink;
+            return false;
+          }
         }
         return true;
       }
@@ -784,7 +816,14 @@ namespace llarp
           and itr->second->pending.load(std::memory_order_acquire) == 0)
         m_PeerDispatchState.erase(itr);
     };
-    ownActor.dispatch(std::move(erase));
+    try
+    {
+      ownActor.dispatch(std::move(erase));
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      return;
+    }
   }
 
   void
@@ -795,10 +834,8 @@ namespace llarp
   }
 
   void
-  OutboundMessageHandler::stopActor()
+  OutboundMessageHandler::ClearActorState()
   {
-    if (m_ActorPtr == &m_Actor)
-      m_Actor.stop();
     m_SessionCache.clear();
     m_RefreshingSessions.clear();
     m_SessionRefreshRetryAt.clear();
@@ -845,6 +882,37 @@ namespace llarp
       }
       pendingSessionMessageQueues.clear();
     }
+  }
+
+  void
+  OutboundMessageHandler::stopActor()
+  {
+    if (m_ActorPtr == &m_Actor)
+    {
+      m_Actor.stop();
+      ClearActorState();
+      return;
+    }
+    if (m_ActorPtr->on_actor() or not m_ActorPtr->running())
+    {
+      ClearActorState();
+      return;
+    }
+    auto ftr = std::make_shared<runtime::CompletionFuture>();
+    try
+    {
+      m_ActorPtr->dispatch([this, prom = runtime::CompletionPromise{ftr}]() mutable {
+        ClearActorState();
+        prom.finish(true);
+      });
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      ClearActorState();
+      return;
+    }
+    if (not ftr->wait())
+      ClearActorState();
   }
 
   static inline SendStatus
@@ -1459,6 +1527,13 @@ namespace llarp
             }
             if (not FinalizeEntry(entry))
             {
+              if (entry.resolver)
+              {
+                if (_router)
+                  entry.resolver->Resolve(_router->logicActor(), SendStatus::Congestion);
+                else
+                  entry.resolver->Resolve(SendStatus::Congestion);
+              }
               made_progress = true;
               continue;
             }
