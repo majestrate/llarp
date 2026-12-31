@@ -2,6 +2,17 @@
 
 namespace llarp
 {
+  std::optional<detail::SendMMsgResult>
+  UDPHandle::TrySendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
+  {
+    if constexpr (llarp::platform::is_linux)
+    {
+      if (auto maybe_fd = file_descriptor())
+        return detail::udp_sendmmsg(*maybe_fd, dest, bufs);
+    }
+    return std::nullopt;
+  }
+
   runtime::Task<bool>
   UDPHandle::SendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
   {

@@ -47,6 +47,11 @@ namespace llarp
     virtual runtime::Task<bool>
     send(const SockAddr& dest, std::span<const byte_t> buf) = 0;
 
+    // Sends a batch of packets directly on the calling thread when supported without racing
+    // against socket close. Returns nullopt if direct sending is unavailable.
+    virtual std::optional<detail::SendMMsgResult>
+    TrySendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
+
     // Sends a batch of packets to the given recipient asynchronously.
     // On Linux, uses sendmmsg directly when an fd is available; otherwise loops over send().
     virtual runtime::Task<bool>

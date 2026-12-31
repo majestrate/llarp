@@ -130,7 +130,16 @@ namespace
     llarp::runtime::Task<void>
     sleep(llarp_time_t, llarp::runtime::Actor& resume_on) override
     {
-      co_await resume_on.schedule();
+      if (not resume_on.running())
+        co_return;
+      try
+      {
+        co_await resume_on.invoke([] {});
+      }
+      catch (const llarp::runtime::ActorNotRunning&)
+      {
+        co_return;
+      }
     }
     std::shared_ptr<llarp::EventLoopPoller>
     add_poller(int) override

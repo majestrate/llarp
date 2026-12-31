@@ -564,6 +564,7 @@ namespace llarp::io_uring
     SockAddr m_LocalAddr;
     std::unique_ptr<recv_buffer_t> m_RecvMsg{new recv_buffer_t{}};
     std::atomic<int> m_FD{-1};
+    std::atomic<uint32_t> m_ActiveFDUsers{0};
     std::atomic<bool> m_Done{false};
     thread::Queue<UDPPacket> m_RecvQueue{2048};
     util::AtomicSharedPtr<RecvWaiter> m_RecvWaiter;
@@ -581,7 +582,7 @@ namespace llarp::io_uring
     }
 
     void
-    close_on_loop()
+    close_on_loop(bool from_dtor = false)
     {
       m_Done.store(true, std::memory_order_seq_cst);
       m_RecvQueue.disable();
@@ -590,9 +591,35 @@ namespace llarp::io_uring
       if (m_Sender)
         m_Sender->shutdown();
       resume_recv_waiter_empty();
-      const int fd = m_FD.exchange(-1, std::memory_order_acq_rel);
-      if (fd != -1)
+      const int fd = m_FD.exchange(-1, std::memory_order_seq_cst);
+      if (fd == -1)
+        return;
+      ::shutdown(fd, SHUT_RDWR);
+      if (m_ActiveFDUsers.load(std::memory_order_seq_cst) == 0)
+      {
         ::close(fd);
+        return;
+      }
+      if (not from_dtor and m_Loop.running())
+      {
+        auto self = std::static_pointer_cast<UDPSocket>(shared_from_this());
+        m_Loop.spawn([self = std::move(self), fd]() -> runtime::Task<void> {
+          while (self->m_ActiveFDUsers.load(std::memory_order_acquire) != 0)
+          {
+            if (not self->m_Loop.running())
+            {
+              std::this_thread::yield();
+              continue;
+            }
+            co_await self->m_Loop.schedule_soon();
+          }
+          ::close(fd);
+        }());
+        return;
+      }
+      while (m_ActiveFDUsers.load(std::memory_order_acquire) != 0)
+        std::this_thread::yield();
+      ::close(fd);
     }
 
     runtime::Task<void>
@@ -629,7 +656,7 @@ namespace llarp::io_uring
 
     ~UDPSocket() override
     {
-      close_on_loop();
+      close_on_loop(true);
     }
 
     bool
@@ -872,6 +899,21 @@ namespace llarp::io_uring
     should_wake_tickers() const override
     {
       return not m_Done.load(std::memory_order_acquire);
+    }
+
+    std::optional<detail::SendMMsgResult>
+    TrySendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs) override
+    {
+      m_ActiveFDUsers.fetch_add(1, std::memory_order_seq_cst);
+      const int fd = m_FD.load(std::memory_order_seq_cst);
+      if (fd == -1 or m_Done.load(std::memory_order_acquire))
+      {
+        m_ActiveFDUsers.fetch_sub(1, std::memory_order_release);
+        return std::nullopt;
+      }
+      auto res = detail::udp_sendmmsg(fd, dest, bufs);
+      m_ActiveFDUsers.fetch_sub(1, std::memory_order_release);
+      return res;
     }
 
     std::optional<int>
@@ -1628,6 +1670,18 @@ namespace llarp::io_uring
     return m_Now;
   }
 
+  ::io_uring*
+  Loop::ring()
+  {
+    return &m_Ring;
+  }
+
+  std::shared_ptr<uvw::Loop>
+  Loop::MaybeGetUVWLoop()
+  {
+    return nullptr;
+  }
+
   bool
   Loop::inEventLoop() const
   {
@@ -1716,6 +1770,8 @@ namespace llarp::io_uring
     auto ticker = std::make_shared<Ticker>();
     spawn([](Loop* self, std::shared_ptr<Ticker> t) -> runtime::Task<void> {
       co_await self->schedule();
+      if (not self->inEventLoop() or not self->running())
+        co_return;
       self->m_Tickers.emplace_back(std::move(t));
     }(this, ticker));
     return ticker;
@@ -1757,7 +1813,7 @@ namespace llarp::io_uring
     if (delay_ms > 0ms)
     {
       co_await schedule();
-      if (not running())
+      if (not inEventLoop() or not running())
         co_return;
       auto h = std::make_shared<Repeater>(*this, true);
       m_Handles.emplace_back(h);
@@ -1769,7 +1825,7 @@ namespace llarp::io_uring
       co_return;
     try
     {
-      co_await resume_on.schedule();
+      co_await resume_on.invoke([] {});
     }
     catch (const runtime::ActorNotRunning&)
     {
@@ -1783,6 +1839,8 @@ namespace llarp::io_uring
     auto h = std::make_shared<Repeater>(*this);
     spawn([](Loop* self, std::shared_ptr<Repeater> r) -> runtime::Task<void> {
       co_await self->schedule();
+      if (not self->inEventLoop() or not self->running())
+        co_return;
       self->m_Timers.emplace_back(r);
       self->m_Handles.emplace_back(std::move(r));
     }(this, h));
@@ -1795,6 +1853,8 @@ namespace llarp::io_uring
     auto h = std::make_shared<Wakeup>(*this, false);
     spawn([](Loop* self, std::shared_ptr<Wakeup> w) -> runtime::Task<void> {
       co_await self->schedule();
+      if (not self->inEventLoop() or not self->running())
+        co_return;
       self->m_Handles.emplace_back(w);
       w->submit();
     }(this, h));
@@ -1990,6 +2050,8 @@ namespace llarp::io_uring
     auto h = std::make_shared<UDPSocket>(*this);
     spawn([](Loop* self, std::shared_ptr<UDPSocket> s) -> runtime::Task<void> {
       co_await self->schedule();
+      if (not self->inEventLoop() or not self->running())
+        co_return;
       self->m_Handles.emplace_back(std::move(s));
     }(this, h));
     return h;
@@ -2001,6 +2063,8 @@ namespace llarp::io_uring
     auto h = std::make_shared<Poller>(*this, fd);
     spawn([](Loop* self, std::shared_ptr<Poller> p) -> runtime::Task<void> {
       co_await self->schedule();
+      if (not self->inEventLoop() or not self->running())
+        co_return;
       self->m_Handles.emplace_back(p);
       p->submit();
     }(this, h));

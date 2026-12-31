@@ -49,11 +49,8 @@ namespace llarp::io_uring
     run_cleanup_handles();
 
    public:
-    constexpr ::io_uring*
-    ring()
-    {
-      return &m_Ring;
-    };
+    ::io_uring*
+    ring();
     Loop(size_t queue_size, size_t worker_threads);
     ~Loop() override;
 
@@ -102,10 +99,7 @@ namespace llarp::io_uring
     make_udp() override;
 
     std::shared_ptr<uvw::Loop>
-    MaybeGetUVWLoop() override
-    {
-      return nullptr;
-    }
+    MaybeGetUVWLoop() override;
 
     void
     wakeup() override;
