@@ -26,7 +26,7 @@ foreach(exe ${exetargets})
   if(CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
     target_link_directories(${exe} PRIVATE /usr/local/lib)
   endif()
-  target_link_libraries(${exe} PUBLIC lokinet-amalgum hax_and_shims_for_cmake)
+  target_link_libraries(${exe} PUBLIC llarp-amalgum hax_and_shims_for_cmake)
   if(STRIP_SYMBOLS)
     add_custom_command(TARGET ${exe}
       POST_BUILD

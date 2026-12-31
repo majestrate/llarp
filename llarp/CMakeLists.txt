@@ -1,26 +1,36 @@
 include(Version)
 
-target_sources(lokinet-cryptography PRIVATE
+target_sources(llarp-cryptography PRIVATE
   crypto/crypto_libsodium.cpp
   crypto/crypto.cpp
   crypto/encrypted_frame.cpp
-  crypto/types.cpp
-  serialize/crypto.cpp
 )
 
-add_library(lokinet-util
+add_library(llarp-encoding
   STATIC
-  constants/files.cpp
-  util/alloc.cpp
-  ${CMAKE_CURRENT_BINARY_DIR}/constants/version.cpp
   encoding/base32z.cpp
   encoding/bt_producer.cpp
   encoding/bt_serialize.cpp
   encoding/bt_value.cpp
   encoding/bt_value_producer.cpp
   encoding/hex.cpp
+)
+
+add_library(llarp-types
+  STATIC
+  crypto/types.cpp
+  dht/key.cpp
   path/path_types.cpp
+  router_id.cpp
+  router_version.cpp
   util/aligned.cpp
+)
+
+add_library(llarp-util
+  STATIC
+  constants/files.cpp
+  util/alloc.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/constants/version.cpp
   util/buffer.cpp
   util/fd.cpp
   util/file.cpp
@@ -47,14 +57,14 @@ add_library(lokinet-util
 
 string(REGEX REPLACE "([\\\"])" "\\\\\\1" path_escaped "${PROJECT_SOURCE_DIR}")
 message(STATUS "Stripping source root ${PROJECT_SOURCE_DIR} (${path_escaped}) from log paths")
-target_compile_definitions(lokinet-util PUBLIC
+target_compile_definitions(llarp-util PUBLIC
   LOGGING_SOURCE_ROOT="${path_escaped}"
 )
-add_dependencies(lokinet-util genversion)
-target_link_libraries(lokinet-util PRIVATE GeoIP)
+add_dependencies(llarp-util genversion)
+target_link_libraries(llarp-util PRIVATE GeoIP)
 
-# lokinet-platform holds all platform specific code
-add_library(lokinet-platform
+# llarp-platform holds all platform specific code
+add_library(llarp-platform
   STATIC
   # for networking
   ev/ev.cpp
@@ -75,36 +85,36 @@ add_library(lokinet-platform
 )
 
 if (ANDROID)
-  target_sources(lokinet-platform PRIVATE android/ifaddrs.c)
+  target_sources(llarp-platform PRIVATE android/ifaddrs.c)
 endif()
 
 if(WITH_IOURING)
-  target_sources(lokinet-platform PRIVATE ev/io_uring.cpp)
-  target_compile_definitions(lokinet-platform PRIVATE -DUSE_IO_URING)
-  target_link_libraries(lokinet-platform PUBLIC uring)
+  target_sources(llarp-platform PRIVATE ev/io_uring.cpp)
+  target_compile_definitions(llarp-platform PRIVATE -DUSE_IO_URING)
+  target_link_libraries(llarp-platform PUBLIC uring)
 else()
-  target_sources(lokinet-platform PRIVATE ev/libuv.cpp)
-  target_link_libraries(lokinet-platform PUBLIC uvw)
+  target_sources(llarp-platform PRIVATE ev/libuv.cpp)
+  target_link_libraries(llarp-platform PUBLIC uvw)
 endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")
-  target_sources(lokinet-platform PRIVATE linux/dbus.cpp vpn/linux.cpp)
+  target_sources(llarp-platform PRIVATE linux/dbus.cpp vpn/linux.cpp)
   if(WITH_SYSTEMD AND (NOT STATIC_LINK))
-    target_sources(lokinet-platform PRIVATE linux/sd_service_manager.cpp)
+    target_sources(llarp-platform PRIVATE linux/sd_service_manager.cpp)
   else()
-    target_sources(lokinet-platform PRIVATE util/nop_service_manager.cpp)
+    target_sources(llarp-platform PRIVATE util/nop_service_manager.cpp)
   endif()
 else()
-  target_sources(lokinet-platform PRIVATE util/nop_service_manager.cpp)
+  target_sources(llarp-platform PRIVATE util/nop_service_manager.cpp)
 endif()
 
-target_sources(lokinet-platform PRIVATE net/posix.cpp)
+target_sources(llarp-platform PRIVATE net/posix.cpp)
 
-# lokinet-dns is the dns parsing and hooking library that we use to
+# llarp-dns is the dns parsing and hooking library that we use to
 # parse modify and reconstitute dns wire proto, dns queries and RR
 # should have no concept of dns caching, this is left as an implementation
 # detail of dns resolvers (LATER: make separate lib for dns resolvers)
-add_library(lokinet-dns
+add_library(llarp-dns
   STATIC
   dns/message.cpp
   dns/name.cpp
@@ -116,34 +126,28 @@ add_library(lokinet-dns
   dns/srv_data.cpp)
 
 # platform specific bits and bobs for setting dns
-add_library(lokinet-dns-platform INTERFACE)
+add_library(llarp-dns-platform INTERFACE)
 if(WITH_SYSTEMD AND (NOT STATIC_LINK))
-  add_library(lokinet-dns-systemd STATIC dns/nm_platform.cpp dns/sd_platform.cpp)
-  target_link_libraries(lokinet-dns-platform INTERFACE lokinet-dns-systemd)
+  add_library(llarp-dns-systemd STATIC dns/nm_platform.cpp dns/sd_platform.cpp)
+  target_link_libraries(llarp-dns-platform INTERFACE llarp-dns-systemd)
 endif()
 if(APPLE)
-  add_library(lokinet-dns-apple STATIC dns/apple_platform.cpp)
-  target_link_libraries(lokinet-dns-platform INTERFACE lokinet-dns-apple)
+  add_library(llarp-dns-apple STATIC dns/apple_platform.cpp)
+  target_link_libraries(llarp-dns-platform INTERFACE llarp-dns-apple)
 endif()
 
-# lokinet-nodedb holds all types and logic for storing parsing and constructing
+# llarp-nodedb holds all types and logic for storing parsing and constructing
 # nodedb data published to the network and versions of it stored locally
-add_library(lokinet-nodedb
+add_library(llarp-nodedb
   STATIC
   bootstrap.cpp
   dht/kademlia.cpp
-  dht/key.cpp
   net/address_info.cpp
   net/exit_info.cpp
   net/traffic_policy.cpp
   nodedb.cpp
   profiling.cpp
   router_contact.cpp
-  router_id.cpp
-  router_version.cpp
-  serialize/dns.cpp
-  serialize/net.cpp
-  serialize/rc.cpp
 )
 
 set(BOOTSTRAP_FALLBACKS)
@@ -163,25 +167,25 @@ foreach(bs IN ITEMS MAINNET TESTNET)
   endif()
 endforeach()
 configure_file("bootstrap-fallbacks.cpp.in" "${CMAKE_CURRENT_BINARY_DIR}/bootstrap-fallbacks.cpp" @ONLY)
-target_sources(lokinet-nodedb PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/bootstrap-fallbacks.cpp")
+target_sources(llarp-nodedb PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/bootstrap-fallbacks.cpp")
 
 
-# lokinet-config is for all configuration types and parsers
-add_library(lokinet-config
+# llarp-config is for all configuration types and parsers
+add_library(llarp-config
   STATIC
   config/config.cpp
   config/definition.cpp
   config/ini.cpp
   config/key_manager.cpp)
 
-# lokinet-consensus is for deriving and tracking network consensus state for both service nodes and clients
-add_library(lokinet-consensus
+# llarp-consensus is for deriving and tracking network consensus state for both service nodes and clients
+add_library(llarp-consensus
   STATIC
   consensus/reachability_testing.cpp
 )
 
-# lokinet-dht holds all logic related to interacting with and participating in the DHT hashring
-add_library(lokinet-dht
+# llarp-dht holds all logic related to interacting with and participating in the DHT hashring
+add_library(llarp-dht
   STATIC
   dht/bucket.cpp
   dht/context.cpp
@@ -203,16 +207,15 @@ add_library(lokinet-dht
   dht/messages/gotname.cpp
   dht/node.cpp
   dht/txowner.cpp
-  serialize/dht.cpp
   dht/publishservicejob.cpp
   dht/recursiverouterlookup.cpp
   dht/serviceaddresslookup.cpp
   dht/taglookup.cpp
 )
 
-# lokinet-layer-onion is the "dumb" onion routing layer with builds manages and does i/o
+# llarp-layer-onion is the "dumb" onion routing layer with builds manages and does i/o
 # with onion paths. onion paths anonymize routing layer pdu.
-add_library(lokinet-layer-onion
+add_library(llarp-layer-onion
   STATIC
   path/ihophandler.cpp
   path/path_context.cpp
@@ -226,9 +229,9 @@ add_library(lokinet-layer-onion
   messages/relay_status.cpp
 )
 
-# lokinet-layer-wire is a layer 1 analog which splits up
+# llarp-layer-wire is a layer 1 analog which splits up
 # layer 2 frames into layer 1 symbols which in the case of iwp are encrypted udp/ip packets
-add_library(lokinet-layer-wire
+add_library(llarp-layer-wire
   STATIC
   iwp/hasher.cpp
   iwp/iwp.cpp
@@ -238,9 +241,9 @@ add_library(lokinet-layer-wire
   iwp/worker.cpp
 )
 
-# lokinet-layer-link is for our layer 2 analog which splits up layer 2 frames into
+# llarp-layer-link is for our layer 2 analog which splits up layer 2 frames into
 # a series of layer 1 symbols which are then transmitted between lokinet instances
-add_library(lokinet-layer-link
+add_library(llarp-layer-link
   STATIC
   link/factory.cpp
   link/i_link_manager.cpp
@@ -252,12 +255,11 @@ add_library(lokinet-layer-link
   messages/link_intro.cpp
   messages/link_message.cpp
   messages/link_message_parser.cpp
-  serialize/link.cpp
 )
 
-# lokinet-context holds the contextualized god objects for a lokinet instance
-# it is what any main function would link to in practice but it is hidden behind an interface library (lokinet-amalgum)
-add_library(lokinet-context
+# llarp-context holds the contextualized god objects for a lokinet instance
+# it is what any main function would link to in practice but it is hidden behind an interface library (llarp-amalgum)
+add_library(llarp-context
   STATIC
   context.cpp
   router/i_outbound_message_handler.cpp
@@ -270,9 +272,9 @@ add_library(lokinet-context
   router/route_poker.cpp
 )
 
-# lokinet-layer-routing holds logic related to the routing layer
+# llarp-layer-routing holds logic related to the routing layer
 # routing layer is anonymized over the onion layer
-add_library(lokinet-layer-routing
+add_library(llarp-layer-routing
   STATIC
   routing/dht_message.cpp
   routing/message_parser.cpp
@@ -281,11 +283,10 @@ add_library(lokinet-layer-routing
   routing/path_transfer_message.cpp
   routing/transfer_traffic_message.cpp
   routing/message.cpp
-  serialize/routing.cpp
 )
 
-# flow layer (formerly lokinet-service-deprecated-kitchensink)
-add_library(lokinet-layer-flow
+# flow layer (formerly llarp-service-deprecated-kitchensink)
+add_library(llarp-layer-flow
   STATIC
   endpoint_base.cpp
   service/address.cpp
@@ -327,10 +328,21 @@ add_library(lokinet-layer-flow
   service/router_lookup_job.cpp
   service/session.cpp
   service/tag.cpp
+)
+
+add_library(llarp-serialize
+  STATIC
+  serialize/crypto.cpp
+  serialize/dht.cpp
+  serialize/dns.cpp
+  serialize/link.cpp
+  serialize/net.cpp
+  serialize/rc.cpp
+  serialize/routing.cpp
   serialize/service.cpp
 )
 
-add_library(lokinet-layer-platform
+add_library(llarp-layer-platform
   STATIC
   exit/context.cpp
   exit/endpoint.cpp
@@ -351,86 +363,95 @@ add_library(lokinet-layer-platform
 
 
 # interface library for setting commone includes, linkage and flags.
-add_library(lokinet-base INTERFACE)
-target_include_directories(lokinet-base
+add_library(llarp-base INTERFACE)
+target_include_directories(llarp-base
   INTERFACE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/include
 )
-target_link_libraries(lokinet-base INTERFACE spdlog::spdlog fmt::fmt lokinet-cryptography)
+target_link_libraries(llarp-base INTERFACE spdlog::spdlog fmt::fmt llarp-cryptography)
 
 # interface libraries for internal linkage
-add_library(lokinet-layers INTERFACE)
-add_library(lokinet-amalgum INTERFACE)
+add_library(llarp-layers INTERFACE)
+add_library(llarp-amalgum INTERFACE)
 
 
-# helper function to link a library to lokinet-base, enable lto, add to lokinet-amalgum and then link to other libs
-function(lokinet_link_lib libname)
+# helper function to link a library to llarp-base, enable lto, add to llarp-amalgum and then link to other libs
+function(llarp_link_lib libname)
   message(DEBUG "created target: ${libname}")
   enable_lto(${libname})
-  target_link_libraries(${libname} PUBLIC lokinet-base ${ARGN})
-  target_link_libraries(lokinet-amalgum INTERFACE ${libname})
+  target_link_libraries(${libname} PUBLIC llarp-base ${ARGN})
+  target_link_libraries(llarp-amalgum INTERFACE ${libname})
 endfunction()
 
 # internal public linkages of components
-lokinet_link_lib(lokinet-util)
-lokinet_link_lib(lokinet-cryptography lokinet-libcrypt lokinet-util)
-lokinet_link_lib(lokinet-consensus lokinet-context)
-lokinet_link_lib(lokinet-layer-routing lokinet-dht)
+llarp_link_lib(llarp-cryptography llarp-libcrypt llarp-util llarp-types llarp-encoding)
+llarp_link_lib(llarp-consensus llarp-context)
+llarp_link_lib(llarp-layer-routing llarp-dht llarp-serialize llarp-encoding)
 
 
-if(TARGET lokinet-dns-systemd)
-  lokinet_link_lib(lokinet-dns-systemd
-    lokinet-dns
-    lokinet-platform
+if(TARGET llarp-dns-systemd)
+  llarp_link_lib(llarp-dns-systemd
+    llarp-dns
+    llarp-platform
   )
 endif()
 
-if(TARGET lokinet-dns-apple)
-  lokinet_link_lib(lokinet-dns-apple
-    lokinet-dns
-    lokinet-platform
+if(TARGET llarp-dns-apple)
+  llarp_link_lib(llarp-dns-apple
+    llarp-dns
+    llarp-platform
   )
 endif()
 
-lokinet_link_lib(lokinet-platform lokinet-util)
+llarp_link_lib(llarp-platform llarp-util llarp-encoding)
 
-lokinet_link_lib(lokinet-config
-  lokinet-util
-  lokinet-nodedb
-  lokinet-dns
-  lokinet-platform
+llarp_link_lib(llarp-config
+  llarp-util
+  llarp-nodedb
+  llarp-dns
+  llarp-platform
 )
 
-lokinet_link_lib(lokinet-context
-  lokinet-config
-  lokinet-platform
-  lokinet-layers
-  lokinet-consensus
-  lokinet-cryptography
+llarp_link_lib(llarp-context
+  llarp-config
+  llarp-platform
+  llarp-layers
+  llarp-consensus
+  llarp-cryptography
+  llarp-serialize
 )
 
-lokinet_link_lib(lokinet-dht
-  lokinet-util
-  lokinet-nodedb
+llarp_link_lib(llarp-dht
+  llarp-util
+  llarp-types
+  llarp-nodedb
+  llarp-serialize
+  llarp-encoding
 )
 
-lokinet_link_lib(lokinet-dns
-  lokinet-platform
-  lokinet-dns-platform
-  lokinet-config
+llarp_link_lib(llarp-dns
+  llarp-platform
+  llarp-dns-platform
+  llarp-config
+  llarp-encoding
 )
 
-lokinet_link_lib(lokinet-nodedb
-  lokinet-cryptography
-  lokinet-util
-  lokinet-platform
+llarp_link_lib(llarp-nodedb
+  llarp-cryptography
+  llarp-util
+  llarp-types
+  llarp-platform
+  llarp-serialize
+  llarp-encoding
 )
 
-lokinet_link_lib(lokinet-util
-  lokinet-nodedb
-  lokinet-platform
+llarp_link_lib(llarp-util
+  llarp-types
+  llarp-encoding
+  llarp-nodedb
+  llarp-platform
 )
 
-# inter lokinet-layer public/private linkage.
+# inter llarp-layer public/private linkage.
 # when linking each layer, we consider the layer directly below private linkage and the layer above public linkage.
 # this lets us hide functionality of layers below us when depended on by another component.
 #
@@ -443,72 +464,95 @@ lokinet_link_lib(lokinet-util
 # link     (what we want to send over the wire and to where)
 # wire     (what is actually sent over the wire)
 #
-function(link_lokinet_layers)
+function(link_llarp_layers)
   set(lib ${ARGV0})
   if(${ARGC} GREATER 1)
-    lokinet_link_lib(${ARGV1} ${lib})
+    llarp_link_lib(${ARGV1} ${lib})
     list(REMOVE_AT ARGV 1)
     target_link_libraries(${lib} PRIVATE ${ARGV1})
     # recursion :D
-    link_lokinet_layers(${ARGV})
+    link_llarp_layers(${ARGV})
   else()
-    lokinet_link_lib(${lib})
+    llarp_link_lib(${lib})
   endif()
 endfunction()
 
-link_lokinet_layers(
-  lokinet-layer-platform
-  lokinet-layer-flow
-  lokinet-layer-routing
-  lokinet-layer-onion
-  lokinet-layer-link
-  lokinet-layer-wire
+link_llarp_layers(
+  llarp-layer-platform
+  llarp-layer-flow
+  llarp-layer-routing
+  llarp-layer-onion
+  llarp-layer-link
+  llarp-layer-wire
 )
 
 # set me to OFF to disable old codepath
 set(use_old_impl ON)
 if(use_old_impl)
-  # flow layer (formerly lokinet-service-deprecated-kitchensink)
-  lokinet_link_lib(lokinet-layer-flow
-    lokinet-dns
-    lokinet-nodedb
-    lokinet-context
-    lokinet-layer-routing
-    lokinet-layer-onion
-    lokinet-dht
-    lokinet-platform
+  # flow layer (formerly llarp-service-deprecated-kitchensink)
+  llarp_link_lib(llarp-layer-flow
+    llarp-dns
+    llarp-nodedb
+    llarp-context
+    llarp-layer-routing
+    llarp-layer-onion
+    llarp-dht
+    llarp-platform
   )
-  target_link_libraries(lokinet-layers INTERFACE lokinet-layer-flow)
+  target_link_libraries(llarp-layers INTERFACE llarp-layer-flow)
 endif()
 
-target_link_libraries(lokinet-layers INTERFACE
-  lokinet-layer-platform
-  lokinet-layer-flow
-  lokinet-layer-routing
-  lokinet-layer-onion
-  lokinet-layer-link
-  lokinet-layer-wire
+target_link_libraries(llarp-layers INTERFACE
+  llarp-layer-platform
+  llarp-layer-flow
+  llarp-layer-routing
+  llarp-layer-onion
+  llarp-layer-link
+  llarp-layer-wire
 )
+
+llarp_link_lib(llarp-serialize
+  llarp-types
+  llarp-encoding
+  llarp-util
+  llarp-cryptography
+  llarp-platform
+  llarp-dns
+  llarp-nodedb
+  llarp-dht
+  llarp-layers
+)
+
+llarp_link_lib(llarp-types
+  llarp-encoding
+  llarp-util
+)
+
+llarp_link_lib(llarp-encoding)
 
 
 # per component external deps
 
 
 
-target_link_libraries(lokinet-cryptography PUBLIC
+target_link_libraries(llarp-cryptography PUBLIC
   sodium
 )
 
-target_link_libraries(lokinet-context PUBLIC
+target_link_libraries(llarp-types PUBLIC
+  sodium
+)
+
+target_link_libraries(llarp-context PUBLIC
   CLI11
 )
 
-target_link_libraries(lokinet-platform PUBLIC
+target_link_libraries(llarp-platform PUBLIC
   Threads::Threads
   base_libs
 )
 
-target_link_libraries(lokinet-util PUBLIC
+target_link_libraries(llarp-util PUBLIC
   filesystem
 )
 
