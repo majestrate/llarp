@@ -35,10 +35,6 @@ namespace llarp::service
 
     PendingRouters m_PendingRouters;
 
-    llarp_time_t m_LastPublish = 0s;
-    llarp_time_t m_LastPublishAttempt = 0s;
-    /// our introset
-    IntroSet m_IntroSet;
     /// pending remote service lookups by id
     PendingLookups m_PendingLookups;
 

@@ -314,6 +314,7 @@ add_library(lokinet-service-deprecated-kitchensink
   service/endpoint_auth.cpp
   service/endpoint_crypto.cpp
   service/endpoint_exit.cpp
+  service/endpoint_introset.cpp
   service/endpoint_state.cpp
   service/endpoint_types.cpp
   service/endpoint_util.cpp

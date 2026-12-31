@@ -15,11 +15,6 @@ namespace llarp::service
     if (conf.m_keyfile.has_value())
       m_Keyfile = conf.m_keyfile->string();
 
-    for (const auto& record : conf.m_SRVRecords)
-    {
-      m_IntroSet.SRVs.push_back(record.toTuple());
-    }
-
     return true;
   }
 }  // namespace llarp::service

@@ -55,22 +55,6 @@ namespace llarp::service
 {
   static auto logcat = log::Cat("endpoint");
 
-  namespace
-  {
-    uint64_t
-    IntroSelectionHash(const Address& addr, uint64_t salt) noexcept
-    {
-      return util::SplitMix64(static_cast<uint64_t>(std::hash<Address>{}(addr)) ^ salt);
-    }
-
-    std::atomic<size_t>&
-    GetIntroSelectionCursorBucket(
-        std::span<std::atomic<size_t>> buckets, const Address& addr, uint64_t salt) noexcept
-    {
-      return buckets[static_cast<size_t>(IntroSelectionHash(addr, salt) % buckets.size())];
-    }
-  }  // namespace
-
   Endpoint::Endpoint(AbstractRouter* r, Context* parent)
       : path::Builder{r, 3, path::default_len, m_Actor}
       , context{parent}
@@ -83,20 +67,12 @@ namespace llarp::service
     m_state->m_Router = r;
     m_state->m_Name = "endpoint";
     m_RecvQueue.enable();
-
-    m_IntroSelectionSalt = randint();
-    for (auto& cursor : m_IntroSelectionCursors)
-      cursor.store(static_cast<size_t>(randint()), std::memory_order_relaxed);
   }
 
   size_t
   Endpoint::NextIntroSelectionIndex(const Address& addr, size_t count) const noexcept
   {
-    if (count <= 1)
-      return 0;
-    auto& bucket =
-        GetIntroSelectionCursorBucket(m_IntroSelectionCursors, addr, m_IntroSelectionSalt);
-    return bucket.fetch_add(1, std::memory_order_relaxed) % count;
+    return m_IntroSet.NextSelectionIndex(addr, count);
   }
 
   std::weak_ptr<bool>
@@ -283,6 +259,9 @@ namespace llarp::service
         auth = itr->second;
       m_StartupLNSMappings[name] = std::make_pair(range, auth);
     });
+
+    for (const auto& record : conf.m_SRVRecords)
+      m_IntroSet.introSet.SRVs.push_back(record.toTuple());
 
     return m_state->Configure(conf);
   }
@@ -1027,7 +1006,7 @@ namespace llarp::service
     auto* job =
         new PublishIntroSetJob(this, GenTXID(), introset, relayOrder, PublishIntrosetTimeout);
     log::info(logcat, "Publish Introset for {} via endpoint {}", Name(), path->Endpoint());
-    m_state->m_LastPublishAttempt = Now();
+    m_IntroSet.RecordPublishAttempt(Now());
     m_Actor.dispatch(
         [weak_self = GetWeak(),
          self = this,
@@ -1061,35 +1040,14 @@ namespace llarp::service
   bool
   Endpoint::ShouldPublishDescriptors(llarp_time_t now) const
   {
-    if (not m_PublishIntroSet)
-      return false;
-
-    // wait for all pending builds to settle before republishing introset.
-    if (NumInStatus(path::ePathBuilding, path::ePathRoleIntro) > 0)
-      return false;
-
-    const auto& lastEventAt = m_state->m_LastPublishAttempt;
-    const auto next_pub = lastEventAt
-        + (m_state->m_IntroSet.HasStaleIntros(now, path::intro_stale_threshold)
-               ? IntrosetPublishRetryCooldown
-               : 60s);
-
-    return now >= next_pub;
+    return m_IntroSet.ShouldPublish(
+        now, NumInStatus(path::ePathBuilding, path::ePathRoleIntro) > 0);
   }
 
   void
   Endpoint::IntroSetPublished()
   {
-    const auto now = Now();
-    // We usually get 4 confirmations back (one for each DHT location), which
-    // is noisy: suppress this log message if we already had a confirmation in
-    // the last second.
-    if (m_state->m_LastPublish < now - 1s)
-      log::info(logcat, "{} IntroSet publish confirmed", Name());
-    else
-      log::debug(logcat, "{} Additional IntroSet publish confirmed", Name());
-
-    m_state->m_LastPublish = now;
+    m_IntroSet.OnPublished(Now(), Name());
   }
 
   runtime::Task<std::optional<std::vector<RouterContact>>>
@@ -3173,13 +3131,13 @@ namespace llarp::service
   const IntroSet&
   Endpoint::introSet() const
   {
-    return m_state->m_IntroSet;
+    return m_IntroSet.introSet;
   }
 
   IntroSet&
   Endpoint::introSet()
   {
-    return m_state->m_IntroSet;
+    return m_IntroSet.introSet;
   }
 
   const ConvoMap&

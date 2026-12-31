@@ -7,6 +7,7 @@
 #include <llarp/service/endpoint_auth.hpp>
 #include <llarp/service/endpoint_crypto.hpp>
 #include <llarp/service/endpoint_exit.hpp>
+#include <llarp/service/endpoint_introset.hpp>
 
 // --- begin kitchen sink headers ----
 #include <llarp/service/address.hpp>
@@ -54,9 +55,6 @@ namespace llarp::service
   struct Context;
   struct EndpointState;
   struct OutboundContext;
-
-  /// how agressively should we retry publishing introset on failure
-  inline constexpr auto IntrosetPublishRetryCooldown = 1s;
 
   /// how aggressively should we retry looking up introsets
   inline constexpr auto IntrosetLookupCooldown = 250ms;
@@ -545,6 +543,7 @@ namespace llarp::service
     Identity m_Identity;
     AuthManager m_Auth;
     ExitMapper m_Exit;
+    IntroSetManager m_IntroSet;
     std::unique_ptr<EndpointState> m_state;
 
     /// (lns name, optional exit range, optional auth info) for looking up on startup
@@ -611,14 +610,10 @@ namespace llarp::service
     TriggerPumpFlush();
 
     OverheadStats m_Overhead{};
-    bool m_PublishIntroSet = true;
     std::atomic<bool> m_RecvFlushScheduled{false};
     std::atomic<bool> m_TrafficFlushScheduled{false};
     std::atomic<bool> m_PumpFlushScheduled{false};
     std::atomic<bool> m_PumpFlushDirty{false};
-    static constexpr size_t IntroSelectionBuckets = 64;
-    uint64_t m_IntroSelectionSalt{0};
-    mutable std::array<std::atomic<size_t>, IntroSelectionBuckets> m_IntroSelectionCursors{};
     mutable runtime::Actor m_Actor;
 
    public:

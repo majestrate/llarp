@@ -303,12 +303,12 @@ namespace llarp::handlers
   {
     if (conf.m_reachable)
     {
-      m_PublishIntroSet = true;
+      m_IntroSet.publishEnabled = true;
       log::info(logcat, "{} setting to be reachable by default", Name());
     }
     else
     {
-      m_PublishIntroSet = false;
+      m_IntroSet.publishEnabled = false;
       log::info(logcat, "{} setting to be not reachable by default", Name());
     }
 
