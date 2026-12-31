@@ -461,12 +461,9 @@ namespace llarp::path
     auto self = GetSelf();
     auto& actor = BuilderActor();
     const auto maybe = co_await GetHopsForBuild();
-    co_await actor.invoke([this, &maybe, roles]() {
-      if (maybe)
-        Build(*maybe, roles);
-      else
-        log::warning(log_path, "{} did not build path, no hops available.", Name());
-    });
+    if (not maybe)
+      co_return;
+    co_await actor.invoke([this, &maybe, roles]() { Build(*maybe, roles); });
   }
 
   bool
