@@ -14,11 +14,11 @@
 #include <unordered_map>
 #include <variant>
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   /// Owns TUN virtual IP allocation, bidirectional IP<->address maps, SNode flags,
   /// activity tracking, and optional bencoded persistence.
-  struct TunAddressMap
+  struct AddressMap
   {
     std::unordered_map<net::ipv6addr_t, AlignedBuffer<32>> ipToAddr;
     std::unordered_map<AlignedBuffer<32>, net::ipv6addr_t> addrToIP;
@@ -79,4 +79,4 @@ namespace llarp::handlers
         const std::function<bool(const service::Address&)>& shouldPersist) const;
   };
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

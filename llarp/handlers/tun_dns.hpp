@@ -30,11 +30,15 @@ namespace llarp::vpn
 
 namespace llarp::handlers
 {
-  struct TunAddressMap;
   struct TunEndpoint;
+}  // namespace llarp::handlers
+
+namespace llarp::handlers::tun
+{
+  struct AddressMap;
 
   /// Owns the TUN DNS server, raw DNS interceptor, and .loki/.snode DNS hook resolution.
-  struct TunDNSManager
+  struct DNSManager
   {
     std::shared_ptr<dns::Server> dns;
     DnsConfig dnsConfig;
@@ -58,7 +62,7 @@ namespace llarp::handlers
     ReconfigureDNS(std::vector<SockAddr> servers);
 
     bool
-    ShouldHookDNSMessage(const dns::Message& msg, const TunAddressMap& addrMap) const;
+    ShouldHookDNSMessage(const dns::Message& msg, const AddressMap& addrMap) const;
 
     runtime::Task<bool>
     MaybeHookDNS(
@@ -67,7 +71,7 @@ namespace llarp::handlers
         const dns::Message& query,
         const SockAddr& to,
         const SockAddr& from,
-        const TunAddressMap& addrMap);
+        const AddressMap& addrMap);
 
     runtime::Task<void>
     DispatchHookedDNS(
@@ -79,7 +83,7 @@ namespace llarp::handlers
         service::Endpoint& endpoint,
         service::Context* context,
         AbstractRouter* router,
-        TunAddressMap& addrMap,
+        AddressMap& addrMap,
         bool supportsV6,
         llarp_time_t alignmentTimeout,
         dns::Message msg);
@@ -88,4 +92,4 @@ namespace llarp::handlers
     ResetDNSModeOnLoop(EventLoop_ptr loop, AbstractRouter* router);
   };
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

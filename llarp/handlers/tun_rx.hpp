@@ -28,14 +28,14 @@ namespace llarp::vpn
   class NetworkInterface;
 }  // namespace llarp::vpn
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
-  struct TunAddressMap;
-  struct TunExitRouter;
+  struct AddressMap;
+  struct ExitRouter;
 
   /// Owns the inbound network-to-TUN packet queue, round-robin drain cursor,
   /// and inbound IP packet validation/rewriting.
-  struct TunRX
+  struct RX
   {
     struct WritePacket
     {
@@ -77,8 +77,8 @@ namespace llarp::handlers
         service::ProtocolType t,
         uint64_t seqno,
         bool exitEnabled,
-        TunAddressMap& addrMap,
-        const TunExitRouter& exitRouter,
+        AddressMap& addrMap,
+        const ExitRouter& exitRouter,
         llarp_time_t now,
         std::string_view endpointName,
         const std::optional<std::variant<service::Address, RouterID>>& remoteAddr,
@@ -93,8 +93,8 @@ namespace llarp::handlers
         service::ProtocolType t,
         uint64_t seqno,
         bool exitEnabled,
-        TunAddressMap& addrMap,
-        const TunExitRouter& exitRouter,
+        AddressMap& addrMap,
+        const ExitRouter& exitRouter,
         llarp_time_t now,
         std::string_view endpointName,
         const std::optional<std::variant<service::Address, RouterID>>& remoteAddr,
@@ -109,8 +109,8 @@ namespace llarp::handlers
         service::ProtocolType t,
         uint64_t seqno,
         bool exitEnabled,
-        TunAddressMap& addrMap,
-        const TunExitRouter& exitRouter,
+        AddressMap& addrMap,
+        const ExitRouter& exitRouter,
         llarp_time_t now,
         std::string_view endpointName,
         const std::optional<std::variant<service::Address, RouterID>>& remoteAddr,
@@ -119,4 +119,4 @@ namespace llarp::handlers
         const std::function<void()>& onTriggerPump);
   };
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

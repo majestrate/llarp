@@ -11,12 +11,12 @@
 
 #include <utility>
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   static auto logcat = log::Cat("tun");
 
   void
-  TunTX::QueueIPPacket(
+  TX::QueueIPPacket(
       runtime::Actor& actor,
       std::weak_ptr<void> ownerWeak,
       std::shared_ptr<vpn::PacketRouter> pktRouter,
@@ -37,7 +37,7 @@ namespace llarp::handlers
   }
 
   runtime::Task<void>
-  TunTX::DrainUserPacketsAsync(
+  TX::DrainUserPacketsAsync(
       runtime::Actor& actor,
       std::shared_ptr<void> ownerKeepalive,
       std::shared_ptr<vpn::PacketRouter> pktRouter)
@@ -59,10 +59,10 @@ namespace llarp::handlers
   }
 
   void
-  TunTX::HandleGotUserPacket(
+  TX::HandleGotUserPacket(
       net::IPPacket pkt,
       service::Endpoint& endpoint,
-      TunAddressMap& addrMap,
+      AddressMap& addrMap,
       std::weak_ptr<void> ownerWeak,
       const Callbacks& callbacks)
   {
@@ -171,7 +171,7 @@ namespace llarp::handlers
   }
 
   runtime::Task<void>
-  TunTX::SendPacketToExitAsync(
+  TX::SendPacketToExitAsync(
       service::Address addr,
       service::Endpoint& endpoint,
       std::shared_ptr<void> ownerKeepalive,
@@ -246,7 +246,7 @@ namespace llarp::handlers
   }
 
   runtime::Task<void>
-  TunTX::EnsureAndSendPacketAsync(
+  TX::EnsureAndSendPacketAsync(
       std::variant<service::Address, RouterID> to,
       service::Endpoint& endpoint,
       std::shared_ptr<void> ownerKeepalive,
@@ -300,4 +300,4 @@ namespace llarp::handlers
     });
   }
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

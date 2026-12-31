@@ -5,16 +5,15 @@
 
 #include <utility>
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   namespace
   {
-    struct TunServiceEndpoint final : public service::Endpoint
+    struct ServiceEndpoint final : public service::Endpoint
     {
       std::weak_ptr<TunEndpoint> m_Tun;
 
-      TunServiceEndpoint(
-          AbstractRouter* r, service::Context* parent, std::weak_ptr<TunEndpoint> tun)
+      ServiceEndpoint(AbstractRouter* r, service::Context* parent, std::weak_ptr<TunEndpoint> tun)
           : service::Endpoint{r, parent}, m_Tun{std::move(tun)}
       {}
 
@@ -238,10 +237,10 @@ namespace llarp::handlers
   }  // namespace
 
   std::shared_ptr<service::Endpoint>
-  MakeTunServiceEndpoint(
+  MakeServiceEndpoint(
       AbstractRouter* router, service::Context* parent, std::weak_ptr<TunEndpoint> tun)
   {
-    return std::make_shared<TunServiceEndpoint>(router, parent, std::move(tun));
+    return std::make_shared<ServiceEndpoint>(router, parent, std::move(tun));
   }
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

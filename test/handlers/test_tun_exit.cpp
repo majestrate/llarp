@@ -897,9 +897,9 @@ TEST_CASE("ExitEndpoint Flush preserves IPv6 ServiceProtocol", "[handlers][exit]
   ep->Stop();
 }
 
-TEST_CASE("TunAddressMap allocates, evicts, and persists entries", "[handlers][tun]")
+TEST_CASE("tun::AddressMap allocates, evicts, and persists entries", "[handlers][tun]")
 {
-  llarp::handlers::TunAddressMap map;
+  llarp::handlers::tun::AddressMap map;
   map.ourRange = llarp::IPRange::FromIPv4(10, 99, 4, 1, 30);
   map.ourIP = map.ourRange.addr;
   map.InitAllocator();
@@ -928,7 +928,7 @@ TEST_CASE("TunAddressMap allocates, evicts, and persists entries", "[handlers][t
   map.persistFile = tempFile;
   map.SaveToDisk("test-tun", [](const llarp::service::Address&) { return true; });
 
-  llarp::handlers::TunAddressMap reloaded;
+  llarp::handlers::tun::AddressMap reloaded;
   reloaded.ourRange = map.ourRange;
   reloaded.ourIP = map.ourIP;
   reloaded.InitAllocator();
@@ -939,10 +939,10 @@ TEST_CASE("TunAddressMap allocates, evicts, and persists entries", "[handlers][t
   fs::remove(tempFile);
 }
 
-TEST_CASE("TunExitRouter caches exit selection and validates inbound exits", "[handlers][tun]")
+TEST_CASE("tun::ExitRouter caches exit selection and validates inbound exits", "[handlers][tun]")
 {
   llarp::test::TestRouter router;
-  llarp::handlers::TunExitRouter exitRouter;
+  llarp::handlers::tun::ExitRouter exitRouter;
   llarp::net::IPRangeMap<llarp::service::Address> exitMap;
 
   llarp::service::Identity exit1;

@@ -18,10 +18,10 @@ namespace llarp::net
   class Platform;
 }  // namespace llarp::net
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   /// Owns TUN exit policy, advertised owned IP ranges, and IP->exit-endpoint selection cache.
-  struct TunExitRouter
+  struct ExitRouter
   {
     std::optional<net::TrafficPolicy> trafficPolicy;
     std::set<IPRange> ownedRanges;
@@ -42,4 +42,4 @@ namespace llarp::handlers
             nullptr);
   };
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

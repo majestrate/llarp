@@ -253,12 +253,12 @@ namespace llarp::handlers
     void
     MarkIPActiveForever(net::ipv6addr_t ip);
 
-    TunAddressMap m_AddrMap;
-    TunExitRouter m_Exit;
-    TunNetIf m_NetIfState;
-    TunRX m_RX;
-    TunTX m_TX;
-    TunDNSManager m_DNSState;
+    tun::AddressMap m_AddrMap;
+    tun::ExitRouter m_Exit;
+    tun::NetIf m_NetIfState;
+    tun::RX m_RX;
+    tun::TX m_TX;
+    tun::DNSManager m_DNSState;
 
    public:
     runtime::Task<void>

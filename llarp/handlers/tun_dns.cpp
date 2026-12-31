@@ -19,7 +19,7 @@
 #include <utility>
 #include <variant>
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   static auto logcat = log::Cat("tun");
 
@@ -82,7 +82,7 @@ namespace llarp::handlers
       }
     };
 
-    class TunDNS final : public dns::Server
+    class DNS final : public dns::Server
     {
       std::shared_ptr<DnsInterceptor> m_Interceptor;
       net::ipaddr_t m_OurIP;
@@ -91,20 +91,20 @@ namespace llarp::handlers
      public:
       std::shared_ptr<dns::PacketSource_Base> PacketSource;
 
-      ~TunDNS() override = default;
+      ~DNS() override = default;
 
-      explicit TunDNS(const std::shared_ptr<TunEndpoint>& ep, const llarp::DnsConfig& conf)
+      explicit DNS(const std::shared_ptr<TunEndpoint>& ep, const llarp::DnsConfig& conf)
           : dns::Server{ep->Router()->loop(), ep->Router()->logicActor(), conf, 0}
           , m_OurIP{ep->GetIfAddr()}
           , m_Endpoint{ep}
       {}
 
-      class TunReplySink final : public vpn::IPacketSink
+      class ReplySink final : public vpn::IPacketSink
       {
         std::weak_ptr<TunEndpoint> m_Endpoint;
 
        public:
-        explicit TunReplySink(std::weak_ptr<TunEndpoint> ep) : m_Endpoint{std::move(ep)}
+        explicit ReplySink(std::weak_ptr<TunEndpoint> ep) : m_Endpoint{std::move(ep)}
         {}
 
         runtime::Task<bool>
@@ -140,7 +140,7 @@ namespace llarp::handlers
       MakePacketSourceOn(const SockAddr&, const llarp::DnsConfig& conf) override
       {
         auto ptr = std::make_shared<DnsInterceptor>(
-            std::make_shared<TunReplySink>(m_Endpoint), m_OurIP, conf);
+            std::make_shared<ReplySink>(m_Endpoint), m_OurIP, conf);
         m_Interceptor = ptr;
         PacketSource = std::static_pointer_cast<dns::PacketSource_Base>(ptr);
         return PacketSource;
@@ -195,7 +195,7 @@ namespace llarp::handlers
   }  // namespace
 
   void
-  TunDNSManager::SetupDNS(
+  DNSManager::SetupDNS(
       const std::shared_ptr<TunEndpoint>& tun,
       vpn::PacketRouter& packetRouter,
       AbstractRouter* router,
@@ -205,7 +205,7 @@ namespace llarp::handlers
     std::weak_ptr<TunEndpoint> weakTun = tun;
     if (dnsConfig.m_raw_dns)
     {
-      auto tunDns = std::make_shared<TunDNS>(tun, dnsConfig);
+      auto tunDns = std::make_shared<DNS>(tun, dnsConfig);
       dns = tunDns;
 
       packetRouter.AddUDPHandler(huint16_t{53}, [weakTun, tunDns](net::IPPacket pkt) {
@@ -256,7 +256,7 @@ namespace llarp::handlers
   }
 
   void
-  TunDNSManager::Stop()
+  DNSManager::Stop()
   {
     if (rawDNS)
       rawDNS->Stop();
@@ -265,18 +265,18 @@ namespace llarp::handlers
   }
 
   void
-  TunDNSManager::Reset()
+  DNSManager::Reset()
   {
     if (dns)
       dns->Reset();
   }
 
   void
-  TunDNSManager::ReconfigureDNS(std::vector<SockAddr> servers)
+  DNSManager::ReconfigureDNS(std::vector<SockAddr> servers)
   {
     if (dnsConfig.m_raw_dns)
     {
-      if (auto* tundns = dynamic_cast<TunDNS*>(dns.get()))
+      if (auto* tundns = dynamic_cast<DNS*>(dns.get()))
         tundns->SetUpstreams(servers);
     }
 
@@ -291,7 +291,7 @@ namespace llarp::handlers
   }
 
   bool
-  TunDNSManager::ShouldHookDNSMessage(const dns::Message& msg, const TunAddressMap& addrMap) const
+  DNSManager::ShouldHookDNSMessage(const dns::Message& msg, const AddressMap& addrMap) const
   {
     if (msg.questions.size() == 1)
     {
@@ -320,13 +320,13 @@ namespace llarp::handlers
   }
 
   runtime::Task<bool>
-  TunDNSManager::MaybeHookDNS(
+  DNSManager::MaybeHookDNS(
       std::shared_ptr<TunEndpoint> tun,
       std::shared_ptr<dns::PacketSource_Base> source,
       const dns::Message& query,
       const SockAddr& to,
       const SockAddr& from,
-      const TunAddressMap& addrMap)
+      const AddressMap& addrMap)
   {
     if (not ShouldHookDNSMessage(query, addrMap))
       co_return false;
@@ -344,7 +344,7 @@ namespace llarp::handlers
   }
 
   runtime::Task<void>
-  TunDNSManager::DispatchHookedDNS(
+  DNSManager::DispatchHookedDNS(
       std::shared_ptr<TunEndpoint> tun, std::shared_ptr<dns::QueryJob> job, dns::Message query)
   {
     if (auto reply = co_await tun->HandleHookedDNSMessage(std::move(query)))
@@ -360,12 +360,12 @@ namespace llarp::handlers
   }
 
   runtime::Task<std::optional<dns::Message>>
-  TunDNSManager::HandleHookedDNSMessage(
+  DNSManager::HandleHookedDNSMessage(
       std::shared_ptr<TunEndpoint> tun,
       service::Endpoint& endpoint,
       service::Context* context,
       AbstractRouter* router,
-      TunAddressMap& addrMap,
+      AddressMap& addrMap,
       bool supportsV6,
       llarp_time_t alignmentTimeout,
       dns::Message msg)
@@ -695,7 +695,7 @@ namespace llarp::handlers
   }
 
   runtime::Task<void>
-  TunDNSManager::ResetDNSModeOnLoop(EventLoop_ptr loop, AbstractRouter* router)
+  DNSManager::ResetDNSModeOnLoop(EventLoop_ptr loop, AbstractRouter* router)
   {
     co_await loop->schedule_soon();
     if (not loop->inEventLoop())
@@ -703,4 +703,4 @@ namespace llarp::handlers
     router->routePoker()->SetDNSMode(false);
   }
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

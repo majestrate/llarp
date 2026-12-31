@@ -76,7 +76,7 @@ namespace llarp::handlers
   TunEndpoint::AttachEndpoint()
   {
     if (not m_Endpoint)
-      m_Endpoint = MakeTunServiceEndpoint(m_router, m_Context, weak_from_this());
+      m_Endpoint = tun::MakeServiceEndpoint(m_router, m_Context, weak_from_this());
   }
 
   const std::shared_ptr<service::Endpoint>&
@@ -379,7 +379,7 @@ namespace llarp::handlers
 
     log::info(logcat, "{} setting up dns...", Name());
     SetupDNS();
-    Loop()->spawn(TunDNSManager::ResetDNSModeOnLoop(Loop(), m_router));
+    Loop()->spawn(tun::DNSManager::ResetDNSModeOnLoop(Loop(), m_router));
     return HasAddress(ourAddr.as_array());
   }
 
@@ -432,7 +432,7 @@ namespace llarp::handlers
         *m_Endpoint,
         m_AddrMap,
         weak_from_this(),
-        TunTX::Callbacks{
+        tun::TX::Callbacks{
             .name = [this]() { return Name(); },
             .alignmentTimeout = [this]() { return PathAlignmentTimeout(); },
             .obtainExitAddress =

@@ -14,44 +14,44 @@
 #include <string>
 #include <vector>
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   static auto logcat = log::Cat("tun");
 
   void
-  TunAddressMap::InitAllocator()
+  AddressMap::InitAllocator()
   {
     nextIP = net::ToHost(ourIP);
     maxIP = ourRange.HighestAddr();
   }
 
   bool
-  TunAddressMap::HasLocalIP(const net::ipv6addr_t& ip) const
+  AddressMap::HasLocalIP(const net::ipv6addr_t& ip) const
   {
     return ipToAddr.find(ip) != ipToAddr.end();
   }
 
   bool
-  TunAddressMap::HasAddress(const AlignedBuffer<32>& addr) const
+  AddressMap::HasAddress(const AlignedBuffer<32>& addr) const
   {
     return addrToIP.find(addr) != addrToIP.end();
   }
 
   bool
-  TunAddressMap::HasRemoteForIP(const net::ipv6addr_t& ip) const
+  AddressMap::HasRemoteForIP(const net::ipv6addr_t& ip) const
   {
     return ipToAddr.find(ip) != ipToAddr.end();
   }
 
   bool
-  TunAddressMap::IsSNode(const AlignedBuffer<32>& addr) const
+  AddressMap::IsSNode(const AlignedBuffer<32>& addr) const
   {
     auto itr = snodes.find(addr);
     return itr != snodes.end() and itr->second;
   }
 
   std::optional<std::variant<service::Address, RouterID>>
-  TunAddressMap::ObtainAddrForIP(const net::ipv6addr_t& ip) const
+  AddressMap::ObtainAddrForIP(const net::ipv6addr_t& ip) const
   {
     auto itr = ipToAddr.find(ip);
     if (itr == ipToAddr.end())
@@ -62,7 +62,7 @@ namespace llarp::handlers
   }
 
   net::ipv6addr_t
-  TunAddressMap::ObtainIPForAddr(
+  AddressMap::ObtainIPForAddr(
       const std::variant<service::Address, RouterID>& addr,
       llarp_time_t now,
       std::string_view endpointName)
@@ -135,7 +135,7 @@ namespace llarp::handlers
   }
 
   bool
-  TunAddressMap::MapAddress(
+  AddressMap::MapAddress(
       const service::Address& addr,
       const net::ipv6addr_t& ip,
       bool isSNode,
@@ -159,7 +159,7 @@ namespace llarp::handlers
   }
 
   void
-  TunAddressMap::MarkIPActive(
+  AddressMap::MarkIPActive(
       const net::ipv6addr_t& ip, llarp_time_t now, std::string_view endpointName)
   {
     log::debug(logcat, "{} address {} is active", endpointName, ip);
@@ -167,13 +167,13 @@ namespace llarp::handlers
   }
 
   void
-  TunAddressMap::MarkIPActiveForever(const net::ipv6addr_t& ip)
+  AddressMap::MarkIPActiveForever(const net::ipv6addr_t& ip)
   {
     ipActivity[ip] = llarp_time_t::max();
   }
 
   void
-  TunAddressMap::LoadFromDisk(llarp_time_t now, std::string_view endpointName)
+  AddressMap::LoadFromDisk(llarp_time_t now, std::string_view endpointName)
   {
     if (not persistFile)
       return;
@@ -278,7 +278,7 @@ namespace llarp::handlers
   }
 
   void
-  TunAddressMap::SaveToDisk(
+  AddressMap::SaveToDisk(
       std::string_view endpointName,
       const std::function<bool(const service::Address&)>& shouldPersist) const
   {
@@ -303,4 +303,4 @@ namespace llarp::handlers
     }
   }
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

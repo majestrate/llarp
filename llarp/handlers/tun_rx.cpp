@@ -11,12 +11,12 @@
 
 #include <utility>
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   static auto logcat = log::Cat("tun");
 
   void
-  TunRX::FlushToNetIf(vpn::NetworkInterface* netIf)
+  RX::FlushToNetIf(vpn::NetworkInterface* netIf)
   {
     if (networkToUserPktQueue.empty() or not netIf)
       return;
@@ -34,7 +34,7 @@ namespace llarp::handlers
   }
 
   bool
-  TunRX::WriteIPPacket(
+  RX::WriteIPPacket(
       net::IPPacket pkt,
       const net::ipv6addr_t& src,
       const net::ipv6addr_t& dst,
@@ -59,7 +59,7 @@ namespace llarp::handlers
   }
 
   bool
-  TunRX::HandleWriteIPPacket(
+  RX::HandleWriteIPPacket(
       std::span<const byte_t> buf,
       const net::ipv6addr_t& src,
       const net::ipv6addr_t& dst,
@@ -75,14 +75,14 @@ namespace llarp::handlers
   }
 
   bool
-  TunRX::HandleInboundPacket(
+  RX::HandleInboundPacket(
       const service::ConvoTag& tag,
       std::span<const byte_t> buf,
       service::ProtocolType t,
       uint64_t seqno,
       bool exitEnabled,
-      TunAddressMap& addrMap,
-      const TunExitRouter& exitRouter,
+      AddressMap& addrMap,
+      const ExitRouter& exitRouter,
       llarp_time_t now,
       std::string_view endpointName,
       const std::optional<std::variant<service::Address, RouterID>>& remoteAddr,
@@ -115,14 +115,14 @@ namespace llarp::handlers
   }
 
   bool
-  TunRX::HandleInboundPacket(
+  RX::HandleInboundPacket(
       const service::ConvoTag& tag,
       std::vector<byte_t>&& buf,
       service::ProtocolType t,
       uint64_t seqno,
       bool exitEnabled,
-      TunAddressMap& addrMap,
-      const TunExitRouter& exitRouter,
+      AddressMap& addrMap,
+      const ExitRouter& exitRouter,
       llarp_time_t now,
       std::string_view endpointName,
       const std::optional<std::variant<service::Address, RouterID>>& remoteAddr,
@@ -155,13 +155,13 @@ namespace llarp::handlers
   }
 
   bool
-  TunRX::HandleInboundIPPacket(
+  RX::HandleInboundIPPacket(
       net::IPPacket pkt,
       service::ProtocolType t,
       uint64_t seqno,
       bool exitEnabled,
-      TunAddressMap& addrMap,
-      const TunExitRouter& exitRouter,
+      AddressMap& addrMap,
+      const ExitRouter& exitRouter,
       llarp_time_t now,
       std::string_view endpointName,
       const std::optional<std::variant<service::Address, RouterID>>& remoteAddr,
@@ -222,4 +222,4 @@ namespace llarp::handlers
     return true;
   }
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

@@ -7,12 +7,12 @@
 #include <exception>
 #include <utility>
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   static auto logcat = log::Cat("tun");
 
   runtime::Task<void>
-  TunNetIf::RunTunPacketLoop(
+  NetIf::RunTunPacketLoop(
       runtime::AsyncGenerator<net::IPPacket> packets,
       std::shared_ptr<vpn::NetworkInterface> netif,
       std::shared_ptr<vpn::PacketRouter> pktRouter,
@@ -30,7 +30,7 @@ namespace llarp::handlers
   }
 
   bool
-  TunNetIf::CreateInterface(
+  NetIf::CreateInterface(
       AbstractRouter* router,
       const IPRange& ourRange,
       const std::optional<net::ipv6addr_t>& baseV6Address,
@@ -66,8 +66,7 @@ namespace llarp::handlers
   }
 
   void
-  TunNetIf::StartPacketLoop(
-      AbstractRouter* router, std::weak_ptr<void> ownerWeak, OnPacketFn onPacket)
+  NetIf::StartPacketLoop(AbstractRouter* router, std::weak_ptr<void> ownerWeak, OnPacketFn onPacket)
   {
     router->loop()->spawn(RunTunPacketLoop(
         router->loop()->add_network_interface(netIf),
@@ -78,14 +77,14 @@ namespace llarp::handlers
   }
 
   void
-  TunNetIf::Stop()
+  NetIf::Stop()
   {
     if (netIf)
       netIf->Stop();
   }
 
   void
-  TunNetIf::FillNotifyParams(
+  NetIf::FillNotifyParams(
       std::unordered_map<std::string, std::string>& env,
       const net::ipv6addr_t& ourIP,
       const IPRange& ourRange) const
@@ -99,4 +98,4 @@ namespace llarp::handlers
     env.emplace("STRICT_CONNECT_ADDRS", strictConnect);
   }
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

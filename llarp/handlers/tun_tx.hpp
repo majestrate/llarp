@@ -39,13 +39,13 @@ namespace llarp::vpn
   class PacketRouter;
 }  // namespace llarp::vpn
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
-  struct TunAddressMap;
+  struct AddressMap;
 
   /// Owns outbound TUN packet queues, lock-free user-packet drain coalescing,
   /// and async exit/ensure send state machines.
-  struct TunTX
+  struct TX
   {
     struct PendingExitSend
     {
@@ -91,7 +91,7 @@ namespace llarp::handlers
     HandleGotUserPacket(
         net::IPPacket pkt,
         service::Endpoint& endpoint,
-        TunAddressMap& addrMap,
+        AddressMap& addrMap,
         std::weak_ptr<void> ownerWeak,
         const Callbacks& callbacks);
 
@@ -117,4 +117,4 @@ namespace llarp::handlers
         Callbacks callbacks);
   };
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

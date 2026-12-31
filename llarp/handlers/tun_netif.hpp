@@ -20,11 +20,11 @@ namespace llarp
   struct AbstractRouter;
 }  // namespace llarp
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   /// Owns the VPN/TUN network interface, packet router, interface name,
   /// strict-connect addresses, and read-loop lifecycle.
-  struct TunNetIf
+  struct NetIf
   {
     using OnPacketFn = std::function<void(std::shared_ptr<vpn::PacketRouter>, net::IPPacket)>;
 
@@ -63,4 +63,4 @@ namespace llarp::handlers
         OnPacketFn onPacket);
   };
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun

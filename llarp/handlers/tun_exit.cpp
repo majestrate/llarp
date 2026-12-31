@@ -6,10 +6,10 @@
 #include <iterator>
 #include <utility>
 
-namespace llarp::handlers
+namespace llarp::handlers::tun
 {
   bool
-  TunExitRouter::ShouldAllowTraffic(const net::IPPacket& pkt) const
+  ExitRouter::ShouldAllowTraffic(const net::IPPacket& pkt) const
   {
     if (trafficPolicy)
     {
@@ -20,8 +20,7 @@ namespace llarp::handlers
   }
 
   bool
-  TunExitRouter::MatchesInboundExit(
-      const net::ipv6addr_t& src, const service::Address& fromAddr) const
+  ExitRouter::MatchesInboundExit(const net::ipv6addr_t& src, const service::Address& fromAddr) const
   {
     if (auto itr = exitIPToExitAddress.find(src); itr != exitIPToExitAddress.end())
       return itr->second == fromAddr;
@@ -29,7 +28,7 @@ namespace llarp::handlers
   }
 
   std::optional<service::Address>
-  TunExitRouter::ObtainExitAddressFor(
+  ExitRouter::ObtainExitAddressFor(
       const net::ipv6addr_t& ip,
       const net::Platform& net,
       const net::IPRangeMap<service::Address>& exitMap,
@@ -59,4 +58,4 @@ namespace llarp::handlers
     return exitIPToExitAddress.emplace(ip, exitSelectionStrat(std::move(candidates))).first->second;
   }
 
-}  // namespace llarp::handlers
+}  // namespace llarp::handlers::tun
