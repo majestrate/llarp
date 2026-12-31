@@ -530,9 +530,9 @@ TEST_CASE_METHOD(
   auto ctxHop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = ctxHop.id();
   ctx->remoteIntro = introset.intros[0];
-  auto ctxPath = MakeReadyPath(router, ctx, ep->actor(), ctxHop, now);
+  auto ctxPath = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), ctxHop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ctx->AddPath(ctxPath);
+    ctx->Paths().AddPath(ctxPath);
     const std::array<byte_t, 4> payload{byte_t{1}, byte_t{2}, byte_t{3}, byte_t{4}};
     const auto refsBeforeGen = ep.use_count();
     ctx->UpdateIntroSet();
@@ -611,9 +611,9 @@ TEST_CASE_METHOD(
   introset.intros[0].router = hop.id();
   auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
   ctx->remoteIntro = introset.intros[0];
-  auto path = MakeReadyPath(router, ctx, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), hop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ctx->AddPath(path);
+    ctx->Paths().AddPath(path);
     ep->SetAuthInfoForEndpoint(ctx->Addr(), llarp::service::AuthInfo{"secret"});
     // Simulate KeepAlive initiating auth before map_exit calls AsyncSendAuth.
     ctx->KeepAlive();
@@ -663,9 +663,9 @@ TEST_CASE_METHOD(
   // If an intro was already generated without auth, AsyncSendAuth fails instead of hanging.
   auto ctxNoAuth = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
   ctxNoAuth->remoteIntro = introset.intros[0];
-  auto path2 = MakeReadyPath(router, ctxNoAuth, ep->actor(), hop, now);
+  auto path2 = MakeReadyPath(router, ctxNoAuth->Paths().GetSelf(), ep->actor(), hop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ctxNoAuth->AddPath(path2);
+    ctxNoAuth->Paths().AddPath(path2);
     const std::array<byte_t, 4> payload{byte_t{9}, byte_t{8}, byte_t{7}, byte_t{6}};
     ctxNoAuth->AsyncGenIntro(payload, llarp::service::ProtocolType::Control);
   });
@@ -1087,7 +1087,7 @@ TEST_CASE_METHOD(
   ctx->remoteIntro = introset.intros[0];
   ctx->markedBad = true;
 
-  auto path = MakeReadyPath(router, ctx, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), hop, now);
   CHECK(ctx->HandlePathDataDrop(path, ctx->remoteIntro.pathID, 42));
   CHECK(ctx->markedBad);
 
@@ -1177,7 +1177,7 @@ TEST_CASE_METHOD(
   introset.intros[0].router = hop.id();
   auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
   ctx->remoteIntro = introset.intros[0];
-  auto path = MakeReadyPath(router, ctx, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), hop, now);
 
   llarp::SharedSecret key{};
   llarp::Randomize(key);
@@ -1189,7 +1189,7 @@ TEST_CASE_METHOD(
 
   std::optional<llarp::service::AuthResult> authOutcome;
   llarp::test::run_fn(ep->actor(), [&]() {
-    ctx->AddPath(path);
+    ctx->Paths().AddPath(path);
     REQUIRE(ep->InsertSessionIfAbsent(ctx->currentConvoTag, remoteIdent.pub, false, intro, key));
     REQUIRE(ep->InsertSessionIfAbsent(otherTag, remoteIdent.pub, false, intro, key));
     ep->SetAuthInfoForEndpoint(ctx->Addr(), llarp::service::AuthInfo{"token"});
@@ -1416,4 +1416,23 @@ TEST_CASE(
       selector.ApplyIntroSetUpdate(fresher, now + 20s, introB, emptyBlacklist)
       == llarp::service::OutboundIntroSelector::UpdateOutcome::Applied);
   CHECK(selector.nextIntro == introB);
+}
+
+TEST_CASE(
+    "OutboundContext Paths() returns aliasing PathSet pointers backed by OutboundContext",
+    "[service][outbound_path_builder]")
+{
+  llarp::test::TestRouter router;
+  auto ep = std::make_shared<TestEndpoint>(&router);
+  ep->actor().start("test-ep");
+  const auto now = router.Now();
+  std::vector<llarp::RouterID> routers;
+  const auto introset = MakeIntroSet(2, now, routers);
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+
+  auto selfPtr = ctx->Paths().GetSelf();
+  auto weakPtr = ctx->Paths().GetWeak();
+  CHECK(selfPtr.get() == &ctx->Paths());
+  CHECK(weakPtr.lock().get() == &ctx->Paths());
+  CHECK(selfPtr.use_count() == 2);
 }

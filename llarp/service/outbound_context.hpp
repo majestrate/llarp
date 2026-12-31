@@ -1,15 +1,18 @@
 #pragma once
 
-#include <llarp/path/pathbuilder.hpp>
 #include <llarp/service/info.hpp>
 #include <llarp/service/outbound_handshake.hpp>
 #include <llarp/service/outbound_intro_lookup.hpp>
 #include <llarp/service/outbound_intro_selector.hpp>
+#include <llarp/service/outbound_path_builder.hpp>
 #include <llarp/service/outbound_rx.hpp>
 #include <llarp/service/outbound_tx.hpp>
 
-#include <unordered_map>
-#include <unordered_set>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace llarp::service
 {
@@ -17,12 +20,23 @@ namespace llarp::service
   struct IDataHandler;
 
   /// context needed to initiate an outbound hidden service session
-  struct OutboundContext : public std::enable_shared_from_this<OutboundContext>,
-                           public path::Builder
+  struct OutboundContext : public std::enable_shared_from_this<OutboundContext>
   {
     OutboundContext(const IntroSet& introSet, Endpoint* parent);
 
-    ~OutboundContext() override;
+    ~OutboundContext();
+
+    OutboundPathBuilder&
+    Paths() noexcept
+    {
+      return m_Paths;
+    }
+
+    const OutboundPathBuilder&
+    Paths() const noexcept
+    {
+      return m_Paths;
+    }
 
     IDataHandler* const m_DataHandler;
     Endpoint* const m_Endpoint;
@@ -49,34 +63,28 @@ namespace llarp::service
     AsyncEncryptAndSendTo(std::vector<std::vector<byte_t>> payloads, ProtocolType t);
 
     runtime::Task<void>
-    Tick(llarp_time_t now) override;
+    Tick(llarp_time_t now);
 
     void
-    BlacklistSNode(const RouterID) override;
+    BlacklistSNode(const RouterID);
 
     bool
-    ShouldBundleRC() const override;
-
-    path::PathSet_ptr
-    GetSelf() override;
+    ShouldBundleRC() const;
 
     std::shared_ptr<void>
     SelfRef();
-
-    std::weak_ptr<path::PathSet>
-    GetWeak() override;
 
     Address
     Addr() const;
 
     bool
-    Stop() override;
+    Stop();
 
     bool
-    HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s) override;
+    HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s);
 
     void
-    HandlePathDied(path::Path_ptr p) override;
+    HandlePathDied(path::Path_ptr p);
 
     /// update the current selected intro to be a new best introduction
     /// return true if we have changed intros
@@ -111,13 +119,13 @@ namespace llarp::service
 
     /// for exits
     void
-    SendPacketToRemote(std::span<const byte_t>, ProtocolType t) override;
+    SendPacketToRemote(std::span<const byte_t>, ProtocolType t);
 
     void
     SendPacketToRemote(std::vector<byte_t>&& buf, ProtocolType t);
 
     bool
-    ShouldBuildMore(llarp_time_t now) const override;
+    ShouldBuildMore(llarp_time_t now) const;
 
     /// pump internal state
     /// return true to mark as dead
@@ -148,28 +156,28 @@ namespace llarp::service
     UpdateIntroSet();
 
     void
-    HandlePathBuilt(path::Path_ptr path) override;
+    HandlePathBuilt(path::Path_ptr path);
 
     void
-    HandlePathBuildTimeout(path::Path_ptr path) override;
+    HandlePathBuildTimeout(path::Path_ptr path);
 
     void
-    HandlePathBuildFailedAt(path::Path_ptr path, RouterID hop) override;
+    HandlePathBuildFailedAt(path::Path_ptr path, RouterID hop);
 
     runtime::Task<std::optional<std::vector<RouterContact>>>
-    GetHopsForBuild() override;
+    GetHopsForBuild();
 
     runtime::Task<void>
     HandleHiddenServiceFrame(path::Path_ptr p, ProtocolFrame frame);
 
     runtime::Task<bool>
-    HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& frame) override;
+    HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& frame);
 
     bool
-    HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& frame) override;
+    HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& frame);
 
     std::string
-    Name() const override;
+    Name() const;
 
     void
     KeepAlive();
@@ -209,6 +217,8 @@ namespace llarp::service
 
     const dht::Key_t location;
     const Address addr;
+    // Declared before m_TX so &m_Paths outlives m_TX's reference.
+    OutboundPathBuilder m_Paths;
     OutboundIntroSelector m_Intros;
     OutboundIntroLookup m_IntroLookup;
     OutboundHandshake m_Handshake;

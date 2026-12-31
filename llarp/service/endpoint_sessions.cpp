@@ -369,7 +369,7 @@ namespace llarp::service
       for (auto& item : container)
         getter(item)->ResetInternalState();
     };
-    resetState(remoteSessions, [](const auto& item) { return item.second; });
+    resetState(remoteSessions, [](const auto& item) { return &item.second->Paths(); });
     resetState(snodeSessions, [](const auto& item) { return item.second; });
   }
 

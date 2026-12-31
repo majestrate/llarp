@@ -18,26 +18,26 @@ namespace llarp::service
   bool
   OutboundContext::Stop()
   {
-    if (IsStopped())
+    if (m_Paths.IsStopped())
       return true;
     markedBad = true;
     if (not currentConvoTag.IsZero() and not remoteIntro.pathID.IsZero() and m_Endpoint)
     {
-      if (auto p = GetPathByRouter(remoteIntro.router))
+      if (auto p = m_Paths.GetPathByRouter(remoteIntro.router))
       {
         m_Endpoint->ResetConvoTag(currentConvoTag, std::move(p), remoteIntro.pathID);
         if (auto* r = m_Endpoint->Router())
           r->TriggerPump();
       }
     }
-    return path::Builder::Stop();
+    return m_Paths.Stop();
   }
 
   bool
   OutboundContext::IsDone(llarp_time_t now) const
   {
     (void)now;
-    return NumPaths() == 0 && ShouldRemove();
+    return m_Paths.NumPaths() == 0 && m_Paths.ShouldRemove();
   }
 
   bool
@@ -49,15 +49,15 @@ namespace llarp::service
   bool
   OutboundContext::HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t seq)
   {
-    if (IsStopped())
+    if (m_Paths.IsStopped())
       return true;
     // pick another intro
     if (dst == remoteIntro.pathID && remoteIntro.router == p->Endpoint())
     {
       log::warning(
           logcat, "{} message {} dropped by endpoint {} via {}", Name(), seq, p->Endpoint(), dst);
-      markedBad = markedBad or remoteIntro.IsExpired(Now());
-      MarkCurrentIntroBad(Now());
+      markedBad = markedBad or remoteIntro.IsExpired(m_Paths.Now());
+      MarkCurrentIntroBad(m_Paths.Now());
       ShiftIntroRouter(p->Endpoint());
       UpdateIntroSet();
     }
@@ -67,22 +67,64 @@ namespace llarp::service
   constexpr auto OutboundContextNumPaths = 4;
 
   OutboundContext::OutboundContext(const IntroSet& introset, Endpoint* parent)
-      : path::
-            Builder{parent->Router(), OutboundContextNumPaths, parent->Paths().numHops, parent->actor()}
-      , m_DataHandler{parent}
+      : m_DataHandler{parent}
       , m_Endpoint{parent}
       , createdAt{parent->Now()}
       , remoteIdent{introset.addressKeys}
       , location{introset.addressKeys.Addr().ToKey()}
       , addr{introset.addressKeys.Addr()}
+      , m_Paths{
+            parent->Router(),
+            OutboundContextNumPaths,
+            parent->Paths().numHops,
+            parent->actor(),
+            OutboundPathBuilder::Hooks{
+                .name = [this]() { return Name(); },
+                .shouldBundleRC = [this]() { return ShouldBundleRC(); },
+                .shouldBuildMore = [this](llarp_time_t now) { return ShouldBuildMore(now); },
+                .getHopsForBuild = [this]() { return GetHopsForBuild(); },
+                .onPathBuilt = [this](path::Path_ptr p) { HandlePathBuilt(std::move(p)); },
+                .onPathBuildTimeout =
+                    [this](path::Path_ptr p) { HandlePathBuildTimeout(std::move(p)); },
+                .onPathBuildFailedAt =
+                    [this](path::Path_ptr p, RouterID hop) {
+                      HandlePathBuildFailedAt(std::move(p), hop);
+                    },
+                .onPathDied = [this](path::Path_ptr p) { HandlePathDied(std::move(p)); },
+                .onPathDataDrop =
+                    [this](path::Path_ptr p, const PathID_t& dst, uint64_t seq) {
+                      return HandlePathDataDrop(std::move(p), dst, seq);
+                    },
+                .onHSFrame =
+                    [this](path::Path_ptr p, ProtocolFrame&& f) {
+                      return HandlePathHiddenServiceFrame(std::move(p), std::move(f));
+                    },
+                .onHSFrameFast =
+                    [this](path::Path_ptr p, ProtocolFrame&& f) {
+                      return HandlePathHiddenServiceFrameFast(std::move(p), std::move(f));
+                    },
+                .onSendPacketToRemote =
+                    [this](std::span<const byte_t> pkt, ProtocolType t) {
+                      SendPacketToRemote(pkt, t);
+                    },
+                .getSelf =
+                    [this]() -> path::PathSet_ptr {
+                      return path::PathSet_ptr{shared_from_this(), &m_Paths};
+                    },
+                .getWeak =
+                    [this]() -> std::weak_ptr<path::PathSet> {
+                      return std::weak_ptr<path::PathSet>{
+                          path::PathSet_ptr{shared_from_this(), &m_Paths}};
+                    },
+            }}
       , m_Intros{
             introset,
             introset.intros.size() > 1
                 ? parent->NextIntroSelectionIndex(addr, introset.intros.size())
                 : size_t{0},
-            Now()}
+            m_Paths.Now()}
       , m_TX{
-            *this,
+            m_Paths,
             *parent,
             OutboundTX::Hooks{
                 .selfRef = [this]() -> std::shared_ptr<void> { return shared_from_this(); },
@@ -103,7 +145,7 @@ namespace llarp::service
             *parent->Router(),
             OutboundRX::Hooks{
                 .selfRef = [this]() -> std::shared_ptr<void> { return shared_from_this(); },
-                .isStopped = [this]() { return IsStopped(); },
+                .isStopped = [this]() { return m_Paths.IsStopped(); },
                 .currentConvoTag = [this]() { return currentConvoTag; },
                 .awaitingAuth = [this]() { return AwaitingAuth(); },
                 .resolveAuth = [this](AuthResult res) { ResolveAuth(std::move(res)); },
@@ -181,7 +223,7 @@ namespace llarp::service
     if (foundIntro)
     {
       const auto outcome = m_Intros.ApplyIntroSetUpdate(
-          *foundIntro, Now(), remoteIntro, m_Endpoint->SnodeBlacklist());
+          *foundIntro, m_Paths.Now(), remoteIntro, m_Endpoint->SnodeBlacklist());
       if (outcome == OutboundIntroSelector::UpdateOutcome::IgnoredZeroTimestamp)
         log::warning(logcat, "{} got introset with zero timestamp: {}", Name(), *foundIntro);
       else if (outcome == OutboundIntroSelector::UpdateOutcome::IgnoredStale)
@@ -199,33 +241,31 @@ namespace llarp::service
       return false;
     if (remoteIntro.router.IsZero() or not IntroSent())
       return false;
-    auto path = GetPathByRouter(remoteIntro.router);
+    auto path = m_Paths.GetPathByRouter(remoteIntro.router);
     return path and path->IsReady();
   }
 
   void
   OutboundContext::ShiftIntroRouter(const RouterID r)
   {
-    m_Intros.ShiftIntroRouter(r, Now(), remoteIntro, m_Endpoint->SnodeBlacklist());
+    m_Intros.ShiftIntroRouter(r, m_Paths.Now(), remoteIntro, m_Endpoint->SnodeBlacklist());
   }
 
   void
   OutboundContext::HandlePathBuildTimeout(path::Path_ptr p)
   {
-    if (not IsStopped())
+    if (not m_Paths.IsStopped())
       ShiftIntroRouter(p->Endpoint());
-    path::Builder::HandlePathBuildTimeout(p);
   }
 
   void
   OutboundContext::HandlePathBuildFailedAt(path::Path_ptr p, RouterID hop)
   {
-    if (not IsStopped() and p->Endpoint() == hop)
+    if (not m_Paths.IsStopped() and p->Endpoint() == hop)
     {
       // shift intro when we fail at the pivot
       ShiftIntroRouter(p->Endpoint());
     }
-    path::Builder::HandlePathBuildFailedAt(p, hop);
   }
 
   runtime::Task<bool>
@@ -244,12 +284,11 @@ namespace llarp::service
   void
   OutboundContext::HandlePathBuilt(path::Path_ptr p)
   {
-    path::Builder::HandlePathBuilt(p);
     if (markedBad)
     {
       // ignore new path if we are marked dead
       log::info(logcat, "{} marked bad, ignoring new path", Name());
-      p->EnterState(path::ePathIgnore, Now());
+      p->EnterState(path::ePathIgnore, m_Paths.Now());
       return;
     }
     if (p->Endpoint() == m_Intros.nextIntro.router)
@@ -273,8 +312,8 @@ namespace llarp::service
   void
   OutboundContext::AsyncGenIntro(std::span<const byte_t> payload, ProtocolType t)
   {
-    auto path =
-        remoteIntro.router.IsZero() ? path::Path_ptr{} : GetPathByRouter(remoteIntro.router);
+    auto path = remoteIntro.router.IsZero() ? path::Path_ptr{}
+                                            : m_Paths.GetPathByRouter(remoteIntro.router);
     m_Handshake.AsyncGenIntro(
         payload,
         t,
@@ -332,7 +371,7 @@ namespace llarp::service
         m_Endpoint,
         location,
         addr,
-        Now(),
+        m_Paths.Now(),
         markedBad,
         Name(),
         [this]() -> std::shared_ptr<void> { return shared_from_this(); },
@@ -353,7 +392,7 @@ namespace llarp::service
     std::span<byte_t> buf{tmp};
     CryptoManager::instance()->randomize(buf);
     SendPacketToRemote(buf, ProtocolType::Control);
-    m_LastKeepAliveAt = Now();
+    m_LastKeepAliveAt = m_Paths.Now();
   }
 
   bool
@@ -393,11 +432,12 @@ namespace llarp::service
       ShiftIntroduction(false);
     }
 
-    if (IntroSent() and not remoteIntro.router.IsZero() and not GetPathByRouter(remoteIntro.router))
+    if (IntroSent() and not remoteIntro.router.IsZero()
+        and not m_Paths.GetPathByRouter(remoteIntro.router))
     {
       // pick another published intro that we already have a ready path toward
       Introduction chosen{};
-      ForEachPath([this, now, &chosen](auto path) {
+      m_Paths.ForEachPath([this, now, &chosen](auto path) {
         if (not chosen.router.IsZero())
           return;
         if (not path or not path->IsReady() or path->ExpiresSoon(now, path::intro_path_spread))
@@ -453,22 +493,23 @@ namespace llarp::service
     }
     if (m_Intros.nextIntro.router.IsZero())
       co_return std::nullopt;
-    co_return co_await GetHopsAlignedToForBuild(
+    co_return co_await m_Paths.GetHopsAlignedToForBuild(
         m_Intros.nextIntro.router, m_Endpoint->SnodeBlacklist());
   }
 
   bool
   OutboundContext::ShouldBuildMore(llarp_time_t now) const
   {
-    if (markedBad or path::Builder::BuildCooldownHit(now))
+    if (markedBad or m_Paths.BuildCooldownHit(now))
       return false;
 
-    if (NumInStatus(path::ePathBuilding) >= std::max(numDesiredPaths / size_t{2}, size_t{1}))
+    if (m_Paths.NumInStatus(path::ePathBuilding)
+        >= std::max(m_Paths.numDesiredPaths / size_t{2}, size_t{1}))
       return false;
 
     size_t numValidPaths = 0;
     bool havePathToNextIntro = false;
-    ForEachPath([now, this, &havePathToNextIntro, &numValidPaths](path::Path_ptr path) {
+    m_Paths.ForEachPath([now, this, &havePathToNextIntro, &numValidPaths](path::Path_ptr path) {
       if (not path->IsReady())
         return;
       if (path->intro.ExpiresSoon(now, path::default_lifetime - path::intro_path_spread))
@@ -477,11 +518,11 @@ namespace llarp::service
       if (path->intro.router == m_Intros.nextIntro.router)
         havePathToNextIntro = true;
     });
-    if (numValidPaths < numDesiredPaths)
+    if (numValidPaths < m_Paths.numDesiredPaths)
       return true;
     // HandlePathBuilt -> SwapIntros immediately selects a new nextIntro, so a
     // missing next-intro path with no cap would keep building for the session.
-    return not havePathToNextIntro and numValidPaths < numDesiredPaths + 1;
+    return not havePathToNextIntro and numValidPaths < m_Paths.numDesiredPaths + 1;
   }
 
   void
@@ -517,17 +558,18 @@ namespace llarp::service
   bool
   OutboundContext::ShiftIntroduction(bool rebuild)
   {
+    const auto now = m_Paths.Now();
     const auto res =
-        m_Intros.ShiftIntroduction(Now(), shiftTimeout, remoteIntro, m_Endpoint->SnodeBlacklist());
+        m_Intros.ShiftIntroduction(now, shiftTimeout, remoteIntro, m_Endpoint->SnodeBlacklist());
     if (not res.selectedRouter.IsZero())
       m_Endpoint->EnsureRouterIsKnown(res.selectedRouter);
-    if (rebuild && !BuildCooldownHit(Now()))
+    if (rebuild && !m_Paths.BuildCooldownHit(m_Paths.Now()))
     {
-      auto& builderActor = BuilderActor();
+      auto& builderActor = m_Paths.BuilderActor();
       builderActor.dispatch(
           [weak = weak_from_this(), r = m_Intros.nextIntro.router]() -> runtime::Task<void> {
             if (auto self = weak.lock())
-              co_await self->BuildOneAlignedTo(r);
+              co_await self->m_Paths.BuildOneAlignedTo(r);
           });
     }
     return res.changed;
@@ -536,7 +578,7 @@ namespace llarp::service
   void
   OutboundContext::HandlePathDied(path::Path_ptr path)
   {
-    if (IsStopped())
+    if (m_Paths.IsStopped())
       return;
     // unconditionally update introset
     UpdateIntroSet();
@@ -546,22 +588,22 @@ namespace llarp::service
     {
       // figure out how many paths to this router we have
       size_t num = 0;
-      ForEachPath([&](const path::Path_ptr& p) {
+      m_Paths.ForEachPath([&endpoint, &num](const path::Path_ptr& p) {
         if (p->Endpoint() == endpoint && p->IsReady())
           ++num;
       });
       if (num == 0)
       {
         // we have no more paths to this endpoint so we want to pivot off of it
-        MarkCurrentIntroBad(Now());
+        MarkCurrentIntroBad(m_Paths.Now());
         ShiftIntroRouter(endpoint);
         if (m_Intros.nextIntro.router != endpoint)
         {
-          auto& builderActor = BuilderActor();
+          auto& builderActor = m_Paths.BuilderActor();
           builderActor.dispatch(
               [weak = weak_from_this(), r = m_Intros.nextIntro.router]() -> runtime::Task<void> {
                 if (auto self = weak.lock())
-                  co_await self->BuildOneAlignedTo(r);
+                  co_await self->m_Paths.BuildOneAlignedTo(r);
               });
         }
       }
@@ -583,8 +625,8 @@ namespace llarp::service
   runtime::Task<void>
   OutboundContext::Tick(llarp_time_t now)
   {
-    co_await path::Builder::Tick(now);
-    if (IsStopped())
+    co_await m_Paths.Tick(now);
+    if (m_Paths.IsStopped())
       co_return;
     m_Intros.PruneBadIntros(now);
     m_TX.TickOrderedSend();
@@ -622,22 +664,10 @@ namespace llarp::service
   OutboundContext::BlacklistSNode(const RouterID)
   {}
 
-  path::PathSet_ptr
-  OutboundContext::GetSelf()
-  {
-    return shared_from_this();
-  }
-
   std::shared_ptr<void>
   OutboundContext::SelfRef()
   {
     return shared_from_this();
-  }
-
-  std::weak_ptr<path::PathSet>
-  OutboundContext::GetWeak()
-  {
-    return weak_from_this();
   }
 
   const IntroSet&
