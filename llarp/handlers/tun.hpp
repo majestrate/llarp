@@ -3,6 +3,7 @@
 #include <llarp/config/config.hpp>
 #include <llarp/dns/server.hpp>
 #include <llarp/handlers/tun_addr_map.hpp>
+#include <llarp/handlers/tun_dns.hpp>
 #include <llarp/handlers/tun_exit.hpp>
 #include <llarp/handlers/tun_netif.hpp>
 #include <llarp/handlers/tun_rx.hpp>
@@ -257,6 +258,11 @@ namespace llarp::handlers
     TunNetIf m_NetIfState;
     TunRX m_RX;
     TunTX m_TX;
+    TunDNSManager m_DNSState;
+
+   public:
+    runtime::Task<void>
+    DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query);
 
    private:
     /// given an ip address that is not mapped locally find the address it shall be forwarded to
@@ -269,39 +275,11 @@ namespace llarp::handlers
         std::function<service::Address(std::unordered_set<service::Address>)> exitSelectionStrat =
             nullptr);
 
-    template <typename Addr_t, typename Endpoint_t>
-    void
-    PopulateDNSReply(Addr_t addr, Endpoint_t ctx, dns::Message& query, bool sendIPv6)
-    {
-      if (ctx)
-      {
-        auto ip = ObtainIPForAddr(addr);
-        query.answers.clear();
-        query.AddINReply(net::ToHost(ip), sendIPv6);
-      }
-      else
-        query.AddNXReply();
-    }
-
-    static runtime::Task<void>
-    ResetDNSModeOnLoop(EventLoop_ptr loop, AbstractRouter* router);
-
-    runtime::Task<void>
-    DispatchHookedDNS(std::shared_ptr<dns::QueryJob> job, dns::Message query);
-
     /// how long to wait for path alignment
     llarp_time_t m_PathAlignmentTimeout;
 
-    /// dns subsystem for this endpoint
-    std::shared_ptr<dns::Server> m_DNS;
-
-    DnsConfig m_DnsConfig;
-
     void
     QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt);
-
-    /// for raw packet dns
-    std::shared_ptr<vpn::I_Packet_IO> m_RawDNS;
 
    protected:
     std::shared_ptr<service::Endpoint> m_Endpoint;
