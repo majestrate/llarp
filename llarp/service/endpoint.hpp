@@ -25,6 +25,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -554,15 +555,26 @@ namespace llarp::service
     static constexpr size_t MaxPendingDataPacketsPerRemote = 512;
     static constexpr size_t MaxPendingAckPacketsPerRemote = 256;
 
-    thread::KeyedOrderedCompletionQueue<ConvoTag, OrderedRecvBatch> m_OrderedRecv;
-    thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> m_OrderedAckSend;
-    thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> m_OrderedSend;
-    std::unordered_map<ConvoTag, size_t> m_InFlightAckBatches;
-    std::unordered_map<ConvoTag, size_t> m_InFlightSendBatches;
+    struct CryptoPipeline
+    {
+      thread::KeyedOrderedCompletionQueue<ConvoTag, OrderedRecvBatch> recv;
+      thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> ackSend;
+      thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> send;
+      std::unordered_map<ConvoTag, size_t> inFlightAckBatches;
+      std::unordered_map<ConvoTag, size_t> inFlightSendBatches;
+      bool recvRetryArmed{false};
+      bool sendRetryArmed{false};
+
+      void
+      PruneKeys(const std::function<bool(const ConvoTag&)>& keep);
+
+      void
+      EraseKey(const ConvoTag& tag);
+    };
+
+    CryptoPipeline m_Crypto;
     std::unordered_set<ConvoTag> m_InFlightIntroTags;
     std::unordered_set<Address> m_PendingOutboundFlushes;
-    bool m_OrderedRecvRetryArmed{false};
-    bool m_OrderedSendRetryArmed{false};
     size_t m_InboundDrainCursor{0};
     size_t m_SendDrainCursor{0};
     size_t m_PendingFlushCursor{0};

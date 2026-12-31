@@ -751,8 +751,8 @@ namespace llarp::service
     runtime::Task<void>
     RunAsyncFrameDecrypt(AbstractRouter* router, std::shared_ptr<AsyncFrameDecrypt> dh)
     {
-      auto& worker = router->workerActor();
-      co_await worker.invoke([&dh]() { AsyncFrameDecrypt::Work(std::move(dh)); });
+      co_await router->ScheduleWork();
+      AsyncFrameDecrypt::Work(std::move(dh));
     }
 
     void
@@ -819,11 +819,8 @@ namespace llarp::service
         std::weak_ptr<bool> handlerAlive,
         thread::KeyedTicket ticket)
     {
-      auto& worker = router->workerActor();
-      co_await worker.invoke([&, handler]() {
-        DecryptAndEnqueueFastFrame(
-            recvPath, frame, shared, si, handler, epRef, handlerAlive, ticket);
-      });
+      co_await router->ScheduleWork();
+      DecryptAndEnqueueFastFrame(recvPath, frame, shared, si, handler, epRef, handlerAlive, ticket);
     }
   }  // namespace
 
@@ -898,76 +895,69 @@ namespace llarp::service
     auto handlerAlive = handler->AliveToken();
     auto* router = handler->Router();
     auto ticket = handler->AllocateRecvTicket(frame.T);
-    auto& worker = router->workerActor();
 
-    auto [ok, result] = co_await worker.invoke(
-        [&,
-         handler,
-         returnOnActor]() -> std::pair<bool, std::vector<std::shared_ptr<ProtocolMessage>>> {
-          bool ok = frame.Verify(si);
-          std::vector<ProtocolMessage> rawMsgs;
-          if (not ok)
-          {
-            log::error(logcat, "Signature failure from {}", si.Addr());
-          }
-          else if (not frame.DecryptPayloadInto(shared, rawMsgs))
-          {
-            log::error(logcat, "failed to decrypt message from {}", si.Addr());
-            ok = false;
-          }
-          else if (not ProtocolMessage::MessagesFromSender(rawMsgs, si))
-          {
-            log::error(logcat, "inner sender does not match session identity {}", si.Addr());
-            ok = false;
-          }
+    co_await router->ScheduleWork();
+    bool ok = frame.Verify(si);
+    std::vector<ProtocolMessage> rawMsgs;
+    if (not ok)
+    {
+      log::error(logcat, "Signature failure from {}", si.Addr());
+    }
+    else if (not frame.DecryptPayloadInto(shared, rawMsgs))
+    {
+      log::error(logcat, "failed to decrypt message from {}", si.Addr());
+      ok = false;
+    }
+    else if (not ProtocolMessage::MessagesFromSender(rawMsgs, si))
+    {
+      log::error(logcat, "inner sender does not match session identity {}", si.Addr());
+      ok = false;
+    }
 
-          if (not ok)
-          {
-            if (auto alive = handlerAlive.lock())
-              handler->DropOrderedRecv(frame.T, ticket);
+    if (not ok)
+    {
+      if (auto alive = handlerAlive.lock())
+        handler->DropOrderedRecv(frame.T, ticket);
+      (void)epRef;
+      auto& handlerActor = handler->actor();
+      co_return co_await handlerActor.invoke(
+          [&epRef]() -> std::optional<std::vector<std::shared_ptr<ProtocolMessage>>> {
             (void)epRef;
-            return {false, {}};
-          }
+            return std::nullopt;
+          });
+    }
 
-          std::vector<std::shared_ptr<ProtocolMessage>> result;
-          result.reserve(rawMsgs.size());
-          for (auto& msg : rawMsgs)
-          {
-            auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
-            msg_ptr->handler = handler;
-            msg_ptr->tag = frame.T;
-            msg_ptr->tunnel_flags = frame.tunnel_flags;
-            result.push_back(std::move(msg_ptr));
-          }
+    std::vector<std::shared_ptr<ProtocolMessage>> result;
+    result.reserve(rawMsgs.size());
+    for (auto& msg : rawMsgs)
+    {
+      auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
+      msg_ptr->handler = handler;
+      msg_ptr->tag = frame.T;
+      msg_ptr->tunnel_flags = frame.tunnel_flags;
+      result.push_back(std::move(msg_ptr));
+    }
 
-          if (not returnOnActor)
-          {
-            if (auto alive = handlerAlive.lock())
-              handler->EnqueueOrderedRecv(
-                  frame.T, std::move(ticket), std::move(recvPath), frame.F, std::move(result));
-            (void)epRef;
-            return {true, {}};
-          }
-
-          if (auto alive = handlerAlive.lock())
-          {
-            auto queued = result;
-            handler->EnqueueOrderedRecv(
-                frame.T, std::move(ticket), std::move(recvPath), frame.F, std::move(queued));
-          }
-
-          return {true, std::move(result)};
-        });
-
-    if (ok and not returnOnActor)
+    if (not returnOnActor)
+    {
+      if (auto alive = handlerAlive.lock())
+        handler->EnqueueOrderedRecv(
+            frame.T, std::move(ticket), std::move(recvPath), frame.F, std::move(result));
+      (void)epRef;
       co_return std::vector<std::shared_ptr<ProtocolMessage>>{};
+    }
+
+    if (auto alive = handlerAlive.lock())
+    {
+      auto queued = result;
+      handler->EnqueueOrderedRecv(
+          frame.T, std::move(ticket), std::move(recvPath), frame.F, std::move(queued));
+    }
 
     auto& handlerActor = handler->actor();
     co_return co_await handlerActor.invoke(
-        [&epRef, ok, &result]() -> std::optional<std::vector<std::shared_ptr<ProtocolMessage>>> {
+        [&epRef, &result]() -> std::optional<std::vector<std::shared_ptr<ProtocolMessage>>> {
           (void)epRef;
-          if (not ok)
-            return std::nullopt;
           return std::move(result);
         });
   }

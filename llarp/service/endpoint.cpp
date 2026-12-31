@@ -545,18 +545,10 @@ namespace llarp::service
           now, m_state->m_RemoteSessions, m_state->m_DeadSessions, Sessions());
       // expire convotags
       EndpointUtil::ExpireConvoSessions(now, Sessions());
-      m_OrderedRecv.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
-      m_OrderedAckSend.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
-      m_OrderedSend.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
-      std::erase_if(m_InFlightAckBatches, [this](const auto& kv) {
-        return not Sessions().contains(kv.first);
-      });
-      std::erase_if(m_InFlightSendBatches, [this](const auto& kv) {
-        return not Sessions().contains(kv.first);
-      });
-      if (m_OrderedRecv.HasStalledGap())
+      m_Crypto.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
+      if (m_Crypto.recv.HasStalledGap())
         FlushOrderedRecv();
-      if (m_OrderedAckSend.HasStalledGap() or m_OrderedSend.HasStalledGap())
+      if (m_Crypto.ackSend.HasStalledGap() or m_Crypto.send.HasStalledGap())
         FlushOrderedSend();
       if (m_PendingTrafficDrops != m_LastLoggedPendingTrafficDrops)
       {
@@ -1559,10 +1551,30 @@ namespace llarp::service
     return true;
   }
 
+  void
+  Endpoint::CryptoPipeline::PruneKeys(const std::function<bool(const ConvoTag&)>& keep)
+  {
+    recv.PruneKeys(keep);
+    ackSend.PruneKeys(keep);
+    send.PruneKeys(keep);
+    std::erase_if(inFlightAckBatches, [&keep](const auto& kv) { return not keep(kv.first); });
+    std::erase_if(inFlightSendBatches, [&keep](const auto& kv) { return not keep(kv.first); });
+  }
+
+  void
+  Endpoint::CryptoPipeline::EraseKey(const ConvoTag& tag)
+  {
+    recv.EraseKey(tag);
+    ackSend.EraseKey(tag);
+    send.EraseKey(tag);
+    inFlightAckBatches.erase(tag);
+    inFlightSendBatches.erase(tag);
+  }
+
   thread::KeyedTicket
   Endpoint::AllocateRecvTicket(const ConvoTag& tag)
   {
-    return m_OrderedRecv.AllocateTicket(tag);
+    return m_Crypto.recv.AllocateTicket(tag);
   }
 
   void
@@ -1573,7 +1585,7 @@ namespace llarp::service
       PathID_t pathid,
       std::vector<std::shared_ptr<ProtocolMessage>> msgs)
   {
-    m_OrderedRecv.Complete(
+    m_Crypto.recv.Complete(
         tag,
         std::move(ticket),
         OrderedRecvBatch{
@@ -1584,7 +1596,7 @@ namespace llarp::service
   void
   Endpoint::DropOrderedRecv(const ConvoTag& tag, thread::KeyedTicket ticket)
   {
-    m_OrderedRecv.Drop(tag, ticket, [this]() { TriggerOrderedRecvFlush(); });
+    m_Crypto.recv.Drop(tag, ticket, [this]() { TriggerOrderedRecvFlush(); });
   }
 
   void
@@ -1592,7 +1604,7 @@ namespace llarp::service
   {
     if (not m_Actor.running())
     {
-      m_OrderedRecv.CancelScheduledFlush();
+      m_Crypto.recv.CancelScheduledFlush();
       return;
     }
     m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
@@ -1606,7 +1618,7 @@ namespace llarp::service
   void
   Endpoint::FlushOrderedRecv()
   {
-    const auto deadline = m_OrderedRecv.Drain([this](OrderedRecvBatch&& batch) {
+    const auto deadline = m_Crypto.recv.Drain([this](OrderedRecvBatch&& batch) {
       if (not batch.fromPath)
         return;
       for (auto& msg_ptr : batch.msgs)
@@ -1617,14 +1629,14 @@ namespace llarp::service
           log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
       }
     });
-    if (deadline and not m_OrderedRecvRetryArmed and m_Actor.running())
+    if (deadline and not m_Crypto.recvRetryArmed and m_Actor.running())
     {
       if (auto loop = Loop())
       {
-        const auto now = decltype(m_OrderedRecv)::Clock::now();
+        const auto now = decltype(m_Crypto.recv)::Clock::now();
         const auto delay =
             *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
-        m_OrderedRecvRetryArmed = true;
+        m_Crypto.recvRetryArmed = true;
         loop->spawn(RetryOrderedRecvAfter(delay));
       }
     }
@@ -1639,7 +1651,7 @@ namespace llarp::service
     if (not m_Actor.running())
       co_return;
     co_await m_Actor.invoke([this]() {
-      m_OrderedRecvRetryArmed = false;
+      m_Crypto.recvRetryArmed = false;
       FlushOrderedRecv();
     });
   }
@@ -1855,11 +1867,7 @@ namespace llarp::service
   Endpoint::RemoveConvoTag(const ConvoTag& t)
   {
     Sessions().erase(t);
-    m_OrderedRecv.EraseKey(t);
-    m_OrderedAckSend.EraseKey(t);
-    m_OrderedSend.EraseKey(t);
-    m_InFlightAckBatches.erase(t);
-    m_InFlightSendBatches.erase(t);
+    m_Crypto.EraseKey(t);
   }
 
   void
@@ -2753,15 +2761,16 @@ namespace llarp::service
 
     auto dispatchNextChunk = [&](PendingRemote& item) -> bool {
       const bool canAck = not item.ackPending.empty()
-          and m_InFlightAckBatches[item.tag] < MaxInFlightAckBatchesPerConvo;
+          and m_Crypto.inFlightAckBatches[item.tag] < MaxInFlightAckBatchesPerConvo;
       const bool canData = not item.dataPending.empty()
-          and m_InFlightSendBatches[item.tag] < MaxInFlightSendBatchesPerConvo;
+          and m_Crypto.inFlightSendBatches[item.tag] < MaxInFlightSendBatchesPerConvo;
       if (not canAck and not canData)
         return false;
 
       const bool useAck = canAck;
       auto& src = useAck ? item.ackPending : item.dataPending;
-      auto& inFlight = useAck ? m_InFlightAckBatches[item.tag] : m_InFlightSendBatches[item.tag];
+      auto& inFlight =
+          useAck ? m_Crypto.inFlightAckBatches[item.tag] : m_Crypto.inFlightSendBatches[item.tag];
 
       std::deque<ProtocolMessage> chunk;
       size_t approx_bytes = 0;
@@ -2794,8 +2803,8 @@ namespace llarp::service
         return false;
 
       ++inFlight;
-      auto ticket = useAck ? m_OrderedAckSend.AllocateTicket(item.tag)
-                           : m_OrderedSend.AllocateTicket(item.tag);
+      auto ticket = useAck ? m_Crypto.ackSend.AllocateTicket(item.tag)
+                           : m_Crypto.send.AllocateTicket(item.tag);
       Loop()->spawn(FlushPendingTrafficBatchAsync(
           GetSelf(),
           std::move(ticket),
@@ -2807,9 +2816,9 @@ namespace llarp::service
           useAck ? RELAY_ACK_PRIORITY : uint16_t{0},
           useAck));
       const bool moreAck = not item.ackPending.empty()
-          and m_InFlightAckBatches[item.tag] < MaxInFlightAckBatchesPerConvo;
+          and m_Crypto.inFlightAckBatches[item.tag] < MaxInFlightAckBatchesPerConvo;
       const bool moreData = not item.dataPending.empty()
-          and m_InFlightSendBatches[item.tag] < MaxInFlightSendBatchesPerConvo;
+          and m_Crypto.inFlightSendBatches[item.tag] < MaxInFlightSendBatchesPerConvo;
       return moreAck or moreData;
     };
 
@@ -2838,8 +2847,8 @@ namespace llarp::service
   {
     if (not m_Actor.running())
     {
-      m_OrderedAckSend.CancelScheduledFlush();
-      m_OrderedSend.CancelScheduledFlush();
+      m_Crypto.ackSend.CancelScheduledFlush();
+      m_Crypto.send.CancelScheduledFlush();
       return;
     }
     m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
@@ -2904,25 +2913,27 @@ namespace llarp::service
 
     // Drain pure TCP ACK batches ahead of bulk data batches so ACKs never wait behind bulk
     // encryption completions.
-    const auto ackDeadline = m_OrderedAckSend.Drain(
-        [&](EncodedSendBatch&& batch) { deliverBatch(m_InFlightAckBatches, std::move(batch)); });
-    const auto dataDeadline = m_OrderedSend.Drain(
-        [&](EncodedSendBatch&& batch) { deliverBatch(m_InFlightSendBatches, std::move(batch)); });
+    const auto ackDeadline = m_Crypto.ackSend.Drain([&](EncodedSendBatch&& batch) {
+      deliverBatch(m_Crypto.inFlightAckBatches, std::move(batch));
+    });
+    const auto dataDeadline = m_Crypto.send.Drain([&](EncodedSendBatch&& batch) {
+      deliverBatch(m_Crypto.inFlightSendBatches, std::move(batch));
+    });
 
-    std::optional<decltype(m_OrderedSend)::TimePoint> deadline = ackDeadline;
+    std::optional<decltype(m_Crypto.send)::TimePoint> deadline = ackDeadline;
     if (dataDeadline and (not deadline or *dataDeadline < *deadline))
       deadline = dataDeadline;
 
     if (freedInFlight and not m_state->m_PendingTraffic.empty())
       TriggerTrafficFlush();
-    if (deadline and not m_OrderedSendRetryArmed and m_Actor.running())
+    if (deadline and not m_Crypto.sendRetryArmed and m_Actor.running())
     {
       if (auto loop = Loop())
       {
-        const auto now = decltype(m_OrderedSend)::Clock::now();
+        const auto now = decltype(m_Crypto.send)::Clock::now();
         const auto delay =
             *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
-        m_OrderedSendRetryArmed = true;
+        m_Crypto.sendRetryArmed = true;
         loop->spawn(RetryOrderedSendAfter(delay));
       }
     }
@@ -2937,7 +2948,7 @@ namespace llarp::service
     if (not m_Actor.running())
       co_return;
     co_await m_Actor.invoke([this]() {
-      m_OrderedSendRetryArmed = false;
+      m_Crypto.sendRetryArmed = false;
       FlushOrderedSend();
     });
   }
@@ -2995,7 +3006,7 @@ namespace llarp::service
       ev.priority = priority;
       events.emplace_back(std::move(ev));
     }
-    auto& queue = isAck ? m_OrderedAckSend : m_OrderedSend;
+    auto& queue = isAck ? m_Crypto.ackSend : m_Crypto.send;
     queue.Complete(
         tag,
         std::move(ticket),
