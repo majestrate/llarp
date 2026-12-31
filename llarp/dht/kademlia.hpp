@@ -1,7 +1,11 @@
 #pragma once
 
 #include <llarp/dht/key.hpp>
-#include <llarp/router_contact.hpp>
+
+namespace llarp
+{
+  struct RouterContact;
+}  // namespace llarp
 
 namespace llarp::dht
 {

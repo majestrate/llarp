@@ -1,6 +1,5 @@
 #pragma once
 #include <llarp/config/ini.hpp>
-#include <llarp/config/definition.hpp>
 
 #include <chrono>
 
@@ -24,6 +23,8 @@
 
 namespace llarp
 {
+  struct ConfigDefinition;
+
   using SectionValues_t = llarp::ConfigParser::SectionValues_t;
   using Config_impl_t = llarp::ConfigParser::Config_impl_t;
 

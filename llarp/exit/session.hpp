@@ -1,13 +1,11 @@
 #pragma once
 
-#include <llarp/exit/exit_messages.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/path/pathbuilder.hpp>
 #include <llarp/routing/transfer_traffic_message.hpp>
 #include <llarp/constants/path.hpp>
 #include <llarp/runtime/waiter.hpp>
-#include <llarp/vpn/i_packet_sink.hpp>
 
 #include <coroutine>
 #include <deque>
@@ -17,6 +15,16 @@ namespace llarp
 {
   class EndpointBase;
 }  // namespace llarp
+
+namespace llarp::routing
+{
+  struct ObtainExitMessage;
+}  // namespace llarp::routing
+
+namespace llarp::vpn
+{
+  class IPacketSink;
+}  // namespace llarp::vpn
 
 namespace llarp::quic
 {

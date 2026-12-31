@@ -1,15 +1,19 @@
 #pragma once
 
-#include <llarp/dht/message.hpp>
 #include <llarp/messages/link_message.hpp>
 
 #include <vector>
+
+namespace llarp::dht
+{
+  struct IMessage;
+}  // namespace llarp::dht
 
 namespace llarp
 {
   struct DHTImmediateMessage final : public ILinkMessage
   {
-    DHTImmediateMessage() = default;
+    DHTImmediateMessage();
     DHTImmediateMessage(DHTImmediateMessage&&) noexcept;
     DHTImmediateMessage&
     operator=(DHTImmediateMessage&&) noexcept;

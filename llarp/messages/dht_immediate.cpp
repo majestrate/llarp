@@ -1,10 +1,12 @@
 #include <llarp/util/alloc.h>
 #include <llarp/messages/dht_immediate.hpp>
 
+#include <llarp/dht/message.hpp>
 #include <llarp/router/abstractrouter.hpp>
 
 namespace llarp
 {
+  DHTImmediateMessage::DHTImmediateMessage() = default;
   DHTImmediateMessage::DHTImmediateMessage(DHTImmediateMessage&&) noexcept = default;
   DHTImmediateMessage&
   DHTImmediateMessage::operator=(DHTImmediateMessage&&) noexcept = default;

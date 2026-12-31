@@ -6,6 +6,7 @@
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>
+#include <llarp/util/thread/queue.hpp>
 #include <algorithm>
 #include <array>
 

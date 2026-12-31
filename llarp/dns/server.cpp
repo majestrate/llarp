@@ -1,6 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/dns/server.hpp>
 #include <llarp/constants/platform.hpp>
+#include <llarp/vpn/i_packet_sink.hpp>
 #include <llarp/dns/dns.hpp>
 #include <iterator>
 #include <llarp/crypto/crypto.hpp>

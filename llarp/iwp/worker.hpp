@@ -2,7 +2,6 @@
 #include <llarp/crypto/types.hpp>
 #include <llarp/iwp/session.hpp>
 #include <llarp/util/thread/ordered_completion_queue.hpp>
-#include <llarp/util/thread/queue.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/runtime/task.hpp>
 
@@ -18,6 +17,12 @@ namespace llarp
 {
   struct AbstractRouter;
 }
+
+namespace llarp::thread
+{
+  template <typename Type>
+  class Queue;
+}  // namespace llarp::thread
 
 namespace llarp::iwp
 {

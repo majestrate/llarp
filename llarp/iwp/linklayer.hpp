@@ -1,8 +1,6 @@
 #pragma once
 
-#include <llarp/crypto/encrypted.hpp>
 #include <llarp/link/server.hpp>
-#include <llarp/config/key_manager.hpp>
 #include <llarp/ev/ev.hpp>
 
 #include <llarp/iwp/hasher.hpp>
@@ -19,6 +17,11 @@
 #include <span>
 #include <unordered_set>
 #include <vector>
+
+namespace llarp
+{
+  struct KeyManager;
+}  // namespace llarp
 
 namespace llarp::iwp
 {

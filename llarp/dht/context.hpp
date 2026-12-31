@@ -3,7 +3,6 @@
 
 #include <llarp/dht/bucket.hpp>
 #include <llarp/dht/dht.h>
-#include <llarp/dht/key.hpp>
 #include <llarp/dht/message.hpp>
 #include <llarp/dht/node.hpp>
 #include <llarp/dht/txholder.hpp>
@@ -24,6 +23,8 @@ namespace llarp
 
 namespace llarp::dht
 {
+  struct Key_t;
+
   /// number of routers to publish to
   static constexpr size_t IntroSetRelayRedundancy = 2;
 

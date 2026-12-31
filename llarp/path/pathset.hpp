@@ -4,7 +4,7 @@
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/routing/message.hpp>
-#include <llarp/service/intro_set.hpp>
+#include <llarp/service/intro.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/util/time.hpp>
 #include <llarp/runtime/task.hpp>
@@ -12,6 +12,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <set>
 #include <tuple>
 #include <unordered_set>
 #include <unordered_map>
@@ -44,6 +45,7 @@ namespace llarp::dht
 
 namespace llarp::service
 {
+  struct EncryptedIntroSet;
   struct ProtocolFrame;
 }  // namespace llarp::service
 

@@ -1,3 +1,4 @@
+#include <llarp/config/key_manager.hpp>
 #include <llarp/iwp/hasher.hpp>
 #include <llarp/iwp/linklayer.hpp>
 #include <llarp/iwp/message_buffer.hpp>

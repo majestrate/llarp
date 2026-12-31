@@ -1,9 +1,9 @@
 #pragma once
 
-#include <llarp/util/fd.hpp>
-
 namespace llarp::util
 {
+  struct FD;
+
   /// sets nonblocking on a FD.
   struct NonBlocking
   {

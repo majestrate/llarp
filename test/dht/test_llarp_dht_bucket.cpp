@@ -21,7 +21,7 @@ namespace
     std::array<uint8_t, llarp::dht::Key_t::SIZE> raw{};
     raw.fill(fill);
     raw.back() = lastByte;
-    return llarp::dht::Key_t{raw};
+    return llarp::dht::Key_t{raw.data()};
   }
 }  // namespace
 

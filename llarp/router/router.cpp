@@ -16,6 +16,7 @@
 #include <llarp/iwp/iwp.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/net/net.hpp>
+#include <llarp/nodedb.hpp>
 #include <llarp/serialize.hpp>
 #include <stdexcept>
 #include <llarp/util/buffer.hpp>

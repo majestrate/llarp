@@ -3,6 +3,7 @@
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/endpoint_base.hpp>
+#include <llarp/exit/exit_messages.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/nodedb.hpp>
@@ -11,6 +12,7 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/runtime/broadcast.hpp>
 #include <llarp/util/logging.hpp>
+#include <llarp/vpn/i_packet_sink.hpp>
 #include <ranges>
 #include <utility>
 

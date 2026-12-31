@@ -40,6 +40,7 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/link/link_manager.hpp>
 #include <llarp/util/priority_queue.hpp>
+#include <llarp/vpn/i_packet_sink.hpp>
 
 #include <memory>
 #include <optional>
