@@ -975,6 +975,8 @@ namespace llarp::net
         std::span<const byte_t> udp_data)
     {
       constexpr auto pkt_overhead = constants::udp_header_bytes + constants::ip_header_min_bytes;
+      if (udp_data.size() > std::numeric_limits<uint16_t>::max() - pkt_overhead)
+        return IPPacket{};
       net::IPPacket pkt{udp_data.size() + pkt_overhead};
 
       ip_header hdr{};

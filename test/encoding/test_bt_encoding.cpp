@@ -464,3 +464,57 @@ TEST_CASE("IntroSet ignores unknown capabilities while direct Capability decode 
   llarp::bt_list_consumer list_in{encoded_cap};
   REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(list_in, cap), llarp::bt_deserialize_invalid);
 }
+
+TEST_CASE("get_int enforces signed/unsigned bounds on int64_t bt_value", "[encoding][bt]")
+{
+  const llarp::bt_value zero_signed{int64_t{0}};
+  const llarp::bt_value pos_signed{int64_t{42}};
+  const llarp::bt_value max_signed{std::numeric_limits<int64_t>::max()};
+  const llarp::bt_value neg_signed{int64_t{-1}};
+  const llarp::bt_value big_neg{int64_t{-70000}};
+  const llarp::bt_value big_pos{int64_t{70000}};
+
+  CHECK(llarp::get_int<uint64_t>(zero_signed) == 0);
+  CHECK(llarp::get_int<uint64_t>(pos_signed) == 42);
+  CHECK(
+      llarp::get_int<uint64_t>(max_signed)
+      == static_cast<uint64_t>(std::numeric_limits<int64_t>::max()));
+  CHECK(llarp::get_int<uint32_t>(pos_signed) == 42);
+
+  CHECK_THROWS_AS(llarp::get_int<uint64_t>(neg_signed), std::underflow_error);
+  CHECK_THROWS_AS(llarp::get_int<uint32_t>(neg_signed), std::underflow_error);
+  CHECK_THROWS_AS(llarp::get_int<uint16_t>(neg_signed), std::underflow_error);
+  CHECK_THROWS_AS(llarp::get_int<int16_t>(big_neg), std::underflow_error);
+  CHECK_THROWS_AS(llarp::get_int<uint16_t>(big_pos), std::overflow_error);
+  CHECK_THROWS_AS(llarp::get_int<int16_t>(big_pos), std::overflow_error);
+}
+
+TEST_CASE("bt_dict_consumer::skip_until handles empty key and end-of-dict", "[encoding][bt]")
+{
+  auto to_bytes = [](std::string_view s) {
+    return std::span<const byte_t>{reinterpret_cast<const byte_t*>(s.data()), s.size()};
+  };
+
+  {
+    const auto empty_dict = to_bytes("de");
+    llarp::bt_dict_consumer in{empty_dict};
+    CHECK_FALSE(in.skip_until(""));
+  }
+  {
+    const auto dict = to_bytes("d1:ai1ee");
+    llarp::bt_dict_consumer in{dict};
+    CHECK_FALSE(in.skip_until(""));
+    CHECK(in.skip_until("a"));
+    CHECK(in.consume_integer<int64_t>() == 1);
+    CHECK_FALSE(in.skip_until(""));
+  }
+  {
+    const auto dict_with_empty_key = to_bytes("d0:i7e1:ai1ee");
+    llarp::bt_dict_consumer in{dict_with_empty_key};
+    CHECK(in.skip_until(""));
+    CHECK(in.consume_integer<int64_t>() == 7);
+    CHECK(in.skip_until("a"));
+    CHECK(in.consume_integer<int64_t>() == 1);
+    CHECK_FALSE(in.skip_until(""));
+  }
+}

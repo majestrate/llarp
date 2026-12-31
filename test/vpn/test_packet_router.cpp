@@ -7,6 +7,8 @@
 
 #include <array>
 #include <atomic>
+#include <poll.h>
+#include <thread>
 #include <vector>
 
 namespace
@@ -212,4 +214,65 @@ TEST_CASE("DummyInterface WritePacket rejects truncated ICMP without throwing", 
   CHECK(reply6.icmp_type() == 129);
 
   netif->Stop();
+}
+
+TEST_CASE(
+    "DummyInterface concurrent WritePacket and ReadNextPacket deliver all replies without empty "
+    "reads",
+    "[vpn]")
+{
+  TestVPNPlatform plat;
+  llarp::vpn::InterfaceInfo info{};
+  info.ifname = "dummy-conc";
+  info.addrs.emplace_back(llarp::IPRange::FromIPv4(10, 88, 0, 1, 24), AF_INET);
+
+  auto netif = plat.CreateDummyInterface(std::move(info));
+  REQUIRE(netif != nullptr);
+  REQUIRE(netif->PollFD() >= 0);
+
+  auto make_v4_icmp = []() {
+    std::vector<byte_t> raw(28, 0);
+    raw[0] = 0x45;
+    raw[2] = 0;
+    raw[3] = 28;
+    raw[9] = static_cast<byte_t>(llarp::net::IPProtocol::ICMP);
+    raw[12] = 10;
+    raw[13] = 88;
+    raw[14] = 0;
+    raw[15] = 2;
+    raw[16] = 10;
+    raw[17] = 88;
+    raw[18] = 0;
+    raw[19] = 1;
+    raw[20] = 8;
+    return llarp::net::IPPacket{std::span<const byte_t>{raw}};
+  };
+
+  constexpr int count = 32;
+  std::atomic<int> received{0};
+  std::atomic<int> emptyReads{0};
+  std::thread reader([&]() {
+    while (received.load(std::memory_order_relaxed) < count)
+    {
+      pollfd pfd{.fd = netif->PollFD(), .events = POLLIN, .revents = 0};
+      const int rc = ::poll(&pfd, 1, 2000);
+      if (rc <= 0)
+        break;
+      auto pkt = netif->ReadNextPacket();
+      if (pkt.empty())
+        emptyReads.fetch_add(1, std::memory_order_relaxed);
+      else
+        received.fetch_add(1, std::memory_order_relaxed);
+    }
+  });
+
+  for (int i = 0; i < count; ++i)
+    REQUIRE(netif->WritePacket(make_v4_icmp()));
+
+  reader.join();
+  CHECK(received.load(std::memory_order_relaxed) == count);
+  CHECK(emptyReads.load(std::memory_order_relaxed) == 0);
+
+  netif->Stop();
+  CHECK(netif->PollFD() == -1);
 }

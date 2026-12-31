@@ -281,12 +281,19 @@ namespace llarp
   bool
   bt_dict_consumer::skip_until(std::string_view find)
   {
-    while (consume_key() && key_ < find)
+    while (consume_key())
     {
-      flush_key();
-      skip_value();
+      if (key_ < find)
+      {
+        flush_key();
+        skip_value();
+      }
+      else
+      {
+        return key_ == find;
+      }
     }
-    return key_ == find;
+    return false;
   }
 
   void
