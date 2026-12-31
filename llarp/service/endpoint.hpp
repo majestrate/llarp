@@ -19,7 +19,6 @@
 #include <llarp/service/handler.hpp>
 #include <llarp/service/identity.hpp>
 #include <llarp/service/protocol.hpp>
-#include <llarp/service/sendcontext.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/service/session.hpp>
 #include <llarp/service/lookup.hpp>
@@ -58,6 +57,7 @@ namespace llarp::service
 {
   struct Context;
   struct OutboundContext;
+  struct OutboundTX;
 
   /// how aggressively should we retry looking up introsets
   inline constexpr auto IntrosetLookupCooldown = 250ms;
@@ -74,7 +74,7 @@ namespace llarp::service
 
   struct Endpoint : public ILookupHolder, public IDataHandler, public EndpointBase
   {
-    friend SendContext;
+    friend OutboundTX;
 
     Endpoint(AbstractRouter* r, Context* parent);
     ~Endpoint() override;

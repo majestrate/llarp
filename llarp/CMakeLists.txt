@@ -344,10 +344,10 @@ add_library(lokinet-flow-layer
   service/outbound_handshake.cpp
   service/outbound_intro_lookup.cpp
   service/outbound_intro_selector.cpp
+  service/outbound_tx.cpp
   service/pendingbuffer.cpp
   service/protocol.cpp
   service/router_lookup_job.cpp
-  service/sendcontext.cpp
   service/session.cpp
   service/tag.cpp
   serialize/service.cpp

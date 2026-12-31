@@ -67,9 +67,12 @@ namespace llarp::service
   constexpr auto OutboundContextNumPaths = 4;
 
   OutboundContext::OutboundContext(const IntroSet& introset, Endpoint* parent)
-      : SendContext{introset.addressKeys, {}, this, parent}
-      , path::
+      : path::
             Builder{parent->Router(), OutboundContextNumPaths, parent->Paths().numHops, parent->actor()}
+      , m_DataHandler{parent}
+      , m_Endpoint{parent}
+      , createdAt{parent->Now()}
+      , remoteIdent{introset.addressKeys}
       , location{introset.addressKeys.Addr().ToKey()}
       , addr{introset.addressKeys.Addr()}
       , m_Intros{
@@ -78,6 +81,22 @@ namespace llarp::service
                 ? parent->NextIntroSelectionIndex(addr, introset.intros.size())
                 : size_t{0},
             Now()}
+      , m_TX{
+            *this,
+            *parent,
+            OutboundTX::Hooks{
+                .selfRef = [this]() -> std::shared_ptr<void> { return shared_from_this(); },
+                .weakRef = [this]() -> std::weak_ptr<void> { return weak_from_this(); },
+                .introGenerated = [this]() { return IntroGenerated(); },
+                .introSent = [this]() { return IntroSent(); },
+                .shiftIntroRouter = [this](const RouterID& r) { ShiftIntroRouter(r); },
+                .asyncGenIntro =
+                    [this](std::span<const byte_t> data, ProtocolType proto) {
+                      AsyncGenIntro(data, proto);
+                    },
+                .remoteIntroLatency = [this]() { return remoteIntro.latency; },
+                .sendWriteQueues = [this]() { SendPacketsToRemote(); },
+            }}
 
   {
     Randomize(currentConvoTag);
@@ -88,6 +107,31 @@ namespace llarp::service
   }
 
   OutboundContext::~OutboundContext() = default;
+
+  bool
+  OutboundContext::Send(std::shared_ptr<ProtocolFrame> f, path::Path_ptr path)
+  {
+    return m_TX.Send(std::move(f), std::move(path), remoteIntro.pathID);
+  }
+
+  void
+  OutboundContext::FlushUpstream()
+  {
+    m_TX.FlushUpstream();
+  }
+
+  runtime::Task<void>
+  OutboundContext::FlushUpstreamAsync()
+  {
+    co_await m_TX.FlushUpstreamAsync();
+  }
+
+  void
+  OutboundContext::AsyncEncryptAndSendTo(std::vector<std::vector<byte_t>> payloads, ProtocolType t)
+  {
+    m_TX.AsyncEncryptAndSendTo(
+        std::move(payloads), t, remoteIdent.Addr(), remoteIntro, currentConvoTag, markedBad);
+  }
 
   /// actually swap intros
   void
@@ -394,8 +438,8 @@ namespace llarp::service
     if (not m_Intros.nextIntro.router.IsZero())
       m_Endpoint->EnsureRouterIsKnown(m_Intros.nextIntro.router);
 
-    const auto timeout = std::max(lastGoodSend, m_LastInboundTraffic);
-    if (lastGoodSend > 0s and now >= timeout + (sendTimeout / 2))
+    const auto timeout = std::max(m_TX.lastGoodSend, m_LastInboundTraffic);
+    if (m_TX.lastGoodSend > 0s and now >= timeout + (sendTimeout / 2))
     {
       // send a keep alive to keep this session alive
       if (markedBad)
@@ -572,7 +616,7 @@ namespace llarp::service
     if (IsStopped())
       co_return;
     m_Intros.PruneBadIntros(now);
-    TickOrderedSend();
+    m_TX.TickOrderedSend();
     if (ShouldKeepAlive(now))
       KeepAlive();
   }
@@ -683,29 +727,15 @@ namespace llarp::service
   void
   OutboundContext::SendPacketToRemote(std::vector<byte_t>&& buf, service::ProtocolType t)
   {
-    m_WriteQueues[t].emplace_back(std::move(buf));
-    if (not m_SendScheduled.exchange(true, std::memory_order_acq_rel))
-    {
-      auto& epActor = m_Endpoint->actor();
-      epActor.dispatch([weak = weak_from_this(), &epActor]() -> runtime::Task<void> {
-        auto self = weak.lock();
-        if (not self)
-          co_return;
-        if (not co_await epActor.defer())
-          co_return;
-        self->m_SendScheduled.store(false, std::memory_order_release);
-        self->SendPacketsToRemote();
-      });
-    }
+    m_TX.EnqueuePacket(std::move(buf), t);
   }
 
   void
   OutboundContext::SendPacketsToRemote()
   {
-    for (auto& [t, pkts] : m_WriteQueues)
+    auto queues = m_TX.TakeWriteQueues();
+    for (auto& [t, pkts] : queues)
       AsyncEncryptAndSendTo(std::move(pkts), t);
-
-    m_WriteQueues.clear();
   }
 
   void
@@ -734,6 +764,12 @@ namespace llarp::service
   OutboundContext::GetCurrentIntroSet() const
   {
     return m_Intros.currentIntroSet;
+  }
+
+  llarp_time_t
+  OutboundContext::RTT() const
+  {
+    return m_TX.estimatedRTT;
   }
 
 }  // namespace llarp::service

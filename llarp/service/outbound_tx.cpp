@@ -1,62 +1,61 @@
 #include <llarp/util/alloc.h>
-#include <llarp/service/sendcontext.hpp>
+#include <llarp/service/outbound_tx.hpp>
 
-#include <llarp/router/abstractrouter.hpp>
-#include <llarp/runtime/broadcast.hpp>
+#include <llarp/crypto/crypto.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/net/ip_packet.hpp>
-#include <llarp/util/logging.hpp>
+#include <llarp/path/pathset.hpp>
+#include <llarp/router/abstractrouter.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/protocol.hpp>
+#include <llarp/util/logging.hpp>
+
 #include <cmath>
 #include <functional>
 #include <utility>
-#include <unordered_set>
-#include <llarp/crypto/crypto.hpp>
 
 namespace llarp::service
 {
   static auto logcat = log::Cat("service");
 
-  static constexpr size_t SendContextQueueSize = 2048;
+  static constexpr size_t OutboundTXQueueSize = 2048;
 
-  SendContext::SendContext(
-      ServiceInfo ident, const Introduction& intro, path::PathSet* send, Endpoint* ep)
+  OutboundTX::OutboundTX(path::PathSet& send, Endpoint& ep, Hooks hooks)
       : m_PathSet(send)
       , m_DataHandler(ep)
       , m_Endpoint(ep)
-      , createdAt(ep->Now())
-      , m_SendQueue(SendContextQueueSize)
-      , remoteIdent(std::move(ident))
-      , remoteIntro(intro)
+      , m_SendQueue(OutboundTXQueueSize)
+      , m_Hooks(std::move(hooks))
   {}
 
   bool
-  SendContext::Send(std::shared_ptr<ProtocolFrame> msg, path::Path_ptr path)
+  OutboundTX::Send(
+      std::shared_ptr<ProtocolFrame> msg, path::Path_ptr path, const PathID_t& destPath)
   {
     if (path->IsReady()
         and m_SendQueue.tryPushBack(
                 std::make_pair(
-                    std::make_shared<routing::PathTransferMessage>(*msg, remoteIntro.pathID),
+                    std::make_shared<routing::PathTransferMessage>(*msg, destPath),
                     std::move(path)))
             == thread::QueueReturn::Success)
     {
-      m_Endpoint->TriggerPump();
+      m_Endpoint.TriggerPump();
       return true;
     }
     return false;
   }
 
   runtime::Task<void>
-  SendContext::FlushBatch(
+  OutboundTX::FlushBatch(
       std::shared_ptr<void> selfRef,
       std::shared_ptr<path::PathSet> epRef,
       std::vector<SendEvent_t> items)
   {
-    auto* r = m_Endpoint->Router();
+    auto* r = m_Endpoint.Router();
     auto rttRMS = 0ms;
     size_t num{};
-    auto& epActor = m_Endpoint->actor();
+    auto& epActor = m_Endpoint.actor();
     std::vector<size_t> sent_indices;
     sent_indices.reserve(items.size());
     for (size_t i = 0; i < items.size(); ++i)
@@ -75,13 +74,14 @@ namespace llarp::service
         sent_indices.push_back(i);
     }
     co_await epActor.invoke([this, &sent_indices, &items, r, &rttRMS, &num]() {
+      const auto remoteLatency = m_Hooks.remoteIntroLatency();
       for (size_t i : sent_indices)
       {
         auto& [msg, path] = items[i];
-        m_Endpoint->m_Overhead.RecordOverhead(*msg);
+        m_Endpoint.m_Overhead.RecordOverhead(*msg);
         lastGoodSend = r->Now();
-        m_Endpoint->ConvoTagTX(msg->T.T);
-        const auto rtt = (path->intro.latency + remoteIntro.latency) * 2;
+        m_Endpoint.ConvoTagTX(msg->T.T);
+        const auto rtt = (path->intro.latency + remoteLatency) * 2;
         rttRMS += rtt * rtt.count();
         ++num;
       }
@@ -94,60 +94,64 @@ namespace llarp::service
   }
 
   void
-  SendContext::FlushUpstream()
+  OutboundTX::FlushUpstream()
   {
     auto batch = m_SendQueue.drain();
     if (batch.empty())
       return;
 
-    auto& epActor = m_Endpoint->actor();
+    auto& epActor = m_Endpoint.actor();
     epActor.dispatch([this,
-                      selfRef = SelfRef(),
-                      epRef = m_Endpoint->GetSelf(),
+                      selfRef = m_Hooks.selfRef(),
+                      epRef = m_Endpoint.GetSelf(),
                       items = std::move(batch)]() mutable {
       return FlushBatch(std::move(selfRef), std::move(epRef), std::move(items));
     });
   }
 
   runtime::Task<void>
-  SendContext::FlushUpstreamAsync()
+  OutboundTX::FlushUpstreamAsync()
   {
     auto batch = m_SendQueue.drain();
     if (batch.empty())
       co_return;
-    co_await FlushBatch(SelfRef(), m_Endpoint->GetSelf(), std::move(batch));
+    co_await FlushBatch(m_Hooks.selfRef(), m_Endpoint.GetSelf(), std::move(batch));
   }
 
-  /// send on an established convo tag
   void
-  SendContext::EncryptAndSendTo(std::vector<std::vector<byte_t>> datas, ProtocolType t)
+  OutboundTX::EncryptAndSendTo(
+      std::vector<std::vector<byte_t>> datas,
+      ProtocolType t,
+      const Introduction& remoteIntro,
+      const ConvoTag& convoTag,
+      bool& markedBad)
   {
     SharedSecret shared{};
-    auto path = m_PathSet->GetPathByRouterForKey(
-        remoteIntro.router, static_cast<uint64_t>(std::hash<ConvoTag>{}(currentConvoTag)));
+    auto path = m_PathSet.GetPathByRouterForKey(
+        remoteIntro.router, static_cast<uint64_t>(std::hash<ConvoTag>{}(convoTag)));
     if (not path or not path->IsReady())
     {
       log::warning(
           logcat,
           "{} cannot encrypt and send: no path for intro {}",
-          m_PathSet->Name(),
+          m_PathSet.Name(),
           remoteIntro);
-      ShiftIntroRouter(remoteIntro.router);
+      m_Hooks.shiftIntroRouter(remoteIntro.router);
       return;
     }
-    if (!m_DataHandler->GetCachedSessionKeyFor(currentConvoTag, shared))
+    if (!m_DataHandler.GetCachedSessionKeyFor(convoTag, shared))
     {
       log::warning(
           logcat,
           "{} could not send, has no cached session key on session T={}",
-          m_PathSet->Name(),
-          currentConvoTag);
+          m_PathSet.Name(),
+          convoTag);
       markedBad = true;
       return;
     }
 
-    m_DataHandler->PutIntroFor(currentConvoTag, remoteIntro);
-    m_DataHandler->PutReplyIntroFor(currentConvoTag, path->intro);
+    m_DataHandler.PutIntroFor(convoTag, remoteIntro);
+    m_DataHandler.PutReplyIntroFor(convoTag, path->intro);
 
     Introduction introReply = path->intro;
     std::deque<ProtocolMessage> ackMsgs;
@@ -161,7 +165,7 @@ namespace llarp::service
       auto& idx = isAck ? ackIdx : dataIdx;
       auto& msg = target.emplace_back();
       msg.PutBuffer(std::move(data));
-      msg.sender = m_Endpoint->GetIdentity().pub;
+      msg.sender = m_Endpoint.GetIdentity().pub;
       msg.proto = t;
       if (idx++ == 0)
         msg.introReply = introReply;
@@ -169,8 +173,10 @@ namespace llarp::service
 
     static constexpr size_t MaxChunkPayloadBytes = constants::service_proto_message_max_size - 256;
     static constexpr size_t MaxAckRawBytes = 192;
-    const auto ident = m_Endpoint->GetIdentity();
-    auto dispatchQueue = [&](std::deque<ProtocolMessage>& msgs, bool isAck) {
+    const auto ident = m_Endpoint.GetIdentity();
+    const auto destPath = remoteIntro.pathID;
+    auto dispatchQueue = [this, &convoTag, &destPath, &introReply, &shared, &path, &ident](
+                             std::deque<ProtocolMessage>& msgs, bool isAck) {
       while (not msgs.empty())
       {
         std::deque<ProtocolMessage> chunk;
@@ -185,18 +191,20 @@ namespace llarp::service
           approx_bytes += msg_bytes;
           auto msg = std::move(msgs.front());
           msgs.pop_front();
-          if (auto maybe = m_Endpoint->GetSeqNoForConvo(currentConvoTag); maybe != std::nullopt)
+          if (auto maybe = m_Endpoint.GetSeqNoForConvo(convoTag); maybe != std::nullopt)
             msg.seqno = *maybe;
           chunk.emplace_back(std::move(msg));
         }
         const uint64_t ticket =
             isAck ? m_OrderedAckSend.AllocateTicket() : m_OrderedSend.AllocateTicket();
         const uint64_t first_seq = sequenceNo.fetch_add(1, std::memory_order_relaxed) + 1;
-        m_Endpoint->Loop()->spawn(EncryptAndSendAsync(
-            SelfRef(),
-            m_Endpoint->GetSelf(),
+        m_Endpoint.Loop()->spawn(EncryptAndSendAsync(
+            m_Hooks.selfRef(),
+            m_Endpoint.GetSelf(),
             ticket,
             first_seq,
+            destPath,
+            convoTag,
             introReply,
             std::move(chunk),
             shared,
@@ -211,9 +219,9 @@ namespace llarp::service
   }
 
   void
-  SendContext::TriggerOrderedSendFlush(std::shared_ptr<void> selfRef)
+  OutboundTX::TriggerOrderedSendFlush(std::shared_ptr<void> selfRef)
   {
-    auto& epActor = m_Endpoint->actor();
+    auto& epActor = m_Endpoint.actor();
     if (not epActor.running())
     {
       m_OrderedAckSend.CancelScheduledFlush();
@@ -221,7 +229,7 @@ namespace llarp::service
       return;
     }
     epActor.dispatch(
-        [this, self_ref = std::move(selfRef), ep = m_Endpoint->GetSelf()]() -> runtime::Task<void> {
+        [this, self_ref = std::move(selfRef), ep = m_Endpoint.GetSelf()]() -> runtime::Task<void> {
           (void)self_ref;
           (void)ep;
           FlushOrderedSend();
@@ -230,13 +238,14 @@ namespace llarp::service
   }
 
   void
-  SendContext::DrainOrderedSendBatch(
+  OutboundTX::DrainOrderedSendBatch(
       AbstractRouter* r,
       runtime::Actor& epActor,
       llarp_time_t& rttRMS,
       size_t& num,
       std::vector<EncodedSendEvent>&& batch)
   {
+    const auto remoteLatency = m_Hooks.remoteIntroLatency();
     for (auto& ev : batch)
     {
       if (not ev.path or not ev.path->IsReady())
@@ -247,7 +256,7 @@ namespace llarp::service
       const auto priority = ev.priority;
       const uint64_t rawHash = static_cast<uint64_t>(std::hash<ConvoTag>{}(tag));
       const uint64_t flowKey = rawHash ? rawHash : uint64_t{1};
-      const auto rtt = (ev.path->intro.latency + remoteIntro.latency) * 2;
+      const auto rtt = (ev.path->intro.latency + remoteLatency) * 2;
       auto& pathActor = ev.path->owningActor();
       bool submitted = false;
       if (&pathActor == &epActor)
@@ -270,9 +279,9 @@ namespace llarp::service
       }
       if (submitted)
       {
-        m_Endpoint->m_Overhead.RecordOverhead(overhead, total_size);
+        m_Endpoint.m_Overhead.RecordOverhead(overhead, total_size);
         lastGoodSend = r->Now();
-        m_Endpoint->ConvoTagTX(tag);
+        m_Endpoint.ConvoTagTX(tag);
         rttRMS += rtt * rtt.count();
         ++num;
       }
@@ -280,14 +289,14 @@ namespace llarp::service
   }
 
   void
-  SendContext::FlushOrderedSend()
+  OutboundTX::FlushOrderedSend()
   {
-    auto* r = m_Endpoint->Router();
-    auto& epActor = m_Endpoint->actor();
+    auto* r = m_Endpoint.Router();
+    auto& epActor = m_Endpoint.actor();
     auto rttRMS = 0ms;
     size_t num{};
     auto drainFn = std::bind_front(
-        &SendContext::DrainOrderedSendBatch,
+        &OutboundTX::DrainOrderedSendBatch,
         this,
         r,
         std::ref(epActor),
@@ -303,32 +312,32 @@ namespace llarp::service
           std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
     if (deadline and not m_OrderedSendRetryArmed and epActor.running())
     {
-      if (auto loop = m_Endpoint->Loop())
+      if (auto loop = m_Endpoint.Loop())
       {
         const auto now = decltype(m_OrderedSend)::Clock::now();
         const auto delay =
             *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
         m_OrderedSendRetryArmed = true;
-        loop->spawn(RetryOrderedSendAfter(SelfRef(), m_Endpoint->GetSelf(), delay));
+        loop->spawn(RetryOrderedSendAfter(m_Hooks.selfRef(), m_Endpoint.GetSelf(), delay));
       }
     }
   }
 
   void
-  SendContext::TickOrderedSend()
+  OutboundTX::TickOrderedSend()
   {
     if (m_OrderedAckSend.HasStalledGap() or m_OrderedSend.HasStalledGap())
       FlushOrderedSend();
   }
 
   runtime::Task<void>
-  SendContext::RetryOrderedSendAfter(
+  OutboundTX::RetryOrderedSendAfter(
       std::shared_ptr<void> selfRef, std::shared_ptr<path::PathSet> epRef, llarp_time_t delay)
   {
     (void)selfRef;
     (void)epRef;
-    auto& epActor = m_Endpoint->actor();
-    if (auto loop = m_Endpoint->Loop())
+    auto& epActor = m_Endpoint.actor();
+    if (auto loop = m_Endpoint.Loop())
       co_await loop->sleep(delay, epActor);
     if (not epActor.running())
       co_return;
@@ -339,11 +348,13 @@ namespace llarp::service
   }
 
   runtime::Task<void>
-  SendContext::EncryptAndSendAsync(
+  OutboundTX::EncryptAndSendAsync(
       std::shared_ptr<void> selfRef,
       std::shared_ptr<path::PathSet> epRef,
       uint64_t ticket,
       uint64_t firstSeqNo,
+      PathID_t destPath,
+      ConvoTag tag,
       Introduction introReply,
       std::deque<ProtocolMessage> msgs,
       SharedSecret shared,
@@ -352,9 +363,7 @@ namespace llarp::service
       uint16_t priority,
       bool isAck)
   {
-    const auto dest_path = remoteIntro.pathID;
-    const auto tag = currentConvoTag;
-    co_await m_Endpoint->Router()->ScheduleWork();
+    co_await m_Endpoint.Router()->ScheduleWork();
     std::vector<EncodedSendEvent> events;
     bool used_first_seq = false;
     size_t prev_sz = msgs.size();
@@ -366,7 +375,7 @@ namespace llarp::service
       prev_sz = msgs.size();
       ++iters;
       routing::PathTransferMessage ptm{};
-      ptm.P = dest_path;
+      ptm.P = destPath;
       Randomize(ptm.Y);
       ProtocolFrame& f = ptm.T;
       f.R = 0;
@@ -377,7 +386,7 @@ namespace llarp::service
       f.F = introReply.pathID;
       if (not f.EncryptAndSign(msgs, shared, ident))
       {
-        log::error(logcat, "{} failed to sign message", m_PathSet->Name());
+        log::error(logcat, "{} failed to sign message", m_PathSet.Name());
         break;
       }
       ptm.S = path->NextSeqNo();
@@ -401,54 +410,67 @@ namespace llarp::service
   }
 
   void
-  SendContext::AsyncEncryptAndSendTo(std::vector<std::vector<byte_t>> msgs, ProtocolType protocol)
+  OutboundTX::AsyncEncryptAndSendTo(
+      std::vector<std::vector<byte_t>> msgs,
+      ProtocolType protocol,
+      const Address& remoteAddr,
+      const Introduction& remoteIntro,
+      const ConvoTag& convoTag,
+      bool& markedBad)
   {
-    if (IntroSent())
+    if (m_Hooks.introSent())
     {
-      EncryptAndSendTo(std::move(msgs), protocol);
+      EncryptAndSendTo(std::move(msgs), protocol, remoteIntro, convoTag, markedBad);
       return;
     }
-    // have we generated the initial intro but not sent it yet? bail here so we don't cause
-    // bullshittery
-    if (IntroGenerated() and not IntroSent())
+    if (m_Hooks.introGenerated() and not m_Hooks.introSent())
     {
       log::warning(
           logcat,
           "{} we have generated an intial handshake but have not sent it yet so we drop a packet "
           "to prevent bullshittery",
-          m_PathSet->Name());
+          m_PathSet.Name());
       return;
     }
-    const auto maybe = m_Endpoint->MaybeGetAuthInfoForEndpoint(remoteIdent.Addr());
+    const auto maybe = m_Endpoint.MaybeGetAuthInfoForEndpoint(remoteAddr);
     if (maybe.has_value())
     {
-      // send auth message
       const std::span<const byte_t> authdata{
           reinterpret_cast<const byte_t*>(maybe->token.data()), maybe->token.size()};
-      AsyncGenIntro(authdata, ProtocolType::Auth);
+      m_Hooks.asyncGenIntro(authdata, ProtocolType::Auth);
     }
     else
     {
       if (msgs.empty())
         return;
       std::span<byte_t> buf{msgs[0]};
-      AsyncGenIntro(buf, protocol);
+      m_Hooks.asyncGenIntro(buf, protocol);
     }
   }
 
-  SendContext::~SendContext() = default;
-
-  std::shared_ptr<void>
-  SendContext::SelfRef()
+  void
+  OutboundTX::EnqueuePacket(std::vector<byte_t>&& buf, ProtocolType t)
   {
-    return {};
+    m_WriteQueues[t].emplace_back(std::move(buf));
+    if (not m_SendScheduled.exchange(true, std::memory_order_acq_rel))
+    {
+      auto& epActor = m_Endpoint.actor();
+      epActor.dispatch([this, weak = m_Hooks.weakRef(), &epActor]() -> runtime::Task<void> {
+        auto self = weak.lock();
+        if (not self)
+          co_return;
+        if (not co_await epActor.defer())
+          co_return;
+        m_SendScheduled.store(false, std::memory_order_release);
+        m_Hooks.sendWriteQueues();
+      });
+    }
   }
 
-  bool
-  SendContext::ShiftIntroduction(bool rebuild)
+  std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>>
+  OutboundTX::TakeWriteQueues()
   {
-    (void)rebuild;
-    return true;
+    return std::exchange(m_WriteQueues, {});
   }
 
 }  // namespace llarp::service

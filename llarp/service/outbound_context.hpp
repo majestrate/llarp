@@ -1,27 +1,51 @@
 #pragma once
 
 #include <llarp/path/pathbuilder.hpp>
+#include <llarp/service/info.hpp>
 #include <llarp/service/outbound_handshake.hpp>
 #include <llarp/service/outbound_intro_lookup.hpp>
 #include <llarp/service/outbound_intro_selector.hpp>
-#include <llarp/service/sendcontext.hpp>
+#include <llarp/service/outbound_tx.hpp>
 
 #include <unordered_map>
 #include <unordered_set>
 
 namespace llarp::service
 {
-  struct AsyncKeyExchange;
   struct Endpoint;
+  struct IDataHandler;
 
   /// context needed to initiate an outbound hidden service session
-  struct OutboundContext : public SendContext,
-                           public std::enable_shared_from_this<OutboundContext>,
+  struct OutboundContext : public std::enable_shared_from_this<OutboundContext>,
                            public path::Builder
   {
     OutboundContext(const IntroSet& introSet, Endpoint* parent);
 
     ~OutboundContext() override;
+
+    IDataHandler* const m_DataHandler;
+    Endpoint* const m_Endpoint;
+    const llarp_time_t createdAt;
+    ServiceInfo remoteIdent;
+    Introduction remoteIntro;
+    llarp_time_t sendTimeout = path::build_timeout;
+    llarp_time_t connectTimeout = path::build_timeout * 2;
+    llarp_time_t shiftTimeout = (path::build_timeout * 5) / 2;
+    SharedSecret sharedKey;
+    ConvoTag currentConvoTag;
+    bool markedBad = false;
+
+    bool
+    Send(std::shared_ptr<ProtocolFrame> f, path::Path_ptr path);
+
+    void
+    FlushUpstream();
+
+    runtime::Task<void>
+    FlushUpstreamAsync();
+
+    void
+    AsyncEncryptAndSendTo(std::vector<std::vector<byte_t>> payloads, ProtocolType t);
 
     runtime::Task<void>
     Tick(llarp_time_t now) override;
@@ -36,7 +60,7 @@ namespace llarp::service
     GetSelf() override;
 
     std::shared_ptr<void>
-    SelfRef() override;
+    SelfRef();
 
     std::weak_ptr<path::PathSet>
     GetWeak() override;
@@ -56,15 +80,15 @@ namespace llarp::service
     /// update the current selected intro to be a new best introduction
     /// return true if we have changed intros
     bool
-    ShiftIntroduction(bool rebuild = true) override;
+    ShiftIntroduction(bool rebuild = true);
 
     /// shift the intro off the current router it is using
     void
-    ShiftIntroRouter(const RouterID remote) override;
+    ShiftIntroRouter(const RouterID remote);
 
     /// mark the current remote intro as bad
     void
-    MarkCurrentIntroBad(llarp_time_t now) override;
+    MarkCurrentIntroBad(llarp_time_t now);
 
     void
     MarkIntroBad(const Introduction& marked, llarp_time_t now);
@@ -104,7 +128,7 @@ namespace llarp::service
     IsDone(llarp_time_t now) const;
 
     void
-    AsyncGenIntro(std::span<const byte_t>, ProtocolType t) override;
+    AsyncGenIntro(std::span<const byte_t>, ProtocolType t);
 
     bool
     AwaitingAuth() const noexcept;
@@ -120,7 +144,7 @@ namespace llarp::service
 
     /// issues a lookup to find the current intro set of the remote service
     void
-    UpdateIntroSet() override;
+    UpdateIntroSet();
 
     void
     HandlePathBuilt(path::Path_ptr path) override;
@@ -175,9 +199,9 @@ namespace llarp::service
     SwapIntros();
 
     bool
-    IntroGenerated() const override;
+    IntroGenerated() const;
     bool
-    IntroSent() const override;
+    IntroSent() const;
 
     void
     SendPacketsToRemote();
@@ -190,14 +214,12 @@ namespace llarp::service
     OutboundIntroSelector m_Intros;
     OutboundIntroLookup m_IntroLookup;
     OutboundHandshake m_Handshake;
+    OutboundTX m_TX;
     llarp_time_t m_LastInboundTraffic = 0s;
     llarp_time_t m_LastKeepAliveAt = 0s;
     llarp_time_t m_LastDeadResetAt = 0s;
 
-    std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
-    uint16_t m_BuildFails = 0;
     bool m_GotInboundTraffic = false;
-    std::atomic<bool> m_SendScheduled{false};
   };
 
 }  // namespace llarp::service

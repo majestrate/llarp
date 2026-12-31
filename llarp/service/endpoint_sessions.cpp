@@ -300,13 +300,14 @@ namespace llarp::service
           bool foundReady = false;
           for (auto itr = range.first; itr != range.second; ++itr)
           {
-            if (itr->second->ReadyToSend() and itr->second->estimatedRTT > 0s)
+            const auto estRTT = itr->second->RTT();
+            if (itr->second->ReadyToSend() and estRTT > 0s)
             {
               foundReady = true;
-              if (itr->second->estimatedRTT < rtt)
+              if (estRTT < rtt)
               {
                 ret = tag;
-                rtt = itr->second->estimatedRTT;
+                rtt = estRTT;
               }
             }
           }
