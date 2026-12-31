@@ -21,12 +21,12 @@ namespace llarp::service
     if (m_Paths.IsStopped())
       return true;
     markedBad = true;
-    if (not currentConvoTag.IsZero() and not remoteIntro.pathID.IsZero() and m_Endpoint)
+    if (not currentConvoTag.IsZero() and not remoteIntro.pathID.IsZero())
     {
       if (auto p = m_Paths.GetPathByRouter(remoteIntro.router))
       {
-        m_Endpoint->ResetConvoTag(currentConvoTag, std::move(p), remoteIntro.pathID);
-        if (auto* r = m_Endpoint->Router())
+        m_Endpoint.ResetConvoTag(currentConvoTag, std::move(p), remoteIntro.pathID);
+        if (auto* r = m_Endpoint.Router())
           r->TriggerPump();
       }
     }
@@ -43,7 +43,7 @@ namespace llarp::service
   bool
   OutboundContext::ShouldBundleRC() const
   {
-    return m_Endpoint->ShouldBundleRC();
+    return m_Endpoint.ShouldBundleRC();
   }
 
   bool
@@ -67,12 +67,12 @@ namespace llarp::service
   constexpr auto OutboundContextNumPaths = 4;
 
   OutboundContext::OutboundContext(const IntroSet& introset, Endpoint* parent)
-      : m_DataHandler{parent}
-      , m_Endpoint{parent}
-      , createdAt{parent->Now()}
+      : createdAt{parent->Now()}
       , remoteIdent{introset.addressKeys}
       , location{introset.addressKeys.Addr().ToKey()}
       , addr{introset.addressKeys.Addr()}
+      , m_DataHandler{*parent}
+      , m_Endpoint{*parent}
       , m_Paths{
             parent->Router(),
             OutboundContextNumPaths,
@@ -193,8 +193,8 @@ namespace llarp::service
     if (remoteIntro != m_Intros.nextIntro)
     {
       remoteIntro = m_Intros.nextIntro;
-      m_DataHandler->PutSenderFor(currentConvoTag, m_Intros.currentIntroSet.addressKeys, false);
-      m_DataHandler->PutIntroFor(currentConvoTag, remoteIntro);
+      m_DataHandler.PutSenderFor(currentConvoTag, m_Intros.currentIntroSet.addressKeys, false);
+      m_DataHandler.PutIntroFor(currentConvoTag, remoteIntro);
       // if we have not made a handshake to the remote endpoint do so
       if (not IntroGenerated())
       {
@@ -223,7 +223,7 @@ namespace llarp::service
     if (foundIntro)
     {
       const auto outcome = m_Intros.ApplyIntroSetUpdate(
-          *foundIntro, m_Paths.Now(), remoteIntro, m_Endpoint->SnodeBlacklist());
+          *foundIntro, m_Paths.Now(), remoteIntro, m_Endpoint.SnodeBlacklist());
       if (outcome == OutboundIntroSelector::UpdateOutcome::IgnoredZeroTimestamp)
         log::warning(logcat, "{} got introset with zero timestamp: {}", Name(), *foundIntro);
       else if (outcome == OutboundIntroSelector::UpdateOutcome::IgnoredStale)
@@ -248,7 +248,7 @@ namespace llarp::service
   void
   OutboundContext::ShiftIntroRouter(const RouterID r)
   {
-    m_Intros.ShiftIntroRouter(r, m_Paths.Now(), remoteIntro, m_Endpoint->SnodeBlacklist());
+    m_Intros.ShiftIntroRouter(r, m_Paths.Now(), remoteIntro, m_Endpoint.SnodeBlacklist());
   }
 
   void
@@ -317,8 +317,8 @@ namespace llarp::service
     m_Handshake.AsyncGenIntro(
         payload,
         t,
-        m_Endpoint,
-        m_DataHandler,
+        &m_Endpoint,
+        &m_DataHandler,
         remoteIdent,
         m_Intros.currentIntroSet,
         remoteIntro,
@@ -353,7 +353,7 @@ namespace llarp::service
   OutboundContext::AsyncSendAuth()
   {
     co_return co_await m_Handshake.AsyncSendAuth(
-        m_Endpoint, remoteIdent.Addr(), [this](std::span<const byte_t> data, ProtocolType proto) {
+        &m_Endpoint, remoteIdent.Addr(), [this](std::span<const byte_t> data, ProtocolType proto) {
           AsyncGenIntro(data, proto);
         });
   }
@@ -368,7 +368,7 @@ namespace llarp::service
   OutboundContext::UpdateIntroSet()
   {
     m_IntroLookup.Update(
-        m_Endpoint,
+        &m_Endpoint,
         location,
         addr,
         m_Paths.Now(),
@@ -406,7 +406,7 @@ namespace llarp::service
       // if we dont have a cached session key after sending intro we are in a fugged state so
       // expunge
       SharedSecret discardme;
-      if (not m_DataHandler->GetCachedSessionKeyFor(currentConvoTag, discardme))
+      if (not m_DataHandler.GetCachedSessionKeyFor(currentConvoTag, discardme))
       {
         log::error(
             logcat,
@@ -448,12 +448,12 @@ namespace llarp::service
       if (not chosen.router.IsZero())
       {
         remoteIntro = chosen;
-        m_DataHandler->PutIntroFor(currentConvoTag, remoteIntro);
+        m_DataHandler.PutIntroFor(currentConvoTag, remoteIntro);
       }
     }
     // lookup router in intro if set and unknown
     if (not m_Intros.nextIntro.router.IsZero())
-      m_Endpoint->EnsureRouterIsKnown(m_Intros.nextIntro.router);
+      m_Endpoint.EnsureRouterIsKnown(m_Intros.nextIntro.router);
 
     const auto timeout = std::max(m_TX.lastGoodSend, m_RX.lastInboundTraffic);
     if (m_TX.lastGoodSend > 0s and now >= timeout + (sendTimeout / 2))
@@ -494,7 +494,7 @@ namespace llarp::service
     if (m_Intros.nextIntro.router.IsZero())
       co_return std::nullopt;
     co_return co_await m_Paths.GetHopsAlignedToForBuild(
-        m_Intros.nextIntro.router, m_Endpoint->SnodeBlacklist());
+        m_Intros.nextIntro.router, m_Endpoint.SnodeBlacklist());
   }
 
   bool
@@ -560,9 +560,9 @@ namespace llarp::service
   {
     const auto now = m_Paths.Now();
     const auto res =
-        m_Intros.ShiftIntroduction(now, shiftTimeout, remoteIntro, m_Endpoint->SnodeBlacklist());
+        m_Intros.ShiftIntroduction(now, shiftTimeout, remoteIntro, m_Endpoint.SnodeBlacklist());
     if (not res.selectedRouter.IsZero())
-      m_Endpoint->EnsureRouterIsKnown(res.selectedRouter);
+      m_Endpoint.EnsureRouterIsKnown(res.selectedRouter);
     if (rebuild && !m_Paths.BuildCooldownHit(m_Paths.Now()))
     {
       auto& builderActor = m_Paths.BuilderActor();

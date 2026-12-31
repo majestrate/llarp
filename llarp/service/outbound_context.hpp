@@ -38,8 +38,6 @@ namespace llarp::service
       return m_Paths;
     }
 
-    IDataHandler* const m_DataHandler;
-    Endpoint* const m_Endpoint;
     const llarp_time_t createdAt;
     ServiceInfo remoteIdent;
     Introduction remoteIntro;
@@ -217,6 +215,8 @@ namespace llarp::service
 
     const dht::Key_t location;
     const Address addr;
+    IDataHandler& m_DataHandler;
+    Endpoint& m_Endpoint;
     // Declared before m_TX so &m_Paths outlives m_TX's reference.
     OutboundPathBuilder m_Paths;
     OutboundIntroSelector m_Intros;
