@@ -3,6 +3,7 @@
 #include <llarp/config/config.hpp>
 #include <llarp/dns/server.hpp>
 #include <llarp/handlers/tun_addr_map.hpp>
+#include <llarp/handlers/tun_exit.hpp>
 #include <llarp/endpoint_base.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/ip.hpp>
@@ -260,9 +261,7 @@ namespace llarp::handlers
     MarkIPActiveForever(net::ipv6addr_t ip);
 
     TunAddressMap m_AddrMap;
-
-    /// maps ip address to an exit endpoint, useful when we have multiple exits on a range
-    std::unordered_map<net::ipv6addr_t, service::Address> m_ExitIPToExitAddress;
+    TunExitRouter m_Exit;
 
    private:
     bool
@@ -354,10 +353,6 @@ namespace llarp::handlers
 
     runtime::Task<void>
     DrainUserPacketsAsync(std::shared_ptr<vpn::PacketRouter> pkt_router);
-
-    std::optional<net::TrafficPolicy> m_TrafficPolicy;
-    /// ranges we advetise as reachable
-    std::set<IPRange> m_OwnedRanges;
 
     /// for raw packet dns
     std::shared_ptr<vpn::I_Packet_IO> m_RawDNS;

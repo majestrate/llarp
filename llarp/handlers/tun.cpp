@@ -403,8 +403,8 @@ namespace llarp::handlers
     }
 
     m_DnsConfig = dnsConf;
-    m_TrafficPolicy = conf.m_TrafficPolicy;
-    m_OwnedRanges = conf.m_OwnedRanges;
+    m_Exit.trafficPolicy = conf.m_TrafficPolicy;
+    m_Exit.ownedRanges = conf.m_OwnedRanges;
 
     m_AddrMap.baseV6Address = conf.m_baseV6Address;
 
@@ -1133,37 +1133,8 @@ namespace llarp::handlers
       net::ipv6addr_t ip,
       std::function<service::Address(std::unordered_set<service::Address>)> exitSelectionStrat)
   {
-    // is it already mapped? return the mapping
-    if (auto itr = m_ExitIPToExitAddress.find(ip); itr != m_ExitIPToExitAddress.end())
-      return itr->second;
-
-    const auto& net = m_router->Net();
-    const bool is_bogon = net.IsBogonIP(ip);
-    // build up our candidates to choose
-
-    std::unordered_set<service::Address> candidates;
-    for (const auto& entry : m_Endpoint->Exit().exitMap.FindAllEntries(ip))
-    {
-      // in the event the exit's range is a bogon range, make sure the ip is located in that range
-      // to allow it
-      if ((is_bogon and net.IsBogonRange(entry.first) and entry.first.Contains(ip))
-          or entry.first.Contains(ip))
-        candidates.emplace(entry.second);
-    }
-    // no candidates? bail.
-    if (candidates.empty())
-      return std::nullopt;
-    if (not exitSelectionStrat)
-    {
-      // default strat to random choice
-      exitSelectionStrat = [](auto candidates) {
-        auto itr = candidates.begin();
-        std::advance(itr, llarp::randint() % candidates.size());
-        return *itr;
-      };
-    }
-    // map the exit and return the endpoint we mapped it to
-    return m_ExitIPToExitAddress.emplace(ip, exitSelectionStrat(candidates)).first->second;
+    return m_Exit.ObtainExitAddressFor(
+        ip, m_router->Net(), m_Endpoint->Exit().exitMap, std::move(exitSelectionStrat));
   }
 
   void
@@ -1396,13 +1367,7 @@ namespace llarp::handlers
   bool
   TunEndpoint::ShouldAllowTraffic(const net::IPPacket& pkt) const
   {
-    if (const auto exitPolicy = GetExitPolicy())
-    {
-      if (not exitPolicy->AllowsTraffic(pkt))
-        return false;
-    }
-
-    return true;
+    return m_Exit.ShouldAllowTraffic(pkt);
   }
 
   bool
@@ -1503,12 +1468,7 @@ namespace llarp::handlers
       else  // don't allow snode
         return false;
       // make sure the mapping matches
-      if (auto itr = m_ExitIPToExitAddress.find(src); itr != m_ExitIPToExitAddress.end())
-      {
-        if (itr->second != fromAddr)
-          return false;
-      }
-      else
+      if (not m_Exit.MatchesInboundExit(src, fromAddr))
         return false;
     }
     else
@@ -1642,13 +1602,13 @@ namespace llarp::handlers
   std::optional<net::TrafficPolicy>
   TunEndpoint::GetExitPolicy() const
   {
-    return m_TrafficPolicy;
+    return m_Exit.trafficPolicy;
   }
 
   std::set<IPRange>
   TunEndpoint::GetOwnedRanges() const
   {
-    return m_OwnedRanges;
+    return m_Exit.ownedRanges;
   }
 
   llarp_time_t
