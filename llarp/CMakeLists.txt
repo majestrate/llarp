@@ -308,6 +308,7 @@ add_library(lokinet-flow-layer
   handlers/tun_addr_map.cpp
   handlers/tun_exit.cpp
   handlers/tun_netif.cpp
+  handlers/tun_rx.cpp
   handlers/tun_service_adapter.cpp
   service/name.cpp
   service/address.cpp

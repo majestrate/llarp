@@ -459,19 +459,7 @@ namespace llarp::handlers
   void
   TunEndpoint::FlushNetworkToUserPktQueue()
   {
-    if (m_NetworkToUserPktQueue.empty() or not m_NetIfState.netIf)
-      return;
-
-    auto queued = std::exchange(m_NetworkToUserPktQueue, {});
-    for (auto& write : util::OrderRoundRobinByFlow(
-             std::move(queued),
-             m_NetworkToUserDrainCursor,
-             [](const WritePacket& w) { return w.src; },
-             [](const WritePacket& a, const WritePacket& b) { return a.seqno < b.seqno; },
-             [](const net::ipv6addr_t& a, const net::ipv6addr_t& b) { return a.n < b.n; }))
-    {
-      m_NetIfState.netIf->WritePacket(std::move(write.pkt));
-    }
+    m_RX.FlushToNetIf(m_NetIfState.netIf.get());
   }
 
   runtime::Task<void>
@@ -1330,16 +1318,20 @@ namespace llarp::handlers
       service::ProtocolType t,
       uint64_t seqno)
   {
-    log::trace(logcat, "Inbound {} packet ({}B) on convo {}", t, buf.size(), tag);
-    if (t == service::ProtocolType::QUIC)
-      return false;
-    if (t != service::ProtocolType::TrafficV4 && t != service::ProtocolType::TrafficV6
-        && t != service::ProtocolType::Exit)
-      return false;
-    net::IPPacket pkt;
-    if (not pkt.Load(buf))
-      return false;
-    return HandleInboundIPPacket(tag, std::move(pkt), t, seqno);
+    return m_RX.HandleInboundPacket(
+        tag,
+        buf,
+        t,
+        seqno,
+        m_Endpoint->Exit().enabled,
+        m_AddrMap,
+        m_Exit,
+        m_Endpoint->Now(),
+        Name(),
+        m_Endpoint->GetEndpointWithConvoTag(tag),
+        actor(),
+        m_NetIfState.netIf.get(),
+        [this]() { m_Endpoint->TriggerPump(); });
   }
 
   bool
@@ -1349,129 +1341,40 @@ namespace llarp::handlers
       service::ProtocolType t,
       uint64_t seqno)
   {
-    log::trace(logcat, "Inbound {} packet ({}B) on convo {}", t, buf.size(), tag);
-    if (t == service::ProtocolType::QUIC)
-      return false;
-    if (t != service::ProtocolType::TrafficV4 && t != service::ProtocolType::TrafficV6
-        && t != service::ProtocolType::Exit)
-      return false;
-    net::IPPacket pkt{std::move(buf)};
-    if (pkt.empty())
-      return false;
-    return HandleInboundIPPacket(tag, std::move(pkt), t, seqno);
-  }
-
-  bool
-  TunEndpoint::HandleInboundIPPacket(
-      const service::ConvoTag tag, net::IPPacket pkt, service::ProtocolType t, uint64_t seqno)
-  {
-    std::variant<service::Address, RouterID> addr;
-    if (auto maybe = m_Endpoint->GetEndpointWithConvoTag(tag))
-    {
-      addr = *maybe;
-    }
-    else
-      return false;
-    net::ipv6addr_t src, dst;
-
-    if (m_Endpoint->Exit().enabled)
-    {
-      // exit side from exit
-
-      // check packet against exit policy and if as needed
-      if (not ShouldAllowTraffic(pkt))
-        return false;
-
-      src = ObtainIPForAddr(addr);
-      if (t == service::ProtocolType::Exit)
-      {
-        if (pkt.IsV4())
-          dst = pkt.dst4to6();
-        else if (pkt.IsV6())
-        {
-          dst = pkt.dstv6();
-          src = pkt.srcv6();
-        }
-      }
-      else
-      {
-        // non exit traffic on exit
-        dst = m_AddrMap.ourIP;
-      }
-    }
-    else if (t == service::ProtocolType::Exit)
-    {
-      // client side exit traffic from exit
-      if (pkt.IsV4())
-      {
-        dst = m_AddrMap.ourIP;
-        src = pkt.src4to6();
-      }
-      else if (pkt.IsV6())
-      {
-        dst = m_AddrMap.ourIPv6;
-        src = pkt.srcv6();
-      }
-      // find what exit we think this should be for
-      service::Address fromAddr{};
-      if (const auto* ptr = std::get_if<service::Address>(&addr))
-      {
-        fromAddr = *ptr;
-      }
-      else  // don't allow snode
-        return false;
-      // make sure the mapping matches
-      if (not m_Exit.MatchesInboundExit(src, fromAddr))
-        return false;
-    }
-    else
-    {
-      // snapp traffic
-      src = ObtainIPForAddr(addr);
-      dst = m_AddrMap.ourIP;
-    }
-    WriteIPPacket(std::move(pkt), src, dst, seqno);
-    return true;
+    return m_RX.HandleInboundPacket(
+        tag,
+        std::move(buf),
+        t,
+        seqno,
+        m_Endpoint->Exit().enabled,
+        m_AddrMap,
+        m_Exit,
+        m_Endpoint->Now(),
+        Name(),
+        m_Endpoint->GetEndpointWithConvoTag(tag),
+        actor(),
+        m_NetIfState.netIf.get(),
+        [this]() { m_Endpoint->TriggerPump(); });
   }
 
   bool
   TunEndpoint::WriteIPPacket(
       net::IPPacket pkt, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
   {
-    if (pkt.IsV4())
-    {
-      pkt.UpdateIPv4Address(net::TruncateV6(src), net::TruncateV6(dst));
-    }
-    else if (pkt.IsV6())
-    {
-      pkt.UpdateIPv6Address(src, dst);
-    }
-    auto& ownActor = actor();
-    if (ownActor.on_actor() and m_NetIfState.netIf and m_NetworkToUserPktQueue.empty())
-    {
-      m_NetIfState.netIf->WritePacket(pkt);
-      return true;
-    }
-    WritePacket write;
-    write.src = src;
-    write.seqno = seqno;
-    write.pkt = std::move(pkt);
-    m_NetworkToUserPktQueue.push_back(std::move(write));
-    // wake up so we ensure that all packets are written to user
-    m_Endpoint->TriggerPump();
-    return true;
+    return m_RX.WriteIPPacket(
+        std::move(pkt), src, dst, seqno, actor(), m_NetIfState.netIf.get(), [this]() {
+          m_Endpoint->TriggerPump();
+        });
   }
 
   bool
   TunEndpoint::HandleWriteIPPacket(
       std::span<const byte_t> b, net::ipv6addr_t src, net::ipv6addr_t dst, uint64_t seqno)
   {
-    net::IPPacket pkt;
-    if (!pkt.Load(b))
-    {
-      return false;
-    }
-    return WriteIPPacket(std::move(pkt), src, dst, seqno);
+    return m_RX.HandleWriteIPPacket(
+        b, src, dst, seqno, actor(), m_NetIfState.netIf.get(), [this]() {
+          m_Endpoint->TriggerPump();
+        });
   }
 
   net::ipv6addr_t

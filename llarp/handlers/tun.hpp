@@ -5,6 +5,7 @@
 #include <llarp/handlers/tun_addr_map.hpp>
 #include <llarp/handlers/tun_exit.hpp>
 #include <llarp/handlers/tun_netif.hpp>
+#include <llarp/handlers/tun_rx.hpp>
 #include <llarp/endpoint_base.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/ip.hpp>
@@ -235,17 +236,6 @@ namespace llarp::handlers
     Pump(llarp_time_t now);
 
    protected:
-    struct WritePacket
-    {
-      net::ipv6addr_t src{};
-      uint64_t seqno{0};
-      net::IPPacket pkt;
-    };
-
-    /// queue for sending packets to user from network (drained round-robin per source IP)
-    std::vector<WritePacket> m_NetworkToUserPktQueue;
-    size_t m_NetworkToUserDrainCursor{0};
-
     void
     FlushNetworkToUserPktQueue();
 
@@ -264,12 +254,9 @@ namespace llarp::handlers
     TunAddressMap m_AddrMap;
     TunExitRouter m_Exit;
     TunNetIf m_NetIfState;
+    TunRX m_RX;
 
    private:
-    bool
-    HandleInboundIPPacket(
-        const service::ConvoTag tag, net::IPPacket pkt, service::ProtocolType t, uint64_t seqno);
-
     /// given an ip address that is not mapped locally find the address it shall be forwarded to
     /// optionally provide a custom selection strategy, if none is provided it will choose a
     /// random entry from the available choices
