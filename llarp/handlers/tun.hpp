@@ -4,6 +4,7 @@
 #include <llarp/dns/server.hpp>
 #include <llarp/handlers/tun_addr_map.hpp>
 #include <llarp/handlers/tun_exit.hpp>
+#include <llarp/handlers/tun_netif.hpp>
 #include <llarp/endpoint_base.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/ip.hpp>
@@ -262,6 +263,7 @@ namespace llarp::handlers
 
     TunAddressMap m_AddrMap;
     TunExitRouter m_Exit;
+    TunNetIf m_NetIfState;
 
    private:
     bool
@@ -308,13 +310,6 @@ namespace llarp::handlers
     static constexpr size_t MaxPendingPacketsPerDest = 256;
 
     static runtime::Task<void>
-    RunTunPacketLoop(
-        runtime::AsyncGenerator<net::IPPacket> packets,
-        std::shared_ptr<vpn::NetworkInterface> netif,
-        std::shared_ptr<vpn::PacketRouter> pkt_router,
-        std::weak_ptr<TunEndpoint> weak_self);
-
-    static runtime::Task<void>
     ResetDNSModeOnLoop(EventLoop_ptr loop, AbstractRouter* router);
 
     runtime::Task<void>
@@ -340,14 +335,6 @@ namespace llarp::handlers
 
     DnsConfig m_DnsConfig;
 
-    /// list of strict connect addresses for hooks
-    std::vector<SockAddr> m_StrictConnectAddrs;
-    std::string m_IfName;
-
-    std::shared_ptr<vpn::NetworkInterface> m_NetIf;
-
-    std::shared_ptr<vpn::PacketRouter> m_PacketRouter;
-
     void
     QueueIPPacket(std::shared_ptr<vpn::PacketRouter> pkt_router, net::IPPacket pkt);
 
@@ -357,8 +344,6 @@ namespace llarp::handlers
     /// for raw packet dns
     std::shared_ptr<vpn::I_Packet_IO> m_RawDNS;
 
-    /// use v6?
-    bool m_UseV6;
     std::atomic<bool> m_UserPacketDrainScheduled{false};
 
    protected:

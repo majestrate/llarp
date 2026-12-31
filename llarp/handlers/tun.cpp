@@ -211,7 +211,7 @@ namespace llarp::handlers
   TunEndpoint::TunEndpoint(AbstractRouter* r, service::Context* parent)
       : m_router{r}, m_Context{parent}
   {
-    m_PacketRouter = std::make_shared<vpn::PacketRouter>([this](net::IPPacket pkt) {
+    m_NetIfState.packetRouter = std::make_shared<vpn::PacketRouter>([this](net::IPPacket pkt) {
       try
       {
         HandleGotUserPacket(std::move(pkt));
@@ -307,7 +307,7 @@ namespace llarp::handlers
       auto dns = std::make_shared<TunDNS>(shared_from_this(), m_DnsConfig);
       m_DNS = dns;
 
-      m_PacketRouter->AddUDPHandler(
+      m_NetIfState.packetRouter->AddUDPHandler(
           huint16_t{53}, [weak = weak_from_this(), dns](net::IPPacket pkt) {
             auto self = weak.lock();
             if (not self)
@@ -421,13 +421,13 @@ namespace llarp::handlers
         return false;
     }
 
-    m_IfName = conf.m_ifname;
-    if (m_IfName.empty())
+    m_NetIfState.ifName = conf.m_ifname;
+    if (m_NetIfState.ifName.empty())
     {
       const auto maybe = m_router->Net().FindFreeTun();
       if (not maybe.has_value())
         throw std::runtime_error("cannot find free interface name");
-      m_IfName = *maybe;
+      m_NetIfState.ifName = *maybe;
     }
 
     m_AddrMap.ourRange = conf.m_ifaddr;
@@ -442,7 +442,7 @@ namespace llarp::handlers
     }
 
     m_AddrMap.ourIP = m_AddrMap.ourRange.addr;
-    m_UseV6 = false;
+    m_NetIfState.useV6 = false;
 
     m_AddrMap.persistFile = conf.m_AddrMapPersistFile;
     m_AddrMap.LoadFromDisk(m_Endpoint->Now(), Name());
@@ -459,7 +459,7 @@ namespace llarp::handlers
   void
   TunEndpoint::FlushNetworkToUserPktQueue()
   {
-    if (m_NetworkToUserPktQueue.empty() or not m_NetIf)
+    if (m_NetworkToUserPktQueue.empty() or not m_NetIfState.netIf)
       return;
 
     auto queued = std::exchange(m_NetworkToUserPktQueue, {});
@@ -470,7 +470,7 @@ namespace llarp::handlers
              [](const WritePacket& a, const WritePacket& b) { return a.seqno < b.seqno; },
              [](const net::ipv6addr_t& a, const net::ipv6addr_t& b) { return a.n < b.n; }))
     {
-      m_NetIf->WritePacket(std::move(write.pkt));
+      m_NetIfState.netIf->WritePacket(std::move(write.pkt));
     }
   }
 
@@ -887,7 +887,7 @@ namespace llarp::handlers
   bool
   TunEndpoint::SupportsV6() const
   {
-    return m_UseV6;
+    return m_NetIfState.useV6;
   }
 
   // FIXME: pass in which question it should be addressing
@@ -936,7 +936,7 @@ namespace llarp::handlers
   std::string
   TunEndpoint::GetIfName() const
   {
-    return m_IfName;
+    return m_NetIfState.ifName;
   }
 
   bool
@@ -993,23 +993,6 @@ namespace llarp::handlers
   }
 
   runtime::Task<void>
-  TunEndpoint::RunTunPacketLoop(
-      runtime::AsyncGenerator<net::IPPacket> packets,
-      std::shared_ptr<vpn::NetworkInterface> netif,
-      std::shared_ptr<vpn::PacketRouter> pkt_router,
-      std::weak_ptr<TunEndpoint> weak_self)
-  {
-    while (auto pkt = co_await packets.next())
-    {
-      auto self = weak_self.lock();
-      if (not self)
-        co_return;
-      pkt->reply_sink = netif;
-      self->QueueIPPacket(pkt_router, std::move(*pkt));
-    }
-  }
-
-  runtime::Task<void>
   TunEndpoint::ResetDNSModeOnLoop(EventLoop_ptr loop, AbstractRouter* router)
   {
     co_await loop->schedule_soon();
@@ -1022,7 +1005,7 @@ namespace llarp::handlers
   TunEndpoint::SetupTun()
   {
     m_AddrMap.InitAllocator();
-    log::info(logcat, "{} set {} to have address {}", Name(), m_IfName, m_AddrMap.ourIP);
+    log::info(logcat, "{} set {} to have address {}", Name(), m_NetIfState.ifName, m_AddrMap.ourIP);
     log::info(
         logcat, "{} allocated up to {} on range {}", Name(), m_AddrMap.maxIP, m_AddrMap.ourRange);
 
@@ -1033,45 +1016,22 @@ namespace llarp::handlers
       return false;
     }
 
-    vpn::InterfaceInfo info;
-    info.addrs.emplace_back(m_AddrMap.ourRange);
-
-    if (m_AddrMap.baseV6Address)
-    {
-      IPRange v6range = m_AddrMap.ourRange;
-      v6range.addr = (*m_AddrMap.baseV6Address) | m_AddrMap.ourRange.addr;
-      log::info(logcat, "{} using v6 range: {}", Name(), v6range);
-      info.addrs.emplace_back(v6range, AF_INET6);
-    }
-
-    info.ifname = m_IfName;
-
-    log::info(logcat, "{} setting up network...", Name());
-
-    try
-    {
-      m_NetIf = Router()->GetVPNPlatform()->CreateInterface(std::move(info), Router());
-    }
-    catch (std::exception& ex)
-    {
-      log::error(logcat, "{} failed to set up network interface: {}", Name(), ex.what());
+    if (not m_NetIfState.CreateInterface(
+            Router(), m_AddrMap.ourRange, m_AddrMap.baseV6Address, Name()))
       return false;
-    }
 
-    m_IfName = m_NetIf->Info().ifname;
-    log::info(logcat, "{} got network interface {} fd={}", Name(), m_IfName, m_NetIf->PollFD());
-
-    Router()->loop()->spawn(RunTunPacketLoop(
-        Router()->loop()->add_network_interface(m_NetIf),
-        m_NetIf,
-        m_PacketRouter,
-        weak_from_this()));
+    m_NetIfState.StartPacketLoop(
+        Router(),
+        weak_from_this(),
+        [this](std::shared_ptr<vpn::PacketRouter> pktRouter, net::IPPacket pkt) {
+          QueueIPPacket(std::move(pktRouter), std::move(pkt));
+        });
 
     m_AddrMap.ourIPv6 = net::ipv6addr_t::from_host(
         llarp::uint128_t{
             0xfd2e'6c6f'6b69'0000, net::ToHost(llarp::net::TruncateV6(m_AddrMap.ourRange.addr)).h});
 
-    if (auto maybe = m_router->Net().GetInterfaceIPv6Address(m_IfName))
+    if (auto maybe = m_router->Net().GetInterfaceIPv6Address(m_NetIfState.ifName))
     {
       m_AddrMap.ourIPv6 = *maybe;
       log::info(logcat, "{} has ipv6 address {}", Name(), m_AddrMap.ourIPv6);
@@ -1090,13 +1050,7 @@ namespace llarp::handlers
   TunEndpoint::NotifyParams() const
   {
     auto env = m_Endpoint->BaseNotifyParams();
-    env.emplace("IP_ADDR", m_AddrMap.ourIP.ToString());
-    env.emplace("IF_ADDR", m_AddrMap.ourRange.ToString());
-    env.emplace("IF_NAME", m_IfName);
-    std::string strictConnect;
-    for (const auto& addr : m_StrictConnectAddrs)
-      strictConnect += addr.ToString() + " ";
-    env.emplace("STRICT_CONNECT_ADDRS", strictConnect);
+    m_NetIfState.FillNotifyParams(env, m_AddrMap.ourIP, m_AddrMap.ourRange);
     return env;
   }
 
@@ -1117,8 +1071,7 @@ namespace llarp::handlers
   TunEndpoint::Stop()
   {
     // stop vpn tunnel
-    if (m_NetIf)
-      m_NetIf->Stop();
+    m_NetIfState.Stop();
     if (m_RawDNS)
       m_RawDNS->Stop();
     // save address map if applicable
@@ -1494,9 +1447,9 @@ namespace llarp::handlers
       pkt.UpdateIPv6Address(src, dst);
     }
     auto& ownActor = actor();
-    if (ownActor.on_actor() and m_NetIf and m_NetworkToUserPktQueue.empty())
+    if (ownActor.on_actor() and m_NetIfState.netIf and m_NetworkToUserPktQueue.empty())
     {
-      m_NetIf->WritePacket(pkt);
+      m_NetIfState.netIf->WritePacket(pkt);
       return true;
     }
     WritePacket write;
@@ -1556,7 +1509,7 @@ namespace llarp::handlers
   vpn::NetworkInterface*
   TunEndpoint::GetVPNInterface()
   {
-    return m_NetIf.get();
+    return m_NetIfState.netIf.get();
   }
 
   int
