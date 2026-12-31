@@ -31,7 +31,6 @@ namespace llarp::runtime
 namespace llarp::service
 {
   struct Endpoint;
-  struct OutboundContext;
 }  // namespace llarp::service
 
 namespace llarp::vpn

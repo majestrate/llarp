@@ -1,9 +1,7 @@
 #pragma once
 
 #include <llarp/net/ip.hpp>
-#include <llarp/net/ip_packet.hpp>
 #include <llarp/net/ip_range.hpp>
-#include <llarp/net/ip_range_map.hpp>
 #include <llarp/net/traffic_policy.hpp>
 #include <llarp/service/address.hpp>
 
@@ -15,6 +13,9 @@
 
 namespace llarp::net
 {
+  struct IPPacket;
+  template <typename T>
+  struct IPRangeMap;
   class Platform;
 }  // namespace llarp::net
 

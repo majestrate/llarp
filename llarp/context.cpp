@@ -7,6 +7,7 @@
 #include <llarp/crypto/crypto_libsodium.hpp>
 #include <llarp/dht/context.hpp>
 #include <llarp/ev/ev.hpp>
+#include <llarp/vpn/platform.hpp>
 #include <memory>
 #include <llarp/nodedb.hpp>
 #include <llarp/router/router.hpp>

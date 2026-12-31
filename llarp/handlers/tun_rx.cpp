@@ -5,6 +5,7 @@
 #include <llarp/router_id.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/service/address.hpp>
+#include <llarp/service/convotag.hpp>
 #include <llarp/util/fair_queue.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/vpn/platform.hpp>

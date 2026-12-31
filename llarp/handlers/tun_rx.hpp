@@ -2,9 +2,6 @@
 
 #include <llarp/net/ip.hpp>
 #include <llarp/net/ip_packet.hpp>
-#include <llarp/router_id.hpp>
-#include <llarp/service/address.hpp>
-#include <llarp/service/convotag.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/util/time.hpp>
 #include <llarp/util/types.hpp>
@@ -17,6 +14,17 @@
 #include <string_view>
 #include <variant>
 #include <vector>
+
+namespace llarp
+{
+  struct RouterID;
+}  // namespace llarp
+
+namespace llarp::service
+{
+  struct Address;
+  struct ConvoTag;
+}  // namespace llarp::service
 
 namespace llarp::runtime
 {

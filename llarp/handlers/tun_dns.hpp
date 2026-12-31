@@ -3,10 +3,8 @@
 #include <llarp/config/config.hpp>
 #include <llarp/dns/server.hpp>
 #include <llarp/ev/ev.hpp>
-#include <llarp/net/ip.hpp>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/runtime/task.hpp>
-#include <llarp/vpn/platform.hpp>
 
 #include <memory>
 #include <optional>
@@ -25,6 +23,7 @@ namespace llarp::service
 
 namespace llarp::vpn
 {
+  class I_Packet_IO;
   class PacketRouter;
 }  // namespace llarp::vpn
 

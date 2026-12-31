@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/router/route_poker.hpp>
+#include <llarp/vpn/platform.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/net/sock_addr.hpp>

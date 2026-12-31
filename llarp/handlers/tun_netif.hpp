@@ -1,11 +1,8 @@
 #pragma once
 
 #include <llarp/net/ip_packet.hpp>
-#include <llarp/net/ip_range.hpp>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/runtime/task.hpp>
-#include <llarp/vpn/packet_router.hpp>
-#include <llarp/vpn/platform.hpp>
 
 #include <functional>
 #include <memory>
@@ -18,7 +15,14 @@
 namespace llarp
 {
   struct AbstractRouter;
+  struct IPRange;
 }  // namespace llarp
+
+namespace llarp::vpn
+{
+  class NetworkInterface;
+  class PacketRouter;
+}  // namespace llarp::vpn
 
 namespace llarp::handlers::tun
 {

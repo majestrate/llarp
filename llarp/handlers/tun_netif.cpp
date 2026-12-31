@@ -1,8 +1,11 @@
 #include <llarp/handlers/tun_netif.hpp>
 
 #include <llarp/ev/ev.hpp>
+#include <llarp/net/ip_range.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/util/logging.hpp>
+#include <llarp/vpn/packet_router.hpp>
+#include <llarp/vpn/platform.hpp>
 
 #include <exception>
 #include <utility>

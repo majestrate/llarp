@@ -1,5 +1,7 @@
 #include <llarp/handlers/tun_exit.hpp>
 
+#include <llarp/net/ip_packet.hpp>
+#include <llarp/net/ip_range_map.hpp>
 #include <llarp/net/net.hpp>
 #include <llarp/crypto/crypto.hpp>
 

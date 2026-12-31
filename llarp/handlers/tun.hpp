@@ -1,6 +1,5 @@
 #pragma once
 
-#include <llarp/config/config.hpp>
 #include <llarp/dns/server.hpp>
 #include <llarp/handlers/tun_addr_map.hpp>
 #include <llarp/handlers/tun_dns.hpp>
@@ -11,38 +10,45 @@
 #include <llarp/endpoint_base.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/ip.hpp>
-#include <llarp/net/ip_packet.hpp>
-#include <llarp/net/net.hpp>
 #include <llarp/net/ip_range.hpp>
 #include <llarp/net/traffic_policy.hpp>
 #include <llarp/service/address.hpp>
-#include <llarp/service/convotag.hpp>
 #include <llarp/service/protocol_type.hpp>
-#include <llarp/util/priority_queue.hpp>
-#include <llarp/util/thread/threading.hpp>
-#include <llarp/vpn/packet_router.hpp>
-#include <llarp/vpn/platform.hpp>
 
-#include <atomic>
-#include <deque>
 #include <functional>
-#include <future>
 #include <memory>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
-#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
 #include <vector>
 
+namespace llarp
+{
+  struct DnsConfig;
+  struct NetworkConfig;
+}  // namespace llarp
+
+namespace llarp::net
+{
+  struct IPPacket;
+}  // namespace llarp::net
+
 namespace llarp::service
 {
   struct Context;
+  struct ConvoTag;
   struct Endpoint;
 }  // namespace llarp::service
+
+namespace llarp::vpn
+{
+  class NetworkInterface;
+  class PacketRouter;
+}  // namespace llarp::vpn
 
 namespace llarp::handlers
 {

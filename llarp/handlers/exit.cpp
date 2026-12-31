@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/handlers/exit.hpp>
+#include <llarp/vpn/platform.hpp>
 
 #include <llarp/dns/dns.hpp>
 #include <llarp/net/net.hpp>

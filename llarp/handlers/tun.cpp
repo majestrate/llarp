@@ -11,6 +11,8 @@
 #include <llarp/dns/dns.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/net.hpp>
+#include <llarp/vpn/packet_router.hpp>
+#include <llarp/vpn/platform.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/route_poker.hpp>
 #include <llarp/service/context.hpp>

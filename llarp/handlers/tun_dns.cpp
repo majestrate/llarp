@@ -11,6 +11,7 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/util/str.hpp>
 #include <llarp/vpn/packet_router.hpp>
+#include <llarp/vpn/platform.hpp>
 
 #include <array>
 #include <iterator>
