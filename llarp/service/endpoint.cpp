@@ -1003,12 +1003,11 @@ namespace llarp::service
         , m_relayOrder(relayOrder)
     {}
 
-    std::shared_ptr<routing::IMessage>
+    std::optional<routing::Message>
     BuildRequestMessage() override
     {
-      auto msg = std::make_shared<routing::DHTMessage>();
-      msg->M.emplace_back(
-          std::make_unique<dht::PublishIntroMessage>(m_IntroSet, txid, true, m_relayOrder));
+      routing::DHTMessage msg;
+      msg.M.emplace_back(dht::PublishIntroMessage(m_IntroSet, txid, true, m_relayOrder));
       return msg;
     }
 
@@ -1174,13 +1173,12 @@ namespace llarp::service
           std::span<const byte_t>{reinterpret_cast<const byte_t*>(name.data()), name.size()});
     }
 
-    std::shared_ptr<routing::IMessage>
+    std::optional<routing::Message>
     BuildRequestMessage() override
     {
-      auto msg = std::make_shared<routing::DHTMessage>();
+      routing::DHTMessage msg;
       static_assert(dht::Key_t::SIZE == sizeof(namehash));
-      msg->M.emplace_back(
-          std::make_unique<dht::FindNameMessage>(dht::Key_t{}, dht::Key_t{namehash.data()}, txid));
+      msg.M.emplace_back(dht::FindNameMessage(dht::Key_t{}, dht::Key_t{namehash.data()}, txid));
       return msg;
     }
 
@@ -1338,7 +1336,7 @@ namespace llarp::service
       co_return std::nullopt;
 
     routing::DHTMessage msg;
-    msg.M.emplace_back(std::make_unique<FindRouterMessage>(txid, router));
+    msg.M.emplace_back(FindRouterMessage(txid, router));
     auto& pathActor = path->owningActor();
     const bool sent =
         co_await pathActor.invoke(m_Impl->m_Actor, [this, &msg, &path]() -> runtime::Task<bool> {

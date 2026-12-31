@@ -1,3 +1,4 @@
+#include <llarp/crypto/keyfile.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/util/file.hpp>
 
@@ -119,7 +120,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_missing")
   REQUIRE_FALSE(fs::exists(fs::status(p)));
 
   llarp::SecretKey key;
-  REQUIRE_FALSE(key.LoadFromFile(p));
+  REQUIRE_FALSE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't create a file
   REQUIRE_FALSE(fs::exists(fs::status(p)));
@@ -138,7 +139,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_empty")
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE_FALSE(key.LoadFromFile(p));
+  REQUIRE_FALSE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't delete the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -158,7 +159,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_smaller")
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE_FALSE(key.LoadFromFile(p));
+  REQUIRE_FALSE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't delete the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -179,7 +180,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_smaller_bencode")
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE_FALSE(key.LoadFromFile(p));
+  REQUIRE_FALSE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't delete the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -200,7 +201,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_smaller_corrupt_be
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE_FALSE(key.LoadFromFile(p));
+  REQUIRE_FALSE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't delete the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -220,7 +221,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_larger")
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE_FALSE(key.LoadFromFile(p));
+  REQUIRE_FALSE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't delete the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -241,7 +242,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_larger_bencode")
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE_FALSE(key.LoadFromFile(p));
+  REQUIRE_FALSE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't delete the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -261,7 +262,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_happy_raw")
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE(key.LoadFromFile(p));
+  REQUIRE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't delete the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -282,7 +283,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_from_file_happy_bencode")
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE(key.LoadFromFile(p));
+  REQUIRE(llarp::LoadKeyFromFile(key, p));
 
   // Verify we didn't delete the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -309,7 +310,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_to_missing_file")
   llarp::test::FileGuard guard(p);
 
   llarp::SecretKey key;
-  REQUIRE_FALSE(key.SaveToFile(p));
+  REQUIRE_FALSE(llarp::SaveKeyToFile(key, p));
 
   // Verify we didn't create the file
   REQUIRE_FALSE(fs::exists(fs::status(fs::path(filename))));
@@ -323,7 +324,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_to_file")
 
   llarp::SecretKey key;
   ::randombytes(key.data(), key.size());
-  REQUIRE(key.SaveToFile(p));
+  REQUIRE(llarp::SaveKeyToFile(key, p));
 
   // Verify we created the file
   REQUIRE(fs::exists(fs::status(fs::path(filename))));
@@ -335,7 +336,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "secret_key_to_file")
   REQUIRE((perms & fs::perms::owner_write) != fs::perms::none);
 
   llarp::SecretKey other;
-  REQUIRE(other.LoadFromFile(p));
+  REQUIRE(llarp::LoadKeyFromFile(other, p));
 
   REQUIRE(other == key);
 }
@@ -378,7 +379,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "EnsurePrivateFile and LoadFromFile hand
 
   llarp::SecretKey key;
   bool loaded = true;
-  REQUIRE_NOTHROW(loaded = key.LoadFromFile(invalid_child));
+  REQUIRE_NOTHROW(loaded = llarp::LoadKeyFromFile(key, invalid_child));
   REQUIRE_FALSE(loaded);
 
   // Also test an unreadable directory (EACCES from fs::exists) when not root.
@@ -392,7 +393,7 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "EnsurePrivateFile and LoadFromFile hand
     std::error_code dir_ec;
     REQUIRE_NOTHROW(dir_ec = llarp::util::EnsurePrivateFile(locked_dir / "secret.key"));
     bool dir_loaded = true;
-    REQUIRE_NOTHROW(dir_loaded = key.LoadFromFile(locked_dir / "secret.key"));
+    REQUIRE_NOTHROW(dir_loaded = llarp::LoadKeyFromFile(key, locked_dir / "secret.key"));
     REQUIRE(::chmod(locked_dir.c_str(), 0700) == 0);
 
     REQUIRE(dir_ec);
@@ -413,6 +414,6 @@ TEST_CASE_METHOD(TestCryptoTypesSecret, "IdentitySecret load roundtrip")
   llarp::test::FileGuard guard(p);
 
   llarp::IdentitySecret secret;
-  REQUIRE(secret.LoadFromFile(p));
+  REQUIRE(llarp::LoadKeyFromFile(secret, p));
   REQUIRE(secret.as_array() == expected);
 }

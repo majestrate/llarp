@@ -1,5 +1,5 @@
-add_library(lokinet-android
+add_library(llarp-android
     SHARED
     lokinet_config.cpp
     lokinet_daemon.cpp)
-target_link_libraries(lokinet-android lokinet-amalgum)
+target_link_libraries(llarp-android llarp-amalgum)

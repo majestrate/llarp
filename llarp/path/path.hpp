@@ -7,6 +7,7 @@
 #include <llarp/path/ihophandler.hpp>
 #include <llarp/path/path_types.hpp>
 #include <llarp/path/pathset.hpp>
+#include <llarp/router_contact.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/runtime/waiter.hpp>
@@ -267,7 +268,7 @@ namespace llarp::path
     /// Encode and pad a routing message off-actor for later SubmitEncodedUpstream().
     static bool
     EncodeRoutingMessage(
-        const routing::IMessage& msg, std::vector<byte_t>& payload, TunnelNonce& nonce);
+        routing::MessageView msg, std::vector<byte_t>& payload, TunnelNonce& nonce);
 
     /// Submit a pre-encoded routing message directly to the path worker.
     /// Must be called on owningActor().
@@ -288,11 +289,11 @@ namespace llarp::path
     EnqueueDownstreamChunk(std::vector<RelayDownstreamMessage> msgs, AbstractRouter* r);
 
     runtime::Task<bool>
-    SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) override;
+    SendRoutingMessage(routing::MessageView msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
     SendRoutingMessageWithFlags(
-        const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags) override;
+        routing::MessageView msg, AbstractRouter* r, byte_t tunnel_flags) override;
 
     runtime::Task<bool>
     HandleObtainExitMessage(const routing::ObtainExitMessage& msg, AbstractRouter* r) override;
@@ -336,7 +337,7 @@ namespace llarp::path
     HandleGotIntroMessage(const dht::GotIntroMessage& msg);
 
     runtime::Task<bool>
-    HandleDHTMessage(const dht::IMessage& msg, AbstractRouter* r) override;
+    HandleDHTMessage(const dht::Message& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
     HandleRoutingMessage(std::span<const byte_t> buf, AbstractRouter* r, byte_t tunnel_flags = 0);

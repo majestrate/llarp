@@ -15,7 +15,7 @@ namespace llarp::routing
   size_t
   PathTransferMessage::overhead() const noexcept
   {
-    return IMessage::overhead() + overhead_for(P) + overhead_for(T) + overhead_for(Y);
+    return MessageHeader::header_overhead() + overhead_for(P) + overhead_for(T) + overhead_for(Y);
   }
 
   size_t

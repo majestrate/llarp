@@ -71,6 +71,7 @@ namespace llarp
     Fill(byte_t ch) noexcept;
 
    private:
+    friend struct WireTypeHelpers;
     Data m_data{};
 
    public:

@@ -1,5 +1,5 @@
 #pragma once
-#include <llarp/dht/message.hpp>
+#include <llarp/dht/message_header.hpp>
 #include <llarp/service/intro_set.hpp>
 
 #include <utility>
@@ -7,13 +7,14 @@
 
 namespace llarp::dht
 {
-  struct PublishIntroMessage final : public IMessage
+  struct PublishIntroMessage final : public MessageHeader
   {
     static const uint64_t MaxPropagationDepth;
     llarp::service::EncryptedIntroSet introset;
     bool relayed = false;
     uint64_t relayOrder = 0;
     uint64_t txID = 0;
+
     PublishIntroMessage(const Key_t& from, bool relayed_);
 
     PublishIntroMessage(
@@ -21,11 +22,5 @@ namespace llarp::dht
         uint64_t tx,
         bool relayed_,
         uint64_t relayOrder_);
-
-    ~PublishIntroMessage() override;
-
-    runtime::Task<bool>
-    HandleMessage(
-        llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const override;
   };
 }  // namespace llarp::dht

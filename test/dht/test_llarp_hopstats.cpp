@@ -110,13 +110,13 @@ TEST_CASE("FindHopStats and GotHopStats round trip", "[dht][hopstats]")
   std::array<byte_t, llarp::dht::MAX_MSG_SIZE> buf{};
   auto storage = std::span<byte_t>{buf};
   auto out = storage;
-  llarp::serialize::Encode(out, static_cast<const llarp::dht::IMessage&>(find));
+  llarp::serialize::Encode(out, llarp::dht::Message{find});
 
   auto decoded = llarp::dht::DecodeMesssage(
       llarp::dht::Key_t{},
       std::span<const byte_t>{storage.data(), llarp::span_consumed(storage, out).size()});
   REQUIRE(decoded);
-  auto* findDecoded = dynamic_cast<llarp::dht::FindHopStatsMessage*>(decoded.get());
+  auto* findDecoded = decoded ? std::get_if<llarp::dht::FindHopStatsMessage>(&*decoded) : nullptr;
   REQUIRE(findDecoded);
   REQUIRE(findDecoded->txid == 9);
   REQUIRE(findDecoded->targetKey == target);
@@ -127,12 +127,12 @@ TEST_CASE("FindHopStats and GotHopStats round trip", "[dht][hopstats]")
 
   storage = std::span<byte_t>{buf};
   out = storage;
-  llarp::serialize::Encode(out, static_cast<const llarp::dht::IMessage&>(got));
+  llarp::serialize::Encode(out, llarp::dht::Message{got});
   decoded = llarp::dht::DecodeMesssage(
       llarp::dht::Key_t{},
       std::span<const byte_t>{storage.data(), llarp::span_consumed(storage, out).size()});
   REQUIRE(decoded);
-  auto* gotDecoded = dynamic_cast<llarp::dht::GotHopStatsMessage*>(decoded.get());
+  auto* gotDecoded = decoded ? std::get_if<llarp::dht::GotHopStatsMessage>(&*decoded) : nullptr;
   REQUIRE(gotDecoded);
   REQUIRE(gotDecoded->txid == 9);
   REQUIRE(gotDecoded->answerer == target);
@@ -214,8 +214,8 @@ TEST_CASE_METHOD(
     llarp::test::TestRouter client{std::make_shared<llarp::test::FakeEventLoop>(), false};
     auto& clientLogic = client.logicActor();
     llarp::dht::FindHopStatsMessage find{42, client.PublicKey(), std::nullopt};
-    std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-    REQUIRE_FALSE(llarp::test::run_on(clientLogic, find.HandleMessage(client.dht(), replies)));
+    std::vector<llarp::dht::Message> replies;
+    REQUIRE_FALSE(llarp::test::run_on(clientLogic, llarp::dht::HandleMessage(find, client.dht(), replies)));
     REQUIRE(replies.empty());
   }
 
@@ -235,10 +235,10 @@ TEST_CASE_METHOD(
     // Query with peer filter
     {
       llarp::dht::FindHopStatsMessage find{77, relay.PublicKey(), peerA.id()};
-      std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-      REQUIRE(llarp::test::run_on(relayLogic, find.HandleMessage(relay.dht(), replies)));
+      std::vector<llarp::dht::Message> replies;
+      REQUIRE(llarp::test::run_on(relayLogic, llarp::dht::HandleMessage(find, relay.dht(), replies)));
       REQUIRE(replies.size() == 1);
-      auto* got = dynamic_cast<llarp::dht::GotHopStatsMessage*>(replies.front().get());
+      auto* got = std::get_if<llarp::dht::GotHopStatsMessage>(&replies.front());
       REQUIRE(got != nullptr);
       REQUIRE(got->txid == 77);
       REQUIRE(got->answerer == relay.PublicKey());
@@ -252,10 +252,10 @@ TEST_CASE_METHOD(
     // Query with no targetKey returns all matching records
     {
       llarp::dht::FindHopStatsMessage find{78, std::nullopt, std::nullopt};
-      std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-      REQUIRE(llarp::test::run_on(relayLogic, find.HandleMessage(relay.dht(), replies)));
+      std::vector<llarp::dht::Message> replies;
+      REQUIRE(llarp::test::run_on(relayLogic, llarp::dht::HandleMessage(find, relay.dht(), replies)));
       REQUIRE(replies.size() == 1);
-      auto* got = dynamic_cast<llarp::dht::GotHopStatsMessage*>(replies.front().get());
+      auto* got = std::get_if<llarp::dht::GotHopStatsMessage>(&replies.front());
       REQUIRE(got != nullptr);
       REQUIRE(got->Verify());
       REQUIRE(got->records.size() == 2);
@@ -264,10 +264,10 @@ TEST_CASE_METHOD(
     // Query targeting another router returns a signed empty reply
     {
       llarp::dht::FindHopStatsMessage find{79, other.id(), std::nullopt};
-      std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-      REQUIRE(llarp::test::run_on(relayLogic, find.HandleMessage(relay.dht(), replies)));
+      std::vector<llarp::dht::Message> replies;
+      REQUIRE(llarp::test::run_on(relayLogic, llarp::dht::HandleMessage(find, relay.dht(), replies)));
       REQUIRE(replies.size() == 1);
-      auto* got = dynamic_cast<llarp::dht::GotHopStatsMessage*>(replies.front().get());
+      auto* got = std::get_if<llarp::dht::GotHopStatsMessage>(&replies.front());
       REQUIRE(got != nullptr);
       REQUIRE(got->txid == 79);
       REQUIRE(got->answerer == relay.PublicKey());
@@ -292,8 +292,8 @@ TEST_CASE_METHOD(
     llarp::test::TestRouter relay{std::make_shared<llarp::test::FakeEventLoop>(), true};
     auto& relayLogic = relay.logicActor();
     auto got = MakeSignedGot(llarp::dht::Key_t{target.id()}, 1, target, {sample});
-    std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-    REQUIRE_FALSE(llarp::test::run_on(relayLogic, got.HandleMessage(relay.dht(), replies)));
+    std::vector<llarp::dht::Message> replies;
+    REQUIRE_FALSE(llarp::test::run_on(relayLogic, llarp::dht::HandleMessage(got, relay.dht(), replies)));
   }
 
   // Client with a pending direct lookup rejects forged/mismatched replies and accepts only valid bound reply
@@ -322,12 +322,12 @@ TEST_CASE_METHOD(
 
     std::promise<uint64_t> txidPromise;
     auto txidFuture = txidPromise.get_future();
-    client.onQueue = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+    client.onQueue = [&](const llarp::RouterID& remote, const llarp::LinkMessageView& msg) {
       REQUIRE(remote == target.id());
-      const auto* imm = dynamic_cast<const llarp::DHTImmediateMessage*>(&msg);
+      const auto* imm = msg.as<llarp::DHTImmediateMessage>();
       REQUIRE(imm != nullptr);
       REQUIRE(imm->msgs.size() == 1);
-      const auto* find = dynamic_cast<const llarp::dht::FindHopStatsMessage*>(imm->msgs[0].get());
+      const auto* find = std::get_if<llarp::dht::FindHopStatsMessage>(&imm->msgs[0]);
       REQUIRE(find != nullptr);
       txidPromise.set_value(find->txid);
       return true;
@@ -345,8 +345,8 @@ TEST_CASE_METHOD(
     REQUIRE(stillPending());
 
     auto sendGot = [&](const llarp::dht::GotHopStatsMessage& msg) {
-      std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-      REQUIRE(llarp::test::run_on(clientLogic, msg.HandleMessage(client.dht(), replies)));
+      std::vector<llarp::dht::Message> replies;
+      REQUIRE(llarp::test::run_on(clientLogic, llarp::dht::HandleMessage(msg, client.dht(), replies)));
     };
 
     // Bad signature
@@ -425,7 +425,7 @@ TEST_CASE_METHOD(
     relay.AddRC(target.rc);
     relay.sessions.insert(target.id());
     std::atomic<int> sent{0};
-    relay.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+    relay.onQueue = [&](const llarp::RouterID&, const llarp::LinkMessageView&) {
       ++sent;
       return true;
     };
@@ -440,7 +440,7 @@ TEST_CASE_METHOD(
     llarp::test::TestRouter client;
     auto& clientLogic = client.logicActor();
     std::atomic<int> sent{0};
-    client.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+    client.onQueue = [&](const llarp::RouterID&, const llarp::LinkMessageView&) {
       ++sent;
       return true;
     };
@@ -471,7 +471,7 @@ TEST_CASE_METHOD(
         clientLogic, client.routerProfiling().ApplyRemoteHopStats(target.id(), {cached}));
 
     std::atomic<int> sent{0};
-    client.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+    client.onQueue = [&](const llarp::RouterID&, const llarp::LinkMessageView&) {
       ++sent;
       return true;
     };
@@ -500,12 +500,12 @@ TEST_CASE_METHOD(
   std::promise<uint64_t> txidPromise;
   auto txidFuture = txidPromise.get_future();
 
-  client.onQueue = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+  client.onQueue = [&](const llarp::RouterID& remote, const llarp::LinkMessageView& msg) {
     REQUIRE(remote == target.id());
-    const auto* imm = dynamic_cast<const llarp::DHTImmediateMessage*>(&msg);
+    const auto* imm = msg.as<llarp::DHTImmediateMessage>();
     REQUIRE(imm != nullptr);
     REQUIRE(imm->msgs.size() == 1);
-    const auto* find = dynamic_cast<const llarp::dht::FindHopStatsMessage*>(imm->msgs[0].get());
+    const auto* find = std::get_if<llarp::dht::FindHopStatsMessage>(&imm->msgs[0]);
     REQUIRE(find != nullptr);
     REQUIRE(find->targetKey == target.id());
     REQUIRE(find->peer == peer.id());
@@ -525,8 +525,8 @@ TEST_CASE_METHOD(
 
   // Deliver signed reply for the first lookup
   auto reply = MakeSignedGot(llarp::dht::Key_t{target.id()}, txid, target, {sample});
-  std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-  REQUIRE(llarp::test::run_on(clientLogic, reply.HandleMessage(client.dht(), replies)));
+  std::vector<llarp::dht::Message> replies;
+  REQUIRE(llarp::test::run_on(clientLogic, llarp::dht::HandleMessage(reply, client.dht(), replies)));
 
   const auto firstResult = firstFuture.get();
   REQUIRE(firstResult.size() == 1);
@@ -575,9 +575,9 @@ TEST_CASE_METHOD(
       ep2Actor, [&] { client.pathContext().AddOwnPath(ep2->GetSelf(), existingPath); });
 
   std::atomic<bool> sawPathSend{false};
-  client.onQueue = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+  client.onQueue = [&](const llarp::RouterID& remote, const llarp::LinkMessageView& msg) {
     REQUIRE(remote == firstHop.id());
-    const auto* upstream = dynamic_cast<const llarp::RelayUpstreamMessage*>(&msg);
+    const auto* upstream = msg.as<llarp::RelayUpstreamMessage>();
     REQUIRE(upstream != nullptr);
     REQUIRE(upstream->pathid == existingPath->TXID());
     sawPathSend.store(true);
@@ -595,8 +595,8 @@ TEST_CASE_METHOD(
           }
           REQUIRE(txid != 0);
           auto got = MakeSignedGot(llarp::dht::Key_t{target.id()}, txid, target, {sample}, rxid);
-          std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-          co_await got.HandleMessage(client.dht(), replies);
+          std::vector<llarp::dht::Message> replies;
+          co_await llarp::dht::HandleMessage(got, client.dht(), replies);
         });
     return true;
   };
@@ -640,9 +640,9 @@ TEST_CASE_METHOD(
   std::atomic<bool> sawRelayUpstream{false};
   llarp::PathID_t builtRXID{};
 
-  client.onSend = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+  client.onSend = [&](const llarp::RouterID& remote, const llarp::LinkMessageView& msg) {
     REQUIRE(remote == firstHop.id());
-    if (dynamic_cast<const llarp::LR_CommitMessage*>(&msg) != nullptr)
+    if (msg.as<llarp::LR_CommitMessage>() != nullptr)
     {
       sawLRCM.store(true);
       ep->Paths().ForEachPath([&](const llarp::path::Path_ptr& p) {
@@ -657,9 +657,9 @@ TEST_CASE_METHOD(
     return llarp::SendStatus::Success;
   };
 
-  client.onQueue = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+  client.onQueue = [&](const llarp::RouterID& remote, const llarp::LinkMessageView& msg) {
     REQUIRE(remote == firstHop.id());
-    if (dynamic_cast<const llarp::RelayUpstreamMessage*>(&msg) != nullptr)
+    if (msg.as<llarp::RelayUpstreamMessage>() != nullptr)
     {
       sawRelayUpstream.store(true);
       clientLogic.dispatch(
@@ -675,8 +675,8 @@ TEST_CASE_METHOD(
             }
             REQUIRE(txid != 0);
             auto got = MakeSignedGot(llarp::dht::Key_t{target.id()}, txid, target, {sample}, rxid);
-            std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-            co_await got.HandleMessage(client.dht(), replies);
+            std::vector<llarp::dht::Message> replies;
+            co_await llarp::dht::HandleMessage(got, client.dht(), replies);
           });
     }
     return true;
@@ -712,16 +712,16 @@ TEST_CASE_METHOD(
   client.sessions.insert(target.id());
 
   // First query returns an empty reply: profiling should remain unpopulated (still queryable)
-  client.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage& msg) {
-    const auto* imm = dynamic_cast<const llarp::DHTImmediateMessage*>(&msg);
+  client.onQueue = [&](const llarp::RouterID&, const llarp::LinkMessageView& msg) {
+    const auto* imm = msg.as<llarp::DHTImmediateMessage>();
     REQUIRE(imm != nullptr);
-    const auto* find = dynamic_cast<const llarp::dht::FindHopStatsMessage*>(imm->msgs[0].get());
+    const auto* find = std::get_if<llarp::dht::FindHopStatsMessage>(&imm->msgs[0]);
     REQUIRE(find != nullptr);
     const uint64_t txid = find->txid;
     clientLogic.dispatch([&client, txid, target]() -> llarp::runtime::Task<void> {
       auto got = MakeSignedGot(llarp::dht::Key_t{target.id()}, txid, target, {});
-      std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-      co_await got.HandleMessage(client.dht(), replies);
+      std::vector<llarp::dht::Message> replies;
+      co_await llarp::dht::HandleMessage(got, client.dht(), replies);
     });
     return true;
   };
@@ -731,17 +731,17 @@ TEST_CASE_METHOD(
       clientLogic, client.routerProfiling().ShouldQueryHopStats(target.id(), peer.id())));
 
   // Second query returns failure records: Router::QueryHopStats applies them to profiling
-  client.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage& msg) {
-    const auto* imm = dynamic_cast<const llarp::DHTImmediateMessage*>(&msg);
+  client.onQueue = [&](const llarp::RouterID&, const llarp::LinkMessageView& msg) {
+    const auto* imm = msg.as<llarp::DHTImmediateMessage>();
     REQUIRE(imm != nullptr);
-    const auto* find = dynamic_cast<const llarp::dht::FindHopStatsMessage*>(imm->msgs[0].get());
+    const auto* find = std::get_if<llarp::dht::FindHopStatsMessage>(&imm->msgs[0]);
     REQUIRE(find != nullptr);
     const uint64_t txid = find->txid;
     clientLogic.dispatch(
         [&client, txid, target, badRecord]() -> llarp::runtime::Task<void> {
           auto got = MakeSignedGot(llarp::dht::Key_t{target.id()}, txid, target, {badRecord});
-          std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-          co_await got.HandleMessage(client.dht(), replies);
+          std::vector<llarp::dht::Message> replies;
+          co_await llarp::dht::HandleMessage(got, client.dht(), replies);
         });
     return true;
   };
@@ -795,7 +795,7 @@ TEST_CASE_METHOD(
   std::promise<void> sentPromise;
   auto sentFuture = sentPromise.get_future();
   std::atomic<bool> sent{false};
-  relay.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+  relay.onQueue = [&](const llarp::RouterID&, const llarp::LinkMessageView&) {
     if (not sent.exchange(true, std::memory_order_acq_rel))
       sentPromise.set_value();
     return true;
@@ -850,8 +850,8 @@ TEST_CASE_METHOD(
   // Reply containing only an RC for a different router must still complete the pending lookup
   // (keyed by lookup->target) and reject the mismatched RC.
   llarp::dht::GotRouterMessage grm{llarp::dht::Key_t{askpeer.id()}, 42, {wrongRC}, false};
-  std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-  REQUIRE(llarp::test::run_on(clientLogic, grm.HandleMessage(client.dht(), replies)));
+  std::vector<llarp::dht::Message> replies;
+  REQUIRE(llarp::test::run_on(clientLogic, llarp::dht::HandleMessage(grm, client.dht(), replies)));
   REQUIRE_FALSE(llarp::test::run_fn(clientLogic, [&] {
     return client.dht()->impl->pendingRouterLookups().HasPendingLookupFrom(owner);
   }));
@@ -875,12 +875,12 @@ TEST_CASE_METHOD(
   REQUIRE_FALSE(invalidRC.Verify(client.Now()));
 
   std::optional<size_t> sentCount;
-  client.onQueue = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+  client.onQueue = [&](const llarp::RouterID& remote, const llarp::LinkMessageView& msg) {
     REQUIRE(remote == askerPeer.id());
-    const auto* imm = dynamic_cast<const llarp::DHTImmediateMessage*>(&msg);
+    const auto* imm = msg.as<llarp::DHTImmediateMessage>();
     REQUIRE(imm != nullptr);
     REQUIRE(imm->msgs.size() == 1);
-    const auto* got = dynamic_cast<const llarp::dht::GotRouterMessage*>(imm->msgs[0].get());
+    const auto* got = std::get_if<llarp::dht::GotRouterMessage>(&imm->msgs[0]);
     REQUIRE(got != nullptr);
     sentCount = got->foundRCs.size();
     return true;
@@ -909,23 +909,23 @@ TEST_CASE_METHOD(
 
   // Exploratory flag must be rejected even with a valid targetKey
   {
-    llarp::dht::RelayedFindRouterMessage frm{llarp::dht::Key_t{}};
+    llarp::dht::FindRouterMessage frm{llarp::dht::Key_t{}, true};
     frm.exploritory = true;
     frm.targetKey = validTarget.id();
     frm.txid = 1;
-    std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-    REQUIRE_FALSE(llarp::test::run_on(relayLogic, frm.HandleMessage(relay.dht(), replies)));
+    std::vector<llarp::dht::Message> replies;
+    REQUIRE_FALSE(llarp::test::run_on(relayLogic, llarp::dht::HandleMessage(frm, relay.dht(), replies)));
     REQUIRE(replies.empty());
   }
 
   // Invalid (zero) targetKey must also be rejected
   {
-    llarp::dht::RelayedFindRouterMessage frm{llarp::dht::Key_t{}};
+    llarp::dht::FindRouterMessage frm{llarp::dht::Key_t{}, true};
     frm.exploritory = false;
     frm.targetKey.Zero();
     frm.txid = 2;
-    std::vector<std::unique_ptr<llarp::dht::IMessage>> replies;
-    REQUIRE_FALSE(llarp::test::run_on(relayLogic, frm.HandleMessage(relay.dht(), replies)));
+    std::vector<llarp::dht::Message> replies;
+    REQUIRE_FALSE(llarp::test::run_on(relayLogic, llarp::dht::HandleMessage(frm, relay.dht(), replies)));
     REQUIRE(replies.empty());
   }
 }
@@ -935,18 +935,18 @@ TEST_CASE("DHT DecodeMesssage and DecodeMesssageList require type tag A and clos
   using namespace std::string_view_literals;
 
   // Missing type tag "A"
-  REQUIRE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:Ti1ee"sv)) == nullptr);
+  REQUIRE_FALSE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:Ti1ee"sv)).has_value());
   // Missing closing 'e'
-  REQUIRE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:A1:N1:Ti1e"sv)) == nullptr);
+  REQUIRE_FALSE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:A1:N1:Ti1e"sv)).has_value());
   // Trailing malformed entry after known fields
-  REQUIRE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:A1:N1:Ti1e1:Zxx"sv)) == nullptr);
+  REQUIRE_FALSE(llarp::dht::DecodeMesssage({}, llarp::to_const_span("d1:A1:N1:Ti1e1:Zxx"sv)).has_value());
 
   // Valid message list round-trips
   llarp::dht::FindNameMessage fnm{llarp::dht::Key_t{}, llarp::dht::Key_t{}, 5};
   std::array<byte_t, llarp::dht::MAX_MSG_SIZE> buf{};
   auto storage = std::span<byte_t>{buf};
   auto out = storage;
-  llarp::serialize::Encode(out, static_cast<const llarp::dht::IMessage&>(fnm));
+  llarp::serialize::Encode(out, llarp::dht::Message{fnm});
   const auto encoded_msg = llarp::span_consumed(storage, out);
 
   std::vector<byte_t> list_buf;
@@ -954,7 +954,7 @@ TEST_CASE("DHT DecodeMesssage and DecodeMesssageList require type tag A and clos
   list_buf.insert(list_buf.end(), encoded_msg.begin(), encoded_msg.end());
   list_buf.push_back(static_cast<byte_t>('e'));
 
-  std::vector<llarp::dht::IMessage::Ptr_t> list;
+  std::vector<llarp::dht::Message> list;
   REQUIRE(llarp::dht::DecodeMesssageList({}, list_buf, list));
   REQUIRE(list.size() == 1);
 

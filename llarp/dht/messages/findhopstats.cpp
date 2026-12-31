@@ -1,4 +1,5 @@
 #include <llarp/util/alloc.h>
+#include <llarp/dht/message.hpp>
 #include <llarp/dht/messages/findhopstats.hpp>
 
 #include <llarp/dht/context.hpp>
@@ -10,37 +11,36 @@ namespace llarp::dht
 {
   static auto logcat = log::Cat("dht");
 
-  FindHopStatsMessage::FindHopStatsMessage(const Key_t& from) : IMessage(from)
+  FindHopStatsMessage::FindHopStatsMessage(const Key_t& from) : MessageHeader(from)
   {}
 
   FindHopStatsMessage::FindHopStatsMessage(
       uint64_t id, std::optional<RouterID> target, std::optional<RouterID> filter)
-      : IMessage({}), targetKey(std::move(target)), peer(std::move(filter)), txid(id)
+      : MessageHeader{}, targetKey(std::move(target)), peer(std::move(filter)), txid(id)
   {}
 
   runtime::Task<bool>
-  FindHopStatsMessage::HandleMessage(
-      llarp_dht_context* ctx, std::vector<std::unique_ptr<IMessage>>& replies) const
+  HandleMessage(
+      const FindHopStatsMessage& msg, llarp_dht_context* ctx, std::vector<Message>& replies)
   {
     auto& dht = *ctx->impl;
     auto* router = dht.GetRouter();
     if (not dht.AllowTransit())
     {
       log::warning(
-          logcat, "Got hop stats lookup from {} when we are not allowing dht transit", From);
+          logcat, "Got hop stats lookup from {} when we are not allowing dht transit", msg.From);
       co_return false;
     }
 
     const RouterID us{router->pubkey()};
-    auto reply =
-        std::make_unique<GotHopStatsMessage>(Key_t{us}, txid, us, std::vector<HopStatsRecord>{});
-    if (not targetKey or *targetKey == us)
-      reply->records = co_await router->routerProfiling().GetHopStats(peer);
+    GotHopStatsMessage reply{Key_t{us}, msg.txid, us, std::vector<HopStatsRecord>{}};
+    if (not msg.targetKey or *msg.targetKey == us)
+      reply.records = co_await router->routerProfiling().GetHopStats(msg.peer);
 
     auto& workerActor = router->workerActor();
     auto& logicActor = router->logicActor();
     const bool signed_ok = co_await workerActor.invoke(logicActor, [router, &reply] {
-      if (not reply->Sign(router->identity()))
+      if (not reply.Sign(router->identity()))
       {
         log::warning(logcat, "failed to sign hop stats reply");
         return false;

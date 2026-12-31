@@ -2,8 +2,10 @@
 
 #include <llarp/crypto/encrypted_frame.hpp>
 #include <llarp/crypto/types.hpp>
-#include <llarp/messages/link_message.hpp>
+#include <llarp/messages/link_message_header.hpp>
 #include <llarp/path/path_types.hpp>
+#include <llarp/router_contact.hpp>
+#include <llarp/runtime/task.hpp>
 
 #include <array>
 #include <memory>
@@ -38,7 +40,9 @@ namespace llarp
     operator==(const LR_CommitRecord& other) const;
   };
 
-  struct LR_CommitMessage : public ILinkMessage
+  struct AbstractRouter;
+
+  struct LR_CommitMessage : public LinkMessageHeader
   {
     std::array<EncryptedFrame, 8> frames;
 
@@ -52,21 +56,19 @@ namespace llarp
     LR_CommitMessage&
     operator=(LR_CommitMessage&&) noexcept;
 
-    ~LR_CommitMessage() override = default;
-
     void
-    Clear() override;
+    Clear();
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) override;
+    HandleMessage(AbstractRouter* router);
 
     runtime::Task<bool>
     AsyncDecrypt(llarp::path::PathContext* context) const;
 
     const char*
-    Name() const override;
+    Name() const;
 
     uint16_t
-    Priority() const override;
+    Priority() const;
   };
 }  // namespace llarp

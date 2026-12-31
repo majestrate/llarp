@@ -5,7 +5,7 @@
 #include <llarp/messages/dht_immediate.hpp>
 #include <llarp/messages/discard.hpp>
 #include <llarp/messages/link_intro.hpp>
-#include <llarp/messages/link_message.hpp>
+#include <llarp/messages/link_message_view.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/messages/relay_commit.hpp>
 #include <llarp/messages/relay_status.hpp>
@@ -296,45 +296,16 @@ namespace llarp::serialize
       for (const auto& inner : msg.msgs)
       {
         auto nested = list.append_dict();
-        encode(nested, *inner);
+        encode(nested, inner);
       }
     }
     out.append("v", llarp::constants::proto_version);
   }
 
   void
-  BEncode::decode(bt_dict_consumer& in, DHTImmediateMessage& msg)
+  BEncode::encode(bt_dict_producer& out, const LinkMessageView& msg)
   {
-    require_type(in, 'm');
-    if (in.key() != "m")
-      throw bt_deserialize_invalid{"dht immediate missing messages"};
-    auto span = in.consume_list_data();
-    const auto from = msg.session ? dht::Key_t{msg.session->GetPubKey()} : dht::Key_t{};
-    if (not dht::DecodeMesssageList(from, span, msg.msgs))
-      throw bt_deserialize_invalid{"dht immediate message list"};
-    read_version(in, msg.version);
-    in.finish();
-  }
-
-  void
-  BEncode::encode(bt_dict_producer& out, const ILinkMessage& msg)
-  {
-    if (const auto* m = dynamic_cast<const RelayUpstreamMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const RelayDownstreamMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const LR_CommitMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const LR_StatusMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const DHTImmediateMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const LinkIntroMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const DiscardMessage*>(&msg))
-      encode(out, *m);
-    else
-      throw std::invalid_argument{"unhandled link message type"};
+    std::visit([&out](const auto* m) { encode(out, *m); }, msg.ptr);
   }
 
   void

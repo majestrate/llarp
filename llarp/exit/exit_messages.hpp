@@ -2,13 +2,13 @@
 
 #include <llarp/crypto/types.hpp>
 #include <llarp/exit/policy.hpp>
-#include <llarp/routing/message.hpp>
+#include <llarp/routing/message_header.hpp>
 
 #include <vector>
 
 namespace llarp::routing
 {
-  struct ObtainExitMessage final : public IMessage
+  struct ObtainExitMessage final : public MessageHeader
   {
     std::vector<exit::Policy> B;
     uint64_t E{0};
@@ -18,12 +18,10 @@ namespace llarp::routing
     uint64_t X{0};
     Signature Z;
 
-    ObtainExitMessage();
-
-    ~ObtainExitMessage() override = default;
+    ObtainExitMessage() = default;
 
     void
-    Clear() override;
+    Clear();
 
     /// populates I and signs
     bool
@@ -33,10 +31,10 @@ namespace llarp::routing
     Verify() const;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
   };
 
-  struct GrantExitMessage final : IMessage
+  struct GrantExitMessage final : public MessageHeader
   {
     using Nonce_t = AlignedBuffer<16>;
 
@@ -51,13 +49,13 @@ namespace llarp::routing
     Verify(const PubKey& pk) const;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
 
     void
-    Clear() override;
+    Clear();
   };
 
-  struct RejectExitMessage final : IMessage
+  struct RejectExitMessage final : public MessageHeader
   {
     using Nonce_t = AlignedBuffer<16>;
     uint64_t B;
@@ -67,7 +65,7 @@ namespace llarp::routing
     Signature Z;
 
     void
-    Clear() override;
+    Clear();
 
     bool
     Sign(const llarp::SecretKey& sk);
@@ -76,26 +74,24 @@ namespace llarp::routing
     Verify(const llarp::PubKey& pk) const;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
   };
 
-  struct UpdateExitVerifyMessage final : IMessage
+  struct UpdateExitVerifyMessage final : public MessageHeader
   {
     using Nonce_t = AlignedBuffer<16>;
     uint64_t T;
     Nonce_t Y;
     Signature Z;
 
-    ~UpdateExitVerifyMessage() override = default;
-
     void
-    Clear() override;
+    Clear();
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
   };
 
-  struct UpdateExitMessage final : IMessage
+  struct UpdateExitMessage final : public MessageHeader
   {
     using Nonce_t = AlignedBuffer<16>;
     PathID_t P;
@@ -110,13 +106,13 @@ namespace llarp::routing
     Verify(const PubKey& pk) const;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
 
     void
-    Clear() override;
+    Clear();
   };
 
-  struct CloseExitMessage final : IMessage
+  struct CloseExitMessage final : public MessageHeader
   {
     using Nonce_t = AlignedBuffer<16>;
 
@@ -124,7 +120,7 @@ namespace llarp::routing
     Signature Z;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r);
 
     bool
     Sign(const SecretKey& sk);
@@ -133,6 +129,6 @@ namespace llarp::routing
     Verify(const PubKey& pk) const;
 
     void
-    Clear() override;
+    Clear();
   };
 }  // namespace llarp::routing

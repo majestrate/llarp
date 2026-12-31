@@ -1676,14 +1676,14 @@ TEST_CASE_METHOD(
   bool readyA = false;
   bool readyB = false;
   llarp::test::run_fn(omhActor, [&] {
-    const std::array<const llarp::ILinkMessage*, 2> batchA{&bulkA, &ackA};
+    const std::array<llarp::LinkMessageView, 2> batchA{bulkA, ackA};
     auto taskA = fx.omh.QueueMessagesNoWait(fx.peer.id(), batchA);
     readyA = taskA.await_ready();
     REQUIRE(taskA.await_resume());
 
-    const llarp::ILinkMessage* batchBPtr = &bulkB;
+    const llarp::LinkMessageView batchBView{bulkB};
     auto taskB = fx.omh.QueueMessagesNoWait(
-        fx.peer.id(), std::span<const llarp::ILinkMessage* const>{&batchBPtr, 1});
+        fx.peer.id(), std::span<const llarp::LinkMessageView>{&batchBView, 1});
     readyB = taskB.await_ready();
     REQUIRE(taskB.await_resume());
   });

@@ -77,11 +77,11 @@ endif()
 
 option(WITH_LIBCRYPT "enable fast password hash with libcrypt" ${default_libcrypt})
 
-add_library(lokinet-libcrypt INTERFACE)
+add_library(llarp-libcrypt INTERFACE)
 if(WITH_LIBCRYPT)
   pkg_check_modules(LIBCRYPT libcrypt IMPORTED_TARGET REQUIRED)
-  target_compile_definitions(lokinet-libcrypt INTERFACE HAVE_CRYPT)
-  target_link_libraries(lokinet-libcrypt INTERFACE PkgConfig::LIBCRYPT)
+  target_compile_definitions(llarp-libcrypt INTERFACE HAVE_CRYPT)
+  target_link_libraries(llarp-libcrypt INTERFACE PkgConfig::LIBCRYPT)
   message(STATUS "using libcrypt ${LIBCRYPT_VERSION}")
 else()
   # TODO static build lib crypt?

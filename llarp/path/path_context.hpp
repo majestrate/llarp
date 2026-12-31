@@ -1,6 +1,8 @@
 #pragma once
 
 #include <llarp/crypto/encrypted_frame.hpp>
+#include <llarp/ev/ev.hpp>
+#include <llarp/net/sock_addr.hpp>
 #include <llarp/path/ihophandler.hpp>
 #include <llarp/path/path_types.hpp>
 #include <llarp/path/pathset.hpp>

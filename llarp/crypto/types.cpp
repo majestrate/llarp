@@ -1,12 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/crypto/types.hpp>
-#include <llarp/serialize.hpp>
 #include <algorithm>
 #include <llarp/encoding/hex.hpp>
-#include <llarp/util/logging.hpp>
-#include <llarp/util/buffer.hpp>
-#include <llarp/util/file.hpp>
-#include <llarp/util/fs.hpp>
 #include <llarp/util/mem.hpp>
 
 #include <sodium/crypto_sign.h>
@@ -22,11 +17,6 @@ namespace llarp
     if (IsZero(block))
       return 0;
     return block.size() + 4 + 1;
-  }
-
-  namespace
-  {
-    auto logcat = log::Cat("cryptography");
   }
 
   bool
@@ -175,45 +165,6 @@ namespace llarp
     return PubKey(data() + 32);
   }
 
-  template <>
-  bool
-  SecretKey::LoadFromFile(const fs::path& fname)
-  {
-    size_t sz;
-    std::array<byte_t, 128> tmp{};
-    MemWipe wipe{&tmp};
-    try
-    {
-      sz = util::slurp_file(fname, tmp.data(), tmp.size());
-    }
-    catch (const std::exception&)
-    {
-      return false;
-    }
-
-    if (sz == size())
-    {
-      // is raw buffer
-      std::ranges::copy(std::span{tmp.data(), sz}, begin());
-      if (const auto ec = util::EnsurePrivateFile(fname))
-        log::warning(logcat, "failed to tighten permissions on {}: {}", fname, ec.message());
-      return true;
-    }
-
-    auto buf = std::span<const byte_t>{tmp.data(), sz};
-    try
-    {
-      serialize::Decode(buf, *this);
-    }
-    catch (const std::exception&)
-    {
-      return false;
-    }
-    if (const auto ec = util::EnsurePrivateFile(fname))
-      log::warning(logcat, "failed to tighten permissions on {}: {}", fname, ec.message());
-    return true;
-  }
-
   bool
   SecretKey::Recalculate()
   {
@@ -298,56 +249,6 @@ namespace llarp
   PrivateKey::ToString() const
   {
     return "[privatekey]";
-  }
-
-  template <>
-  bool
-  SecretKey::SaveToFile(const fs::path& fname) const
-  {
-    std::array<byte_t, 128> raw{};
-    MemWipe wipe{&raw};
-    auto storage = std::span<byte_t>{raw};
-    auto buf = storage;
-    try
-    {
-      serialize::Encode(buf, *this);
-      const auto written = llarp::span_consumed(storage, buf);
-      if (util::EnsurePrivateFile(fname))
-        return false;
-      util::dump_file(fname, written.data(), written.size());
-      if (util::EnsurePrivateFile(fname))
-        return false;
-    }
-    catch (const std::exception&)
-    {
-      return false;
-    }
-    return true;
-  }
-
-  template <>
-  bool
-  IdentitySecret::LoadFromFile(const fs::path& fname)
-  {
-    std::array<byte_t, SIZE> buf{};
-    MemWipe wipe{&buf};
-    size_t sz;
-    try
-    {
-      sz = util::slurp_file(fname, buf.data(), buf.size());
-    }
-    catch (const std::exception& e)
-    {
-      log::error(logcat, "failed to load service node seed: {}", e.what());
-      return false;
-    }
-    if (sz != SIZE)
-    {
-      log::error(logcat, "service node seed size invalid: {} != {}", sz, SIZE);
-      return false;
-    }
-    std::ranges::copy(buf, begin());
-    return true;
   }
 
   IdentitySecret::~IdentitySecret()

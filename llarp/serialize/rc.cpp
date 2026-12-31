@@ -5,6 +5,7 @@
 #include <llarp/dns/srv_data.hpp>
 #include <llarp/net/address_info.hpp>
 #include <llarp/router_contact.hpp>
+#include <llarp/wire_type_helper.hpp>
 #include <llarp/router_version.hpp>
 
 #include <algorithm>
@@ -155,7 +156,7 @@ namespace llarp::serialize
 
     out.append("k", rc.pubkey);
 
-    const auto nick = rc.Nick();
+    const auto nick = WireTypeHelpers::Nick(rc);
     if (not nick.empty())
       out.append("n", nick);
 
@@ -190,7 +191,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_dict_consumer& in, RouterContact& rc)
   {
-    rc.Clear();
+    WireTypeHelpers::Clear(rc);
     if (in.skip_until("a"))
     {
       auto list = in.consume_list_consumer();
@@ -202,7 +203,7 @@ namespace llarp::serialize
     }
     if (in.skip_until("i"))
     {
-      rc.netID.Fill(0);
+      WireTypeHelpers::Fill(rc.netID, 0);
       auto bytes = in.consume_bytespan();
       if (bytes.size() > rc.netID.size())
         throw bt_deserialize_invalid{"netid too long"};
@@ -302,7 +303,7 @@ namespace llarp::serialize
   void
   BEncode::decode(bt_list_consumer& in, BootstrapList& list)
   {
-    list.Clear();
+    WireTypeHelpers::Clear(list);
     while (not in.is_finished())
     {
       RouterContact rc;

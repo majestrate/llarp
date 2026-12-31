@@ -1,18 +1,14 @@
 #pragma once
 
-#include <llarp/dht/message.hpp>
+#include <llarp/dht/message_header.hpp>
 
 namespace llarp::dht
 {
-  struct FindNameMessage : public IMessage
+  struct FindNameMessage final : public MessageHeader
   {
     explicit FindNameMessage(const Key_t& from, Key_t namehash, uint64_t txid);
-
-    runtime::Task<bool>
-    HandleMessage(struct llarp_dht_context* dht, std::vector<Ptr_t>& replies) const override;
 
     Key_t NameHash;
     uint64_t TxID;
   };
-
 }  // namespace llarp::dht

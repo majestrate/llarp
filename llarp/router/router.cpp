@@ -10,6 +10,7 @@
 #include <llarp/constants/files.hpp>
 #include <llarp/constants/time.hpp>
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/crypto/keyfile.hpp>
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/node.hpp>
 #include <llarp/service/endpoint.hpp>
@@ -488,19 +489,19 @@ namespace llarp
   }
 
   runtime::Task<SendStatus>
-  Router::SendToOrQueue(const RouterID& remote, const ILinkMessage& msg)
+  Router::SendToOrQueue(const RouterID& remote, const LinkMessageView& msg)
   {
     return _outboundMessageHandler.QueueMessage(remote, msg);
   }
 
   runtime::Task<bool>
-  Router::QueueToOrQueue(const RouterID& remote, const ILinkMessage& msg)
+  Router::QueueToOrQueue(const RouterID& remote, const LinkMessageView& msg)
   {
     return _outboundMessageHandler.QueueMessageNoWait(remote, msg);
   }
 
   runtime::Task<bool>
-  Router::QueueManyToOrQueue(const RouterID& remote, std::span<const ILinkMessage* const> msgs)
+  Router::QueueManyToOrQueue(const RouterID& remote, std::span<const LinkMessageView> msgs)
   {
     return _outboundMessageHandler.QueueMessagesNoWait(remote, msgs);
   }
@@ -894,7 +895,7 @@ namespace llarp
     {
       CryptoManager::instance()->encryption_keygen(nextOnionKey);
       // TODO: use disk worker
-      if (nextOnionKey.SaveToFile(encryption_keyfile))
+      if (SaveKeyToFile(nextOnionKey, encryption_keyfile))
       {
         nextRC.enckey = seckey_topublic(nextOnionKey);
         _encryption = nextOnionKey;

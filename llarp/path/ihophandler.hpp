@@ -4,6 +4,7 @@
 #include <llarp/util/types.hpp>
 #include <llarp/crypto/encrypted_frame.hpp>
 #include <llarp/messages/relay.hpp>
+#include <llarp/routing/message_view.hpp>
 #include <vector>
 
 #include <llarp/runtime/actor.hpp>
@@ -15,11 +16,6 @@
 namespace llarp
 {
   struct AbstractRouter;
-}
-
-namespace llarp::routing
-{
-  struct IMessage;
 }
 
 namespace llarp::path
@@ -50,12 +46,12 @@ namespace llarp::path
 
     /// send routing message and increment sequence number
     virtual runtime::Task<bool>
-    SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r) = 0;
+    SendRoutingMessage(routing::MessageView msg, AbstractRouter* r) = 0;
 
     /// send routing message carrying an initial TunnelNonce ECN/flags byte (used when relay v1)
     virtual runtime::Task<bool>
     SendRoutingMessageWithFlags(
-        const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags) = 0;
+        routing::MessageView msg, AbstractRouter* r, byte_t tunnel_flags) = 0;
 
     // handle data in upstream direction
     virtual runtime::Task<bool>

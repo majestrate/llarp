@@ -4,13 +4,14 @@
 #include <llarp/util/file.hpp>
 #include <llarp/util/fs.hpp>
 #include <llarp/util/logging.hpp>
+#include <llarp/wire_type_helper.hpp>
 
 namespace llarp
 {
   void
   BootstrapList::Clear()
   {
-    clear();
+    WireTypeHelpers::Clear(*this);
   }
 
   template <>

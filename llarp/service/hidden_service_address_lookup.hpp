@@ -41,7 +41,7 @@ namespace llarp::service
     runtime::Task<std::optional<HSLookupResult>>
     Run(path::Path_ptr path, AbstractRouter* r);
 
-    std::shared_ptr<routing::IMessage>
+    std::optional<routing::Message>
     BuildRequestMessage() override;
   };
 }  // namespace llarp::service

@@ -16,12 +16,6 @@ namespace llarp
   PairKey::PairKey(RouterID from_, RouterID to_) : from{std::move(from_)}, to{std::move(to_)}
   {}
 
-  bool
-  PairKey::operator<(const PairKey& other) const
-  {
-    return std::tie(from, to) < std::tie(other.from, other.to);
-  }
-
   RemotePairKey::RemotePairKey(RouterID answerer_, RouterID from_, RouterID to_)
       : answerer{std::move(answerer_)}, from{std::move(from_)}, to{std::move(to_)}
   {}

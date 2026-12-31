@@ -10,6 +10,7 @@
 #include <llarp/util/logging.hpp>
 #include <llarp/util/mem.hpp>
 #include <llarp/util/time.hpp>
+#include <llarp/wire_type_helper.hpp>
 
 #include <algorithm>
 #include <fmt/ranges.h>
@@ -66,6 +67,35 @@ namespace llarp
     return {begin(), std::ranges::find(*this, '\0')};
   }
 
+  void
+  NetID::Fill(byte_t ch) noexcept
+  {
+    WireTypeHelpers::Fill(*this, ch);
+  }
+
+  RouterContact::RouterContact()
+  {
+    Clear();
+  }
+
+  void
+  RouterContact::Clear()
+  {
+    WireTypeHelpers::Clear(*this);
+  }
+
+  std::string
+  RouterContact::Nick() const
+  {
+    return WireTypeHelpers::Nick(*this);
+  }
+
+  bool
+  RouterContact::operator<(const RouterContact& other) const
+  {
+    return pubkey < other.pubkey;
+  }
+
   std::string
   RouterContact::ToTXTRecord() const
   {
@@ -83,22 +113,6 @@ namespace llarp
   RouterContact::FromOurNetwork() const
   {
     return netID == NetID::DefaultValue();
-  }
-
-  void
-  RouterContact::Clear()
-  {
-    addrs.clear();
-    netID = NetID{};
-    signature.Zero();
-    Zero(nickname);
-    enckey.Zero();
-    pubkey.Zero();
-    routerVersion = std::nullopt;
-    last_updated = 0s;
-    signed_bt_dict.clear();
-    srvRecords.clear();
-    version = constants::proto_version;
   }
 
   bool
@@ -163,13 +177,6 @@ namespace llarp
   RouterContact::ExpiresSoon(llarp_time_t now, llarp_time_t dlt) const
   {
     return TimeUntilExpires(now) <= dlt;
-  }
-
-  std::string
-  RouterContact::Nick() const
-  {
-    auto term = std::ranges::find(nickname, '\0');
-    return std::string(nickname.begin(), term);
   }
 
   bool
@@ -384,21 +391,10 @@ namespace llarp
         reinterpret_cast<const char*>(begin()), reinterpret_cast<const char*>(end())};
   }
 
-  void
-  NetID::Fill(byte_t ch) noexcept
-  {
-    m_data.fill(ch);
-  }
-
   bool
   NetID::operator!=(const NetID& other) const
   {
     return !(*this == other);
-  }
-
-  RouterContact::RouterContact()
-  {
-    Clear();
   }
 
   bool
@@ -407,12 +403,6 @@ namespace llarp
     return addrs == other.addrs && enckey == other.enckey && pubkey == other.pubkey
         && signature == other.signature && nickname == other.nickname
         && last_updated == other.last_updated && netID == other.netID;
-  }
-
-  bool
-  RouterContact::operator<(const RouterContact& other) const
-  {
-    return pubkey < other.pubkey;
   }
 
   bool

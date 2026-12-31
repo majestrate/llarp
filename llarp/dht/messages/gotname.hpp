@@ -1,19 +1,15 @@
 #pragma once
 
-#include <llarp/dht/message.hpp>
+#include <llarp/dht/message_header.hpp>
 #include <llarp/service/name.hpp>
 
 namespace llarp::dht
 {
-  struct GotNameMessage : public IMessage
+  struct GotNameMessage final : public MessageHeader
   {
     explicit GotNameMessage(const Key_t& from, uint64_t txid, service::EncryptedName data);
-
-    runtime::Task<bool>
-    HandleMessage(struct llarp_dht_context* dht, std::vector<Ptr_t>& replies) const override;
 
     service::EncryptedName result;
     uint64_t TxID;
   };
-
 }  // namespace llarp::dht

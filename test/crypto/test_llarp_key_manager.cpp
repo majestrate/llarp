@@ -6,6 +6,7 @@
 
 #include <llarp/constants/files.hpp>
 #include <llarp/crypto/crypto_libsodium.hpp>
+#include <llarp/crypto/keyfile.hpp>
 
 
 #include <string>
@@ -160,14 +161,14 @@ TEST_CASE_METHOD(KeyManagerTest, "Initialize detects bad rc file")
   SecretKey key;
 
   key.Zero();
-  REQUIRE(key.LoadFromFile(fs::path{our_enc_key_filename}));
+  REQUIRE(LoadKeyFromFile(key, fs::path{our_enc_key_filename}));
   REQUIRE_FALSE(key.IsZero());
 
   key.Zero();
-  REQUIRE(key.LoadFromFile(fs::path{our_transport_key_filename}));
+  REQUIRE(LoadKeyFromFile(key, fs::path{our_transport_key_filename}));
   REQUIRE_FALSE(key.IsZero());
 
   key.Zero();
-  REQUIRE(key.LoadFromFile(fs::path{our_identity_filename}));
+  REQUIRE(LoadKeyFromFile(key, fs::path{our_identity_filename}));
   REQUIRE_FALSE(key.IsZero());
 }

@@ -1,4 +1,5 @@
 #include <llarp/util/alloc.h>
+#include <llarp/dht/message.hpp>
 #include <llarp/dht/messages/gothopstats.hpp>
 
 #include <llarp/crypto/crypto.hpp>
@@ -17,12 +18,12 @@ namespace llarp::dht
 {
   static auto logcat = log::Cat("dht");
 
-  GotHopStatsMessage::GotHopStatsMessage(const Key_t& from) : IMessage(from)
+  GotHopStatsMessage::GotHopStatsMessage(const Key_t& from) : MessageHeader(from)
   {}
 
   GotHopStatsMessage::GotHopStatsMessage(
       const Key_t& from, uint64_t id, RouterID fromRouter, std::vector<HopStatsRecord> stats)
-      : IMessage(from), answerer(std::move(fromRouter)), records(std::move(stats)), txid(id)
+      : MessageHeader(from), answerer(std::move(fromRouter)), records(std::move(stats)), txid(id)
   {}
 
   bool
@@ -75,38 +76,43 @@ namespace llarp::dht
   }
 
   runtime::Task<bool>
-  GotHopStatsMessage::HandleMessage(
+  HandleMessage(
+      const GotHopStatsMessage& msg,
       llarp_dht_context* ctx,
-      [[maybe_unused]] std::vector<std::unique_ptr<IMessage>>& replies) const
+      [[maybe_unused]] std::vector<Message>& replies)
   {
     auto& dht = *ctx->impl;
     auto* router = dht.GetRouter();
     if (router->IsServiceNode())
       co_return false;
 
-    if (not Verify())
+    if (not msg.Verify())
     {
       log::warning(
-          logcat, "ignored hop stats reply from {} txid={}: bad signature", answerer, txid);
+          logcat, "ignored hop stats reply from {} txid={}: bad signature", msg.answerer, msg.txid);
       co_return true;
     }
 
     auto& logicActor = router->logicActor();
     RouterID deliveredBy;
-    if (not pathID.IsZero())
+    if (not msg.pathID.IsZero())
     {
-      auto pathset = router->pathContext().GetLocalPathSet(pathID);
+      auto pathset = router->pathContext().GetLocalPathSet(msg.pathID);
       auto builder = std::dynamic_pointer_cast<path::Builder>(pathset);
       if (not builder)
       {
-        log::debug(logcat, "ignored hop stats reply from {} txid={}: unknown path", answerer, txid);
+        log::debug(
+            logcat,
+            "ignored hop stats reply from {} txid={}: unknown path",
+            msg.answerer,
+            msg.txid);
         co_return true;
       }
       auto& builderActor = builder->BuilderActor();
       bool found = false;
       const auto endpoint =
-          co_await builderActor.invoke(logicActor, [this, &builder, &found]() -> RouterID {
-            auto path = builder->GetPathByID(pathID);
+          co_await builderActor.invoke(logicActor, [&msg, &builder, &found]() -> RouterID {
+            auto path = builder->GetPathByID(msg.pathID);
             if (not path)
               return {};
             found = true;
@@ -116,37 +122,41 @@ namespace llarp::dht
         co_return true;
       if (not found)
       {
-        log::debug(logcat, "ignored hop stats reply from {} txid={}: unknown path", answerer, txid);
+        log::debug(
+            logcat,
+            "ignored hop stats reply from {} txid={}: unknown path",
+            msg.answerer,
+            msg.txid);
         co_return true;
       }
       deliveredBy = endpoint;
     }
     else
-      deliveredBy = From.Router();
+      deliveredBy = msg.From.Router();
 
-    co_await logicActor.invoke([this, &deliveredBy, &dht] {
-      if (deliveredBy != answerer)
+    co_await logicActor.invoke([&msg, &deliveredBy, &dht] {
+      if (deliveredBy != msg.answerer)
       {
         log::debug(
             logcat,
             "ignored hop stats reply claiming {} delivered by {} txid={}",
-            answerer,
+            msg.answerer,
             deliveredBy,
-            txid);
+            msg.txid);
         return;
       }
 
-      const TXOwner owner(Key_t{answerer}, txid);
+      const TXOwner owner(Key_t{msg.answerer}, msg.txid);
       if (not dht.pendingHopStatsLookups().HasPendingLookupFrom(owner))
       {
-        log::debug(logcat, "ignored hop stats reply from {} txid={}", answerer, txid);
+        log::debug(logcat, "ignored hop stats reply from {} txid={}", msg.answerer, msg.txid);
         return;
       }
 
-      if (records.empty())
+      if (msg.records.empty())
         dht.pendingHopStatsLookups().NotFound(owner, nullptr);
       else
-        dht.pendingHopStatsLookups().Found(owner, answerer, records);
+        dht.pendingHopStatsLookups().Found(owner, msg.answerer, msg.records);
     });
     co_return true;
   }

@@ -32,10 +32,10 @@ namespace llarp::exit
         net::ipv6addr_t ip,
         llarp::handlers::ExitEndpoint* parent);
 
-    ~Endpoint();
+    virtual ~Endpoint();
 
     /// close ourselves
-    void
+    virtual void
     Close();
 
     /// return true if we are expired right now
@@ -63,19 +63,19 @@ namespace llarp::exit
 
     /// queue outbound traffic
     /// does ip rewrite here
-    bool
+    virtual bool
     QueueOutboundTraffic(
         PathID_t txid, std::vector<byte_t> data, uint64_t counter, service::ProtocolType t);
 
     /// update local path id and cascade information to parent
     /// return true if success
-    bool
+    virtual bool
     UpdateLocalPath(const llarp::PathID_t& nextPath);
 
     llarp::path::HopHandler_ptr
     GetCurrentPath() const;
 
-    const llarp::PubKey&
+    virtual const llarp::PubKey&
     PubKey() const;
 
     uint64_t

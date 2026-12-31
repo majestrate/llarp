@@ -570,13 +570,13 @@ namespace llarp::path
   Path::HandleAllUpstream(std::vector<RelayUpstreamMessage> msgs, AbstractRouter* r)
   {
     auto self = shared_from_this();
-    std::vector<const ILinkMessage*> batch;
+    std::vector<LinkMessageView> batch;
     batch.reserve(msgs.size());
     uint64_t tx_bytes = 0;
     for (const auto& msg : msgs)
     {
       tx_bytes += msg.X.size();
-      batch.push_back(&msg);
+      batch.emplace_back(msg);
     }
     m_TXRate.fetch_add(tx_bytes, std::memory_order_relaxed);
     co_await r->QueueManyToOrQueue(Upstream(), batch);
@@ -1236,11 +1236,10 @@ namespace llarp::path
 
   bool
   Path::EncodeRoutingMessage(
-      const routing::IMessage& msg, std::vector<byte_t>& payload, TunnelNonce& nonce)
+      routing::MessageView msg, std::vector<byte_t>& payload, TunnelNonce& nonce)
   {
     // should help prevent bad paths with uninitialized members
-    // FIXME: Why would we get uninitialized IMessages?
-    if (msg.version != llarp::constants::proto_version)
+    if (msg.Header().version != llarp::constants::proto_version)
       return false;
     std::array<byte_t, MAX_LINK_MSG_SIZE / 2> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
@@ -1294,14 +1293,14 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  Path::SendRoutingMessage(const routing::IMessage& msg, AbstractRouter* r)
+  Path::SendRoutingMessage(routing::MessageView msg, AbstractRouter* r)
   {
     return SendRoutingMessageWithFlags(msg, r, 0);
   }
 
   runtime::Task<bool>
   Path::SendRoutingMessageWithFlags(
-      const routing::IMessage& msg, AbstractRouter* r, byte_t tunnel_flags)
+      routing::MessageView msg, AbstractRouter* r, byte_t tunnel_flags)
   {
     std::vector<byte_t> payload;
     TunnelNonce N{};
@@ -1313,7 +1312,7 @@ namespace llarp::path
     log::debug(
         logcat,
         "send routing message {} with {} bytes to endpoint {}",
-        msg.S,
+        msg.Header().S,
         payload.size(),
         Endpoint());
     return HandleUpstream(std::move(payload), N, r, relay_ver);
@@ -1443,11 +1442,11 @@ namespace llarp::path
   /// this is the Client's side of handling a DHT message. it's handled
   /// in-place.
   runtime::Task<bool>
-  Path::HandleDHTMessage(const dht::IMessage& msg, AbstractRouter* r)
+  Path::HandleDHTMessage(const dht::Message& msg, AbstractRouter* r)
   {
     MarkActive(r->Now());
     routing::DHTMessage reply;
-    if (not co_await msg.HandleMessage(r->dht(), reply.M))
+    if (not co_await dht::HandleMessage(msg, r->dht(), reply.M))
       co_return false;
     auto& logicActor = r->logicActor();
     co_return co_await logicActor.invoke([this, &reply, r]() -> runtime::Task<bool> {

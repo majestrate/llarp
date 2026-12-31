@@ -15,8 +15,8 @@ namespace llarp
   struct DHTImmediateMessage;
   struct DiscardMessage;
   struct ExitInfo;
-  struct ILinkMessage;
   struct LinkIntroMessage;
+  struct LinkMessageView;
   struct LR_CommitMessage;
   struct LR_CommitRecord;
   struct LR_StatusMessage;
@@ -40,7 +40,7 @@ namespace llarp::dht
   struct GotIntroMessage;
   struct GotNameMessage;
   struct GotRouterMessage;
-  struct IMessage;
+  struct Message;
   struct PublishIntroMessage;
 }  // namespace llarp::dht
 
@@ -66,7 +66,7 @@ namespace llarp::routing
   struct DataDiscardMessage;
   struct DHTMessage;
   struct GrantExitMessage;
-  struct IMessage;
+  struct MessageView;
   struct ObtainExitMessage;
   struct PathConfirmMessage;
   struct PathLatencyMessage;
@@ -197,7 +197,7 @@ namespace llarp::serialize
     decode(bt_dict_consumer& in, DHTImmediateMessage& msg);
 
     static void
-    encode(bt_dict_producer& out, const ILinkMessage& msg);
+    encode(bt_dict_producer& out, const LinkMessageView& msg);
 
     static void
     encode(bt_dict_producer& out, const LR_CommitRecord& record);
@@ -248,7 +248,7 @@ namespace llarp::serialize
     decode(bt_dict_consumer& in, service::EncryptedIntroSet& intro);
 
     static void
-    encode(bt_dict_producer& out, const dht::IMessage& msg);
+    encode(bt_dict_producer& out, const dht::Message& msg);
 
     static void
     encode(bt_dict_producer& out, const dht::FindIntroMessage& msg);
@@ -296,7 +296,7 @@ namespace llarp::serialize
     decode(bt_dict_consumer& in, dht::GotNameMessage& msg);
 
     static void
-    encode(bt_dict_producer& out, const routing::IMessage& msg);
+    encode(bt_dict_producer& out, const routing::MessageView& msg);
 
     static void
     encode(bt_dict_producer& out, const routing::DataDiscardMessage& msg);

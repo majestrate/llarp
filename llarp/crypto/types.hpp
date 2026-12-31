@@ -451,14 +451,6 @@ namespace llarp
     /// seed)
     bool
     toPrivate(PrivateKey& key) const;
-
-    template <typename fspath_t>
-    bool
-    LoadFromFile(const fspath_t& fname);
-
-    template <typename fspath_t>
-    bool
-    SaveToFile(const fspath_t& fname) const;
   };
 
   /// PrivateKey is similar to SecretKey except that it only stores the private
@@ -694,11 +686,6 @@ namespace llarp
     IdentitySecret(IdentitySecret&&) noexcept = default;
     // no byte data constructor
     explicit IdentitySecret(const byte_t*) = delete;
-
-    /// load service node seed from file
-    template <typename fspath_t>
-    bool
-    LoadFromFile(const fspath_t& fname);
 
     std::string_view
     ToString() const;

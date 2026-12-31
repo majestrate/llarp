@@ -280,14 +280,14 @@ namespace llarp::test
   }
 
   llarp::runtime::Task<llarp::SendStatus>
-  TestRouter::SendToOrQueue(const llarp::RouterID& remote, const llarp::ILinkMessage& msg)
+  TestRouter::SendToOrQueue(const llarp::RouterID& remote, const llarp::LinkMessageView& msg)
   {
     const auto st = onSend ? onSend(remote, msg) : llarp::SendStatus::Success;
     return [](llarp::SendStatus s) -> llarp::runtime::Task<llarp::SendStatus> { co_return s; }(st);
   }
 
   llarp::runtime::Task<bool>
-  TestRouter::QueueToOrQueue(const llarp::RouterID& remote, const llarp::ILinkMessage& msg)
+  TestRouter::QueueToOrQueue(const llarp::RouterID& remote, const llarp::LinkMessageView& msg)
   {
     const bool ok = onQueue ? onQueue(remote, msg) : true;
     return [](bool res) -> llarp::runtime::Task<bool> { co_return res; }(ok);
@@ -295,14 +295,14 @@ namespace llarp::test
 
   llarp::runtime::Task<bool>
   TestRouter::QueueManyToOrQueue(
-      const llarp::RouterID& remote, std::span<const llarp::ILinkMessage* const> msgs)
+      const llarp::RouterID& remote, std::span<const llarp::LinkMessageView> msgs)
   {
     bool ok = true;
     if (onQueue)
     {
-      for (const auto* msg : msgs)
+      for (const auto& msg : msgs)
       {
-        if (msg and not onQueue(remote, *msg))
+        if (not onQueue(remote, msg))
           ok = false;
       }
     }

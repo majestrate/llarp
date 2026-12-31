@@ -125,7 +125,7 @@ namespace llarp
 
       // send a GRCM as gossip method
       DHTImmediateMessage gossip;
-      gossip.msgs.emplace_back(new dht::GotRouterMessage(dht::Key_t{}, 0, {rc}, false));
+      gossip.msgs.emplace_back(dht::GotRouterMessage(dht::Key_t{}, 0, {rc}, false));
 
       // encode message once
       encoded.resize(MAX_LINK_MSG_SIZE / 2);

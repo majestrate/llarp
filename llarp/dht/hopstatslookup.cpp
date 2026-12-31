@@ -26,7 +26,7 @@ namespace llarp::dht
   void
   HopStatsLookup::Start(const TXOwner& peer)
   {
-    parent->DHTSendTo(peer.node.Router(), new FindHopStatsMessage(peer.txid, target, filter));
+    parent->DHTSendTo(peer.node.Router(), FindHopStatsMessage(peer.txid, target, filter));
   }
 
   runtime::Task<void>
@@ -69,7 +69,7 @@ namespace llarp::dht
           }
 
           routing::DHTMessage msg;
-          msg.M.emplace_back(new FindHopStatsMessage(peer.txid, queryTarget, queryFilter));
+          msg.M.emplace_back(FindHopStatsMessage(peer.txid, queryTarget, queryFilter));
           auto& pathActor = queryPath->owningActor();
           const bool sent = co_await pathActor.invoke(logicActor, [&]() -> runtime::Task<bool> {
             msg.S = queryPath->NextSeqNo();

@@ -1,13 +1,13 @@
 #pragma once
 
 #include <llarp/crypto/types.hpp>
-#include <llarp/routing/message.hpp>
+#include <llarp/routing/message_header.hpp>
 #include <llarp/service/protocol.hpp>
 
 namespace llarp::routing
 {
 
-  struct PathTransferMessage final : public IMessage
+  struct PathTransferMessage final : public MessageHeader
   {
     PathID_t P;
     service::ProtocolFrame T;
@@ -22,19 +22,18 @@ namespace llarp::routing
     operator=(const PathTransferMessage&);
     PathTransferMessage&
     operator=(PathTransferMessage&&) noexcept;
-    ~PathTransferMessage() override = default;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler*, AbstractRouter* r) override;
+    HandleMessage(IMessageHandler*, AbstractRouter* r);
 
     void
-    Clear() override;
+    Clear();
 
     size_t
-    overhead() const noexcept override;
+    overhead() const noexcept;
 
     size_t
-    total_size() const noexcept override;
+    total_size() const noexcept;
   };
 
 }  // namespace llarp::routing

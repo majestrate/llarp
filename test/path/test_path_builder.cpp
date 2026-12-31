@@ -104,9 +104,9 @@ TEST_CASE_METHOD(
 
   std::atomic<bool> sawLRCM{false};
   llarp::RouterID sentTo{};
-  router.onSend = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
+  router.onSend = [&](const llarp::RouterID& remote, llarp::LinkMessageView msg) {
     sentTo = remote;
-    if (dynamic_cast<const llarp::LR_CommitMessage*>(&msg) != nullptr)
+    if (msg.as<llarp::LR_CommitMessage>() != nullptr)
     {
       sawLRCM.store(true);
       builder->ForEachPath([&](const llarp::path::Path_ptr& p) {
@@ -157,7 +157,7 @@ TEST_CASE_METHOD(
   auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
 
   std::atomic<int> sendCalls{0};
-  router.onSend = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+  router.onSend = [&](const llarp::RouterID&, llarp::LinkMessageView) {
     ++sendCalls;
     return llarp::SendStatus::NoLink;
   };
@@ -192,7 +192,7 @@ TEST_CASE_METHOD(
   auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
 
   std::atomic<int> sendCalls{0};
-  router.onSend = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+  router.onSend = [&](const llarp::RouterID&, llarp::LinkMessageView) {
     ++sendCalls;
     return llarp::SendStatus::Success;
   };
@@ -226,7 +226,7 @@ TEST_CASE_METHOD(
   auto builder = std::make_shared<TestBuilder>(&router, 2, 2, builderActor);
 
   std::atomic<bool> sent{false};
-  router.onSend = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+  router.onSend = [&](const llarp::RouterID&, llarp::LinkMessageView) {
     sent.store(true);
     return llarp::SendStatus::Success;
   };

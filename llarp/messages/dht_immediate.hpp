@@ -1,33 +1,35 @@
 #pragma once
 
-#include <llarp/messages/link_message.hpp>
+#include <llarp/dht/message.hpp>
+#include <llarp/messages/link_message_header.hpp>
+#include <llarp/runtime/task.hpp>
 
 #include <vector>
 
-namespace llarp::dht
-{
-  struct IMessage;
-}  // namespace llarp::dht
-
 namespace llarp
 {
-  struct DHTImmediateMessage final : public ILinkMessage
+  struct AbstractRouter;
+
+  struct DHTImmediateMessage final : public LinkMessageHeader
   {
     DHTImmediateMessage();
     DHTImmediateMessage(DHTImmediateMessage&&) noexcept;
     DHTImmediateMessage&
     operator=(DHTImmediateMessage&&) noexcept;
-    ~DHTImmediateMessage() override;
+    ~DHTImmediateMessage();
 
-    std::vector<std::unique_ptr<dht::IMessage>> msgs;
+    std::vector<dht::Message> msgs;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) override;
+    HandleMessage(AbstractRouter* router);
 
     void
-    Clear() override;
+    Clear();
 
     const char*
-    Name() const override;
+    Name() const;
+
+    uint16_t
+    Priority() const;
   };
 }  // namespace llarp

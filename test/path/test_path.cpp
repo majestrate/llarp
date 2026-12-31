@@ -763,7 +763,7 @@ TEST_CASE_METHOD(
     std::atomic<size_t> queueCalls{0};
     std::atomic<bool> threw{false};
     std::atomic<size_t> succeeded{0};
-    router.onQueue = [&](const llarp::RouterID&, const llarp::ILinkMessage&) {
+    router.onQueue = [&](const llarp::RouterID&, const llarp::LinkMessageView&) {
       if (queueCalls.fetch_add(1, std::memory_order_acq_rel) == 0)
       {
         threw.store(true, std::memory_order_release);

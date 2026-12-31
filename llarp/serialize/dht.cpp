@@ -434,27 +434,9 @@ namespace llarp::serialize
   }
 
   void
-  BEncode::encode(bt_dict_producer& out, const dht::IMessage& msg)
+  BEncode::encode(bt_dict_producer& out, const dht::Message& msg)
   {
-    if (const auto* m = dynamic_cast<const dht::FindIntroMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const dht::FindRouterMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const dht::FindHopStatsMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const dht::GotHopStatsMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const dht::GotIntroMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const dht::GotRouterMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const dht::PublishIntroMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const dht::FindNameMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const dht::GotNameMessage*>(&msg))
-      encode(out, *m);
-    else
-      throw std::invalid_argument{"unhandled dht message type"};
+    std::visit(
+        [&out](const auto& m) { encode(out, m); }, static_cast<const dht::MessageVariant&>(msg));
   }
 }  // namespace llarp::serialize

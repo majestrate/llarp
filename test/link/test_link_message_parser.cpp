@@ -4,6 +4,7 @@
 #include <llarp/messages/dht_immediate.hpp>
 #include <llarp/messages/discard.hpp>
 #include <llarp/messages/link_intro.hpp>
+#include <llarp/messages/link_message.hpp>
 #include <llarp/messages/link_message_parser.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/messages/relay_commit.hpp>
@@ -30,7 +31,7 @@ namespace llarp::test
         LinkMessageParser& parser,
         ILinkSession* src,
         std::span<const byte_t> buf,
-        std::unique_ptr<ILinkMessage>& out)
+        std::optional<LinkMessage>& out)
     {
       return parser.ParseFrom(src, buf, out);
     }
@@ -203,8 +204,15 @@ namespace
     }
   };
 
+  template <typename T>
+  const T*
+  get_parsed(const std::optional<LinkMessage>& parsed) noexcept
+  {
+    return parsed ? std::get_if<T>(&*parsed) : nullptr;
+  }
+
   std::span<const byte_t>
-  EncodeLinkMessage(const ILinkMessage& msg, std::array<byte_t, MAX_LINK_MSG_SIZE>& tmp)
+  EncodeLinkMessage(const LinkMessageView& msg, std::array<byte_t, MAX_LINK_MSG_SIZE>& tmp)
   {
     auto storage = std::span<byte_t>{tmp};
     auto buf = storage;
@@ -273,10 +281,10 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     SignLinkIntro(lim1, sign_key, wire_buf);
 
     const auto wire1 = EncodeLinkMessage(lim1, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed1;
+    std::optional<LinkMessage> parsed1;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire1, parsed1));
-    REQUIRE(parsed1 != nullptr);
-    auto* got1 = dynamic_cast<LinkIntroMessage*>(parsed1.get());
+    REQUIRE(parsed1.has_value());
+    auto* got1 = get_parsed<LinkIntroMessage>(parsed1);
     REQUIRE(got1 != nullptr);
     CHECK(got1->session == &session);
     CHECK(got1->N == lim1.N);
@@ -306,9 +314,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     SignLinkIntro(lim2, sign_key, wire_buf);
 
     const auto wire2 = EncodeLinkMessage(lim2, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed2;
+    std::optional<LinkMessage> parsed2;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire2, parsed2));
-    auto* got2 = dynamic_cast<LinkIntroMessage*>(parsed2.get());
+    auto* got2 = get_parsed<LinkIntroMessage>(parsed2);
     REQUIRE(got2 != nullptr);
     CHECK(got2->session == &session);
     CHECK(got2->N == lim2.N);
@@ -339,9 +347,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     msg_v1.X = std::span<const byte_t>{payload_v1};
 
     const auto wire_v1 = EncodeLinkMessage(msg_v1, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed;
+    std::optional<LinkMessage> parsed;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire_v1, parsed));
-    auto* got_v1 = dynamic_cast<RelayUpstreamMessage*>(parsed.get());
+    auto* got_v1 = get_parsed<RelayUpstreamMessage>(parsed);
     REQUIRE(got_v1 != nullptr);
     CHECK(got_v1->session == &session);
     CHECK(got_v1->version == RELAY_VERSION_ECN);
@@ -359,9 +367,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     msg_v0.X = std::span<const byte_t>{payload_v0};
 
     const auto wire_v0 = EncodeLinkMessage(msg_v0, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed_v0;
+    std::optional<LinkMessage> parsed_v0;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire_v0, parsed_v0));
-    auto* got_v0 = dynamic_cast<RelayUpstreamMessage*>(parsed_v0.get());
+    auto* got_v0 = get_parsed<RelayUpstreamMessage>(parsed_v0);
     REQUIRE(got_v0 != nullptr);
     CHECK(got_v0->session == &session);
     CHECK(got_v0->version == RELAY_VERSION_LEGACY);
@@ -385,9 +393,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     msg_v1.X = std::span<const byte_t>{payload_v1};
 
     const auto wire_v1 = EncodeLinkMessage(msg_v1, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed;
+    std::optional<LinkMessage> parsed;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire_v1, parsed));
-    auto* got_v1 = dynamic_cast<RelayDownstreamMessage*>(parsed.get());
+    auto* got_v1 = get_parsed<RelayDownstreamMessage>(parsed);
     REQUIRE(got_v1 != nullptr);
     CHECK(got_v1->session == &session);
     CHECK(got_v1->version == RELAY_VERSION_ECN);
@@ -405,9 +413,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     msg_v0.X = std::span<const byte_t>{payload_v0};
 
     const auto wire_v0 = EncodeLinkMessage(msg_v0, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed_v0;
+    std::optional<LinkMessage> parsed_v0;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire_v0, parsed_v0));
-    auto* got_v0 = dynamic_cast<RelayDownstreamMessage*>(parsed_v0.get());
+    auto* got_v0 = get_parsed<RelayDownstreamMessage>(parsed_v0);
     REQUIRE(got_v0 != nullptr);
     CHECK(got_v0->session == &session);
     CHECK(got_v0->version == RELAY_VERSION_LEGACY);
@@ -426,18 +434,18 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     Randomize(target3);
 
     DHTImmediateMessage msg1{};
-    msg1.msgs.emplace_back(std::make_unique<dht::FindRouterMessage>(101, target1));
-    msg1.msgs.emplace_back(std::make_unique<dht::FindRouterMessage>(102, target2));
+    msg1.msgs.emplace_back(dht::FindRouterMessage(101, target1));
+    msg1.msgs.emplace_back(dht::FindRouterMessage(102, target2));
 
     const auto wire1 = EncodeLinkMessage(msg1, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed1;
+    std::optional<LinkMessage> parsed1;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire1, parsed1));
-    auto* got1 = dynamic_cast<DHTImmediateMessage*>(parsed1.get());
+    auto* got1 = get_parsed<DHTImmediateMessage>(parsed1);
     REQUIRE(got1 != nullptr);
     CHECK(got1->session == &session);
     REQUIRE(got1->msgs.size() == 2);
-    auto* fr1 = dynamic_cast<dht::FindRouterMessage*>(got1->msgs[0].get());
-    auto* fr2 = dynamic_cast<dht::FindRouterMessage*>(got1->msgs[1].get());
+    auto* fr1 = std::get_if<dht::FindRouterMessage>(&got1->msgs[0]);
+    auto* fr2 = std::get_if<dht::FindRouterMessage>(&got1->msgs[1]);
     REQUIRE(fr1 != nullptr);
     REQUIRE(fr2 != nullptr);
     CHECK(fr1->txid == 101);
@@ -446,15 +454,15 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     CHECK(fr2->targetKey == target2);
 
     DHTImmediateMessage msg2{};
-    msg2.msgs.emplace_back(std::make_unique<dht::FindRouterMessage>(203, target3));
+    msg2.msgs.emplace_back(dht::FindRouterMessage(203, target3));
 
     const auto wire2 = EncodeLinkMessage(msg2, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed2;
+    std::optional<LinkMessage> parsed2;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire2, parsed2));
-    auto* got2 = dynamic_cast<DHTImmediateMessage*>(parsed2.get());
+    auto* got2 = get_parsed<DHTImmediateMessage>(parsed2);
     REQUIRE(got2 != nullptr);
     REQUIRE(got2->msgs.size() == 1);
-    auto* fr3 = dynamic_cast<dht::FindRouterMessage*>(got2->msgs[0].get());
+    auto* fr3 = std::get_if<dht::FindRouterMessage>(&got2->msgs[0]);
     REQUIRE(fr3 != nullptr);
     CHECK(fr3->txid == 203);
     CHECK(fr3->targetKey == target3);
@@ -465,9 +473,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     LR_CommitMessage msg1{MakeTestFrames(0x10)};
     const auto wire1 = EncodeLinkMessage(msg1, wire_buf);
 
-    std::unique_ptr<ILinkMessage> parsed1;
+    std::optional<LinkMessage> parsed1;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire1, parsed1));
-    auto* got1 = dynamic_cast<LR_CommitMessage*>(parsed1.get());
+    auto* got1 = get_parsed<LR_CommitMessage>(parsed1);
     REQUIRE(got1 != nullptr);
     CHECK(got1->session == &session);
     CHECK(got1->version == 0);
@@ -480,9 +488,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     // Second commit with distinct frame contents on the same parser.
     LR_CommitMessage msg2{MakeTestFrames(0x80)};
     const auto wire2 = EncodeLinkMessage(msg2, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed2;
+    std::optional<LinkMessage> parsed2;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire2, parsed2));
-    auto* got2 = dynamic_cast<LR_CommitMessage*>(parsed2.get());
+    auto* got2 = get_parsed<LR_CommitMessage>(parsed2);
     REQUIRE(got2 != nullptr);
     for (size_t i = 0; i < msg2.frames.size(); ++i)
       CHECK(got2->frames[i] == msg2.frames[i]);
@@ -495,9 +503,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     msg1.status = LR_StatusRecord::SUCCESS;
     const auto wire1 = EncodeLinkMessage(msg1, wire_buf);
 
-    std::unique_ptr<ILinkMessage> parsed1;
+    std::optional<LinkMessage> parsed1;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire1, parsed1));
-    auto* got1 = dynamic_cast<LR_StatusMessage*>(parsed1.get());
+    auto* got1 = get_parsed<LR_StatusMessage>(parsed1);
     REQUIRE(got1 != nullptr);
     CHECK(got1->session == &session);
     CHECK(got1->pathid == msg1.pathid);
@@ -510,9 +518,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     Randomize(msg2.pathid);
     msg2.status = LR_StatusRecord::FAIL_CONGESTION;
     const auto wire2 = EncodeLinkMessage(msg2, wire_buf);
-    std::unique_ptr<ILinkMessage> parsed2;
+    std::optional<LinkMessage> parsed2;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire2, parsed2));
-    auto* got2 = dynamic_cast<LR_StatusMessage*>(parsed2.get());
+    auto* got2 = get_parsed<LR_StatusMessage>(parsed2);
     REQUIRE(got2 != nullptr);
     CHECK(got2->pathid == msg2.pathid);
     CHECK(got2->status == LR_StatusRecord::FAIL_CONGESTION);
@@ -525,9 +533,9 @@ TEST_CASE("LinkMessageParser serialize/deserialize round-trips all link message 
     DiscardMessage msg{};
     const auto wire = EncodeLinkMessage(msg, wire_buf);
 
-    std::unique_ptr<ILinkMessage> parsed;
+    std::optional<LinkMessage> parsed;
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, wire, parsed));
-    auto* got = dynamic_cast<DiscardMessage*>(parsed.get());
+    auto* got = get_parsed<DiscardMessage>(parsed);
     REQUIRE(got != nullptr);
     CHECK(got->session == &session);
   }
@@ -549,16 +557,16 @@ TEST_CASE("LinkMessageParser rejects invalid inputs and enforces session readine
 
   // Null session rejected.
   {
-    std::unique_ptr<ILinkMessage> parsed;
+    std::optional<LinkMessage> parsed;
     CHECK_FALSE(
         llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, nullptr, discard_wire, parsed));
-    CHECK(parsed == nullptr);
+    CHECK_FALSE(parsed.has_value());
   }
 
   // Non-LIM rejected before session is ready, while LIM is accepted.
   {
     session.ready = false;
-    std::unique_ptr<ILinkMessage> parsed;
+    std::optional<LinkMessage> parsed;
     CHECK_FALSE(
         llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, discard_wire, parsed));
 
@@ -579,7 +587,7 @@ TEST_CASE("LinkMessageParser rejects invalid inputs and enforces session readine
 
     const auto lim_wire = EncodeLinkMessage(lim, wire_buf);
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, lim_wire, parsed));
-    auto* got = dynamic_cast<LinkIntroMessage*>(parsed.get());
+    auto* got = get_parsed<LinkIntroMessage>(parsed);
     REQUIRE(got != nullptr);
     CHECK(got->rc.Verify(llarp::time_now_ms()));
     CHECK(VerifyLinkIntroSignature(*got, wire_buf));
@@ -588,7 +596,7 @@ TEST_CASE("LinkMessageParser rejects invalid inputs and enforces session readine
 
   // Empty, non-dict, missing type, unknown type, and truncated payload all fail cleanly.
   {
-    std::unique_ptr<ILinkMessage> parsed;
+    std::optional<LinkMessage> parsed;
     CHECK_FALSE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, {}, parsed));
 
     const std::string_view not_dict = "l1:ae";
@@ -615,7 +623,7 @@ TEST_CASE("LinkMessageParser rejects invalid inputs and enforces session readine
         parser, &session, valid_wire.first(valid_wire.size() - 5), parsed));
 
     REQUIRE(llarp::test::LinkMessageParserTestPeer::ParseFrom(parser, &session, valid_wire, parsed));
-    auto* got = dynamic_cast<RelayUpstreamMessage*>(parsed.get());
+    auto* got = get_parsed<RelayUpstreamMessage>(parsed);
     REQUIRE(got != nullptr);
     CHECK(got->pathid == valid_up.pathid);
     CHECK(got->Y == valid_up.Y);

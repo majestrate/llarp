@@ -15,7 +15,7 @@
 namespace llarp
 {
   struct LinkIntroMessage;
-  struct ILinkMessage;
+  struct LinkMessage;
   struct ILinkLayer;
 
   struct SessionStats

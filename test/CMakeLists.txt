@@ -67,7 +67,7 @@ if(WITH_PEERSTATS_BACKEND)
     peerstats/test_peer_types.cpp)
 endif()
 
-target_link_libraries(testAll PUBLIC lokinet-amalgum Catch2::Catch2)
+target_link_libraries(testAll PUBLIC llarp-amalgum Catch2::Catch2)
 target_include_directories(testAll PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 add_custom_target(check COMMAND testAll)

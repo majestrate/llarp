@@ -2,16 +2,11 @@
 
 namespace llarp
 {
-  ILinkMessage::ILinkMessage(const ILinkMessage&) = default;
-  ILinkMessage::ILinkMessage(ILinkMessage&&) noexcept = default;
-  ILinkMessage&
-  ILinkMessage::operator=(const ILinkMessage&) = default;
-  ILinkMessage&
-  ILinkMessage::operator=(ILinkMessage&&) noexcept = default;
-
-  uint16_t
-  ILinkMessage::Priority() const
+  runtime::Task<bool>
+  HandleLinkMessage(LinkMessage& msg, AbstractRouter* router)
   {
-    return 1;
+    return std::visit(
+        [router](auto& m) -> runtime::Task<bool> { return m.HandleMessage(router); },
+        static_cast<LinkMessageVariant&>(msg));
   }
 }  // namespace llarp

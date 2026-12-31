@@ -62,11 +62,11 @@ namespace llarp::service
         remote, std::move(found), asked, ComputeTimeLeft(created, timeout, time_now_ms()), order};
   }
 
-  std::shared_ptr<routing::IMessage>
+  std::optional<routing::Message>
   HiddenServiceAddressLookup::BuildRequestMessage()
   {
-    auto msg = std::make_shared<routing::DHTMessage>();
-    msg->M.emplace_back(std::make_unique<dht::FindIntroMessage>(txid, location, relayOrder));
+    routing::DHTMessage msg;
+    msg.M.emplace_back(dht::FindIntroMessage(txid, location, relayOrder));
     return msg;
   }
 

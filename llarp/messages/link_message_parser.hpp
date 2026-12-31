@@ -1,9 +1,9 @@
 #pragma once
 
-#include <llarp/router_id.hpp>
 #include <llarp/runtime/task.hpp>
+#include <llarp/util/types.hpp>
 
-#include <memory>
+#include <optional>
 #include <span>
 
 namespace llarp::test
@@ -14,27 +14,22 @@ namespace llarp::test
 namespace llarp
 {
   struct AbstractRouter;
-  struct ILinkMessage;
+  struct LinkMessage;
   struct ILinkSession;
 
   struct LinkMessageParser
   {
     friend struct test::LinkMessageParserTestPeer;
 
-    LinkMessageParser(AbstractRouter* router);
-    ~LinkMessageParser();
+    explicit LinkMessageParser(AbstractRouter* router);
 
-    /// start processig message from a link session
+    /// start processing message from a link session
     runtime::Task<bool>
     ProcessFrom(ILinkSession* from, std::span<const byte_t> buf);
 
    private:
     bool
-    ParseFrom(ILinkSession* from, std::span<const byte_t> buf, std::unique_ptr<ILinkMessage>&);
+    ParseFrom(ILinkSession* from, std::span<const byte_t> buf, std::optional<LinkMessage>& out);
     AbstractRouter* router;
-
-    struct msg_holder_t;
-
-    std::unique_ptr<msg_holder_t> holder;
   };
 }  // namespace llarp
