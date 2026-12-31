@@ -15,11 +15,11 @@ namespace llarp::iwp
       uint64_t msgid,
       ILinkSession::Message_t msg,
       llarp_time_t now,
-      ILinkSession::DeliveryWaiter* waiter,
+      ILinkSession::DeliveryResolver* resolver,
       uint16_t priority)
       : m_Data{std::move(msg)}
       , m_MsgID{msgid}
-      , m_Waiter{waiter}
+      , m_Resolver{resolver}
       , m_LastFlush{now}
       , m_StartedAt{now}
       , m_ResendPriority{priority}
@@ -45,9 +45,9 @@ namespace llarp::iwp
   void
   OutboundMessage::Completed()
   {
-    if (auto* waiter = std::exchange(m_Waiter, nullptr))
+    if (auto* resolver = std::exchange(m_Resolver, nullptr))
     {
-      waiter->Resolve(ILinkSession::DeliveryStatus::eDeliverySuccess);
+      resolver->Resolve(ILinkSession::DeliveryStatus::eDeliverySuccess);
     }
   }
 
@@ -155,9 +155,9 @@ namespace llarp::iwp
   void
   OutboundMessage::InformTimeout()
   {
-    if (auto* waiter = std::exchange(m_Waiter, nullptr))
+    if (auto* resolver = std::exchange(m_Resolver, nullptr))
     {
-      waiter->Resolve(ILinkSession::DeliveryStatus::eDeliveryTimeout);
+      resolver->Resolve(ILinkSession::DeliveryStatus::eDeliveryTimeout);
     }
   }
 

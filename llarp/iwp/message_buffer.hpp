@@ -39,13 +39,13 @@ namespace llarp::iwp
         uint64_t msgid,
         ILinkSession::Message_t data,
         llarp_time_t now,
-        ILinkSession::DeliveryWaiter* waiter,
+        ILinkSession::DeliveryResolver* resolver,
         uint16_t priority);
 
     ILinkSession::Message_t m_Data;
     uint64_t m_MsgID = 0;
     std::bitset<MAX_LINK_MSG_SIZE / FragmentSize> m_Acks;
-    ILinkSession::DeliveryWaiter* m_Waiter = nullptr;
+    ILinkSession::DeliveryResolver* m_Resolver = nullptr;
     llarp_time_t m_LastFlush = 0s;
     llarp_time_t m_LastNACK = 0s;
     ShortHash m_Digest;

@@ -46,10 +46,36 @@ namespace llarp::iwp
   class DecryptWorker;
   struct LinkLayer;
 
+  struct HashRequest
+  {
+    uint64_t msgid = 0;
+    ILinkSession::Message_t data;
+  };
+
+  struct HashedMessage
+  {
+    uint64_t msgid = 0;
+    ShortHash digest{};
+  };
+
+  struct VerifyRequest
+  {
+    uint64_t msgid = 0;
+    ILinkSession::Message_t data;
+    ShortHash expected{};
+  };
+
+  struct VerifiedMessage
+  {
+    uint64_t msgid = 0;
+    ILinkSession::Message_t data;
+  };
+
   struct Session : ILinkSession, std::enable_shared_from_this<Session>
   {
     friend EncryptWorker;
     friend DecryptWorker;
+    friend struct LinkLayer;
     friend struct SessionTestPeer;
     using Time_t = std::chrono::milliseconds;
 
@@ -203,6 +229,12 @@ namespace llarp::iwp
     void
     QueueHashedMessage(OutboundMessage& msg);
 
+    void
+    OnMessagesHashed(std::span<const HashedMessage> msgs);
+
+    void
+    OnMessagesVerified(std::vector<VerifiedMessage> msgs);
+
     struct PlaintextEvent_t
     {
       uint64_t seq = 0;
@@ -235,6 +267,7 @@ namespace llarp::iwp
 
     /// parent link layer
     LinkLayer* const m_Parent;
+    const uint64_t m_CompletionKey;
     const llarp_time_t m_CreatedAt;
     std::atomic<llarp_time_t::rep> m_LastTX{0};
     llarp_time_t m_LastRX = 0s;
@@ -257,21 +290,7 @@ namespace llarp::iwp
       std::atomic<uint64_t> totalRetransmitsTX{0};
 
       SessionStats
-      Snapshot() const noexcept
-      {
-        return SessionStats{
-            .currentRateRX = currentRateRX.load(std::memory_order_relaxed),
-            .currentRateTX = currentRateTX.load(std::memory_order_relaxed),
-            .totalPacketsRX = totalPacketsRX.load(std::memory_order_relaxed),
-            .totalAckedTX = totalAckedTX.load(std::memory_order_relaxed),
-            .totalDroppedTX = totalDroppedTX.load(std::memory_order_relaxed),
-            .totalDroppedRX = totalDroppedRX.load(std::memory_order_relaxed),
-            .totalDroppedTXPackets = totalDroppedTXPackets.load(std::memory_order_relaxed),
-            .totalDroppedRXPackets = totalDroppedRXPackets.load(std::memory_order_relaxed),
-            .totalInFlightTX = totalInFlightTX.load(std::memory_order_relaxed),
-            .totalRetransmitsTX = totalRetransmitsTX.load(std::memory_order_relaxed),
-        };
-      }
+      Snapshot() const noexcept;
     };
 
     AtomicSessionStats m_Stats;
@@ -366,7 +385,7 @@ namespace llarp::iwp
 
     template <typename Iter_t>
     void
-    maybe_queue_verify(Iter_t itr);
+    maybe_queue_verify(Iter_t itr, std::vector<VerifyRequest>& pendingVerify);
 
     runtime::Task<bool>
     HandleGotIntro(Packet_t pkt);
@@ -374,7 +393,7 @@ namespace llarp::iwp
     runtime::Task<bool>
     HandleGotIntroAck(Packet_t pkt);
 
-    bool
+    runtime::Task<bool>
     HandleCreateSessionRequest(Packet_t pkt);
 
     void
@@ -382,6 +401,9 @@ namespace llarp::iwp
 
     bool
     DecryptMessageInPlace(Packet_t& pkt);
+
+    bool
+    DecryptMessageInPlace(Packet_t& pkt, const SharedSecret& key, llarp_time_t now);
 
     bool
     DecryptMessageInPlace(Packet_t& pkt, llarp_time_t now);
@@ -405,10 +427,14 @@ namespace llarp::iwp
     SendOurLIMDetached();
 
     void
-    HandleXMIT(Packet_t&& msg, bool pre_verified, llarp_time_t now);
+    HandleXMIT(
+        Packet_t&& msg,
+        bool pre_verified,
+        llarp_time_t now,
+        std::vector<VerifyRequest>& pendingVerify);
 
     void
-    HandleDATA(const Packet_t& msg, llarp_time_t now);
+    HandleDATA(const Packet_t& msg, llarp_time_t now, std::vector<VerifyRequest>& pendingVerify);
 
     void
     HandleACKS(const Packet_t& msg, llarp_time_t now);

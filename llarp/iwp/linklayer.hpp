@@ -8,20 +8,23 @@
 #include <llarp/iwp/hasher.hpp>
 #include <llarp/iwp/session.hpp>
 #include <llarp/util/rotating_bloom_filter.hpp>
+#include <llarp/util/thread/ordered_completion_queue.hpp>
 
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
 #include <unordered_set>
+#include <vector>
 
 namespace llarp::iwp
 {
   struct Session;
 
-  struct LinkLayer final : public ILinkLayer
+  struct LinkLayer final : public ILinkLayer, public std::enable_shared_from_this<LinkLayer>
   {
     friend struct LinkLayerTestPeer;
 
@@ -73,6 +76,46 @@ namespace llarp::iwp
     void
     TriggerHashing(std::shared_ptr<Session> s);
 
+    uint64_t
+    AllocateSessionKey() noexcept;
+
+    void
+    EraseSessionCrypto(uint64_t key);
+
+    struct HashedMessageBatchEvent
+    {
+      std::weak_ptr<Session> session;
+      std::vector<HashedMessage> msgs;
+    };
+
+    struct VerifiedMessageBatchEvent
+    {
+      std::weak_ptr<Session> session;
+      std::vector<VerifiedMessage> msgs;
+    };
+
+    void
+    SubmitHash(std::shared_ptr<Session> session, uint64_t key, std::vector<HashRequest> requests);
+
+    void
+    SubmitVerify(
+        std::shared_ptr<Session> session, uint64_t key, std::vector<VerifyRequest> requests);
+
+    void
+    SubmitEncrypt(
+        std::shared_ptr<Session> session,
+        uint64_t key,
+        SharedSecret sessionKey,
+        std::vector<ILinkSession::Packet_t> pkts);
+
+    void
+    SubmitDecrypt(
+        std::shared_ptr<Session> session,
+        uint64_t key,
+        SharedSecret sessionKey,
+        std::vector<ILinkSession::Packet_t> pkts,
+        llarp_time_t now);
+
     bool
     AllowIntro(const SockAddr& from, llarp_time_t now) noexcept;
 
@@ -103,6 +146,27 @@ namespace llarp::iwp
 
     runtime::Task<void>
     FlushHashing();
+
+    void
+    TriggerOrderedCryptoFlush();
+
+    runtime::Task<void>
+    FlushOrderedCrypto();
+
+    runtime::Task<void>
+    RetryOrderedCryptoAfter(llarp_time_t delay);
+
+    struct EncryptedBatchEvent
+    {
+      std::weak_ptr<Session> session;
+      std::vector<ILinkSession::Packet_t> pkts;
+    };
+
+    struct DecryptedBatchEvent
+    {
+      std::weak_ptr<Session> session;
+      std::vector<Session::PlaintextEvent_t> events;
+    };
 
     /// Multi-bucket intro replay filter parameters (~128 KiB fixed across 16 buckets:
     /// 16 * 2 * 512 * 8 B; m = 512 * 64 = 32,768 bits/gen, k = 7):
@@ -147,15 +211,26 @@ namespace llarp::iwp
     thread::Queue<std::weak_ptr<Session>> m_PlaintextReady{4096};
     std::unordered_set<std::shared_ptr<Session>, SessionAddrHash> m_CollectHash;
 
+    struct CryptoPipeline
+    {
+      std::atomic<uint64_t> nextSessionKey{1};
+      uint64_t nextPlaintextSeq{0};
+      std::atomic<bool> flushScheduled{false};
+      std::atomic<bool> dirty{false};
+      bool retryArmed{false};
+      thread::KeyedOrderedCompletionQueue<uint64_t, HashedMessageBatchEvent> hash;
+      thread::KeyedOrderedCompletionQueue<uint64_t, VerifiedMessageBatchEvent> verify;
+      thread::KeyedOrderedCompletionQueue<uint64_t, EncryptedBatchEvent> encrypt;
+      thread::KeyedOrderedCompletionQueue<uint64_t, DecryptedBatchEvent> decrypt;
+    };
+
+    CryptoPipeline m_Crypto;
+
     std::atomic<bool> m_PlaintextScheduled{false};
     std::atomic<bool> m_PlaintextDirty{false};
     std::atomic<bool> m_PlaintextOverflow{false};
     std::atomic<bool> m_HashingScheduled{false};
     const bool m_Inbound;
-    AlignedBuffer<16> m_IntroReplayKey{};
-    AlignedBuffer<sizeof(uint64_t)> m_IntroBucketSalt{};
-    std::optional<AlignedBuffer<sizeof(uint64_t)>> m_PrevIntroBucketSalt;
-    std::optional<llarp_time_t> m_IntroBucketSaltLastRotate;
     static constexpr llarp_time_t IntroRateWindow = 60s;
     static constexpr size_t IntroRateNumBuckets = 4096;
 
@@ -166,19 +241,28 @@ namespace llarp::iwp
       std::optional<llarp_time_t> lastRotate;
     };
 
+    struct IntroReplayState
+    {
+      AlignedBuffer<16> key{};
+      AlignedBuffer<sizeof(uint64_t)> bucketSalt{};
+      std::optional<AlignedBuffer<sizeof(uint64_t)>> prevBucketSalt;
+      std::optional<llarp_time_t> bucketSaltLastRotate;
+      std::array<IntroRateBucket, IntroRateNumBuckets> rateBuckets{};
+      std::array<util::RotatingBloomFilter, IntroReplayNumBuckets> replayBuckets = []() {
+        return []<size_t... Is>(std::index_sequence<Is...>) {
+          return std::array<util::RotatingBloomFilter, IntroReplayNumBuckets>{
+              ((void)Is,
+               util::RotatingBloomFilter{
+                   IntroReplayRotateInterval,
+                   IntroReplayNumWords,
+                   IntroReplayNumHashes,
+                   IntroReplayMaxItems})...};
+        }(std::make_index_sequence<IntroReplayNumBuckets>{});
+      }();
+    };
+
+    IntroReplayState m_IntroReplay;
     const size_t m_MaxIntrosPerMinute;
-    std::array<IntroRateBucket, IntroRateNumBuckets> m_IntroRateBuckets{};
-    std::array<util::RotatingBloomFilter, IntroReplayNumBuckets> m_IntroReplayBuckets = []() {
-      return []<size_t... Is>(std::index_sequence<Is...>) {
-        return std::array<util::RotatingBloomFilter, IntroReplayNumBuckets>{
-            ((void)Is,
-             util::RotatingBloomFilter{
-                 IntroReplayRotateInterval,
-                 IntroReplayNumWords,
-                 IntroReplayNumHashes,
-                 IntroReplayMaxItems})...};
-      }(std::make_index_sequence<IntroReplayNumBuckets>{});
-    }();
 
     std::shared_ptr<Session>
     SessionForAddr(const SockAddr& addr) const;

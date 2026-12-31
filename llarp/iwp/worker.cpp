@@ -127,61 +127,63 @@ namespace llarp::iwp
     {
       if (session->m_DeferredUDPCount.load(std::memory_order_acquire) == 0)
       {
-        if (auto maybe_fd = session->m_Parent->GetUDPFD())
+        std::array<std::span<const byte_t>, detail::udp_sendmmsg_batch_size> stack_spans;
+        size_t total_sent = 0;
+        bool had_error = false;
+        bool would_block = false;
+        bool unavailable = false;
+        while (total_sent < pkts.size())
         {
-          std::array<std::span<const byte_t>, detail::udp_sendmmsg_batch_size> stack_spans;
-          size_t total_sent = 0;
-          bool had_error = false;
-          bool would_block = false;
-          while (total_sent < pkts.size())
+          const size_t chunk = std::min(pkts.size() - total_sent, detail::udp_sendmmsg_batch_size);
+          for (size_t i = 0; i < chunk; ++i)
+            stack_spans[i] = pkts[total_sent + i];
+          const auto maybe_res = session->m_Parent->TrySendUDPMMsg(
+              session->m_RemoteAddr,
+              std::span<const std::span<const byte_t>>{stack_spans.data(), chunk});
+          if (not maybe_res)
           {
-            const size_t chunk =
-                std::min(pkts.size() - total_sent, detail::udp_sendmmsg_batch_size);
-            for (size_t i = 0; i < chunk; ++i)
-              stack_spans[i] = pkts[total_sent + i];
-            const auto res = detail::udp_sendmmsg(
-                *maybe_fd,
-                session->m_RemoteAddr,
-                std::span<const std::span<const byte_t>>{stack_spans.data(), chunk});
-            total_sent += res.sent;
-            if (res.error)
-            {
-              had_error = true;
-              break;
-            }
-            if (res.would_block)
-            {
-              would_block = true;
-              break;
-            }
+            unavailable = true;
+            break;
           }
-          if (had_error)
+          const auto res = *maybe_res;
+          total_sent += res.sent;
+          if (res.error)
           {
-            // Count 1 dropped TX batch in totalDroppedTX to stay consistent with message-level
-            // accounting in Session, while tracking exact UDP packet drops in
-            // totalDroppedTXPackets.
-            session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
-            session->m_Stats.totalDroppedTXPackets.fetch_add(
-                pkts.size(), std::memory_order_relaxed);
-            session->MarkBackpressured();
-            log::error(logcat, "could not send udp packets to {}", session->m_RemoteAddr);
-            return;
+            had_error = true;
+            break;
           }
-          if (not would_block)
+          if (res.would_block)
           {
-            session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
-            session->m_TXRate.fetch_add(total_bytes, std::memory_order_relaxed);
-            return;
+            would_block = true;
+            break;
           }
-          if (total_sent > 0)
-          {
-            size_t sent_bytes = 0;
-            for (size_t i = 0; i < total_sent; ++i)
-              sent_bytes += pkts[i].size();
-            session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
-            session->m_TXRate.fetch_add(sent_bytes, std::memory_order_relaxed);
-            pkts.erase(pkts.begin(), pkts.begin() + static_cast<std::ptrdiff_t>(total_sent));
-          }
+        }
+        if (had_error)
+        {
+          // Count 1 dropped TX batch in totalDroppedTX to stay consistent with message-level
+          // accounting in Session, while tracking exact UDP packet drops in
+          // totalDroppedTXPackets.
+          session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
+          session->m_Stats.totalDroppedTXPackets.fetch_add(
+              pkts.size() - total_sent, std::memory_order_relaxed);
+          session->MarkBackpressured();
+          log::error(logcat, "could not send udp packets to {}", session->m_RemoteAddr);
+          return;
+        }
+        if (not would_block and not unavailable)
+        {
+          session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
+          session->m_TXRate.fetch_add(total_bytes, std::memory_order_relaxed);
+          return;
+        }
+        if (total_sent > 0)
+        {
+          size_t sent_bytes = 0;
+          for (size_t i = 0; i < total_sent; ++i)
+            sent_bytes += pkts[i].size();
+          session->m_LastTX.store(time_now_ms().count(), std::memory_order_relaxed);
+          session->m_TXRate.fetch_add(sent_bytes, std::memory_order_relaxed);
+          pkts.erase(pkts.begin(), pkts.begin() + static_cast<std::ptrdiff_t>(total_sent));
         }
       }
     }

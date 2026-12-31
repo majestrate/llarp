@@ -5,6 +5,7 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/runtime/task.hpp>
+#include <llarp/runtime/waiter.hpp>
 #include <llarp/util/types.hpp>
 
 #include <coroutine>
@@ -62,14 +63,7 @@ namespace llarp
     virtual runtime::Task<void> Tick(llarp_time_t) = 0;
 
     /// intrusive delivery waiter for coroutine SendMessageBuffer
-    struct DeliveryWaiter
-    {
-      std::coroutine_handle<> handle{};
-      DeliveryStatus status{DeliveryStatus::eDeliveryDropped};
-
-      void
-      Resolve(DeliveryStatus st);
-    };
+    using DeliveryResolver = runtime::Resolver<DeliveryStatus>;
 
     using Packet_t = std::vector<byte_t>;
     using Message_t = std::vector<byte_t>;
@@ -132,10 +126,7 @@ namespace llarp
 
     /// return true if the session identity is bound and ready for link messages
     virtual bool
-    IsReady() const
-    {
-      return IsEstablished();
-    }
+    IsReady() const;
 
     /// return true if this session has timed out
     virtual bool

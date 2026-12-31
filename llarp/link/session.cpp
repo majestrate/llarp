@@ -34,17 +34,15 @@ namespace llarp
     return GetRemoteRC().IsPublicRouter();
   }
 
+  bool
+  ILinkSession::IsReady() const
+  {
+    return IsEstablished();
+  }
+
   void
   ILinkSession::OnLinkEstablished(ILinkLayer*)
   {}
-
-  void
-  ILinkSession::DeliveryWaiter::Resolve(DeliveryStatus st)
-  {
-    status = st;
-    if (auto h = std::exchange(handle, {}))
-      h.resume();
-  }
 
   bool
   ILinkSession::QueueMessageBuffer(Message_t& msg, uint16_t priority)
