@@ -1,11 +1,13 @@
 #pragma once
 
-#include <llarp/handlers/tun.hpp>
-#include <llarp/net/net.hpp>
-#include <llarp/config/config.hpp>
 #include <llarp/service/endpoint.hpp>
 
 #include <unordered_map>
+
+namespace llarp
+{
+  struct Config;
+}  // namespace llarp
 
 namespace llarp::service
 {

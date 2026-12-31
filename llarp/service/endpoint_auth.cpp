@@ -1,4 +1,5 @@
 #include <llarp/service/endpoint_auth.hpp>
+#include <llarp/service/protocol.hpp>
 
 #include <utility>
 

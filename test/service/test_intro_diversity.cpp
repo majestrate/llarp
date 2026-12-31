@@ -5,6 +5,7 @@
 #include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/path/pathbuilder.hpp>
+#include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/service/async_key_exchange.hpp>
 #include <llarp/service/auth.hpp>
 #include <llarp/service/endpoint.hpp>

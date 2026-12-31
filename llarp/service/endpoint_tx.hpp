@@ -1,9 +1,7 @@
 #pragma once
 
-#include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/service/address.hpp>
-#include <llarp/service/convotag.hpp>
 #include <llarp/service/endpoint_types.hpp>
 
 #include <atomic>
@@ -19,8 +17,14 @@ namespace llarp
   struct AbstractRouter;
 }  // namespace llarp
 
+namespace llarp::runtime
+{
+  class Actor;
+}  // namespace llarp::runtime
+
 namespace llarp::service
 {
+  struct ConvoTag;
   /// Owns outbound send queues, per-remote pending traffic buffers, flush coalescing,
   /// DRR drain cursors, and drop accounting for an Endpoint.
   struct EndpointTX

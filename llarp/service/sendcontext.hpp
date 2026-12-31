@@ -1,7 +1,6 @@
 #pragma once
 
 #include <llarp/path/pathset.hpp>
-#include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/runtime/waiter.hpp>
 #include <llarp/service/auth.hpp>
 #include <llarp/service/intro.hpp>
@@ -13,6 +12,11 @@
 
 #include <optional>
 #include <vector>
+
+namespace llarp::routing
+{
+  struct PathTransferMessage;
+}  // namespace llarp::routing
 
 namespace llarp::runtime
 {

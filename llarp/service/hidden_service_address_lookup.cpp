@@ -3,6 +3,7 @@
 #include <llarp/service/hidden_service_address_lookup.hpp>
 
 #include <llarp/dht/messages/findintro.hpp>
+#include <llarp/routing/dht_message.hpp>
 #include <llarp/service/endpoint.hpp>
 #include <utility>
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <llarp/service/address.hpp>
 #include <llarp/service/intro_set.hpp>
 #include <llarp/util/time.hpp>
 
@@ -12,6 +11,7 @@
 
 namespace llarp::service
 {
+  struct Address;
   /// How aggressively to retry publishing an IntroSet on failure.
   inline constexpr auto IntrosetPublishRetryCooldown = 1s;
 

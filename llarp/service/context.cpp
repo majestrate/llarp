@@ -1,6 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/context.hpp>
 
+#include <llarp/config/config.hpp>
 #include <llarp/handlers/null.hpp>
 #include <llarp/handlers/tun.hpp>
 #include <llarp/nodedb.hpp>

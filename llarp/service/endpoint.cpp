@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/config/config.hpp>
+#include <llarp/config/key_manager.hpp>
 #include <llarp/exit/session.hpp>
 #include <llarp/service/endpoint.hpp>
 #include <llarp/service/endpoint_util.hpp>

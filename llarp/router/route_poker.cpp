@@ -5,7 +5,9 @@
 #include <llarp/link/server.hpp>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/service/context.hpp>
+#include <llarp/config/config.hpp>
 #include <llarp/dns/platform.hpp>
+#include <llarp/dns/server.hpp>
 #include <unordered_set>
 
 namespace llarp

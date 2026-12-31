@@ -1,12 +1,12 @@
 #pragma once
 
+#include <llarp/crypto/types.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/path/path_types.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/service/convotag.hpp>
-#include <llarp/service/protocol.hpp>
 #include <llarp/util/thread/ordered_completion_queue.hpp>
 #include <llarp/util/types.hpp>
 
@@ -18,6 +18,8 @@
 
 namespace llarp::service
 {
+  struct ProtocolMessage;
+
   struct OrderedRecvBatch
   {
     path::Path_ptr fromPath;

@@ -1,7 +1,5 @@
 #pragma once
 
-#include <llarp/dht/messages/gotintro.hpp>
-#include <llarp/dht/messages/gotname.hpp>
 #include <llarp/service/address.hpp>
 #include <llarp/service/endpoint_types.hpp>
 #include <llarp/util/decaying_hashset.hpp>
@@ -10,6 +8,12 @@
 #include <cstdint>
 #include <memory>
 #include <string_view>
+
+namespace llarp::dht
+{
+  struct GotIntroMessage;
+  struct GotNameMessage;
+}  // namespace llarp::dht
 
 namespace llarp::service
 {

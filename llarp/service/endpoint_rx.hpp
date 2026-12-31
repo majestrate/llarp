@@ -1,7 +1,5 @@
 #pragma once
 
-#include <llarp/runtime/actor.hpp>
-#include <llarp/service/convotag.hpp>
 #include <llarp/service/endpoint_types.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/util/thread/queue.hpp>
@@ -15,8 +13,14 @@
 #include <string_view>
 #include <vector>
 
+namespace llarp::runtime
+{
+  class Actor;
+}  // namespace llarp::runtime
+
 namespace llarp::service
 {
+  struct ConvoTag;
   /// Owns inbound traffic and received-event queues, drain cursor, and coalesced
   /// flush scheduling for an Endpoint.
   struct EndpointRX

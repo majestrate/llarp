@@ -1,6 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/identity.hpp>
 
+#include <llarp/config/key_manager.hpp>
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/serialize.hpp>
 #include <llarp/util/file.hpp>

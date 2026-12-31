@@ -2,6 +2,7 @@
 
 #include <llarp/path/path.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
+#include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/util/fair_queue.hpp>
 #include <llarp/util/logging.hpp>

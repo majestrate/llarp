@@ -3,7 +3,6 @@
 #include <llarp/service/pendingbuffer.hpp>
 #include <llarp/service/router_lookup_job.hpp>
 #include <llarp/service/session.hpp>
-#include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/thread/queue.hpp>
 
 #include <deque>

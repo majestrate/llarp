@@ -7,7 +7,6 @@
 #include <llarp/service/convotag.hpp>
 #include <llarp/service/endpoint_types.hpp>
 #include <llarp/service/info.hpp>
-#include <llarp/service/intro.hpp>
 #include <llarp/service/session.hpp>
 #include <llarp/util/time.hpp>
 #include <llarp/util/types.hpp>
@@ -28,6 +27,8 @@ namespace llarp::runtime
 
 namespace llarp::service
 {
+  struct Introduction;
+
   /// Owns all active conversation tags, outbound/dead/snode sessions, and
   /// in-flight intro auth tags for an Endpoint.
   struct SessionTable

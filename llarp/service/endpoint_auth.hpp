@@ -4,7 +4,6 @@
 #include <llarp/runtime/task.hpp>
 #include <llarp/service/address.hpp>
 #include <llarp/service/auth.hpp>
-#include <llarp/service/protocol.hpp>
 
 #include <memory>
 #include <optional>
@@ -12,6 +11,7 @@
 
 namespace llarp::service
 {
+  struct ProtocolMessage;
   /// Owns per-Endpoint authentication policy and outbound remote AuthInfo tokens.
   struct AuthManager
   {

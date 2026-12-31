@@ -1,5 +1,6 @@
 #include <llarp/service/endpoint_rx.hpp>
 
+#include <llarp/runtime/actor.hpp>
 #include <llarp/runtime/task.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/fair_queue.hpp>

@@ -1,7 +1,6 @@
 #pragma once
 #include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/ev/ev.hpp>
-#include <llarp/net/ip_range_map.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/service/endpoint_auth.hpp>
 #include <llarp/service/endpoint_crypto.hpp>
@@ -19,7 +18,6 @@
 #include <llarp/service/address.hpp>
 #include <llarp/service/handler.hpp>
 #include <llarp/service/identity.hpp>
-#include <llarp/service/pendingbuffer.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/service/sendcontext.hpp>
 #include <llarp/service/protocol_type.hpp>

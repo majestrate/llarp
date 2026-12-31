@@ -1,6 +1,8 @@
 #include <llarp/service/endpoint_intro_lookup.hpp>
 
 #include <llarp/crypto/crypto.hpp>
+#include <llarp/dht/messages/gotintro.hpp>
+#include <llarp/dht/messages/gotname.hpp>
 #include <llarp/service/endpoint_util.hpp>
 #include <llarp/service/intro_set.hpp>
 #include <llarp/service/lookup.hpp>

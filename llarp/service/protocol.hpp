@@ -1,11 +1,9 @@
 #pragma once
 
-#include <llarp/crypto/encrypted.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/dht/message.hpp>
 #include <llarp/routing/message.hpp>
 #include <llarp/service/protocol_type.hpp>
-#include <llarp/service/identity.hpp>
 #include <llarp/service/info.hpp>
 #include <llarp/service/intro.hpp>
 #include <llarp/service/handler.hpp>
@@ -24,6 +22,7 @@ namespace llarp::path
 
 namespace llarp::service
 {
+  struct Identity;
   struct Endpoint;
 
   /// inner message
