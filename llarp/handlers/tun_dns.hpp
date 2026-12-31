@@ -46,7 +46,7 @@ namespace llarp::handlers
         vpn::PacketRouter& packetRouter,
         AbstractRouter* router,
         const EventLoop_ptr& loop,
-        int interfaceIndex);
+        unsigned int interfaceIndex);
 
     void
     Stop();

@@ -200,7 +200,7 @@ namespace llarp::handlers
       vpn::PacketRouter& packetRouter,
       AbstractRouter* router,
       const EventLoop_ptr& loop,
-      int interfaceIndex)
+      unsigned int interfaceIndex)
   {
     std::weak_ptr<TunEndpoint> weakTun = tun;
     if (dnsConfig.m_raw_dns)
