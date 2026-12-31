@@ -2,6 +2,7 @@
 #include <llarp/service/sendcontext.hpp>
 
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/runtime/broadcast.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/util/logging.hpp>
@@ -56,41 +57,38 @@ namespace llarp::service
     auto rttRMS = 0ms;
     size_t num{};
     auto& epActor = m_Endpoint->actor();
-    runtime::Actor* current_actor = &epActor;
     std::vector<size_t> sent_indices;
     sent_indices.reserve(items.size());
     for (size_t i = 0; i < items.size(); ++i)
     {
       auto& [msg, path] = items[i];
       auto& path_actor = path->owningActor();
-      if (&path_actor != current_actor)
-      {
-        if (not co_await path_actor.schedule())
-          co_return;
-        current_actor = &path_actor;
-      }
-      msg->S = path->NextSeqNo();
-      if (co_await path->SendRoutingMessage(*msg, r))
+      bool ran = false;
+      const bool sent = co_await path_actor.invoke([&ran, &msg, &path, r]() -> runtime::Task<bool> {
+        ran = true;
+        msg->S = path->NextSeqNo();
+        co_return co_await path->SendRoutingMessage(*msg, r);
+      });
+      if (not ran)
+        co_return;
+      if (sent)
         sent_indices.push_back(i);
     }
-    if (current_actor != &epActor)
-    {
-      if (not co_await epActor.schedule())
-        co_return;
-    }
-    for (size_t i : sent_indices)
-    {
-      auto& [msg, path] = items[i];
-      m_Endpoint->m_Overhead.RecordOverhead(*msg);
-      lastGoodSend = r->Now();
-      m_Endpoint->ConvoTagTX(msg->T.T);
-      const auto rtt = (path->intro.latency + remoteIntro.latency) * 2;
-      rttRMS += rtt * rtt.count();
-      ++num;
-    }
-    if (num > 0)
-      estimatedRTT =
-          std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
+    co_await epActor.invoke([this, &sent_indices, &items, r, &rttRMS, &num]() {
+      for (size_t i : sent_indices)
+      {
+        auto& [msg, path] = items[i];
+        m_Endpoint->m_Overhead.RecordOverhead(*msg);
+        lastGoodSend = r->Now();
+        m_Endpoint->ConvoTagTX(msg->T.T);
+        const auto rtt = (path->intro.latency + remoteIntro.latency) * 2;
+        rttRMS += rtt * rtt.count();
+        ++num;
+      }
+      if (num > 0)
+        estimatedRTT =
+            std::chrono::milliseconds{static_cast<int64_t>(std::sqrt(rttRMS.count() / num))};
+    });
     (void)selfRef;
     (void)epRef;
   }
@@ -332,10 +330,12 @@ namespace llarp::service
     auto& epActor = m_Endpoint->actor();
     if (auto loop = m_Endpoint->Loop())
       co_await loop->sleep(delay, epActor);
-    if (not epActor.running() or not co_await epActor.schedule())
+    if (not epActor.running())
       co_return;
-    m_OrderedSendRetryArmed = false;
-    FlushOrderedSend();
+    co_await epActor.invoke([this]() {
+      m_OrderedSendRetryArmed = false;
+      FlushOrderedSend();
+    });
   }
 
   runtime::Task<void>
@@ -400,61 +400,43 @@ namespace llarp::service
     (void)epRef;
   }
 
-  bool
-  SendContext::AuthWaiter::await_suspend(std::coroutine_handle<> h)
-  {
-    handle = h;
-    if (owner.m_AuthState == AuthState::None)
-    {
-      if (owner.IntroGenerated())
-      {
-        result = AuthResult{
-            .code = AuthResultCode::eAuthFailed, .reason = "intro already generated without auth"};
-        resolved = true;
-        return false;
-      }
-      // Initiate auth before registering this waiter so a synchronous completion updates
-      // m_AuthState/m_AuthResult without re-entrantly resuming this coroutine frame.
-      owner.AsyncGenIntro(authdata, ProtocolType::Auth);
-      if (owner.m_AuthState == AuthState::Accepted or owner.m_AuthState == AuthState::Rejected)
-      {
-        if (owner.m_AuthResult)
-          result = *owner.m_AuthResult;
-        resolved = true;
-        return false;
-      }
-      if (owner.m_AuthState == AuthState::None)
-      {
-        result = AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "failed to send auth"};
-        resolved = true;
-        return false;
-      }
-    }
-    owner.m_AuthWaiters.push_back(this);
-    return true;
-  }
-
   runtime::Task<AuthResult>
   SendContext::AsyncSendAuth()
   {
-    if (m_AuthState == AuthState::Accepted or m_AuthState == AuthState::Rejected)
-    {
+    auto completedResult = [this]() -> AuthResult {
       if (m_AuthResult)
-        co_return *m_AuthResult;
-      co_return AuthResult{
+        return *m_AuthResult;
+      return AuthResult{
           .code = m_AuthState == AuthState::Accepted ? AuthResultCode::eAuthAccepted
                                                      : AuthResultCode::eAuthRejected,
           .reason = "auth completed"};
-    }
-    if (m_AuthState == AuthState::Pending)
-      co_return co_await AuthWaiter{.owner = *this, .authdata = {}};
-    if (const auto maybe = m_Endpoint->MaybeGetAuthInfoForEndpoint(remoteIdent.Addr()))
+    };
+
+    if (m_AuthState == AuthState::Accepted or m_AuthState == AuthState::Rejected)
+      co_return completedResult();
+
+    if (m_AuthState == AuthState::None)
     {
+      const auto maybe = m_Endpoint->MaybeGetAuthInfoForEndpoint(remoteIdent.Addr());
+      if (not maybe)
+        co_return AuthResult{.code = AuthResultCode::eAuthAccepted, .reason = "no auth needed"};
+      if (IntroGenerated())
+        co_return AuthResult{
+            .code = AuthResultCode::eAuthFailed, .reason = "intro already generated without auth"};
       const std::span<const byte_t> authdata{
           reinterpret_cast<const byte_t*>(maybe->token.data()), maybe->token.size()};
-      co_return co_await AuthWaiter{.owner = *this, .authdata = authdata};
+      // Initiate auth before registering a waiter so a synchronous completion updates
+      // m_AuthState/m_AuthResult without re-entrantly resuming this coroutine frame.
+      AsyncGenIntro(authdata, ProtocolType::Auth);
+      if (m_AuthState == AuthState::Accepted or m_AuthState == AuthState::Rejected)
+        co_return completedResult();
+      if (m_AuthState == AuthState::None)
+        co_return AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "failed to send auth"};
     }
-    co_return AuthResult{AuthResultCode::eAuthAccepted, "no auth needed"};
+
+    co_return co_await runtime::Waiter<AuthResult>{
+        .resolvers = m_AuthResolvers,
+        .resolver = {.status = {.code = AuthResultCode::eAuthFailed, .reason = "unknown reason"}}};
   }
 
   void
@@ -495,7 +477,7 @@ namespace llarp::service
 
   SendContext::~SendContext()
   {
-    if (not m_AuthWaiters.empty())
+    if (not m_AuthResolvers.empty())
       ResolveAuth(AuthResult{.code = AuthResultCode::eAuthFailed, .reason = "context destroyed"});
   }
 
@@ -503,22 +485,6 @@ namespace llarp::service
   SendContext::SelfRef()
   {
     return {};
-  }
-
-  bool
-  SendContext::AuthWaiter::await_ready() const noexcept
-  {
-    return owner.m_AuthState == AuthState::Accepted or owner.m_AuthState == AuthState::Rejected;
-  }
-
-  AuthResult
-  SendContext::AuthWaiter::await_resume() noexcept
-  {
-    if (resolved)
-      return std::move(result);
-    if (owner.m_AuthResult)
-      return *owner.m_AuthResult;
-    return std::move(result);
   }
 
   void
@@ -530,23 +496,14 @@ namespace llarp::service
                                                                    : AuthState::Rejected;
       m_AuthResult = std::move(result);
     }
-    auto waiters = std::move(m_AuthWaiters);
-    m_AuthWaiters.clear();
+    auto resolvers = std::move(m_AuthResolvers);
+    m_AuthResolvers.clear();
     const AuthResult cached = m_AuthResult.value_or(
         AuthResult{
             .code = m_AuthState == AuthState::Accepted ? AuthResultCode::eAuthAccepted
                                                        : AuthResultCode::eAuthRejected,
             .reason = "auth completed"});
-    for (auto* w : waiters)
-    {
-      if (w and not w->resolved)
-      {
-        w->result = cached;
-        w->resolved = true;
-        if (w->handle)
-          w->handle.resume();
-      }
-    }
+    runtime::broadcast(resolvers, cached);
   }
 
   void
@@ -556,18 +513,9 @@ namespace llarp::service
       return;
     m_AuthState = AuthState::None;
     m_AuthResult.reset();
-    auto waiters = std::move(m_AuthWaiters);
-    m_AuthWaiters.clear();
-    for (auto* w : waiters)
-    {
-      if (w and not w->resolved)
-      {
-        w->result = result;
-        w->resolved = true;
-        if (w->handle)
-          w->handle.resume();
-      }
-    }
+    auto resolvers = std::move(m_AuthResolvers);
+    m_AuthResolvers.clear();
+    runtime::broadcast(resolvers, result);
   }
 
   bool

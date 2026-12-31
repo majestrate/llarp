@@ -2,6 +2,7 @@
 
 #include <llarp/path/pathset.hpp>
 #include <llarp/routing/path_transfer_message.hpp>
+#include <llarp/runtime/waiter.hpp>
 #include <llarp/service/auth.hpp>
 #include <llarp/service/intro.hpp>
 #include <llarp/service/protocol.hpp>
@@ -59,27 +60,9 @@ namespace llarp::service
       Rejected,
     };
 
-    struct AuthWaiter
-    {
-      SendContext& owner;
-      std::span<const byte_t> authdata{};
-      AuthResult result{.code = AuthResultCode::eAuthFailed, .reason = "unknown reason"};
-      std::coroutine_handle<> handle{};
-      bool resolved = false;
-
-      bool
-      await_ready() const noexcept;
-
-      bool
-      await_suspend(std::coroutine_handle<> h);
-
-      AuthResult
-      await_resume() noexcept;
-    };
-
     AuthState m_AuthState = AuthState::None;
     std::optional<AuthResult> m_AuthResult;
-    std::vector<AuthWaiter*> m_AuthWaiters;
+    std::vector<runtime::Resolver<AuthResult>*> m_AuthResolvers;
     std::atomic<uint64_t> sequenceNo{0};
     llarp_time_t lastGoodSend = 0s;
     const llarp_time_t createdAt;
@@ -119,7 +102,7 @@ namespace llarp::service
     bool
     AwaitingAuth() const noexcept
     {
-      return m_AuthState == AuthState::Pending or not m_AuthWaiters.empty();
+      return m_AuthState == AuthState::Pending or not m_AuthResolvers.empty();
     }
 
     void

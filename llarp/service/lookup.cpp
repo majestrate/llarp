@@ -86,7 +86,9 @@ namespace llarp::service
       co_await Awaiter{state};
     }
     if (auto* actor = state->actor)
-      co_await actor->schedule();
+      co_await actor->invoke([]() {});
+    if (not state->response)
+      co_return TimeoutResponse();
     co_return std::move(*state->response);
   }
 
@@ -98,10 +100,13 @@ namespace llarp::service
     if (!msg)
       co_return false;
     auto& pathActor = path->owningActor();
-    co_await pathActor.schedule();
-    const bool sent = co_await path->SendRoutingMessage(*msg, r);
-    if (not sent and state->actor)
-      co_await state->actor->schedule();
+    const bool sent = co_await pathActor.invoke(
+        [&]() -> runtime::Task<bool> { co_return co_await path->SendRoutingMessage(*msg, r); });
+    if (not sent)
+    {
+      if (auto* actor = state->actor)
+        co_await actor->invoke([]() {});
+    }
     co_return sent;
   }
 }  // namespace llarp::service

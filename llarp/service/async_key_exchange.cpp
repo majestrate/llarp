@@ -85,13 +85,13 @@ namespace llarp::service
     }
 
     auto& handlerActor = self->handler->actor();
-    if (not co_await handlerActor.schedule())
-      co_return nullptr;
-    // put values
-    self->handler->PutSenderFor(self->msg.tag, self->m_remote, false);
-    self->handler->PutCachedSessionKeyFor(self->msg.tag, self->sharedKey);
-    self->handler->PutIntroFor(self->msg.tag, self->remoteIntro);
-    self->handler->PutReplyIntroFor(self->msg.tag, self->msg.introReply);
-    co_return frame;
+    co_return co_await handlerActor.invoke([&self, &frame]() -> std::shared_ptr<ProtocolFrame> {
+      // put values
+      self->handler->PutSenderFor(self->msg.tag, self->m_remote, false);
+      self->handler->PutCachedSessionKeyFor(self->msg.tag, self->sharedKey);
+      self->handler->PutIntroFor(self->msg.tag, self->remoteIntro);
+      self->handler->PutReplyIntroFor(self->msg.tag, self->msg.introReply);
+      return frame;
+    });
   }
 }  // namespace llarp::service

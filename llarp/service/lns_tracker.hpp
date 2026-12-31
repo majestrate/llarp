@@ -1,61 +1,34 @@
 #pragma once
 
-#include <coroutine>
 #include <optional>
-#include <unordered_map>
-#include <unordered_set>
 #include <string>
-#include <vector>
+#include <variant>
 
-#include <llarp/service/address.hpp>
 #include <llarp/router_id.hpp>
-#include <llarp/encoding/variant.hpp>
+#include <llarp/runtime/single_flight.hpp>
+#include <llarp/runtime/task.hpp>
+#include <llarp/service/address.hpp>
 
 namespace llarp::service
 {
-  struct NameLookupWaiter
-  {
-    std::coroutine_handle<> handle{};
-    std::optional<std::variant<Address, RouterID>> result{};
-  };
+  using NameLookupResolver = runtime::Resolver<std::optional<std::variant<Address, RouterID>>>;
 
-  /// tracks and manages consensus of lns names we fetch from the network
+  /// Coalesces concurrent LNS lookups for the same name and tracks waiting callers.
   class LNSLookupTracker
   {
    public:
     using Addr_t = std::variant<Address, RouterID>;
 
    private:
-    struct LookupInfo
-    {
-      std::unordered_set<Addr_t> m_CurrentValues;
-      std::vector<NameLookupWaiter*> m_Waiters;
-      std::size_t m_ResultsGotten = 0;
-      std::size_t m_ResultsNeeded = 0;
-
-      LookupInfo(std::size_t wantResults, NameLookupWaiter* waiter);
-
-      bool
-      IsDone() const;
-
-      std::optional<Addr_t>
-      FinalResult() const;
-    };
-
-    std::unordered_map<std::string, LookupInfo> m_PendingLookups;
+    runtime::SingleFlight<std::string, std::optional<Addr_t>> m_PendingLookups;
 
    public:
     ~LNSLookupTracker();
 
-    /// register a waiter for an lns name lookup.
-    /// returns true if this caller should dispatch per-peer requests,
-    /// or false if a lookup for `name` is already in flight.
-    bool
-    RegisterWaiter(std::string name, std::size_t numPeers, NameLookupWaiter* waiter);
-
-    /// report one per-peer result for `name` and resume all waiters when consensus completes.
-    void
-    ReportResult(const std::string& name, std::optional<Addr_t> found);
+    /// Return the result for `name`, coalescing concurrent callers so only the
+    /// first caller awaits `lookup` (unstarted tasks for duplicate callers are dropped).
+    runtime::Task<std::optional<Addr_t>>
+    Lookup(std::string name, runtime::Task<std::optional<Addr_t>> lookup);
 
     /// resolve and clear all pending waiters with std::nullopt.
     void
