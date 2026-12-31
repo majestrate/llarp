@@ -115,15 +115,15 @@ namespace llarp::service
     void
     TickOrderedSend();
 
-    path::PathSet& m_PathSet;
-    IDataHandler& m_DataHandler;
-    Endpoint& m_Endpoint;
     std::atomic<uint64_t> sequenceNo{0};
     llarp_time_t lastGoodSend = 0s;
     llarp_time_t estimatedRTT = 0s;
-    thread::Queue<SendEvent_t> m_SendQueue;
 
    private:
+    path::PathSet& m_PathSet;
+    IDataHandler& m_DataHandler;
+    Endpoint& m_Endpoint;
+    thread::Queue<SendEvent_t> m_SendQueue;
     Hooks m_Hooks;
     thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedAckSend;
     thread::OrderedCompletionQueue<std::vector<EncodedSendEvent>> m_OrderedSend;
