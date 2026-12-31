@@ -546,9 +546,9 @@ namespace llarp::service
       // expire convotags
       EndpointUtil::ExpireConvoSessions(now, Sessions());
       m_Crypto.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
-      if (m_Crypto.recv.HasStalledGap())
+      if (m_Crypto.HasStalledRecvGap())
         FlushOrderedRecv();
-      if (m_Crypto.ackSend.HasStalledGap() or m_Crypto.send.HasStalledGap())
+      if (m_Crypto.HasStalledSendGap())
         FlushOrderedSend();
       if (m_PendingTrafficDrops != m_LastLoggedPendingTrafficDrops)
       {
@@ -1551,30 +1551,10 @@ namespace llarp::service
     return true;
   }
 
-  void
-  Endpoint::CryptoPipeline::PruneKeys(const std::function<bool(const ConvoTag&)>& keep)
-  {
-    recv.PruneKeys(keep);
-    ackSend.PruneKeys(keep);
-    send.PruneKeys(keep);
-    std::erase_if(inFlightAckBatches, [&keep](const auto& kv) { return not keep(kv.first); });
-    std::erase_if(inFlightSendBatches, [&keep](const auto& kv) { return not keep(kv.first); });
-  }
-
-  void
-  Endpoint::CryptoPipeline::EraseKey(const ConvoTag& tag)
-  {
-    recv.EraseKey(tag);
-    ackSend.EraseKey(tag);
-    send.EraseKey(tag);
-    inFlightAckBatches.erase(tag);
-    inFlightSendBatches.erase(tag);
-  }
-
   thread::KeyedTicket
   Endpoint::AllocateRecvTicket(const ConvoTag& tag)
   {
-    return m_Crypto.recv.AllocateTicket(tag);
+    return m_Crypto.AllocateRecvTicket(tag);
   }
 
   void
@@ -1585,7 +1565,7 @@ namespace llarp::service
       PathID_t pathid,
       std::vector<std::shared_ptr<ProtocolMessage>> msgs)
   {
-    m_Crypto.recv.Complete(
+    m_Crypto.EnqueueRecv(
         tag,
         std::move(ticket),
         OrderedRecvBatch{
@@ -1596,64 +1576,47 @@ namespace llarp::service
   void
   Endpoint::DropOrderedRecv(const ConvoTag& tag, thread::KeyedTicket ticket)
   {
-    m_Crypto.recv.Drop(tag, ticket, [this]() { TriggerOrderedRecvFlush(); });
+    m_Crypto.DropRecv(tag, ticket, [this]() { TriggerOrderedRecvFlush(); });
   }
 
   void
   Endpoint::TriggerOrderedRecvFlush()
   {
-    if (not m_Actor.running())
-    {
-      m_Crypto.recv.CancelScheduledFlush();
-      return;
-    }
-    m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
-      auto keepalive = weak.lock();
-      if (not keepalive)
-        co_return;
-      self->FlushOrderedRecv();
-    });
+    m_Crypto.TriggerRecvFlush(
+        m_Actor,
+        GetWeak(),
+        [this]() { return Loop(); },
+        [this](OrderedRecvBatch&& batch) {
+          if (not batch.fromPath)
+            return;
+          for (auto& msg_ptr : batch.msgs)
+          {
+            if (not msg_ptr)
+              continue;
+            if (not HandleDataMessage(batch.fromPath, batch.pathid, std::move(msg_ptr)))
+              log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
+          }
+        });
   }
 
   void
   Endpoint::FlushOrderedRecv()
   {
-    const auto deadline = m_Crypto.recv.Drain([this](OrderedRecvBatch&& batch) {
-      if (not batch.fromPath)
-        return;
-      for (auto& msg_ptr : batch.msgs)
-      {
-        if (not msg_ptr)
-          continue;
-        if (not HandleDataMessage(batch.fromPath, batch.pathid, std::move(msg_ptr)))
-          log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
-      }
-    });
-    if (deadline and not m_Crypto.recvRetryArmed and m_Actor.running())
-    {
-      if (auto loop = Loop())
-      {
-        const auto now = decltype(m_Crypto.recv)::Clock::now();
-        const auto delay =
-            *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
-        m_Crypto.recvRetryArmed = true;
-        loop->spawn(RetryOrderedRecvAfter(delay));
-      }
-    }
-  }
-
-  runtime::Task<void>
-  Endpoint::RetryOrderedRecvAfter(llarp_time_t delay)
-  {
-    auto keepalive = GetSelf();
-    if (auto loop = Loop())
-      co_await loop->sleep(delay, m_Actor);
-    if (not m_Actor.running())
-      co_return;
-    co_await m_Actor.invoke([this]() {
-      m_Crypto.recvRetryArmed = false;
-      FlushOrderedRecv();
-    });
+    m_Crypto.FlushRecv(
+        m_Actor,
+        [this]() -> std::shared_ptr<void> { return GetSelf(); },
+        [this]() { return Loop(); },
+        [this](OrderedRecvBatch&& batch) {
+          if (not batch.fromPath)
+            return;
+          for (auto& msg_ptr : batch.msgs)
+          {
+            if (not msg_ptr)
+              continue;
+            if (not HandleDataMessage(batch.fromPath, batch.pathid, std::move(msg_ptr)))
+              log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
+          }
+        });
   }
 
   bool
@@ -2760,17 +2723,14 @@ namespace llarp::service
     static constexpr size_t MaxAckRawBytes = 192;
 
     auto dispatchNextChunk = [&](PendingRemote& item) -> bool {
-      const bool canAck = not item.ackPending.empty()
-          and m_Crypto.inFlightAckBatches[item.tag] < MaxInFlightAckBatchesPerConvo;
-      const bool canData = not item.dataPending.empty()
-          and m_Crypto.inFlightSendBatches[item.tag] < MaxInFlightSendBatchesPerConvo;
+      const bool canAck = not item.ackPending.empty() and m_Crypto.CanSendAck(item.tag);
+      const bool canData = not item.dataPending.empty() and m_Crypto.CanSendData(item.tag);
       if (not canAck and not canData)
         return false;
 
       const bool useAck = canAck;
       auto& src = useAck ? item.ackPending : item.dataPending;
-      auto& inFlight =
-          useAck ? m_Crypto.inFlightAckBatches[item.tag] : m_Crypto.inFlightSendBatches[item.tag];
+      auto& inFlight = m_Crypto.InFlightCount(item.tag, useAck);
 
       std::deque<ProtocolMessage> chunk;
       size_t approx_bytes = 0;
@@ -2803,8 +2763,7 @@ namespace llarp::service
         return false;
 
       ++inFlight;
-      auto ticket = useAck ? m_Crypto.ackSend.AllocateTicket(item.tag)
-                           : m_Crypto.send.AllocateTicket(item.tag);
+      auto ticket = m_Crypto.AllocateSendTicket(item.tag, useAck);
       Loop()->spawn(FlushPendingTrafficBatchAsync(
           GetSelf(),
           std::move(ticket),
@@ -2815,10 +2774,8 @@ namespace llarp::service
           item.tag,
           useAck ? RELAY_ACK_PRIORITY : uint16_t{0},
           useAck));
-      const bool moreAck = not item.ackPending.empty()
-          and m_Crypto.inFlightAckBatches[item.tag] < MaxInFlightAckBatchesPerConvo;
-      const bool moreData = not item.dataPending.empty()
-          and m_Crypto.inFlightSendBatches[item.tag] < MaxInFlightSendBatchesPerConvo;
+      const bool moreAck = not item.ackPending.empty() and m_Crypto.CanSendAck(item.tag);
+      const bool moreData = not item.dataPending.empty() and m_Crypto.CanSendData(item.tag);
       return moreAck or moreData;
     };
 
@@ -2845,112 +2802,103 @@ namespace llarp::service
   void
   Endpoint::TriggerOrderedSendFlush()
   {
-    if (not m_Actor.running())
-    {
-      m_Crypto.ackSend.CancelScheduledFlush();
-      m_Crypto.send.CancelScheduledFlush();
-      return;
-    }
-    m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
-      auto keepalive = weak.lock();
-      if (not keepalive)
-        co_return;
-      self->FlushOrderedSend();
-    });
+    auto* r = Router();
+    m_Crypto.TriggerSendFlush(
+        m_Actor,
+        GetWeak(),
+        [this]() { return Loop(); },
+        [this, r](EncodedSendBatch&& batch) {
+          for (auto& ev : batch.events)
+          {
+            if (not ev.path or not ev.path->IsReady())
+              continue;
+            const auto overhead = ev.overhead;
+            const auto total_size = ev.total_size;
+            const auto tag = ev.tag;
+            const auto priority = ev.priority;
+            const uint64_t rawHash = static_cast<uint64_t>(std::hash<ConvoTag>{}(tag));
+            const uint64_t flowKey = rawHash ? rawHash : uint64_t{1};
+            auto& pathActor = ev.path->owningActor();
+            if (&pathActor == &m_Actor)
+            {
+              if (ev.path->SubmitEncodedUpstream(
+                      std::move(ev.payload), ev.nonce, r, priority, flowKey))
+              {
+                m_Overhead.RecordOverhead(overhead, total_size);
+                ConvoTagTX(tag);
+              }
+            }
+            else
+            {
+              auto path = std::move(ev.path);
+              pathActor.dispatch([p = path,
+                                  payload = std::move(ev.payload),
+                                  nonce = ev.nonce,
+                                  r,
+                                  priority,
+                                  flowKey]() mutable {
+                p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority, flowKey);
+              });
+              m_Overhead.RecordOverhead(overhead, total_size);
+              ConvoTagTX(tag);
+            }
+          }
+        },
+        [this]() {
+          if (not m_state->m_PendingTraffic.empty())
+            TriggerTrafficFlush();
+        });
   }
 
   void
   Endpoint::FlushOrderedSend()
   {
     auto* r = Router();
-    bool freedInFlight = false;
-    auto deliverBatch = [this, r, &freedInFlight](
-                            std::unordered_map<ConvoTag, size_t>& inFlightMap,
-                            EncodedSendBatch&& batch) {
-      if (auto itr = inFlightMap.find(batch.tag); itr != inFlightMap.end())
-      {
-        if (itr->second <= 1)
-          inFlightMap.erase(itr);
-        else
-          --itr->second;
-        freedInFlight = true;
-      }
-      for (auto& ev : batch.events)
-      {
-        if (not ev.path or not ev.path->IsReady())
-          continue;
-        const auto overhead = ev.overhead;
-        const auto total_size = ev.total_size;
-        const auto tag = ev.tag;
-        const auto priority = ev.priority;
-        const uint64_t rawHash = static_cast<uint64_t>(std::hash<ConvoTag>{}(tag));
-        const uint64_t flowKey = rawHash ? rawHash : uint64_t{1};
-        auto& pathActor = ev.path->owningActor();
-        if (&pathActor == &m_Actor)
-        {
-          if (ev.path->SubmitEncodedUpstream(std::move(ev.payload), ev.nonce, r, priority, flowKey))
+    m_Crypto.FlushSend(
+        m_Actor,
+        [this]() -> std::shared_ptr<void> { return GetSelf(); },
+        [this]() { return Loop(); },
+        [this, r](EncodedSendBatch&& batch) {
+          for (auto& ev : batch.events)
           {
-            m_Overhead.RecordOverhead(overhead, total_size);
-            ConvoTagTX(tag);
+            if (not ev.path or not ev.path->IsReady())
+              continue;
+            const auto overhead = ev.overhead;
+            const auto total_size = ev.total_size;
+            const auto tag = ev.tag;
+            const auto priority = ev.priority;
+            const uint64_t rawHash = static_cast<uint64_t>(std::hash<ConvoTag>{}(tag));
+            const uint64_t flowKey = rawHash ? rawHash : uint64_t{1};
+            auto& pathActor = ev.path->owningActor();
+            if (&pathActor == &m_Actor)
+            {
+              if (ev.path->SubmitEncodedUpstream(
+                      std::move(ev.payload), ev.nonce, r, priority, flowKey))
+              {
+                m_Overhead.RecordOverhead(overhead, total_size);
+                ConvoTagTX(tag);
+              }
+            }
+            else
+            {
+              auto path = std::move(ev.path);
+              pathActor.dispatch([p = path,
+                                  payload = std::move(ev.payload),
+                                  nonce = ev.nonce,
+                                  r,
+                                  priority,
+                                  flowKey]() mutable {
+                p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority, flowKey);
+              });
+              m_Overhead.RecordOverhead(overhead, total_size);
+              ConvoTagTX(tag);
+            }
           }
-        }
-        else
-        {
-          auto path = std::move(ev.path);
-          pathActor.dispatch([p = path,
-                              payload = std::move(ev.payload),
-                              nonce = ev.nonce,
-                              r,
-                              priority,
-                              flowKey]() mutable {
-            p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority, flowKey);
-          });
-          m_Overhead.RecordOverhead(overhead, total_size);
-          ConvoTagTX(tag);
-        }
-      }
-    };
-
-    // Drain pure TCP ACK batches ahead of bulk data batches so ACKs never wait behind bulk
-    // encryption completions.
-    const auto ackDeadline = m_Crypto.ackSend.Drain([&](EncodedSendBatch&& batch) {
-      deliverBatch(m_Crypto.inFlightAckBatches, std::move(batch));
-    });
-    const auto dataDeadline = m_Crypto.send.Drain([&](EncodedSendBatch&& batch) {
-      deliverBatch(m_Crypto.inFlightSendBatches, std::move(batch));
-    });
-
-    std::optional<decltype(m_Crypto.send)::TimePoint> deadline = ackDeadline;
-    if (dataDeadline and (not deadline or *dataDeadline < *deadline))
-      deadline = dataDeadline;
-
-    if (freedInFlight and not m_state->m_PendingTraffic.empty())
-      TriggerTrafficFlush();
-    if (deadline and not m_Crypto.sendRetryArmed and m_Actor.running())
-    {
-      if (auto loop = Loop())
-      {
-        const auto now = decltype(m_Crypto.send)::Clock::now();
-        const auto delay =
-            *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
-        m_Crypto.sendRetryArmed = true;
-        loop->spawn(RetryOrderedSendAfter(delay));
-      }
-    }
-  }
-
-  runtime::Task<void>
-  Endpoint::RetryOrderedSendAfter(llarp_time_t delay)
-  {
-    auto keepalive = GetSelf();
-    if (auto loop = Loop())
-      co_await loop->sleep(delay, m_Actor);
-    if (not m_Actor.running())
-      co_return;
-    co_await m_Actor.invoke([this]() {
-      m_Crypto.sendRetryArmed = false;
-      FlushOrderedSend();
-    });
+        },
+        [this]() {
+          if (not m_state->m_PendingTraffic.empty())
+            TriggerTrafficFlush();
+        });
   }
 
   runtime::Task<void>
@@ -3006,11 +2954,11 @@ namespace llarp::service
       ev.priority = priority;
       events.emplace_back(std::move(ev));
     }
-    auto& queue = isAck ? m_Crypto.ackSend : m_Crypto.send;
-    queue.Complete(
+    m_Crypto.CompleteSend(
         tag,
         std::move(ticket),
         EncodedSendBatch{.tag = tag, .events = std::move(events)},
+        isAck,
         [this]() { TriggerOrderedSendFlush(); });
     (void)epRef;
   }

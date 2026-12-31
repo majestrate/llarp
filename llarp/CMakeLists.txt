@@ -311,6 +311,7 @@ add_library(lokinet-service-deprecated-kitchensink
   service/auth.cpp
   service/convotag.cpp
   service/context.cpp
+  service/endpoint_crypto.cpp
   service/endpoint_state.cpp
   service/endpoint_types.cpp
   service/endpoint_util.cpp

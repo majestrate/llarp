@@ -4,7 +4,7 @@
 #include <llarp/net/ip_range_map.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/path/pathbuilder.hpp>
-#include <llarp/util/thread/ordered_completion_queue.hpp>
+#include <llarp/service/endpoint_crypto.hpp>
 
 // --- begin kitchen sink headers ----
 #include <llarp/service/address.hpp>
@@ -526,51 +526,8 @@ namespace llarp::service
     thread::Queue<RecvDataEvent> m_RecvQueue;
 
    private:
-    struct OrderedRecvBatch
-    {
-      path::Path_ptr fromPath;
-      PathID_t pathid;
-      std::vector<std::shared_ptr<ProtocolMessage>> msgs;
-    };
-
-    struct EncodedSendEvent
-    {
-      std::vector<byte_t> payload;
-      TunnelNonce nonce{};
-      path::Path_ptr path;
-      ConvoTag tag{};
-      size_t overhead = 0;
-      size_t total_size = 0;
-      uint16_t priority = 0;
-    };
-
-    struct EncodedSendBatch
-    {
-      ConvoTag tag{};
-      std::vector<EncodedSendEvent> events;
-    };
-
-    static constexpr size_t MaxInFlightSendBatchesPerConvo = 8;
-    static constexpr size_t MaxInFlightAckBatchesPerConvo = 8;
     static constexpr size_t MaxPendingDataPacketsPerRemote = 512;
     static constexpr size_t MaxPendingAckPacketsPerRemote = 256;
-
-    struct CryptoPipeline
-    {
-      thread::KeyedOrderedCompletionQueue<ConvoTag, OrderedRecvBatch> recv;
-      thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> ackSend;
-      thread::KeyedOrderedCompletionQueue<ConvoTag, EncodedSendBatch> send;
-      std::unordered_map<ConvoTag, size_t> inFlightAckBatches;
-      std::unordered_map<ConvoTag, size_t> inFlightSendBatches;
-      bool recvRetryArmed{false};
-      bool sendRetryArmed{false};
-
-      void
-      PruneKeys(const std::function<bool(const ConvoTag&)>& keep);
-
-      void
-      EraseKey(const ConvoTag& tag);
-    };
 
     CryptoPipeline m_Crypto;
     std::unordered_set<ConvoTag> m_InFlightIntroTags;
@@ -636,17 +593,11 @@ namespace llarp::service
     void
     FlushOrderedRecv();
 
-    runtime::Task<void>
-    RetryOrderedRecvAfter(llarp_time_t delay);
-
     void
     TriggerOrderedSendFlush();
 
     void
     FlushOrderedSend();
-
-    runtime::Task<void>
-    RetryOrderedSendAfter(llarp_time_t delay);
 
    protected:
     void
