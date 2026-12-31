@@ -2,7 +2,6 @@
 #include <llarp/config/config.hpp>
 #include <llarp/exit/session.hpp>
 #include <llarp/service/endpoint.hpp>
-#include <llarp/service/endpoint_state.hpp>
 #include <llarp/service/endpoint_util.hpp>
 #include <llarp/service/hidden_service_address_lookup.hpp>
 #include <llarp/service/auth.hpp>
@@ -57,11 +56,7 @@ namespace llarp::service
 
   Endpoint::Endpoint(AbstractRouter* r, Context* parent)
       : path::Builder{r, 3, path::default_len, m_Actor}, context{parent}
-  {
-    m_state = std::make_unique<EndpointState>();
-    m_state->m_Router = r;
-    m_state->m_Name = "endpoint";
-  }
+  {}
 
   size_t
   Endpoint::NextIntroSelectionIndex(const Address& addr, size_t count) const noexcept
@@ -235,7 +230,10 @@ namespace llarp::service
     for (const auto& record : conf.m_SRVRecords)
       m_IntroSet.introSet.SRVs.push_back(record.toTuple());
 
-    return m_state->Configure(conf);
+    if (conf.m_keyfile.has_value())
+      m_Keyfile = conf.m_keyfile->string();
+
+    return true;
   }
 
   void
@@ -570,7 +568,7 @@ namespace llarp::service
   std::string
   Endpoint::Name() const
   {
-    return m_state->m_Name + ":" + m_Identity.pub.Name();
+    return m_Name + ":" + m_Identity.pub.Name();
   }
 
   void
@@ -703,10 +701,9 @@ namespace llarp::service
   bool
   Endpoint::LoadKeyFile()
   {
-    const auto& keyfile = m_state->m_Keyfile;
-    if (!keyfile.empty())
+    if (!m_Keyfile.empty())
     {
-      m_Identity.EnsureKeys(keyfile, Router()->keyManager()->needBackup());
+      m_Identity.EnsureKeys(m_Keyfile, Router()->keyManager()->needBackup());
     }
     else
     {
@@ -727,17 +724,12 @@ namespace llarp::service
     return true;
   }
 
-  // Keep this here (rather than the header) so that we don't need to include endpoint_state.hpp
-  // in endpoint.hpp for the unique_ptr member destructor.
   Endpoint::~Endpoint()
   {
     m_Alive.reset();
-    if (m_state)
-    {
-      m_RouterLookups.CancelAll();
-      m_LNS.CancelAll();
-      m_IntroLookups.Clear();
-    }
+    m_RouterLookups.CancelAll();
+    m_LNS.CancelAll();
+    m_IntroLookups.Clear();
   }
 
   bool
@@ -1976,7 +1968,7 @@ namespace llarp::service
         if (*ptr == m_Identity.pub.Addr())
         {
           ConvoTagTX(tag);
-          m_state->m_Router->TriggerPump();
+          m_router->TriggerPump();
           if (not HandleInboundPacket(tag, pkt, t, 0))
             return false;
           ConvoTagRX(tag);
@@ -2007,7 +1999,7 @@ namespace llarp::service
         if (*ptr == m_Identity.pub.Addr())
         {
           ConvoTagTX(tag);
-          m_state->m_Router->TriggerPump();
+          m_router->TriggerPump();
           if (not HandleInboundPacket(tag, std::span<const byte_t>{pkt}, t, 0))
             return false;
           ConvoTagRX(tag);
@@ -2776,7 +2768,7 @@ namespace llarp::service
   AbstractRouter*
   Endpoint::Router()
   {
-    return m_state->m_Router;
+    return m_router;
   }
 
   const EventLoop_ptr&

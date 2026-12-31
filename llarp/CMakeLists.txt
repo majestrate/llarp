@@ -320,7 +320,6 @@ add_library(lokinet-service-deprecated-kitchensink
   service/endpoint_router_lookup.cpp
   service/endpoint_rx.cpp
   service/endpoint_sessions.cpp
-  service/endpoint_state.cpp
   service/endpoint_tx.cpp
   service/endpoint_types.cpp
   service/endpoint_util.cpp

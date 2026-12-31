@@ -59,7 +59,6 @@ namespace llarp::exit
 namespace llarp::service
 {
   struct Context;
-  struct EndpointState;
   struct OutboundContext;
 
   /// how aggressively should we retry looking up introsets
@@ -542,7 +541,8 @@ namespace llarp::service
     LNSResolver m_LNS;
     RouterLookupState m_RouterLookups;
     IntroLookupState m_IntroLookups;
-    std::unique_ptr<EndpointState> m_state;
+    std::string m_Keyfile;
+    std::string m_Name{"endpoint"};
 
    private:
     void

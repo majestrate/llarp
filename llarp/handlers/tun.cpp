@@ -14,7 +14,6 @@
 #include <llarp/router/route_poker.hpp>
 #include <llarp/service/context.hpp>
 #include <llarp/service/outbound_context.hpp>
-#include <llarp/service/endpoint_state.hpp>
 #include <llarp/service/name.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/nodedb.hpp>

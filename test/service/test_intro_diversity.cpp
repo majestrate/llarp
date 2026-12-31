@@ -8,7 +8,6 @@
 #include <llarp/service/async_key_exchange.hpp>
 #include <llarp/service/auth.hpp>
 #include <llarp/service/endpoint.hpp>
-#include <llarp/service/endpoint_state.hpp>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/fairness_metrics.hpp>
