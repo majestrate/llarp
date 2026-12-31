@@ -16,41 +16,27 @@
 #include <thread>
 #include <vector>
 
-TEST_CASE("schedule throws when the actor was never started", "[actor]")
+TEST_CASE("invoke throws when the actor was never started", "[actor]")
 {
   llarp::runtime::Actor actor;
-  auto task = [](llarp::runtime::Actor& a) -> llarp::runtime::Task<void> {
-    co_await a.schedule();
-  }(actor);
-  auto h = task.release();
-  h.resume();
-  REQUIRE_THROWS_AS(h.promise().rethrow_if_needed(), llarp::runtime::ActorNotRunning);
-  h.destroy();
+  REQUIRE_THROWS_AS(actor.invoke([] {}), llarp::runtime::ActorNotRunning);
 }
 
-TEST_CASE("schedule throws after the actor has stopped", "[actor]")
+TEST_CASE("invoke throws after the actor has stopped", "[actor]")
 {
   llarp::runtime::Actor actor;
   actor.start("test-actor-stop");
   actor.stop();
-  auto task = [](llarp::runtime::Actor& a) -> llarp::runtime::Task<void> {
-    co_await a.schedule();
-  }(actor);
-  auto h = task.release();
-  h.resume();
-  REQUIRE_THROWS_AS(h.promise().rethrow_if_needed(), llarp::runtime::ActorNotRunning);
-  h.destroy();
+  REQUIRE_THROWS_AS(actor.invoke([] {}), llarp::runtime::ActorNotRunning);
 }
 
-TEST_CASE("schedule hops onto the running actor thread", "[actor]")
+TEST_CASE("invoke hops onto the running actor thread", "[actor]")
 {
   llarp::runtime::Actor actor;
-  auto task = [](llarp::runtime::Actor& a) -> llarp::runtime::Task<bool> {
-    if (not co_await a.schedule())
-      co_return false;
-    co_return a.on_actor();
-  }(actor);
+  actor.start("test-actor-invoke");
+  auto task = actor.invoke([&actor] { return actor.on_actor(); });
   REQUIRE(llarp::test::run_on(actor, std::move(task)));
+  actor.stop();
 }
 
 TEST_CASE("make_ready_task and Task::ready avoid coroutine frame allocation", "[task]")
@@ -178,7 +164,7 @@ TEST_CASE("H2: Actor::stop() drain loop catches coroutine exceptions", "[actor]"
       {
         return ThrowingCoro{std::coroutine_handle<promise_type>::from_promise(*this)};
       }
-      std::suspend_always
+      std::suspend_never
       initial_suspend() noexcept
       {
         return {};
@@ -207,11 +193,6 @@ TEST_CASE("H2: Actor::stop() drain loop catches coroutine exceptions", "[actor]"
     }
   };
 
-  auto make_throwing = []() -> ThrowingCoro {
-    throw std::runtime_error{"actor-drain-exception"};
-    co_return;
-  };
-
   llarp::runtime::Actor actor;
   actor.start("test-stop-drain-throw");
 
@@ -224,8 +205,13 @@ TEST_CASE("H2: Actor::stop() drain loop catches coroutine exceptions", "[actor]"
   });
   in_blocker.wait(false, std::memory_order_acquire);
 
+  std::atomic<bool> threw{false};
+  auto make_throwing = [&actor, &threw]() -> ThrowingCoro {
+    co_await actor.defer();
+    threw.store(true, std::memory_order_release);
+    throw std::runtime_error{"actor-drain-exception"};
+  };
   auto throwing = make_throwing();
-  actor.try_post(throwing.h);
 
   std::thread releaser([&release_blocker]() {
     std::this_thread::sleep_for(10ms);
@@ -235,6 +221,7 @@ TEST_CASE("H2: Actor::stop() drain loop catches coroutine exceptions", "[actor]"
 
   REQUIRE_NOTHROW(actor.stop());
   releaser.join();
+  CHECK(threw.load(std::memory_order_acquire));
   CHECK(not actor.running());
 }
 
@@ -389,4 +376,73 @@ TEST_CASE("Actor::stop() drains queued dispatch() tasks without logging ActorNot
   CHECK(drained_ran.load(std::memory_order_relaxed) == 0);
   std::scoped_lock lock{log_mu};
   CHECK(errors.empty());
+}
+
+TEST_CASE("Actor::invoke supports resume_on actor and stopped actors", "[runtime][actor]")
+{
+  llarp::runtime::Actor caller;
+  llarp::runtime::Actor target;
+  caller.start("test-inv-caller");
+  target.start("test-inv-target");
+
+  std::promise<void> done;
+  auto fut = done.get_future();
+
+  bool ran_sync_on_target = false;
+  bool resumed_sync_on_caller = false;
+  bool ran_task_on_target = false;
+  bool resumed_task_on_caller = false;
+  int sync_val = 0;
+  int task_val = 0;
+  int void_ran = 0;
+  bool resumed_void_on_caller = false;
+  bool resumed_task_void_on_caller = false;
+
+  caller.dispatch([&]() -> llarp::runtime::Task<void> {
+    sync_val = co_await target.invoke(caller, [&]() {
+      ran_sync_on_target = target.on_actor();
+      return 21;
+    });
+    resumed_sync_on_caller = caller.on_actor();
+
+    task_val = co_await target.invoke(caller, [&]() -> llarp::runtime::Task<int> {
+      ran_task_on_target = target.on_actor();
+      co_return 42;
+    });
+    resumed_task_on_caller = caller.on_actor();
+
+    co_await target.invoke(caller, [&]() {
+      if (target.on_actor())
+        ++void_ran;
+    });
+    resumed_void_on_caller = caller.on_actor();
+
+    co_await target.invoke(caller, [&]() -> llarp::runtime::Task<void> {
+      if (target.on_actor())
+        ++void_ran;
+      co_return;
+    });
+    resumed_task_void_on_caller = caller.on_actor();
+
+    done.set_value();
+  });
+
+  REQUIRE(fut.wait_for(5s) == std::future_status::ready);
+  CHECK(sync_val == 21);
+  CHECK(ran_sync_on_target);
+  CHECK(resumed_sync_on_caller);
+  CHECK(task_val == 42);
+  CHECK(ran_task_on_target);
+  CHECK(resumed_task_on_caller);
+  CHECK(void_ran == 2);
+  CHECK(resumed_void_on_caller);
+  CHECK(resumed_task_void_on_caller);
+
+  target.stop();
+
+  CHECK_THROWS_AS(target.invoke([&]() { return 123; }), llarp::runtime::ActorNotRunning);
+  CHECK_THROWS_AS(target.invoke(caller, [&]() { return 123; }), llarp::runtime::ActorNotRunning);
+  CHECK_THROWS_AS(caller.invoke(target, [&]() { return 123; }), llarp::runtime::ActorNotRunning);
+
+  caller.stop();
 }
