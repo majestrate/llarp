@@ -13,6 +13,7 @@
 #include <llarp/dht/node.hpp>
 #include <llarp/dht/publishservicejob.hpp>
 #include <llarp/dht/recursiverouterlookup.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
 #include <llarp/dht/serviceaddresslookup.hpp>
 #include <llarp/dht/taglookup.hpp>
 #include <llarp/messages/dht_immediate.hpp>

@@ -5,6 +5,8 @@
 #include <llarp/router/route_poker.hpp>
 #include <llarp/runtime/actor.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_exit.hpp>
+#include <llarp/service/endpoint_sessions.hpp>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/vpn/packet_router.hpp>

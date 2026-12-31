@@ -13,6 +13,7 @@
 #include <llarp/dht/context.hpp>
 #include <llarp/dht/node.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
 #include <llarp/iwp/iwp.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/net/net.hpp>

@@ -13,6 +13,7 @@
 #include <llarp/path/transit_hop.hpp>
 #include <llarp/router/route_poker.hpp>
 #include <llarp/routing/transfer_traffic_message.hpp>
+#include <llarp/service/endpoint_sessions.hpp>
 #include <llarp/service/identity.hpp>
 #include <llarp/vpn/platform.hpp>
 

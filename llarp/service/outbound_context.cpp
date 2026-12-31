@@ -1,6 +1,7 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/service/endpoint_util.hpp>
 #include <llarp/service/protocol_type.hpp>

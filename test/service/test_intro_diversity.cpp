@@ -9,6 +9,9 @@
 #include <llarp/service/async_key_exchange.hpp>
 #include <llarp/service/auth.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_auth.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
+#include <llarp/service/endpoint_sessions.hpp>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/service/outbound_intro_selector.hpp>
 #include <llarp/service/protocol.hpp>
@@ -28,24 +31,6 @@
 #include <vector>
 
 using namespace std::chrono_literals;
-
-namespace llarp::service
-{
-  struct EndpointTestPeer
-  {
-    static bool
-    SendQueueEmpty(Endpoint& ep)
-    {
-      return ep.m_TX.sendQueue.empty();
-    }
-
-    static auto
-    DrainSendQueue(Endpoint& ep)
-    {
-      return ep.m_TX.sendQueue.drain();
-    }
-  };
-}  // namespace llarp::service
 
 namespace
 {
@@ -125,7 +110,7 @@ namespace
     void
     SetAuthPolicy(std::shared_ptr<llarp::service::IAuthPolicy> policy)
     {
-      m_Auth.SetPolicy(std::move(policy));
+      Auth().SetPolicy(std::move(policy));
     }
 
     void
@@ -138,7 +123,7 @@ namespace
     AddRemoteSession(std::shared_ptr<llarp::service::OutboundContext> ctx)
     {
       const auto addr = ctx->Addr();
-      m_Sessions.remoteSessions.emplace(addr, std::move(ctx));
+      SessionState().remoteSessions.emplace(addr, std::move(ctx));
     }
   };
 

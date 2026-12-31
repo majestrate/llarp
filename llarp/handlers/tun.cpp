@@ -4,6 +4,10 @@
 #include <variant>
 #include <llarp/handlers/tun.hpp>
 #include <llarp/handlers/tun_service_adapter.hpp>
+#include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_auth.hpp>
+#include <llarp/service/endpoint_exit.hpp>
+#include <llarp/service/endpoint_introset.hpp>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netdb.h>

@@ -78,7 +78,7 @@ namespace llarp::service
       for (size_t i : sent_indices)
       {
         auto& [msg, path] = items[i];
-        m_Endpoint.m_Overhead.RecordOverhead(*msg);
+        m_Endpoint.RecordOverhead(*msg);
         lastGoodSend = r->Now();
         m_Endpoint.ConvoTagTX(msg->T.T);
         const auto rtt = (path->intro.latency + remoteLatency) * 2;
@@ -279,7 +279,7 @@ namespace llarp::service
       }
       if (submitted)
       {
-        m_Endpoint.m_Overhead.RecordOverhead(overhead, total_size);
+        m_Endpoint.RecordOverhead(overhead, total_size);
         lastGoodSend = r->Now();
         m_Endpoint.ConvoTagTX(tag);
         rttRMS += rtt * rtt.count();

@@ -2,17 +2,7 @@
 #include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/path/path.hpp>
-#include <llarp/service/endpoint_auth.hpp>
-#include <llarp/service/endpoint_crypto.hpp>
-#include <llarp/service/endpoint_exit.hpp>
-#include <llarp/service/endpoint_intro_lookup.hpp>
-#include <llarp/service/endpoint_introset.hpp>
-#include <llarp/service/endpoint_lns.hpp>
-#include <llarp/service/endpoint_path_builder.hpp>
-#include <llarp/service/endpoint_router_lookup.hpp>
-#include <llarp/service/endpoint_rx.hpp>
-#include <llarp/service/endpoint_sessions.hpp>
-#include <llarp/service/endpoint_tx.hpp>
+#include <llarp/runtime/actor.hpp>
 
 // --- begin kitchen sink headers ----
 #include <llarp/service/address.hpp>
@@ -55,9 +45,16 @@ namespace llarp::exit
 
 namespace llarp::service
 {
+  struct AuthManager;
   struct Context;
+  struct Endpoint;
+  struct EndpointPathBuilder;
+  struct EndpointTestPeer;
+  struct ExitMapper;
+  struct IntroSetManager;
   struct OutboundContext;
   struct OutboundTX;
+  struct SessionTable;
 
   /// how aggressively should we retry looking up introsets
   inline constexpr auto IntrosetLookupCooldown = 250ms;
@@ -551,10 +548,15 @@ namespace llarp::service
     ReadyToDoLookup(size_t num_paths) const;
 
    private:
+    struct Impl;
     friend struct EndpointTestPeer;
-    EndpointRX m_RX;
-    EndpointTX m_TX;
-    AbstractRouter& m_router;
+    std::shared_ptr<Impl> m_Impl;
+
+    void
+    RecordOverhead(const routing::PathTransferMessage& msg);
+
+    void
+    RecordOverhead(size_t oh, size_t tot);
 
    protected:
     void
@@ -570,22 +572,6 @@ namespace llarp::service
     const ConvoMap& Sessions() const;
     ConvoMap&       Sessions();
     // clang-format on
-
-   private:
-    CryptoPipeline m_Crypto;
-
-   protected:
-    IDataHandler* m_DataHandler = nullptr;
-    Identity m_Identity;
-    AuthManager m_Auth;
-    ExitMapper m_Exit;
-    IntroSetManager m_IntroSet;
-    SessionTable m_Sessions;
-    LNSResolver m_LNS;
-    RouterLookupState m_RouterLookups;
-    IntroLookupState m_IntroLookups;
-    std::string m_Keyfile;
-    std::string m_Name{"endpoint"};
 
    private:
     void
@@ -615,8 +601,6 @@ namespace llarp::service
         llarp_time_t timeout,
         std::vector<IntroSetLookup>& found);
 
-    std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
-
     void
     TriggerOrderedRecvFlush();
 
@@ -638,12 +622,6 @@ namespace llarp::service
 
     void
     TriggerPumpFlush();
-
-    OverheadStats m_Overhead{};
-    std::atomic<bool> m_PumpFlushScheduled{false};
-    std::atomic<bool> m_PumpFlushDirty{false};
-    mutable runtime::Actor m_Actor;
-    EndpointPathBuilder m_Paths;
 
    public:
     thread::KeyedTicket
@@ -674,5 +652,14 @@ namespace llarp::service
   };
 
   using Endpoint_ptr = std::shared_ptr<Endpoint>;
+
+  struct EndpointTestPeer
+  {
+    static bool
+    SendQueueEmpty(const Endpoint& ep);
+
+    static std::vector<SendEvent_t>
+    DrainSendQueue(Endpoint& ep);
+  };
 
 }  // namespace llarp::service

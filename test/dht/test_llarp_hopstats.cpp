@@ -13,6 +13,7 @@
 #include <llarp/dht/recursiverouterlookup.hpp>
 #include <llarp/dht/relayedrouterlookup.hpp>
 #include <llarp/handlers/null.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
 #include <llarp/messages/dht_immediate.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/messages/relay_commit.hpp>

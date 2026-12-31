@@ -3,6 +3,17 @@
 #include <llarp/config/key_manager.hpp>
 #include <llarp/exit/session.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_auth.hpp>
+#include <llarp/service/endpoint_crypto.hpp>
+#include <llarp/service/endpoint_exit.hpp>
+#include <llarp/service/endpoint_intro_lookup.hpp>
+#include <llarp/service/endpoint_introset.hpp>
+#include <llarp/service/endpoint_lns.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
+#include <llarp/service/endpoint_router_lookup.hpp>
+#include <llarp/service/endpoint_rx.hpp>
+#include <llarp/service/endpoint_sessions.hpp>
+#include <llarp/service/endpoint_tx.hpp>
 #include <llarp/service/endpoint_util.hpp>
 #include <llarp/service/hidden_service_address_lookup.hpp>
 #include <llarp/service/auth.hpp>
@@ -56,71 +67,101 @@ namespace llarp::service
 {
   static auto logcat = log::Cat("endpoint");
 
+  struct Endpoint::Impl
+  {
+    EndpointRX m_RX;
+    EndpointTX m_TX;
+    AbstractRouter& m_router;
+    CryptoPipeline m_Crypto;
+    IDataHandler* m_DataHandler = nullptr;
+    Identity m_Identity;
+    AuthManager m_Auth;
+    ExitMapper m_Exit;
+    IntroSetManager m_IntroSet;
+    SessionTable m_Sessions;
+    LNSResolver m_LNS;
+    RouterLookupState m_RouterLookups;
+    IntroLookupState m_IntroLookups;
+    std::string m_Keyfile;
+    std::string m_Name{"endpoint"};
+    std::shared_ptr<bool> m_Alive{std::make_shared<bool>(true)};
+    OverheadStats m_Overhead{};
+    std::atomic<bool> m_PumpFlushScheduled{false};
+    std::atomic<bool> m_PumpFlushDirty{false};
+    mutable runtime::Actor m_Actor;
+    EndpointPathBuilder m_Paths;
+
+    Impl(Endpoint& owner, AbstractRouter& r)
+        : m_router{r}
+        , m_Paths{
+              &r,
+              m_Actor,
+              3,
+              path::default_len,
+              EndpointPathBuilder::Hooks{
+                  .name = [&owner]() { return owner.Name(); },
+                  .shouldBundleRC = [&owner]() { return owner.ShouldBundleRC(); },
+                  .snodeBlacklist = [&owner]() { return owner.SnodeBlacklist(); },
+                  .onIntroPathDied =
+                      [&owner, this]() {
+                        m_Actor.dispatch([weak = owner.GetWeak(), this]() -> runtime::Task<void> {
+                          if (auto k = weak.lock())
+                            co_await m_Paths.RebuildIntroPaths(1);
+                        });
+                        owner.RegenAndPublishIntroSet();
+                      },
+                  .shouldPublishDescriptors =
+                      [&owner](llarp_time_t now) { return owner.ShouldPublishDescriptors(now); },
+                  .publishIntroSet =
+                      [&owner](const EncryptedIntroSet& introset, AbstractRouter* router) {
+                        return owner.PublishIntroSet(introset, router);
+                      },
+                  .blacklistSNode =
+                      [&owner](const RouterID& snode) { owner.BlacklistSNode(snode); },
+                  .onGotIntro =
+                      [&owner](std::shared_ptr<const dht::GotIntroMessage> msg) {
+                        return owner.HandleGotIntroMessage(std::move(msg));
+                      },
+                  .onGotRouter =
+                      [&owner](std::shared_ptr<const dht::GotRouterMessage> msg) {
+                        return owner.HandleGotRouterMessage(std::move(msg));
+                      },
+                  .onGotName =
+                      [&owner](std::shared_ptr<const dht::GotNameMessage> msg) {
+                        return owner.HandleGotNameMessage(std::move(msg));
+                      },
+                  .onHSFrame =
+                      [&owner](path::Path_ptr p, ProtocolFrame&& frame) {
+                        return owner.HandlePathHiddenServiceFrame(std::move(p), std::move(frame));
+                      },
+                  .onHSFrameFast =
+                      [&owner](path::Path_ptr p, ProtocolFrame&& frame) {
+                        return owner.HandlePathHiddenServiceFrameFast(
+                            std::move(p), std::move(frame));
+                      },
+                  .onSendPacketToRemote = [&owner](
+                                              std::span<const byte_t> pkt,
+                                              ProtocolType t) { owner.SendPacketToRemote(pkt, t); },
+                  .getSelf = [&owner]() { return owner.GetSelf(); },
+                  .getWeak = [&owner]() { return owner.GetWeak(); },
+              }}
+    {}
+  };
+
   Endpoint::Endpoint(AbstractRouter* r, Context* parent)
-      : context{parent}
-      , m_router{*r}
-      , m_Paths{
-            r,
-            m_Actor,
-            3,
-            path::default_len,
-            EndpointPathBuilder::Hooks{
-                .name = [this]() { return Name(); },
-                .shouldBundleRC = [this]() { return ShouldBundleRC(); },
-                .snodeBlacklist = [this]() { return SnodeBlacklist(); },
-                .onIntroPathDied =
-                    [this]() {
-                      m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
-                        if (auto k = weak.lock())
-                          co_await self->m_Paths.RebuildIntroPaths(1);
-                      });
-                      RegenAndPublishIntroSet();
-                    },
-                .shouldPublishDescriptors =
-                    [this](llarp_time_t now) { return ShouldPublishDescriptors(now); },
-                .publishIntroSet =
-                    [this](const EncryptedIntroSet& introset, AbstractRouter* router) {
-                      return PublishIntroSet(introset, router);
-                    },
-                .blacklistSNode = [this](const RouterID& snode) { BlacklistSNode(snode); },
-                .onGotIntro =
-                    [this](std::shared_ptr<const dht::GotIntroMessage> msg) {
-                      return HandleGotIntroMessage(std::move(msg));
-                    },
-                .onGotRouter =
-                    [this](std::shared_ptr<const dht::GotRouterMessage> msg) {
-                      return HandleGotRouterMessage(std::move(msg));
-                    },
-                .onGotName =
-                    [this](std::shared_ptr<const dht::GotNameMessage> msg) {
-                      return HandleGotNameMessage(std::move(msg));
-                    },
-                .onHSFrame =
-                    [this](path::Path_ptr p, ProtocolFrame&& frame) {
-                      return HandlePathHiddenServiceFrame(std::move(p), std::move(frame));
-                    },
-                .onHSFrameFast =
-                    [this](path::Path_ptr p, ProtocolFrame&& frame) {
-                      return HandlePathHiddenServiceFrameFast(std::move(p), std::move(frame));
-                    },
-                .onSendPacketToRemote = [this](
-                                            std::span<const byte_t> pkt,
-                                            ProtocolType t) { SendPacketToRemote(pkt, t); },
-                .getSelf = [this]() { return GetSelf(); },
-                .getWeak = [this]() { return GetWeak(); },
-            }}
+      : context{parent}, m_Impl{std::make_shared<Impl>(*this, *r)}
   {}
 
   EndpointPathBuilder&
   Endpoint::Paths()
   {
-    return m_Paths;
+    return m_Impl->m_Paths;
   }
 
   const EndpointPathBuilder&
   Endpoint::Paths() const
   {
-    return m_Paths;
+    return m_Impl->m_Paths;
   }
 
   path::PathSet_ptr
@@ -129,43 +170,43 @@ namespace llarp::service
     auto owner = GetOwnerSelf();
     if (not owner)
       return nullptr;
-    return std::shared_ptr<path::PathSet>{std::move(owner), &m_Paths};
+    return std::shared_ptr<path::PathSet>{std::move(owner), &m_Impl->m_Paths};
   }
 
   AuthManager&
   Endpoint::Auth()
   {
-    return m_Auth;
+    return m_Impl->m_Auth;
   }
 
   ExitMapper&
   Endpoint::Exit()
   {
-    return m_Exit;
+    return m_Impl->m_Exit;
   }
 
   const ExitMapper&
   Endpoint::Exit() const
   {
-    return m_Exit;
+    return m_Impl->m_Exit;
   }
 
   IntroSetManager&
   Endpoint::IntroSetState()
   {
-    return m_IntroSet;
+    return m_Impl->m_IntroSet;
   }
 
   SessionTable&
   Endpoint::SessionState()
   {
-    return m_Sessions;
+    return m_Impl->m_Sessions;
   }
 
   const SessionTable&
   Endpoint::SessionState() const
   {
-    return m_Sessions;
+    return m_Impl->m_Sessions;
   }
 
   bool
@@ -225,25 +266,25 @@ namespace llarp::service
   bool
   Endpoint::ShouldRemove() const
   {
-    return m_Paths.ShouldRemove();
+    return m_Impl->m_Paths.ShouldRemove();
   }
 
   llarp_time_t
   Endpoint::Now() const
   {
-    return m_Paths.Now();
+    return m_Impl->m_Paths.Now();
   }
 
   size_t
   Endpoint::NextIntroSelectionIndex(const Address& addr, size_t count) const noexcept
   {
-    return m_IntroSet.NextSelectionIndex(addr, count);
+    return m_Impl->m_IntroSet.NextSelectionIndex(addr, count);
   }
 
   std::weak_ptr<bool>
   Endpoint::AliveToken() const
   {
-    return m_Alive;
+    return m_Impl->m_Alive;
   }
 
   bool
@@ -285,7 +326,7 @@ namespace llarp::service
   const Identity&
   Endpoint::GetIdentity() const
   {
-    return m_Identity;
+    return m_Impl->m_Identity;
   }
 
   bool
@@ -311,25 +352,26 @@ namespace llarp::service
   runtime::Actor&
   Endpoint::actor()
   {
-    return m_Actor;
+    return m_Impl->m_Actor;
   }
 
   runtime::Actor*
   Endpoint::owningActor()
   {
-    return &m_Actor;
+    return &m_Impl->m_Actor;
   }
 
   void
   Endpoint::TriggerRecvFlush()
   {
-    m_RX.TriggerRecvFlush(m_Actor, GetWeak(), [this]() { FlushRecvData(); });
+    m_Impl->m_RX.TriggerRecvFlush(m_Impl->m_Actor, GetWeak(), [this]() { FlushRecvData(); });
   }
 
   void
   Endpoint::TriggerTrafficFlush()
   {
-    m_TX.TriggerTrafficFlush(m_Actor, GetWeak(), [this]() { FlushPendingTraffic(); });
+    m_Impl->m_TX.TriggerTrafficFlush(
+        m_Impl->m_Actor, GetWeak(), [this]() { FlushPendingTraffic(); });
   }
 
   void
@@ -341,26 +383,26 @@ namespace llarp::service
   void
   Endpoint::TriggerPumpFlush()
   {
-    if (not m_Actor.running())
+    if (not m_Impl->m_Actor.running())
       return;
-    m_PumpFlushDirty.store(true, std::memory_order_seq_cst);
-    if (not m_PumpFlushScheduled.exchange(true, std::memory_order_seq_cst))
+    m_Impl->m_PumpFlushDirty.store(true, std::memory_order_seq_cst);
+    if (not m_Impl->m_PumpFlushScheduled.exchange(true, std::memory_order_seq_cst))
     {
-      m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
+      m_Impl->m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
         auto keepalive = weak.lock();
         if (not keepalive)
           co_return;
-        if (not co_await self->m_Actor.defer())
+        if (not co_await self->m_Impl->m_Actor.defer())
         {
-          self->m_PumpFlushScheduled.store(false, std::memory_order_seq_cst);
+          self->m_Impl->m_PumpFlushScheduled.store(false, std::memory_order_seq_cst);
           co_return;
         }
-        while (self->m_PumpFlushDirty.exchange(false, std::memory_order_seq_cst))
+        while (self->m_Impl->m_PumpFlushDirty.exchange(false, std::memory_order_seq_cst))
         {
           try
           {
             co_await self->Pump(self->Router()->Now());
-            if (not co_await self->m_Actor.invoke([] { return true; }))
+            if (not co_await self->m_Impl->m_Actor.invoke([] { return true; }))
               break;
           }
           catch (const runtime::ActorNotRunning&)
@@ -368,8 +410,9 @@ namespace llarp::service
             break;
           }
         }
-        self->m_PumpFlushScheduled.store(false, std::memory_order_seq_cst);
-        if (self->m_PumpFlushDirty.load(std::memory_order_seq_cst) and self->m_Actor.running())
+        self->m_Impl->m_PumpFlushScheduled.store(false, std::memory_order_seq_cst);
+        if (self->m_Impl->m_PumpFlushDirty.load(std::memory_order_seq_cst)
+            and self->m_Impl->m_Actor.running())
           self->TriggerPumpFlush();
       });
     }
@@ -378,10 +421,10 @@ namespace llarp::service
   bool
   Endpoint::Configure(const NetworkConfig& conf, [[maybe_unused]] const DnsConfig& dnsConf)
   {
-    m_Paths.Configure(conf);
+    m_Impl->m_Paths.Configure(conf);
 
-    m_Exit.enabled = conf.m_AllowExit;
-    m_Exit.snodeBlacklist = conf.m_snodeBlacklist;
+    m_Impl->m_Exit.enabled = conf.m_AllowExit;
+    m_Impl->m_Exit.snodeBlacklist = conf.m_snodeBlacklist;
 
     conf.m_ExitMap.ForEachEntry(
         [&](const IPRange& range, const service::Address& addr) { MapExitRange(range, addr); });
@@ -396,14 +439,14 @@ namespace llarp::service
       const auto itr = conf.m_LNSExitAuths.find(name);
       if (itr != conf.m_LNSExitAuths.end())
         auth = itr->second;
-      m_LNS.startupMappings[name] = std::make_pair(range, auth);
+      m_Impl->m_LNS.startupMappings[name] = std::make_pair(range, auth);
     });
 
     for (const auto& record : conf.m_SRVRecords)
-      m_IntroSet.introSet.SRVs.push_back(record.toTuple());
+      m_Impl->m_IntroSet.introSet.SRVs.push_back(record.toTuple());
 
     if (conf.m_keyfile.has_value())
-      m_Keyfile = conf.m_keyfile->string();
+      m_Impl->m_Keyfile = conf.m_keyfile->string();
 
     return true;
   }
@@ -413,7 +456,7 @@ namespace llarp::service
   {
     const auto now = llarp::time_now_ms();
     std::set<Introduction, CompareIntroTimestamp> intros;
-    if (const auto maybe = m_Paths.GetCurrentIntroductionsWithFilter(
+    if (const auto maybe = m_Impl->m_Paths.GetCurrentIntroductionsWithFilter(
             [now](const service::Introduction& intro) -> bool {
               return not intro.ExpiresSoon(now, path::intro_stale_threshold);
             }))
@@ -427,9 +470,9 @@ namespace llarp::service
           "could not publish descriptors for endpoint {} because we couldn't get enough valid "
           "introductions",
           Name());
-      m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
+      m_Impl->m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
         if (auto k = weak.lock())
-          co_await self->m_Paths.BuildOne(self->m_Paths.GetRoles());
+          co_await self->m_Impl->m_Paths.BuildOne(self->m_Impl->m_Paths.GetRoles());
       });
       return;
     }
@@ -449,7 +492,7 @@ namespace llarp::service
       }
 
       // exit related stuffo
-      if (m_Exit.enabled)
+      if (m_Impl->m_Exit.enabled)
       {
         introSet().supportedProtocols.push_back(ProtocolType::Exit);
         introSet().exitTrafficPolicy = GetExitPolicy();
@@ -460,7 +503,7 @@ namespace llarp::service
     introSet().intros.clear();
     for (auto& intro : intros)
     {
-      if (introSet().intros.size() < m_Paths.numDesiredPaths)
+      if (introSet().intros.size() < m_Impl->m_Paths.numDesiredPaths)
         introSet().intros.emplace_back(std::move(intro));
     }
     if (introSet().intros.empty())
@@ -468,14 +511,14 @@ namespace llarp::service
       log::warning(logcat, "not enough intros to publish introset for {}", Name());
       if (ShouldBuildMore(now))
       {
-        m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
+        m_Impl->m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
           if (auto k = weak.lock())
-            co_await self->m_Paths.RebuildIntroPaths(1);
+            co_await self->m_Impl->m_Paths.RebuildIntroPaths(1);
         });
       }
       return;
     }
-    auto maybe = m_Identity.EncryptAndSignIntroSet(introSet(), now);
+    auto maybe = m_Impl->m_Identity.EncryptAndSignIntroSet(introSet(), now);
     if (not maybe)
     {
       log::warning(logcat, "failed to generate introset for endpoint {}", Name());
@@ -505,7 +548,7 @@ namespace llarp::service
   std::optional<std::variant<Address, RouterID>>
   Endpoint::GetEndpointWithConvoTag(ConvoTag tag) const
   {
-    return m_Sessions.GetEndpointWithConvoTag(tag);
+    return m_Impl->m_Sessions.GetEndpointWithConvoTag(tag);
   }
 
   runtime::Task<std::pair<bool, std::string>>
@@ -515,7 +558,7 @@ namespace llarp::service
     if (ranges.empty())
       co_return {false, "no ranges provided"};
 
-    auto maybe_addr = co_await m_Actor.invoke(
+    auto maybe_addr = co_await m_Impl->m_Actor.invoke(
         [this, &name]() -> runtime::Task<std::optional<std::variant<Address, RouterID>>> {
           co_return co_await LookupNameAsync(name);
         });
@@ -526,8 +569,8 @@ namespace llarp::service
     {
       Address addr{*addr_ptr};
 
-      auto* ctx =
-          co_await m_Actor.invoke([this, &addr, &token]() -> runtime::Task<OutboundContext*> {
+      auto* ctx = co_await m_Impl->m_Actor.invoke(
+          [this, &addr, &token]() -> runtime::Task<OutboundContext*> {
             SetAuthInfoForEndpoint(addr, AuthInfo{token});
             MarkAddressOutbound(addr);
             co_return co_await EnsurePathToService(addr, PathAlignmentTimeout());
@@ -537,7 +580,7 @@ namespace llarp::service
         co_return {false, fmt::format("could not establish flow to {}", name)};
 
       auto maybe_result =
-          co_await m_Actor.invoke([ctx]() -> runtime::Task<std::optional<AuthResult>> {
+          co_await m_Impl->m_Actor.invoke([ctx]() -> runtime::Task<std::optional<AuthResult>> {
             co_return co_await ctx->AsyncSendAuth();
           });
       if (not maybe_result)
@@ -548,11 +591,11 @@ namespace llarp::service
         co_return {false, std::move(result.reason)};
 
       bool mapped = false;
-      co_await m_Actor.invoke([this, &ranges, &addr, &mapped]() -> runtime::Task<void> {
+      co_await m_Impl->m_Actor.invoke([this, &ranges, &addr, &mapped]() -> runtime::Task<void> {
         for (const auto& range : ranges)
           MapExitRange(range, addr);
 
-        if (auto poker = m_router.routePoker())
+        if (auto poker = m_Impl->m_router.routePoker())
           co_await poker->Up();
         mapped = true;
       });
@@ -568,25 +611,25 @@ namespace llarp::service
   Endpoint::LookupServiceAsync(std::string name, std::string service)
   {
     auto self = GetSelf();
-    auto maybe_addr = co_await m_Actor.invoke(
+    auto maybe_addr = co_await m_Impl->m_Actor.invoke(
         [this, &name]() -> runtime::Task<std::optional<std::variant<Address, RouterID>>> {
           co_return co_await LookupNameAsync(name);
         });
     if (not maybe_addr)
       co_return {};
 
-    auto maybe_tag =
-        co_await m_Actor.invoke([this, &maybe_addr]() -> runtime::Task<std::optional<ConvoTag>> {
+    auto maybe_tag = co_await m_Impl->m_Actor.invoke(
+        [this, &maybe_addr]() -> runtime::Task<std::optional<ConvoTag>> {
           co_return co_await EnsurePathTo(*maybe_addr, PathAlignmentTimeout());
         });
     if (not maybe_tag)
       co_return {};
 
-    co_return co_await m_Actor.invoke(
+    co_return co_await m_Impl->m_Actor.invoke(
         [this, &maybe_addr, &service]() -> runtime::Task<std::vector<dns::SRVData>> {
           if (auto* addr = std::get_if<Address>(&*maybe_addr))
           {
-            const auto& container = m_Sessions.remoteSessions;
+            const auto& container = m_Impl->m_Sessions.remoteSessions;
             if (auto itr = container.find(*addr); itr != container.end())
               co_return itr->second->GetCurrentIntroSet().GetMatchingSRVRecords(service);
             co_return {};
@@ -607,17 +650,17 @@ namespace llarp::service
   {
     auto self = GetSelf();
     auto maybe_addr = co_await LookupNameAsync(name);
-    co_await m_Actor.invoke([this, &maybe_addr, &info, &name]() {
+    co_await m_Impl->m_Actor.invoke([this, &maybe_addr, &info, &name]() {
       if (maybe_addr.has_value())
       {
         const auto& maybe_range = info.first;
         const auto& maybe_auth = info.second;
 
-        m_LNS.startupMappings.erase(name);
+        m_Impl->m_LNS.startupMappings.erase(name);
         if (auto* addr = std::get_if<service::Address>(&*maybe_addr))
         {
           if (maybe_range.has_value())
-            m_Exit.exitMap.Insert(*maybe_range, *addr);
+            m_Impl->m_Exit.exitMap.Insert(*maybe_range, *addr);
           if (maybe_auth.has_value())
             SetAuthInfoForEndpoint(*addr, *maybe_auth);
         }
@@ -629,44 +672,44 @@ namespace llarp::service
   Endpoint::Tick(llarp_time_t)
   {
     auto self = GetSelf();
-    co_await m_Actor.invoke([this]() -> runtime::Task<void> {
+    co_await m_Impl->m_Actor.invoke([this]() -> runtime::Task<void> {
       const auto now = Now();
-      co_await m_Paths.Tick(now);
+      co_await m_Impl->m_Paths.Tick(now);
       // publish descriptors
       if (ShouldPublishDescriptors(now))
       {
         RegenAndPublishIntroSet();
       }
       // decay introset lookup filter
-      m_IntroLookups.Decay(now);
+      m_Impl->m_IntroLookups.Decay(now);
       // expire name cache
-      m_LNS.Decay(now);
+      m_Impl->m_LNS.Decay(now);
       // expire snode sessions
-      co_await EndpointUtil::ExpireSNodeSessions(now, m_Sessions.snodeSessions);
+      co_await EndpointUtil::ExpireSNodeSessions(now, m_Impl->m_Sessions.snodeSessions);
       // expire pending tx
-      m_IntroLookups.Expire(now);
+      m_Impl->m_IntroLookups.Expire(now);
       // expire pending router lookups
-      m_RouterLookups.Expire(now);
+      m_Impl->m_RouterLookups.Expire(now);
 
       // deregister dead sessions
-      EndpointUtil::DeregisterDeadSessions(now, m_Sessions.deadSessions);
+      EndpointUtil::DeregisterDeadSessions(now, m_Impl->m_Sessions.deadSessions);
       // tick remote sessions
       co_await EndpointUtil::TickRemoteSessions(
-          now, m_Sessions.remoteSessions, m_Sessions.deadSessions, Sessions());
+          now, m_Impl->m_Sessions.remoteSessions, m_Impl->m_Sessions.deadSessions, Sessions());
       // expire convotags
       EndpointUtil::ExpireConvoSessions(now, Sessions());
-      m_Crypto.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
-      if (m_Crypto.HasStalledRecvGap())
+      m_Impl->m_Crypto.PruneKeys([this](const ConvoTag& t) { return Sessions().contains(t); });
+      if (m_Impl->m_Crypto.HasStalledRecvGap())
         FlushOrderedRecv();
-      if (m_Crypto.HasStalledSendGap())
+      if (m_Impl->m_Crypto.HasStalledSendGap())
         FlushOrderedSend();
-      m_TX.LogDropStatsIfChanged(Name());
+      m_Impl->m_TX.LogDropStatsIfChanged(Name());
 
-      if (m_Paths.NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
+      if (m_Impl->m_Paths.NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
       {
-        for (const auto& item : m_LNS.startupMappings)
+        for (const auto& item : m_Impl->m_LNS.startupMappings)
         {
-          m_Actor.dispatch(
+          m_Impl->m_Actor.dispatch(
               [weak = GetWeak(), this, name = item.first, info = item.second]()
                   -> runtime::Task<void> {
                 auto keepalive = weak.lock();
@@ -676,10 +719,10 @@ namespace llarp::service
               });
         }
       }
-      if (m_Overhead.ShouldReport())
+      if (m_Impl->m_Overhead.ShouldReport())
       {
-        m_Overhead.Report(Name());
-        m_Overhead.Clear();
+        m_Impl->m_Overhead.Report(Name());
+        m_Impl->m_Overhead.Clear();
       }
     });
   }
@@ -703,88 +746,88 @@ namespace llarp::service
   {
     // stop remote sessions
     log::debug(logcat, "Endpoint stopping remote sessions.");
-    EndpointUtil::StopRemoteSessions(m_Sessions.remoteSessions);
+    EndpointUtil::StopRemoteSessions(m_Impl->m_Sessions.remoteSessions);
     // stop snode sessions
     log::debug(logcat, "Endpoint stopping snode sessions.");
-    EndpointUtil::StopSnodeSessions(m_Sessions.snodeSessions);
+    EndpointUtil::StopSnodeSessions(m_Impl->m_Sessions.snodeSessions);
     // cancel any pending lookup waiters so suspended coroutines do not leak
-    m_RouterLookups.CancelAll();
-    m_LNS.CancelAll();
-    m_IntroLookups.Clear();
+    m_Impl->m_RouterLookups.CancelAll();
+    m_Impl->m_LNS.CancelAll();
+    m_Impl->m_IntroLookups.Clear();
     log::debug(logcat, "Endpoint stopping its path builder.");
-    return m_Paths.Stop();
+    return m_Impl->m_Paths.Stop();
   }
 
   bool
   Endpoint::Stop()
   {
-    if (m_Actor.on_actor())
+    if (m_Impl->m_Actor.on_actor())
       return StopLocal();
-    if (not m_Actor.running())
-      return m_Actor.started() ? false : StopLocal();
+    if (not m_Impl->m_Actor.running())
+      return m_Impl->m_Actor.started() ? false : StopLocal();
 
     auto ftr = std::make_shared<runtime::CompletionFuture>();
-    m_Actor.dispatch(
+    m_Impl->m_Actor.dispatch(
         [this, prom = runtime::CompletionPromise{ftr}]() mutable { prom.finish(StopLocal()); });
     const bool ok = ftr->wait();
-    m_Actor.stop();
+    m_Impl->m_Actor.stop();
     return ok;
   }
 
   uint64_t
   Endpoint::GenTXID()
   {
-    return m_IntroLookups.GenTXID();
+    return m_Impl->m_IntroLookups.GenTXID();
   }
 
   std::string
   Endpoint::Name() const
   {
-    return m_Name + ":" + m_Identity.pub.Name();
+    return m_Impl->m_Name + ":" + m_Impl->m_Identity.pub.Name();
   }
 
   void
   Endpoint::PutLookup(IServiceLookup* lookup, uint64_t txid)
   {
-    m_IntroLookups.PutLookup(lookup, txid);
+    m_Impl->m_IntroLookups.PutLookup(lookup, txid);
   }
 
   bool
   Endpoint::HandleGotIntroMessage(dht::GotIntroMessage_constptr msg)
   {
-    if (not m_Actor.on_actor())
+    if (not m_Impl->m_Actor.on_actor())
     {
-      m_Actor.dispatch([weak = GetWeak(), self = this, m = std::move(msg)] {
+      m_Impl->m_Actor.dispatch([weak = GetWeak(), self = this, m = std::move(msg)] {
         if (auto keepalive = weak.lock())
           self->HandleGotIntroMessage(m);
       });
       return true;
     }
-    return m_IntroLookups.HandleGotIntro(msg, Now(), Name());
+    return m_Impl->m_IntroLookups.HandleGotIntro(msg, Now(), Name());
   }
 
   bool
   Endpoint::HasInboundConvo(const Address& addr) const
   {
-    return m_Sessions.HasInboundConvo(addr);
+    return m_Impl->m_Sessions.HasInboundConvo(addr);
   }
 
   bool
   Endpoint::HasOutboundConvo(const Address& addr) const
   {
-    return m_Sessions.HasOutboundConvo(addr);
+    return m_Impl->m_Sessions.HasOutboundConvo(addr);
   }
 
   bool
   Endpoint::BeginIntroAuth(const ConvoTag& tag)
   {
-    return m_Sessions.BeginIntroAuth(tag);
+    return m_Impl->m_Sessions.BeginIntroAuth(tag);
   }
 
   void
   Endpoint::EndIntroAuth(const ConvoTag& tag)
   {
-    m_Sessions.EndIntroAuth(tag);
+    m_Impl->m_Sessions.EndIntroAuth(tag);
   }
 
   bool
@@ -795,91 +838,92 @@ namespace llarp::service
       const Introduction& replyIntro,
       const SharedSecret& sharedKey)
   {
-    return m_Sessions.InsertSessionIfAbsent(tag, info, inbound, replyIntro, sharedKey, Name());
+    return m_Impl->m_Sessions.InsertSessionIfAbsent(
+        tag, info, inbound, replyIntro, sharedKey, Name());
   }
 
   void
   Endpoint::NotifyVerifiedInboundTraffic(const ConvoTag& tag, const Address& remote)
   {
-    m_Sessions.NotifyVerifiedInboundTraffic(tag, remote, Now());
+    m_Impl->m_Sessions.NotifyVerifiedInboundTraffic(tag, remote, Now());
   }
 
   void
   Endpoint::PutSenderFor(const ConvoTag& tag, const ServiceInfo& info, bool inbound)
   {
-    m_Sessions.PutSenderFor(tag, info, inbound, Name());
+    m_Impl->m_Sessions.PutSenderFor(tag, info, inbound, Name());
   }
 
   bool
   Endpoint::GetSenderFor(const ConvoTag& tag, ServiceInfo& si) const
   {
-    return m_Sessions.GetSenderFor(tag, si);
+    return m_Impl->m_Sessions.GetSenderFor(tag, si);
   }
 
   void
   Endpoint::PutIntroFor(const ConvoTag& tag, const Introduction& intro)
   {
-    m_Sessions.PutIntroFor(tag, intro);
+    m_Impl->m_Sessions.PutIntroFor(tag, intro);
   }
 
   bool
   Endpoint::GetIntroFor(const ConvoTag& tag, Introduction& intro) const
   {
-    return m_Sessions.GetIntroFor(tag, intro);
+    return m_Impl->m_Sessions.GetIntroFor(tag, intro);
   }
 
   void
   Endpoint::PutReplyIntroFor(const ConvoTag& tag, const Introduction& intro)
   {
-    m_Sessions.PutReplyIntroFor(tag, intro);
+    m_Impl->m_Sessions.PutReplyIntroFor(tag, intro);
   }
 
   bool
   Endpoint::GetReplyIntroFor(const ConvoTag& tag, Introduction& intro) const
   {
-    return m_Sessions.GetReplyIntroFor(tag, intro);
+    return m_Impl->m_Sessions.GetReplyIntroFor(tag, intro);
   }
 
   bool
   Endpoint::GetConvoTagsForService(const Address& addr, std::set<ConvoTag>& tags) const
   {
-    return m_Sessions.GetConvoTagsForService(addr, tags);
+    return m_Impl->m_Sessions.GetConvoTagsForService(addr, tags);
   }
 
   bool
   Endpoint::GetCachedSessionKeyFor(const ConvoTag& tag, SharedSecret& secret) const
   {
-    return m_Sessions.GetCachedSessionKeyFor(tag, secret);
+    return m_Impl->m_Sessions.GetCachedSessionKeyFor(tag, secret);
   }
 
   void
   Endpoint::PutCachedSessionKeyFor(const ConvoTag& tag, const SharedSecret& k)
   {
-    m_Sessions.PutCachedSessionKeyFor(tag, k);
+    m_Impl->m_Sessions.PutCachedSessionKeyFor(tag, k);
   }
 
   void
   Endpoint::ConvoTagTX(const ConvoTag& tag)
   {
-    m_Sessions.ConvoTagTX(tag);
+    m_Impl->m_Sessions.ConvoTagTX(tag);
   }
 
   void
   Endpoint::ConvoTagRX(const ConvoTag& tag)
   {
-    m_Sessions.ConvoTagRX(tag);
+    m_Impl->m_Sessions.ConvoTagRX(tag);
   }
 
   bool
   Endpoint::LoadKeyFile()
   {
-    if (!m_Keyfile.empty())
+    if (!m_Impl->m_Keyfile.empty())
     {
-      m_Identity.EnsureKeys(m_Keyfile, Router()->keyManager()->needBackup());
+      m_Impl->m_Identity.EnsureKeys(m_Impl->m_Keyfile, Router()->keyManager()->needBackup());
     }
     else
     {
-      m_Identity.RegenerateKeys();
+      m_Impl->m_Identity.RegenerateKeys();
     }
     return true;
   }
@@ -887,28 +931,28 @@ namespace llarp::service
   bool
   Endpoint::Start()
   {
-    m_Actor.start("llarp-endpoint");
-    // how can I tell if a m_Identity isn't loaded?
-    if (!m_DataHandler)
+    m_Impl->m_Actor.start("llarp-endpoint");
+    // how can I tell if a m_Impl->m_Identity isn't loaded?
+    if (!m_Impl->m_DataHandler)
     {
-      m_DataHandler = this;
+      m_Impl->m_DataHandler = this;
     }
     return true;
   }
 
   Endpoint::~Endpoint()
   {
-    m_Alive.reset();
-    m_RouterLookups.CancelAll();
-    m_LNS.CancelAll();
-    m_IntroLookups.Clear();
+    m_Impl->m_Alive.reset();
+    m_Impl->m_RouterLookups.CancelAll();
+    m_Impl->m_LNS.CancelAll();
+    m_Impl->m_IntroLookups.Clear();
   }
 
   bool
   Endpoint::PublishIntroSet(const EncryptedIntroSet& introset, AbstractRouter* r)
   {
     const auto paths = GetManyPathsWithUniqueEndpoints(
-        &m_Paths,
+        &m_Impl->m_Paths,
         llarp::dht::IntroSetRelayRedundancy,
         dht::Key_t{introset.derivedSigningKey.as_array()});
 
@@ -985,13 +1029,13 @@ namespace llarp::service
     {
       RegenAndPublishIntroSet();
     }
-    else if (m_Paths.NumInStatus(path::ePathEstablished, path::ePathRoleIntro) < 3)
+    else if (m_Impl->m_Paths.NumInStatus(path::ePathEstablished, path::ePathRoleIntro) < 3)
     {
       if (introSet().HasExpiredIntros(now))
       {
-        m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
+        m_Impl->m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
           if (auto k = weak.lock())
-            co_await self->m_Paths.RebuildIntroPaths(1);
+            co_await self->m_Impl->m_Paths.RebuildIntroPaths(1);
         });
       }
     }
@@ -1000,7 +1044,7 @@ namespace llarp::service
   size_t
   Endpoint::UniqueEndpoints() const
   {
-    return m_Sessions.UniqueEndpoints();
+    return m_Impl->m_Sessions.UniqueEndpoints();
   }
 
   constexpr auto PublishIntrosetTimeout = 20s;
@@ -1015,8 +1059,8 @@ namespace llarp::service
     auto* job =
         new PublishIntroSetJob(this, GenTXID(), introset, relayOrder, PublishIntrosetTimeout);
     log::info(logcat, "Publish Introset for {} via endpoint {}", Name(), path->Endpoint());
-    m_IntroSet.RecordPublishAttempt(Now());
-    m_Actor.dispatch(
+    m_Impl->m_IntroSet.RecordPublishAttempt(Now());
+    m_Impl->m_Actor.dispatch(
         [weak_self = GetWeak(),
          self = this,
          lookup = job,
@@ -1037,21 +1081,21 @@ namespace llarp::service
   void
   Endpoint::ResetInternalState()
   {
-    m_Paths.ResetInternalState();
-    m_Sessions.ResetInternalState();
+    m_Impl->m_Paths.ResetInternalState();
+    m_Impl->m_Sessions.ResetInternalState();
   }
 
   bool
   Endpoint::ShouldPublishDescriptors(llarp_time_t now) const
   {
-    return m_IntroSet.ShouldPublish(
-        now, m_Paths.NumInStatus(path::ePathBuilding, path::ePathRoleIntro) > 0);
+    return m_Impl->m_IntroSet.ShouldPublish(
+        now, m_Impl->m_Paths.NumInStatus(path::ePathBuilding, path::ePathRoleIntro) > 0);
   }
 
   void
   Endpoint::IntroSetPublished()
   {
-    m_IntroSet.OnPublished(Now(), Name());
+    m_Impl->m_IntroSet.OnPublished(Now(), Name());
   }
 
   constexpr auto MaxOutboundContextPerRemote = 1;
@@ -1061,7 +1105,7 @@ namespace llarp::service
   {
     const Address addr{introset.addressKeys.Addr()};
 
-    auto& remoteSessions = m_Sessions.remoteSessions;
+    auto& remoteSessions = m_Impl->m_Sessions.remoteSessions;
 
     if (remoteSessions.count(addr) < MaxOutboundContextPerRemote)
     {
@@ -1074,8 +1118,9 @@ namespace llarp::service
   Endpoint::HandleVerifyGotRouter(dht::GotRouterMessage_constptr msg, RouterID id, bool valid)
   {
     auto self = GetSelf();
-    co_await m_Actor.invoke(
-        [this, &id, &valid, &msg]() { m_RouterLookups.ResolveVerified(id, msg->foundRCs, valid); });
+    co_await m_Impl->m_Actor.invoke([this, &id, &valid, &msg]() {
+      m_Impl->m_RouterLookups.ResolveVerified(id, msg->foundRCs, valid);
+    });
   }
 
   runtime::Task<void>
@@ -1099,7 +1144,7 @@ namespace llarp::service
     {
       for (auto& rc : msg->foundRCs)
       {
-        m_Actor.dispatch([weak = GetWeak(), this, rc, msg]() -> runtime::Task<void> {
+        m_Impl->m_Actor.dispatch([weak = GetWeak(), this, rc, msg]() -> runtime::Task<void> {
           auto keepalive = weak.lock();
           if (not keepalive)
             co_return;
@@ -1109,7 +1154,7 @@ namespace llarp::service
     }
     else
     {
-      m_RouterLookups.ResolveEmptyByTxID(msg->txid);
+      m_Impl->m_RouterLookups.ResolveEmptyByTxID(msg->txid);
     }
     return true;
   }
@@ -1157,10 +1202,10 @@ namespace llarp::service
   bool
   Endpoint::HasExit() const
   {
-    if (m_LNS.HasExitMapping())
+    if (m_Impl->m_LNS.HasExitMapping())
       return true;
 
-    return m_Exit.HasMappedExits();
+    return m_Impl->m_Exit.HasMappedExits();
   }
 
   bool
@@ -1248,14 +1293,14 @@ namespace llarp::service
     if (not NameIsValid(name))
       co_return ParseAddress(name);
 
-    co_return co_await m_Actor.invoke(
-        [this, &name]() { return LookupNameOnActor(this, &m_LNS, name); });
+    co_return co_await m_Impl->m_Actor.invoke(
+        [this, &name]() { return LookupNameOnActor(this, &m_Impl->m_LNS, name); });
   }
 
   bool
   Endpoint::HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage> msg)
   {
-    return m_IntroLookups.HandleGotName(msg);
+    return m_Impl->m_IntroLookups.HandleGotName(msg);
   }
 
   void
@@ -1263,7 +1308,7 @@ namespace llarp::service
   {
     if (not router.IsValidIdentity())
       return;
-    if (not m_RouterLookups.ShouldCheckKnown(router))
+    if (not m_Impl->m_RouterLookups.ShouldCheckKnown(router))
       return;
     auto db = Router()->nodedb();
     auto& dbActor = db->actor();
@@ -1286,10 +1331,10 @@ namespace llarp::service
 
     path::Path_ptr path;
     uint64_t txid{};
-    co_await m_Actor.invoke([this, &router, &path, &txid]() {
-      if (m_RouterLookups.HasPending(router))
+    co_await m_Impl->m_Actor.invoke([this, &router, &path, &txid]() {
+      if (m_Impl->m_RouterLookups.HasPending(router))
         return;
-      path = m_Paths.GetEstablishedPathClosestTo(router);
+      path = m_Impl->m_Paths.GetEstablishedPathClosestTo(router);
       if (path)
         txid = GenTXID();
     });
@@ -1300,16 +1345,16 @@ namespace llarp::service
     msg.M.emplace_back(std::make_unique<FindRouterMessage>(txid, router));
     auto& pathActor = path->owningActor();
     const bool sent =
-        co_await pathActor.invoke(m_Actor, [this, &msg, &path]() -> runtime::Task<bool> {
+        co_await pathActor.invoke(m_Impl->m_Actor, [this, &msg, &path]() -> runtime::Task<bool> {
           msg.S = path->NextSeqNo();
           co_return co_await path->SendRoutingMessage(msg, Router());
         });
     if (not sent)
       co_return std::nullopt;
 
-    co_return co_await m_Actor.invoke(
+    co_return co_await m_Impl->m_Actor.invoke(
         [this, &router, &txid]() -> runtime::Task<std::optional<std::vector<RouterContact>>> {
-          if (m_RouterLookups.HasPending(router))
+          if (m_Impl->m_RouterLookups.HasPending(router))
             co_return std::nullopt;
 
           struct RouterLookupAwaiter
@@ -1329,14 +1374,14 @@ namespace llarp::service
             await_suspend(std::coroutine_handle<> h)
             {
               resolver.handle = h;
-              ep->m_RouterLookups.pendingRouters.emplace(
+              ep->m_Impl->m_RouterLookups.pendingRouters.emplace(
                   router,
                   RouterLookupJob{
                       txid,
                       ep->Now(),
                       router,
-                      ep->m_router.nodedb(),
-                      &ep->m_router.logicActor(),
+                      ep->m_Impl->m_router.nodedb(),
+                      &ep->m_Impl->m_router.logicActor(),
                       &resolver});
             }
 
@@ -1354,9 +1399,10 @@ namespace llarp::service
   runtime::Task<bool>
   Endpoint::HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& msg)
   {
-    m_Actor.dispatch([self = GetSelf(), this, p = std::move(p), m = std::move(msg)]() mutable {
-      return HandleHiddenServiceFrame(std::move(p), std::move(m));
-    });
+    m_Impl->m_Actor.dispatch(
+        [self = GetSelf(), this, p = std::move(p), m = std::move(msg)]() mutable {
+          return HandleHiddenServiceFrame(std::move(p), std::move(m));
+        });
     return runtime::make_ready_task(true);
   }
 
@@ -1391,20 +1437,21 @@ namespace llarp::service
   bool
   Endpoint::HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& msg)
   {
-    if (not m_Actor.on_actor())
+    if (not m_Impl->m_Actor.on_actor())
       return false;
     if (TryFastHiddenServiceFrame(p, msg))
       return true;
-    m_Actor.dispatch([self = GetSelf(), this, p = std::move(p), m = std::move(msg)]() mutable {
-      return HandleHiddenServiceFrame(std::move(p), std::move(m));
-    });
+    m_Impl->m_Actor.dispatch(
+        [self = GetSelf(), this, p = std::move(p), m = std::move(msg)]() mutable {
+          return HandleHiddenServiceFrame(std::move(p), std::move(m));
+        });
     return true;
   }
 
   thread::KeyedTicket
   Endpoint::AllocateRecvTicket(const ConvoTag& tag)
   {
-    return m_Crypto.AllocateRecvTicket(tag);
+    return m_Impl->m_Crypto.AllocateRecvTicket(tag);
   }
 
   void
@@ -1415,7 +1462,7 @@ namespace llarp::service
       PathID_t pathid,
       std::vector<std::shared_ptr<ProtocolMessage>> msgs)
   {
-    m_Crypto.EnqueueRecv(
+    m_Impl->m_Crypto.EnqueueRecv(
         tag,
         std::move(ticket),
         OrderedRecvBatch{
@@ -1426,14 +1473,14 @@ namespace llarp::service
   void
   Endpoint::DropOrderedRecv(const ConvoTag& tag, thread::KeyedTicket ticket)
   {
-    m_Crypto.DropRecv(tag, ticket, [this]() { TriggerOrderedRecvFlush(); });
+    m_Impl->m_Crypto.DropRecv(tag, ticket, [this]() { TriggerOrderedRecvFlush(); });
   }
 
   void
   Endpoint::TriggerOrderedRecvFlush()
   {
-    m_Crypto.TriggerRecvFlush(
-        m_Actor,
+    m_Impl->m_Crypto.TriggerRecvFlush(
+        m_Impl->m_Actor,
         GetWeak(),
         [this]() { return Loop(); },
         [this](OrderedRecvBatch&& batch) {
@@ -1452,8 +1499,8 @@ namespace llarp::service
   void
   Endpoint::FlushOrderedRecv()
   {
-    m_Crypto.FlushRecv(
-        m_Actor,
+    m_Impl->m_Crypto.FlushRecv(
+        m_Impl->m_Actor,
         [this]() -> std::shared_ptr<void> { return GetSelf(); },
         [this]() { return Loop(); },
         [this](OrderedRecvBatch&& batch) {
@@ -1472,19 +1519,20 @@ namespace llarp::service
   std::unordered_map<std::string, std::string>
   Endpoint::NotifyParams() const
   {
-    return {{"LOKINET_ADDR", m_Identity.pub.Addr().ToString()}};
+    return {{"LOKINET_ADDR", m_Impl->m_Identity.pub.Addr().ToString()}};
   }
 
   void
   Endpoint::FlushRecvData()
   {
-    m_RX.FlushRecvData();
+    m_Impl->m_RX.FlushRecvData();
   }
 
   void
   Endpoint::QueueRecvData(RecvDataEvent ev)
   {
-    m_RX.QueueRecvData(std::move(ev), m_Actor, GetWeak(), [this]() { FlushRecvData(); });
+    m_Impl->m_RX.QueueRecvData(
+        std::move(ev), m_Impl->m_Actor, GetWeak(), [this]() { FlushRecvData(); });
   }
 
   bool
@@ -1521,7 +1569,7 @@ namespace llarp::service
   EndpointBase::AddressVariant_t
   Endpoint::LocalAddress() const
   {
-    return m_Identity.pub.Addr();
+    return m_Impl->m_Identity.pub.Addr();
   }
 
   std::optional<EndpointBase::SendStat>
@@ -1539,7 +1587,7 @@ namespace llarp::service
     {
       remote.insert(item.second.remote.Addr());
     }
-    for (const auto& item : m_Sessions.snodeSessions)
+    for (const auto& item : m_Impl->m_Sessions.snodeSessions)
     {
       remote.insert(item.first);
     }
@@ -1557,7 +1605,7 @@ namespace llarp::service
   Endpoint::ProcessDataMessage(std::shared_ptr<ProtocolMessage> msg)
   {
     if ((msg->proto == ProtocolType::Exit
-         && (m_Exit.enabled || m_Exit.ContainsExit(msg->sender.Addr())))
+         && (m_Impl->m_Exit.enabled || m_Impl->m_Exit.ContainsExit(msg->sender.Addr())))
         || msg->proto == ProtocolType::TrafficV4 || msg->proto == ProtocolType::TrafficV6)
     {
       if (IsTunnelECNMarked(msg->tunnel_flags))
@@ -1570,7 +1618,7 @@ namespace llarp::service
         msg->payload = ip.steal();
         msg->tunnel_flags = 0;
       }
-      if (m_Actor.on_actor() and m_RX.inboundTrafficQueue.empty())
+      if (m_Impl->m_Actor.on_actor() and m_Impl->m_RX.inboundTrafficQueue.empty())
       {
         if (HandleInboundPacket(msg->tag, std::move(msg->payload), msg->proto, msg->seqno))
           ConvoTagRX(msg->tag);
@@ -1578,7 +1626,7 @@ namespace llarp::service
           log::warning(logcat, "Failed to handle inbound message");
         return true;
       }
-      m_RX.inboundTrafficQueue.tryPushBack(std::move(msg));
+      m_Impl->m_RX.inboundTrafficQueue.tryPushBack(std::move(msg));
       TriggerPumpFlush();
       return true;
     }
@@ -1594,14 +1642,14 @@ namespace llarp::service
   runtime::Task<std::optional<AuthResult>>
   Endpoint::AsyncProcessAuthMessage(std::shared_ptr<ProtocolMessage> msg)
   {
-    return m_Auth.ProcessAuthMessage(std::move(msg), Router()->loop());
+    return m_Impl->m_Auth.ProcessAuthMessage(std::move(msg), Router()->loop());
   }
 
   void
   Endpoint::SendAuthResult(path::Path_ptr path, PathID_t replyPath, ConvoTag tag, AuthResult result)
   {
     // not applicable because we are not an exit or don't have an endpoint auth policy
-    if ((not m_Exit.enabled) or not m_Auth.HasPolicy())
+    if ((not m_Impl->m_Exit.enabled) or not m_Impl->m_Auth.HasPolicy())
       return;
     ProtocolFrame f{};
     f.R = AuthResultCodeAsInt(result.code);
@@ -1616,21 +1664,21 @@ namespace llarp::service
       reason.resize(result.reason.size());
       std::ranges::copy(result.reason, reason.data());
       msg.PutBuffer(reason);
-      msg.proto = m_Auth.HasPolicy() ? ProtocolType::Auth : ProtocolType::Control;
+      msg.proto = m_Impl->m_Auth.HasPolicy() ? ProtocolType::Auth : ProtocolType::Control;
 
       if (not GetReplyIntroFor(tag, msg.introReply))
       {
         log::error(logcat, "Failed to send auth reply: no reply intro");
         return;
       }
-      msg.sender = m_Identity.pub;
+      msg.sender = m_Impl->m_Identity.pub;
       SharedSecret sessionKey{};
       if (not GetCachedSessionKeyFor(tag, sessionKey))
       {
         log::error(logcat, "failed to send auth reply: no cached session key");
         return;
       }
-      if (not f.EncryptAndSign(msg, sessionKey, m_Identity))
+      if (not f.EncryptAndSign(msg, sessionKey, m_Impl->m_Identity))
       {
         log::error(logcat, "Failed to encrypt and sign auth reply");
         return;
@@ -1638,21 +1686,21 @@ namespace llarp::service
     }
     else
     {
-      if (not f.Sign(m_Identity))
+      if (not f.Sign(m_Impl->m_Identity))
       {
         log::error(logcat, "failed to sign auth reply result");
         return;
       }
     }
-    m_TX.sendQueue.tryPushBack(
+    m_Impl->m_TX.sendQueue.tryPushBack(
         SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, replyPath), std::move(path)});
   }
 
   void
   Endpoint::RemoveConvoTag(const ConvoTag& t)
   {
-    m_Sessions.RemoveConvoTag(t);
-    m_Crypto.EraseKey(t);
+    m_Impl->m_Sessions.RemoveConvoTag(t);
+    m_Impl->m_Crypto.EraseKey(t);
   }
 
   void
@@ -1664,12 +1712,12 @@ namespace llarp::service
     f.R = 1;
     f.T = tag;
     f.F = p->intro.pathID;
-    if (not f.Sign(m_Identity))
+    if (not f.Sign(m_Impl->m_Identity))
     {
       log::error(logcat, "failed to sign reset convotag T={}", tag);
       return;
     }
-    m_TX.sendQueue.tryPushBack(
+    m_Impl->m_TX.sendQueue.tryPushBack(
         SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, from), std::move(p)});
   }
 
@@ -1685,7 +1733,7 @@ namespace llarp::service
   Endpoint::HandleHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame frame)
   {
     auto self = GetSelf();
-    co_await m_Actor.invoke([this, &frame, &p]() -> runtime::Task<void> {
+    co_await m_Impl->m_Actor.invoke([this, &frame, &p]() -> runtime::Task<void> {
       if (frame.R)
       {
         // handle discard
@@ -1700,7 +1748,8 @@ namespace llarp::service
         RemoveConvoTag(frame.T);
         co_return;
       }
-      if (not co_await frame.AsyncDecryptAndVerify(Router()->loop(), p, m_Identity, this, false))
+      if (not co_await frame.AsyncDecryptAndVerify(
+              Router()->loop(), p, m_Impl->m_Identity, this, false))
       {
         if (not frame.T.IsZero() and not HasConvoTag(frame.T))
           SendResetConvoTag(frame.T, std::move(p), frame.F);
@@ -1721,7 +1770,7 @@ namespace llarp::service
     const auto now = Router()->Now();
     if (introset)
     {
-      auto& sessions = m_Sessions.remoteSessions;
+      auto& sessions = m_Impl->m_Sessions.remoteSessions;
       auto range = sessions.equal_range(addr);
       auto itr = range.first;
       while (itr != range.second)
@@ -1741,18 +1790,18 @@ namespace llarp::service
           relayOrder);
 
       const auto pendingForAddr = std::ranges::count_if(
-          m_IntroLookups.pendingLookups,
+          m_Impl->m_IntroLookups.pendingLookups,
           [addr](const auto& item) -> bool { return item.second->IsFor(addr); });
 
       // a sibling lookup may already have created a session; do not clear the
       // lookup filter while that handshake is still in progress.
-      if (pendingForAddr == 0 and m_Sessions.remoteSessions.count(addr) == 0)
-        m_IntroLookups.RemoveFilter(addr);
+      if (pendingForAddr == 0 and m_Impl->m_Sessions.remoteSessions.count(addr) == 0)
+        m_Impl->m_IntroLookups.RemoveFilter(addr);
       return false;
     }
     // check for established outbound context
 
-    if (m_Sessions.remoteSessions.count(addr) > 0)
+    if (m_Impl->m_Sessions.remoteSessions.count(addr) > 0)
       return true;
 
     PutNewOutboundContext(*introset, timeLeft);
@@ -1762,13 +1811,13 @@ namespace llarp::service
   void
   Endpoint::MarkAddressOutbound(AddressVariant_t addr)
   {
-    m_Sessions.MarkAddressOutbound(addr);
+    m_Impl->m_Sessions.MarkAddressOutbound(addr);
   }
 
   bool
   Endpoint::WantsOutboundSession(const Address& addr) const
   {
-    return m_Sessions.WantsOutboundSession(addr);
+    return m_Impl->m_Sessions.WantsOutboundSession(addr);
   }
 
   runtime::Task<void>
@@ -1802,7 +1851,7 @@ namespace llarp::service
           thisOrder);
       auto res = co_await job->Run(path, Router());
       bool ran = false;
-      co_await m_Actor.invoke([this, &ran, &res, &found]() {
+      co_await m_Impl->m_Actor.invoke([this, &ran, &res, &found]() {
         ran = true;
         if (not res or not res->introset or res->introset->IsExpired(Now()))
           return;
@@ -1820,14 +1869,14 @@ namespace llarp::service
     std::vector<runtime::Task<void>> lookups;
     auto foundPtr = std::make_shared<std::vector<IntroSetLookup>>();
     bool inserted = false;
-    co_await m_Actor.invoke([this, &remote, &lookups, &foundPtr, &inserted, &timeout]() {
+    co_await m_Impl->m_Actor.invoke([this, &remote, &lookups, &foundPtr, &inserted, &timeout]() {
       static constexpr size_t NumParallelLookups = 2;
       static constexpr size_t RequestsPerLookup = 2;
 
-      const auto paths = GetManyPathsWithUniqueEndpoints(&m_Paths, NumParallelLookups);
+      const auto paths = GetManyPathsWithUniqueEndpoints(&m_Impl->m_Paths, NumParallelLookups);
       if (paths.empty())
         return;
-      if (not m_IntroLookups.InsertFilter(remote))
+      if (not m_Impl->m_IntroLookups.InsertFilter(remote))
         return;
       inserted = true;
 
@@ -1843,10 +1892,10 @@ namespace llarp::service
     });
     if (not inserted)
       co_return {};
-    co_await runtime::gather(m_Actor, std::move(lookups));
-    co_await m_Actor.invoke([this, &foundPtr, &remote]() {
+    co_await runtime::gather(m_Impl->m_Actor, std::move(lookups));
+    co_await m_Impl->m_Actor.invoke([this, &foundPtr, &remote]() {
       if (foundPtr->empty())
-        m_IntroLookups.RemoveFilter(remote);
+        m_Impl->m_IntroLookups.RemoveFilter(remote);
     });
     co_return std::move(*foundPtr);
   }
@@ -1855,7 +1904,7 @@ namespace llarp::service
   Endpoint::EnsurePathToService(Address remote, llarp_time_t timeout)
   {
     auto self = GetSelf();
-    co_return co_await m_Actor.invoke(
+    co_return co_await m_Impl->m_Actor.invoke(
         [this, &remote, &timeout]() -> runtime::Task<OutboundContext*> {
           if (not WantsOutboundSession(remote))
             co_return nullptr;
@@ -1863,7 +1912,7 @@ namespace llarp::service
           const auto deadline = Now() + timeout;
 
           auto readySession = [this, remote]() -> OutboundContext* {
-            auto [first, last] = m_Sessions.remoteSessions.equal_range(remote);
+            auto [first, last] = m_Impl->m_Sessions.remoteSessions.equal_range(remote);
             for (auto itr = first; itr != last; ++itr)
             {
               if (itr->second->ReadyToSend())
@@ -1878,9 +1927,9 @@ namespace llarp::service
               co_return ctx;
 
             const bool hasPending = std::ranges::any_of(
-                m_IntroLookups.pendingLookups,
+                m_Impl->m_IntroLookups.pendingLookups,
                 [remote](const auto& item) { return item.second->IsFor(remote); });
-            const bool hasSession = m_Sessions.remoteSessions.count(remote) > 0;
+            const bool hasSession = m_Impl->m_Sessions.remoteSessions.count(remote) > 0;
             if (not hasPending and not hasSession)
             {
               const auto remaining = deadline > Now() ? deadline - Now() : 0s;
@@ -1888,7 +1937,7 @@ namespace llarp::service
               {
                 auto introsets = co_await SendIntrosetLookups(remote, remaining);
                 bool ran = false;
-                co_await m_Actor.invoke([this, &ran, &introsets, &remote, &remaining]() {
+                co_await m_Impl->m_Actor.invoke([this, &ran, &introsets, &remote, &remaining]() {
                   ran = true;
                   for (auto& lookup : introsets)
                     OnLookup(
@@ -1911,8 +1960,8 @@ namespace llarp::service
               slice = IntrosetLookupCooldown;
             if (slice <= 0s)
               break;
-            co_await Loop()->sleep(slice, m_Actor);
-            if (not m_Actor.on_actor())
+            co_await Loop()->sleep(slice, m_Impl->m_Actor);
+            if (not m_Impl->m_Actor.on_actor())
               co_return nullptr;
           }
 
@@ -1939,11 +1988,11 @@ namespace llarp::service
   {
     auto self = GetSelf();
     std::shared_ptr<exit::BaseSession> session;
-    auto fast = co_await m_Actor.invoke(
+    auto fast = co_await m_Impl->m_Actor.invoke(
         [this,
          &snode,
          &session]() -> std::optional<std::pair<std::shared_ptr<exit::BaseSession>, ConvoTag>> {
-          auto& nodeSessions = m_Sessions.snodeSessions;
+          auto& nodeSessions = m_Impl->m_Sessions.snodeSessions;
 
           if (nodeSessions.count(snode) == 0)
           {
@@ -1979,8 +2028,8 @@ namespace llarp::service
                     }
                     pkt.UpdateIPv4Address(m_Src, m_Dst);
                     /// TODO: V6
-                    auto itr = m_Endpoint->m_Sessions.snodeSessions.find(m_SNode);
-                    if (itr == m_Endpoint->m_Sessions.snodeSessions.end())
+                    auto itr = m_Endpoint->m_Impl->m_Sessions.snodeSessions.find(m_SNode);
+                    if (itr == m_Endpoint->m_Impl->m_Sessions.snodeSessions.end())
                       co_return false;
                     if (const auto maybe = itr->second->CurrentPath())
                     {
@@ -2009,10 +2058,10 @@ namespace llarp::service
                 std::make_shared<SNodePacketSink>(this, snode, src, dst),
                 Router(),
                 1,
-                m_Paths.numHops,
+                m_Impl->m_Paths.numHops,
                 false,
                 this);
-            m_Sessions.snodeSessions[snode] = new_session;
+            m_Impl->m_Sessions.snodeSessions[snode] = new_session;
           }
           EnsureRouterIsKnown(snode);
           auto itr = nodeSessions.find(snode);
@@ -2030,7 +2079,8 @@ namespace llarp::service
 
           if (not session->BuildCooldownHit(Now()))
           {
-            m_Actor.dispatch([session]() -> runtime::Task<void> { co_await session->BuildOne(); });
+            m_Impl->m_Actor.dispatch(
+                [session]() -> runtime::Task<void> { co_await session->BuildOne(); });
           }
           return std::nullopt;
         });
@@ -2040,7 +2090,7 @@ namespace llarp::service
       co_return {nullptr, ConvoTag{}};
 
     auto ready = co_await session->WaitReady();
-    co_return co_await m_Actor.invoke(
+    co_return co_await m_Impl->m_Actor.invoke(
         [&ready]() -> std::pair<std::shared_ptr<exit::BaseSession>, ConvoTag> {
           if (ready)
           {
@@ -2064,10 +2114,10 @@ namespace llarp::service
     {
       if (auto* ptr = std::get_if<Address>(&*maybe))
       {
-        if (*ptr == m_Identity.pub.Addr())
+        if (*ptr == m_Impl->m_Identity.pub.Addr())
         {
           ConvoTagTX(tag);
-          m_router.TriggerPump();
+          m_Impl->m_router.TriggerPump();
           if (not HandleInboundPacket(tag, pkt, t, 0))
             return false;
           ConvoTagRX(tag);
@@ -2095,10 +2145,10 @@ namespace llarp::service
     {
       if (auto* ptr = std::get_if<Address>(&*maybe))
       {
-        if (*ptr == m_Identity.pub.Addr())
+        if (*ptr == m_Impl->m_Identity.pub.Addr())
         {
           ConvoTagTX(tag);
-          m_router.TriggerPump();
+          m_Impl->m_router.TriggerPump();
           if (not HandleInboundPacket(tag, std::span<const byte_t>{pkt}, t, 0))
             return false;
           ConvoTagRX(tag);
@@ -2124,7 +2174,7 @@ namespace llarp::service
   {
     auto self = GetSelf();
     auto [s, tag] = co_await EnsurePathToSNode(addr);
-    co_await m_Actor.invoke([this, &s, &pkt, &t]() {
+    co_await m_Impl->m_Actor.invoke([this, &s, &pkt, &t]() {
       if (s)
       {
         s->SendPacketToRemote(pkt->ConstBuffer(), t);
@@ -2140,7 +2190,7 @@ namespace llarp::service
     auto pkt = std::make_shared<net::IPPacket>();
     if (!pkt->Load(buf))
       return false;
-    m_Actor.dispatch([this, addr, pkt = std::move(pkt), t]() mutable {
+    m_Impl->m_Actor.dispatch([this, addr, pkt = std::move(pkt), t]() mutable {
       return SendToSNodeAsync(addr, std::move(pkt), t);
     });
     return true;
@@ -2155,7 +2205,7 @@ namespace llarp::service
     auto pkt = std::make_shared<net::IPPacket>(std::move(buf));
     if (pkt->empty())
       return false;
-    m_Actor.dispatch([this, addr, pkt = std::move(pkt), t]() mutable {
+    m_Impl->m_Actor.dispatch([this, addr, pkt = std::move(pkt), t]() mutable {
       return SendToSNodeAsync(addr, std::move(pkt), t);
     });
     return true;
@@ -2165,8 +2215,8 @@ namespace llarp::service
   Endpoint::Pump(llarp_time_t now)
   {
     auto self = GetSelf();
-    co_await m_Actor.invoke([this, &now]() -> runtime::Task<void> {
-      m_RX.PumpInbound(
+    co_await m_Impl->m_Actor.invoke([this, &now]() -> runtime::Task<void> {
+      m_Impl->m_RX.PumpInbound(
           Name(),
           [this](
               const ConvoTag& tag,
@@ -2176,13 +2226,15 @@ namespace llarp::service
             return HandleInboundPacket(tag, std::move(payload), proto, seqno);
           },
           [this](const ConvoTag& tag) { ConvoTagRX(tag); });
-      if (not co_await m_Sessions.PumpSessions(
-              now, m_Actor, [this](const ConvoTag& tag) { RemoveConvoTag(tag); }))
+      if (not co_await m_Impl->m_Sessions.PumpSessions(
+              now, m_Impl->m_Actor, [this](const ConvoTag& tag) { RemoveConvoTag(tag); }))
         co_return;
-      co_await m_TX.PumpSendQueue(
-          m_Actor,
+      co_await m_Impl->m_TX.PumpSendQueue(
+          m_Impl->m_Actor,
           Router(),
-          [this](const routing::PathTransferMessage& msg) { m_Overhead.RecordOverhead(msg); },
+          [this](const routing::PathTransferMessage& msg) {
+            m_Impl->m_Overhead.RecordOverhead(msg);
+          },
           [this](const ConvoTag& tag) { ConvoTagTX(tag); });
     });
   }
@@ -2190,17 +2242,18 @@ namespace llarp::service
   std::optional<ConvoTag>
   Endpoint::GetBestConvoTagFor(std::variant<Address, RouterID> remote) const
   {
-    return m_Sessions.GetBestConvoTagFor(remote, m_Identity.pub.Addr(), [this](const RouterID& id) {
-      return m_Paths.GetPathByRouter(id);
-    });
+    return m_Impl->m_Sessions.GetBestConvoTagFor(
+        remote, m_Impl->m_Identity.pub.Addr(), [this](const RouterID& id) {
+          return m_Impl->m_Paths.GetPathByRouter(id);
+        });
   }
 
   std::optional<ConvoTag>
   Endpoint::GetBestInboundConvoTagFor(const Address& remote) const
   {
-    return m_Sessions.GetBestInboundConvoTagFor(
-        remote, m_Identity.pub.Addr(), [this](const RouterID& id) {
-          return m_Paths.GetPathByRouter(id);
+    return m_Impl->m_Sessions.GetBestInboundConvoTagFor(
+        remote, m_Impl->m_Identity.pub.Addr(), [this](const RouterID& id) {
+          return m_Impl->m_Paths.GetPathByRouter(id);
         });
   }
 
@@ -2208,11 +2261,11 @@ namespace llarp::service
   Endpoint::EnsurePathTo(std::variant<Address, RouterID> addr, llarp_time_t timeout)
   {
     auto self = GetSelf();
-    co_return co_await m_Actor.invoke(
+    co_return co_await m_Impl->m_Actor.invoke(
         [this, &addr, &timeout]() -> runtime::Task<std::optional<ConvoTag>> {
           if (auto ptr = std::get_if<Address>(&addr))
           {
-            if (*ptr == m_Identity.pub.Addr())
+            if (*ptr == m_Impl->m_Identity.pub.Addr())
             {
               ConvoTag tag{};
 
@@ -2220,7 +2273,7 @@ namespace llarp::service
                 tag = *maybe;
               else
                 Randomize(tag);
-              PutSenderFor(tag, m_Identity.pub, true);
+              PutSenderFor(tag, m_Impl->m_Identity.pub, true);
               ConvoTagTX(tag);
               Sessions()[tag].forever = true;
               co_return tag;
@@ -2235,7 +2288,7 @@ namespace llarp::service
             }
 
             auto* ctx = co_await EnsurePathToService(*ptr, timeout);
-            co_return co_await m_Actor.invoke([ctx]() -> std::optional<ConvoTag> {
+            co_return co_await m_Impl->m_Actor.invoke([ctx]() -> std::optional<ConvoTag> {
               if (ctx)
                 return ctx->currentConvoTag;
               return std::nullopt;
@@ -2244,11 +2297,12 @@ namespace llarp::service
           if (auto ptr = std::get_if<RouterID>(&addr))
           {
             auto [session, tag] = co_await EnsurePathToSNode(*ptr);
-            co_return co_await m_Actor.invoke([&session, &tag]() -> std::optional<ConvoTag> {
-              if (session)
-                return tag;
-              return std::nullopt;
-            });
+            co_return co_await m_Impl->m_Actor.invoke(
+                [&session, &tag]() -> std::optional<ConvoTag> {
+                  if (session)
+                    return tag;
+                  return std::nullopt;
+                });
           }
           co_return std::nullopt;
         });
@@ -2270,9 +2324,9 @@ namespace llarp::service
 
     std::unordered_set<Address> sent{};
     std::vector<PendingRemote> ready;
-    ready.reserve(m_TX.pendingTraffic.size());
+    ready.reserve(m_Impl->m_TX.pendingTraffic.size());
 
-    for (auto& [remote, pkts] : m_TX.pendingTraffic)
+    for (auto& [remote, pkts] : m_Impl->m_TX.pendingTraffic)
     {
       // sanity check.
       if (not HasInboundConvo(remote))
@@ -2303,7 +2357,7 @@ namespace llarp::service
         continue;
       }
       // spread return conversations across all ready paths ending at replyIntro.router
-      p = m_Paths.GetPathByRouterForKey(
+      p = m_Impl->m_Paths.GetPathByRouterForKey(
           replyIntro.router, static_cast<uint64_t>(std::hash<ConvoTag>{}(tag)));
 
       if (not p)
@@ -2343,20 +2397,20 @@ namespace llarp::service
     }
 
     for (const auto& addr : sent)
-      m_TX.pendingTraffic.erase(addr);
+      m_Impl->m_TX.pendingTraffic.erase(addr);
 
     static constexpr size_t MaxChunkPayloadBytes = constants::service_proto_message_max_size - 256;
     static constexpr size_t MaxAckRawBytes = 192;
 
     auto dispatchNextChunk = [&](PendingRemote& item) -> bool {
-      const bool canAck = not item.ackPending.empty() and m_Crypto.CanSendAck(item.tag);
-      const bool canData = not item.dataPending.empty() and m_Crypto.CanSendData(item.tag);
+      const bool canAck = not item.ackPending.empty() and m_Impl->m_Crypto.CanSendAck(item.tag);
+      const bool canData = not item.dataPending.empty() and m_Impl->m_Crypto.CanSendData(item.tag);
       if (not canAck and not canData)
         return false;
 
       const bool useAck = canAck;
       auto& src = useAck ? item.ackPending : item.dataPending;
-      auto& inFlight = m_Crypto.InFlightCount(item.tag, useAck);
+      auto& inFlight = m_Impl->m_Crypto.InFlightCount(item.tag, useAck);
 
       std::deque<ProtocolMessage> chunk;
       size_t approx_bytes = 0;
@@ -2380,7 +2434,7 @@ namespace llarp::service
         msg.PutBuffer(std::move(src.front().payload));
         msg.proto = src.front().protocol;
         msg.introReply = item.path->intro;
-        msg.sender = m_Identity.pub;
+        msg.sender = m_Impl->m_Identity.pub;
         msg.seqno = *maybeSeq;
         approx_bytes += step_bytes;
         src.pop_front();
@@ -2389,7 +2443,7 @@ namespace llarp::service
         return false;
 
       ++inFlight;
-      auto ticket = m_Crypto.AllocateSendTicket(item.tag, useAck);
+      auto ticket = m_Impl->m_Crypto.AllocateSendTicket(item.tag, useAck);
       Loop()->spawn(FlushPendingTrafficBatchAsync(
           GetSelf(),
           std::move(ticket),
@@ -2400,14 +2454,14 @@ namespace llarp::service
           item.tag,
           useAck ? RELAY_ACK_PRIORITY : uint16_t{0},
           useAck));
-      const bool moreAck = not item.ackPending.empty() and m_Crypto.CanSendAck(item.tag);
-      const bool moreData = not item.dataPending.empty() and m_Crypto.CanSendData(item.tag);
+      const bool moreAck = not item.ackPending.empty() and m_Impl->m_Crypto.CanSendAck(item.tag);
+      const bool moreData = not item.dataPending.empty() and m_Impl->m_Crypto.CanSendData(item.tag);
       return moreAck or moreData;
     };
 
     util::DrainRoundRobinBuckets(
         ready,
-        m_TX.pendingFlushCursor,
+        m_Impl->m_TX.pendingFlushCursor,
         [](const PendingRemote& a, const PendingRemote& b) { return a.tag < b.tag; },
         dispatchNextChunk);
 
@@ -2417,7 +2471,7 @@ namespace llarp::service
     {
       if (item.ackPending.empty() and item.dataPending.empty())
         continue;
-      auto& dst = m_TX.pendingTraffic[item.remote];
+      auto& dst = m_Impl->m_TX.pendingTraffic[item.remote];
       for (auto& pkt : item.ackPending)
         dst.emplace_back(std::move(pkt));
       for (auto& pkt : item.dataPending)
@@ -2429,8 +2483,8 @@ namespace llarp::service
   Endpoint::TriggerOrderedSendFlush()
   {
     auto* r = Router();
-    m_Crypto.TriggerSendFlush(
-        m_Actor,
+    m_Impl->m_Crypto.TriggerSendFlush(
+        m_Impl->m_Actor,
         GetWeak(),
         [this]() { return Loop(); },
         [this, r](EncodedSendBatch&& batch) {
@@ -2445,12 +2499,12 @@ namespace llarp::service
             const uint64_t rawHash = static_cast<uint64_t>(std::hash<ConvoTag>{}(tag));
             const uint64_t flowKey = rawHash ? rawHash : uint64_t{1};
             auto& pathActor = ev.path->owningActor();
-            if (&pathActor == &m_Actor)
+            if (&pathActor == &m_Impl->m_Actor)
             {
               if (ev.path->SubmitEncodedUpstream(
                       std::move(ev.payload), ev.nonce, r, priority, flowKey))
               {
-                m_Overhead.RecordOverhead(overhead, total_size);
+                m_Impl->m_Overhead.RecordOverhead(overhead, total_size);
                 ConvoTagTX(tag);
               }
             }
@@ -2465,13 +2519,13 @@ namespace llarp::service
                                   flowKey]() mutable {
                 p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority, flowKey);
               });
-              m_Overhead.RecordOverhead(overhead, total_size);
+              m_Impl->m_Overhead.RecordOverhead(overhead, total_size);
               ConvoTagTX(tag);
             }
           }
         },
         [this]() {
-          if (not m_TX.pendingTraffic.empty())
+          if (not m_Impl->m_TX.pendingTraffic.empty())
             TriggerTrafficFlush();
         });
   }
@@ -2480,8 +2534,8 @@ namespace llarp::service
   Endpoint::FlushOrderedSend()
   {
     auto* r = Router();
-    m_Crypto.FlushSend(
-        m_Actor,
+    m_Impl->m_Crypto.FlushSend(
+        m_Impl->m_Actor,
         [this]() -> std::shared_ptr<void> { return GetSelf(); },
         [this]() { return Loop(); },
         [this, r](EncodedSendBatch&& batch) {
@@ -2496,12 +2550,12 @@ namespace llarp::service
             const uint64_t rawHash = static_cast<uint64_t>(std::hash<ConvoTag>{}(tag));
             const uint64_t flowKey = rawHash ? rawHash : uint64_t{1};
             auto& pathActor = ev.path->owningActor();
-            if (&pathActor == &m_Actor)
+            if (&pathActor == &m_Impl->m_Actor)
             {
               if (ev.path->SubmitEncodedUpstream(
                       std::move(ev.payload), ev.nonce, r, priority, flowKey))
               {
-                m_Overhead.RecordOverhead(overhead, total_size);
+                m_Impl->m_Overhead.RecordOverhead(overhead, total_size);
                 ConvoTagTX(tag);
               }
             }
@@ -2516,13 +2570,13 @@ namespace llarp::service
                                   flowKey]() mutable {
                 p->SubmitEncodedUpstream(std::move(payload), nonce, r, priority, flowKey);
               });
-              m_Overhead.RecordOverhead(overhead, total_size);
+              m_Impl->m_Overhead.RecordOverhead(overhead, total_size);
               ConvoTagTX(tag);
             }
           }
         },
         [this]() {
-          if (not m_TX.pendingTraffic.empty())
+          if (not m_Impl->m_TX.pendingTraffic.empty())
             TriggerTrafficFlush();
         });
   }
@@ -2563,7 +2617,7 @@ namespace llarp::service
       f.F = origin_path_id;
       transfer.P = replyIntro.pathID;
       transfer.S = p->NextSeqNo();
-      if (not transfer.T.EncryptAndSign(msgs, K, m_Identity))
+      if (not transfer.T.EncryptAndSign(msgs, K, m_Impl->m_Identity))
       {
         log::error(logcat, "failed to encrypt and sign for session T={}", transfer.T.T);
         break;
@@ -2580,7 +2634,7 @@ namespace llarp::service
       ev.priority = priority;
       events.emplace_back(std::move(ev));
     }
-    m_Crypto.CompleteSend(
+    m_Impl->m_Crypto.CompleteSend(
         tag,
         std::move(ticket),
         EncodedSendBatch{.tag = tag, .events = std::move(events)},
@@ -2594,10 +2648,11 @@ namespace llarp::service
   {
     auto self = GetSelf();
     auto* ctx = co_await EnsurePathToService(remote, PathAlignmentTimeout());
-    co_await m_Actor.invoke([this, ctx, &remote]() {
+    co_await m_Impl->m_Actor.invoke([this, ctx, &remote]() {
       if (ctx)
       {
-        if (auto itr = m_TX.pendingTraffic.find(remote); itr != m_TX.pendingTraffic.end())
+        if (auto itr = m_Impl->m_TX.pendingTraffic.find(remote);
+            itr != m_Impl->m_TX.pendingTraffic.end())
         {
           for (auto& pending : itr->second)
             ctx->SendPacketToRemote(std::move(pending.payload), pending.protocol);
@@ -2607,7 +2662,7 @@ namespace llarp::service
       {
         log::warning(logcat, "no path made to {}", remote);
       }
-      m_TX.pendingTraffic.erase(remote);
+      m_Impl->m_TX.pendingTraffic.erase(remote);
     });
   }
 
@@ -2635,14 +2690,14 @@ namespace llarp::service
     {
       // inbound conversation: bound per-remote bulk buffering while preserving ACK headroom
       log::trace(logcat, "Have inbound convo");
-      auto& pending = m_TX.pendingTraffic[remote];
+      auto& pending = m_Impl->m_TX.pendingTraffic[remote];
       const bool isAck = net::IsSmallTCPControlPacket(data);
       const size_t limit = isAck
           ? (EndpointTX::MaxPendingDataPacketsPerRemote + EndpointTX::MaxPendingAckPacketsPerRemote)
           : EndpointTX::MaxPendingDataPacketsPerRemote;
       if (pending.size() >= limit)
       {
-        ++m_TX.pendingTrafficDrops;
+        ++m_Impl->m_TX.pendingTrafficDrops;
         TriggerTrafficFlush();
         return false;
       }
@@ -2663,7 +2718,7 @@ namespace llarp::service
 
     // Failed to find a suitable inbound convo, look for outbound
     log::trace(logcat, "Not an inbound convo");
-    auto& sessions = m_Sessions.remoteSessions;
+    auto& sessions = m_Impl->m_Sessions.remoteSessions;
     auto range = sessions.equal_range(remote);
     for (auto itr = range.first; itr != range.second; ++itr)
     {
@@ -2676,19 +2731,19 @@ namespace llarp::service
     }
     log::trace(logcat, "Making an outbound session and queuing the data");
     // add pending traffic (bounded so slow session establishment cannot grow unbounded)
-    auto& pending = m_TX.pendingTraffic[remote];
+    auto& pending = m_Impl->m_TX.pendingTraffic[remote];
     const bool isAck = net::IsSmallTCPControlPacket(data);
     const size_t limit = isAck
         ? (EndpointTX::MaxPendingDataPacketsPerRemote + EndpointTX::MaxPendingAckPacketsPerRemote)
         : EndpointTX::MaxPendingDataPacketsPerRemote;
     if (pending.size() >= limit)
     {
-      ++m_TX.pendingTrafficDrops;
+      ++m_Impl->m_TX.pendingTrafficDrops;
       return false;
     }
     pending.emplace_back(std::move(data), t);
-    if ((m_Actor.on_actor() or m_Actor.running())
-        and m_TX.pendingOutboundFlushes.insert(remote).second)
+    if ((m_Impl->m_Actor.on_actor() or m_Impl->m_Actor.running())
+        and m_Impl->m_TX.pendingOutboundFlushes.insert(remote).second)
     {
       struct OutboundFlushGuard
       {
@@ -2709,19 +2764,19 @@ namespace llarp::service
           auto keepalive = weak.lock();
           if (not keepalive)
             return;
-          if (ep->m_Actor.on_actor())
-            ep->m_TX.pendingOutboundFlushes.erase(addr);
-          else if (ep->m_Actor.running())
+          if (ep->m_Impl->m_Actor.on_actor())
+            ep->m_Impl->m_TX.pendingOutboundFlushes.erase(addr);
+          else if (ep->m_Impl->m_Actor.running())
           {
-            ep->m_Actor.dispatch([w = weak, e = ep, a = addr]() {
+            ep->m_Impl->m_Actor.dispatch([w = weak, e = ep, a = addr]() {
               if (auto k = w.lock())
-                e->m_TX.pendingOutboundFlushes.erase(a);
+                e->m_Impl->m_TX.pendingOutboundFlushes.erase(a);
             });
           }
         }
       };
       auto guard = std::make_shared<OutboundFlushGuard>(GetWeak(), this, remote);
-      m_Actor.dispatch(
+      m_Impl->m_Actor.dispatch(
           [weak = GetWeak(), this, remote, g = std::move(guard)]() mutable -> runtime::Task<void> {
             (void)g;
             auto keepalive = weak.lock();
@@ -2750,25 +2805,25 @@ namespace llarp::service
   bool
   Endpoint::HasConvoTag(const ConvoTag& t) const
   {
-    return m_Sessions.HasConvoTag(t);
+    return m_Impl->m_Sessions.HasConvoTag(t);
   }
 
   std::optional<uint64_t>
   Endpoint::GetSeqNoForConvo(const ConvoTag& tag)
   {
-    return m_Sessions.GetSeqNoForConvo(tag);
+    return m_Impl->m_Sessions.GetSeqNoForConvo(tag);
   }
 
   bool
   Endpoint::ShouldBuildMore(llarp_time_t now) const
   {
-    return m_Paths.ShouldBuildMore(now);
+    return m_Impl->m_Paths.ShouldBuildMore(now);
   }
 
   AbstractRouter*
   Endpoint::Router()
   {
-    return &m_router;
+    return &m_Impl->m_router;
   }
 
   const EventLoop_ptr&
@@ -2780,70 +2835,94 @@ namespace llarp::service
   void
   Endpoint::BlacklistSNode(const RouterID snode)
   {
-    m_Exit.BlacklistSNode(snode);
+    m_Impl->m_Exit.BlacklistSNode(snode);
   }
 
   const std::set<RouterID>&
   Endpoint::SnodeBlacklist() const
   {
-    return m_Exit.SnodeBlacklist();
+    return m_Impl->m_Exit.SnodeBlacklist();
   }
 
   const IntroSet&
   Endpoint::introSet() const
   {
-    return m_IntroSet.introSet;
+    return m_Impl->m_IntroSet.introSet;
   }
 
   IntroSet&
   Endpoint::introSet()
   {
-    return m_IntroSet.introSet;
+    return m_Impl->m_IntroSet.introSet;
   }
 
   const ConvoMap&
   Endpoint::Sessions() const
   {
-    return m_Sessions.sessions;
+    return m_Impl->m_Sessions.sessions;
   }
 
   ConvoMap&
   Endpoint::Sessions()
   {
-    return m_Sessions.sessions;
+    return m_Impl->m_Sessions.sessions;
   }
 
   void
   Endpoint::SetAuthInfoForEndpoint(Address addr, AuthInfo info)
   {
-    m_Auth.SetAuthInfo(addr, std::move(info));
+    m_Impl->m_Auth.SetAuthInfo(addr, std::move(info));
   }
 
   void
   Endpoint::MapExitRange(IPRange range, Address exit)
   {
-    m_Exit.MapRange(range, exit, Name());
+    m_Impl->m_Exit.MapRange(range, exit, Name());
   }
   bool
   Endpoint::HasFlowToService(Address addr) const
   {
-    return m_Sessions.HasFlowToService(addr);
+    return m_Impl->m_Sessions.HasFlowToService(addr);
   }
 
   std::optional<AuthInfo>
   Endpoint::MaybeGetAuthInfoForEndpoint(Address remote)
   {
-    return m_Auth.MaybeGetAuthInfo(remote);
+    return m_Impl->m_Auth.MaybeGetAuthInfo(remote);
   }
 
   bool
   Endpoint::HasPendingOutboundFlush(const Address& remote) const
   {
-    return m_TX.HasPendingOutboundFlush(remote);
+    return m_Impl->m_TX.HasPendingOutboundFlush(remote);
   }
 
   void
   Endpoint::Thaw()
   {}
+
+  void
+  Endpoint::RecordOverhead(const routing::PathTransferMessage& msg)
+  {
+    m_Impl->m_Overhead.RecordOverhead(msg);
+  }
+
+  void
+  Endpoint::RecordOverhead(size_t oh, size_t tot)
+  {
+    m_Impl->m_Overhead.RecordOverhead(oh, tot);
+  }
+
+  bool
+  EndpointTestPeer::SendQueueEmpty(const Endpoint& ep)
+  {
+    return ep.m_Impl->m_TX.sendQueue.empty();
+  }
+
+  std::vector<SendEvent_t>
+  EndpointTestPeer::DrainSendQueue(Endpoint& ep)
+  {
+    return ep.m_Impl->m_TX.sendQueue.drain();
+  }
 
 }  // namespace llarp::service

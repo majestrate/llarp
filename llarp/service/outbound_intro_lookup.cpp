@@ -3,6 +3,7 @@
 
 #include <llarp/path/path.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
 #include <llarp/service/endpoint_util.hpp>
 #include <llarp/service/hidden_service_address_lookup.hpp>
 #include <llarp/util/logging.hpp>

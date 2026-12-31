@@ -7,6 +7,8 @@
 #include <llarp/router/route_poker.hpp>
 #include <llarp/service/context.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_exit.hpp>
+#include <llarp/service/endpoint_introset.hpp>
 #include <llarp/service/name.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/util/str.hpp>
