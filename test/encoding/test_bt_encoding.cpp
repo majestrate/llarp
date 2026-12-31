@@ -460,7 +460,7 @@ TEST_CASE("IntroSet ignores unknown capabilities while direct Capability decode 
   REQUIRE(intro.capabilities[0] == llarp::service::Capability::eCapPoly1305);
 
   const auto encoded_cap = to_bytes("l11:future_cap1e");
-  llarp::service::Capability cap{};
+  llarp::service::Capability cap = llarp::service::Capability::eCapPoly1305;
   llarp::bt_list_consumer list_in{encoded_cap};
   REQUIRE_THROWS_AS(llarp::serialize::BEncode::decode(list_in, cap), llarp::bt_deserialize_invalid);
 }
