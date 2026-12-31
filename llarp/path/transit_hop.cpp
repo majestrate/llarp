@@ -71,7 +71,7 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  TransitHop::HandleHiddenServiceFrame(const service::ProtocolFrame& /*frame*/)
+  TransitHop::HandleHiddenServiceFrame(service::ProtocolFrame&& /*frame*/)
   {
     /// TODO: implement me
     log::warning(logcat, "Got hidden service data on transit hop");
@@ -169,7 +169,7 @@ namespace llarp::path
     if (!IsEndpoint(r->PublicKey()))
       return runtime::make_ready_task(false);
 
-    std::array<byte_t, MAX_LINK_MSG_SIZE - 128> tmp{};
+    std::array<byte_t, MAX_LINK_MSG_SIZE - 128> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     try
@@ -214,18 +214,26 @@ namespace llarp::path
       const auto replay_nonce = ReplayFilterNonce(ev.nonce, ev.version);
       const auto [h1, h2] =
           HashTransitNonce(transit_hop_ptr->pathKey, transit_hop_ptr->info.rxID, replay_nonce);
-      if (not transit_hop_ptr->m_DownstreamReplayFilter.Insert(h1, h2, now))
+      if (not transit_hop_ptr->m_DownstreamReplayFilter)
+      {
+        transit_hop_ptr->m_DownstreamReplayFilter.emplace(
+            TransitHop::ReplayRotateInterval,
+            TransitHop::ReplayFilterWords,
+            TransitHop::ReplayFilterHashes,
+            TransitHop::ReplayFilterMaxItems);
+      }
+      if (not transit_hop_ptr->m_DownstreamReplayFilter->Insert(h1, h2, now))
       {
         log::debug(logcat, "dropping replayed downstream packet on {}", transit_hop_ptr->info);
         return false;
       }
       RelayDownstreamMessage msg{};
-      const std::span<byte_t> buf(ev.payload);
       msg.version = ev.version;
       msg.pathid = PathID_t{transit_hop_ptr->info.rxID};
       msg.Y = XorTunnelNonce(ev.nonce, transit_hop_ptr->nonceXOR, ev.version);
+      const std::span<byte_t> buf(ev.payload);
       CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.nonce);
-      msg.X = buf;
+      msg.X = std::move(ev.payload);
       return m_DownstreamGather.tryPushBack(std::make_pair(std::move(item.first), std::move(msg)))
           == thread::QueueReturn::Success;
     };
@@ -261,18 +269,26 @@ namespace llarp::path
       const auto replay_nonce = ReplayFilterNonce(ev.nonce, ev.version);
       const auto [h1, h2] =
           HashTransitNonce(transit_hop_ptr->pathKey, transit_hop_ptr->info.txID, replay_nonce);
-      if (not transit_hop_ptr->m_UpstreamReplayFilter.Insert(h1, h2, now))
+      if (not transit_hop_ptr->m_UpstreamReplayFilter)
+      {
+        transit_hop_ptr->m_UpstreamReplayFilter.emplace(
+            TransitHop::ReplayRotateInterval,
+            TransitHop::ReplayFilterWords,
+            TransitHop::ReplayFilterHashes,
+            TransitHop::ReplayFilterMaxItems);
+      }
+      if (not transit_hop_ptr->m_UpstreamReplayFilter->Insert(h1, h2, now))
       {
         log::debug(logcat, "dropping replayed upstream packet on {}", transit_hop_ptr->info);
         return false;
       }
-      const std::span<byte_t> buf(ev.payload);
       RelayUpstreamMessage msg{};
-      CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.nonce);
       msg.version = ev.version;
       msg.pathid = PathID_t{transit_hop_ptr->info.txID};
       msg.Y = XorTunnelNonce(ev.nonce, TunnelNonce{transit_hop_ptr->nonceXOR}, ev.version);
-      msg.X = buf;
+      const std::span<byte_t> buf(ev.payload);
+      CryptoManager::instance()->xchacha20(buf, transit_hop_ptr->pathKey, ev.nonce);
+      msg.X = std::move(ev.payload);
       return m_UpstreamGather.tryPushBack(std::make_pair(std::move(item.first), std::move(msg)))
           == thread::QueueReturn::Success;
     };
@@ -425,7 +441,7 @@ namespace llarp::path
   {
     TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
     r->transitWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
-    co_return true;
+    return runtime::make_ready_task(true);
   }
 
   // handle data in downstream direction
@@ -435,7 +451,7 @@ namespace llarp::path
   {
     TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
     r->transitWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
-    co_return true;
+    return runtime::make_ready_task(true);
   }
 
   void
@@ -534,11 +550,14 @@ namespace llarp::path
   TransitWorker::TriggerGather()
   {
     if (not m_GatherScheduled.exchange(true, std::memory_order_seq_cst))
-      m_Actor.dispatch([this] { return GatherLoop(); });
+    {
+      const bool need_defer = m_Actor.on_actor();
+      m_Actor.dispatch([this, need_defer] { return GatherLoop(need_defer); });
+    }
   }
 
   runtime::Task<void>
-  TransitWorker::GatherLoop()
+  TransitWorker::GatherLoop(bool need_defer)
   {
     struct GatherGuard
     {
@@ -551,7 +570,7 @@ namespace llarp::path
       }
     } guard{.flag = m_GatherScheduled};
 
-    if (not co_await m_Actor.defer())
+    if (need_defer and not co_await m_Actor.defer())
       co_return;
     while (true)
     {
@@ -579,6 +598,12 @@ namespace llarp::path
 
   TransitWorker::~TransitWorker()
   {
+    Stop();
+  }
+
+  void
+  TransitWorker::Stop()
+  {
     m_NumUpstreamShards.store(0, std::memory_order_seq_cst);
     m_NumDownstreamShards.store(0, std::memory_order_seq_cst);
     while (m_UpstreamInFlight.load(std::memory_order_seq_cst) != 0
@@ -591,7 +616,11 @@ namespace llarp::path
     for (auto& shard : m_DownstreamShards)
       shard->disable();
     for (auto& th : m_Threads)
-      th.join();
+    {
+      if (th.joinable())
+        th.join();
+    }
+    m_Threads.clear();
   }
 
   void
@@ -673,10 +702,10 @@ namespace llarp::path
         break;
       try
       {
-        if (not co_await actor.schedule())
+        if (not co_await actor.invoke([] { return true; }))
           break;
       }
-      catch (const std::exception&)
+      catch (const runtime::ActorNotRunning&)
       {
         break;
       }
@@ -703,58 +732,59 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    if (not co_await actor.schedule())
-      co_return;
-    if (IsEndpoint(r->PublicKey()))
-    {
-      for (const auto& msg : msgs)
-      {
-        const byte_t inbound_flags = ExtractTunnelNonceFlags(msg.Y, msg.version);
-        const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
-        bool parsed = false;
-        try
-        {
-          parsed = co_await r->ParseRoutingMessageBuffer(buf, this, info.rxID, inbound_flags);
-        }
-        catch (const std::exception& e)
-        {
-          log::error(logcat, "exception parsing upstream data on endpoint {}: {}", info, e.what());
-        }
-        catch (...)
-        {
-          log::error(logcat, "non-standard exception parsing upstream data on endpoint {}", info);
-        }
-        if (parsed)
-        {
-          if (IsTunnelECNVersion(msg.version)
-              and m_RelayVersion.load(std::memory_order_relaxed) != RELAY_VERSION_ECN)
-            m_RelayVersion.store(RELAY_VERSION_ECN, std::memory_order_relaxed);
-        }
-        else
-        {
-          log::warning(logcat, "invalid upstream data on endpoint {}", info);
-        }
-        if (not actor.running())
-          co_return;
-        if (not co_await actor.schedule())
-          co_return;
-        m_LastActivity = r->Now();
-      }
-      co_return;
-    }
-    std::vector<const ILinkMessage*> batch;
-    batch.reserve(msgs.size());
-    for (const auto& msg : msgs)
-    {
-      log::debug(
-          logcat,
-          "relay {} bytes upstream from {} to {}",
-          msg.X.size(),
-          info.downstream,
-          info.upstream);
-      batch.push_back(&msg);
-    }
-    co_await r->QueueManyToOrQueue(info.upstream, batch);
+    co_await actor.invoke(
+        [this, msgs = std::move(msgs), r, &actor]() mutable -> runtime::Task<void> {
+          if (IsEndpoint(r->PublicKey()))
+          {
+            for (const auto& msg : msgs)
+            {
+              const byte_t inbound_flags = msg.Flags();
+              const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
+              bool parsed = false;
+              try
+              {
+                parsed = co_await r->ParseRoutingMessageBuffer(buf, this, info.rxID, inbound_flags);
+              }
+              catch (const std::exception& e)
+              {
+                log::error(
+                    logcat, "exception parsing upstream data on endpoint {}: {}", info, e.what());
+              }
+              catch (...)
+              {
+                log::error(
+                    logcat, "non-standard exception parsing upstream data on endpoint {}", info);
+              }
+              if (parsed)
+              {
+                if (IsTunnelECNVersion(msg.version)
+                    and m_RelayVersion.load(std::memory_order_relaxed) != RELAY_VERSION_ECN)
+                  m_RelayVersion.store(RELAY_VERSION_ECN, std::memory_order_relaxed);
+              }
+              else
+              {
+                log::warning(logcat, "invalid upstream data on endpoint {}", info);
+              }
+              co_await actor.invoke([this, r]() { m_LastActivity = r->Now(); });
+              if (not actor.on_actor())
+                co_return;
+            }
+            co_return;
+          }
+          std::vector<const ILinkMessage*> batch;
+          batch.reserve(msgs.size());
+          for (const auto& msg : msgs)
+          {
+            log::debug(
+                logcat,
+                "relay {} bytes upstream from {} to {}",
+                msg.X.size(),
+                info.downstream,
+                info.upstream);
+            batch.push_back(&msg);
+          }
+          co_await r->QueueManyToOrQueue(info.upstream, batch);
+        });
   }
 
   runtime::Task<void>
@@ -762,21 +792,25 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    if (not co_await actor.schedule())
-      co_return;
-    std::vector<const ILinkMessage*> batch;
-    batch.reserve(msgs.size());
-    for (const auto& msg : msgs)
-    {
-      log::debug(
-          logcat,
-          "relay {} bytes downstream from {} to {}",
-          msg.X.size(),
-          info.upstream,
-          info.downstream);
-      batch.push_back(&msg);
-    }
-    co_await r->QueueManyToOrQueue(info.downstream, batch);
+    auto run = [this, msgs = std::move(msgs), r]() mutable -> runtime::Task<void> {
+      std::vector<const ILinkMessage*> batch;
+      batch.reserve(msgs.size());
+      for (const auto& msg : msgs)
+      {
+        log::debug(
+            logcat,
+            "relay {} bytes downstream from {} to {}",
+            msg.X.size(),
+            info.upstream,
+            info.downstream);
+        batch.push_back(&msg);
+      }
+      co_await r->QueueManyToOrQueue(info.downstream, batch);
+    };
+    if (actor.on_actor())
+      co_await run();
+    else
+      co_await actor.invoke(std::move(run));
   }
 
   /// this is where a DHT message is handled at the end of a path, that is,
@@ -859,10 +893,10 @@ namespace llarp::path
         if (co_await SendRoutingMessage(reply, r))
         {
           auto& logicActor = r->logicActor();
-          if (not co_await logicActor.schedule())
-            co_return false;
-          ep->Close();
-          co_return true;
+          co_return co_await logicActor.invoke([&ep]() -> bool {
+            ep->Close();
+            return true;
+          });
         }
         co_return co_await SendRoutingMessage(discard, r);
       }
@@ -924,27 +958,29 @@ namespace llarp::path
 
   runtime::Task<bool>
   TransitHop::HandleTransferTrafficMessage(
-      const llarp::routing::TransferTrafficMessage& msg, AbstractRouter* r)
+      llarp::routing::TransferTrafficMessage& msg, AbstractRouter* r)
   {
     auto endpoint = r->exitContext().FindEndpointForPath(info.rxID);
     if (endpoint)
     {
       bool sent = true;
-      for (const auto& pkt : msg.X)
+      for (auto& pkt : msg.X)
       {
         // check short packet buffer
         if (pkt.size() <= 8)
           continue;
         auto counter = llarp::load_big_to_host<uint64_t>(pkt.data());
-        std::vector<byte_t> buf{pkt.data() + 8, pkt.data() + pkt.size()};
+        const size_t payload_sz = pkt.size() - 8;
+        std::memmove(pkt.data(), pkt.data() + 8, payload_sz);
+        pkt.resize(payload_sz);
         if (IsTunnelECNMarked(msg.tunnel_flags))
         {
-          net::IPPacket ip{std::move(buf)};
+          net::IPPacket ip{std::move(pkt)};
           if (not ip.ApplyTunnelECN(true))
             continue;
-          buf = ip.steal();
+          pkt = ip.steal();
         }
-        sent = endpoint->QueueOutboundTraffic(info.rxID, std::move(buf), counter, msg.protocol)
+        sent = endpoint->QueueOutboundTraffic(info.rxID, std::move(pkt), counter, msg.protocol)
             and sent;
       }
       co_return sent;

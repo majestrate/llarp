@@ -1,11 +1,9 @@
 #pragma once
 
-#include <llarp/crypto/encrypted.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/dht/message.hpp>
 #include <llarp/routing/message.hpp>
 #include <llarp/service/protocol_type.hpp>
-#include <llarp/service/identity.hpp>
 #include <llarp/service/info.hpp>
 #include <llarp/service/intro.hpp>
 #include <llarp/service/handler.hpp>
@@ -24,6 +22,7 @@ namespace llarp::path
 
 namespace llarp::service
 {
+  struct Identity;
   struct Endpoint;
 
   /// inner message
@@ -31,6 +30,12 @@ namespace llarp::service
   {
     ProtocolMessage(const ConvoTag& tag);
     ProtocolMessage();
+    ProtocolMessage(const ProtocolMessage&);
+    ProtocolMessage(ProtocolMessage&&) noexcept;
+    ProtocolMessage&
+    operator=(const ProtocolMessage&);
+    ProtocolMessage&
+    operator=(ProtocolMessage&&) noexcept;
     ~ProtocolMessage();
     ProtocolType proto = ProtocolType::TrafficV4;
     llarp_time_t queued = 0s;
@@ -51,6 +56,9 @@ namespace llarp::service
     void
     PutBuffer(std::span<const byte_t> payload);
 
+    void
+    PutBuffer(std::vector<byte_t>&& payload) noexcept;
+
     static void
     ProcessAsync(path::Path_ptr p, PathID_t from, std::shared_ptr<ProtocolMessage> self);
 
@@ -65,10 +73,70 @@ namespace llarp::service
     }
   };
 
+  /// Dynamically sized hidden-service ciphertext payload bounded by MaxSize so moving
+  /// ProtocolFrame across actor/worker queues is an O(1) vector move instead of copying
+  /// an inline 2 KiB Encrypted<> buffer.
+  struct ProtocolPayload
+  {
+    static constexpr size_t MaxSize = constants::service_proto_message_max_size;
+
+    ProtocolPayload();
+    ProtocolPayload(const byte_t* buf, size_t sz);
+    ProtocolPayload(const ProtocolPayload&);
+    ProtocolPayload(ProtocolPayload&&) noexcept;
+    ProtocolPayload&
+    operator=(const ProtocolPayload&);
+    ProtocolPayload&
+    operator=(ProtocolPayload&&) noexcept;
+    ~ProtocolPayload();
+
+    ProtocolPayload&
+    operator=(std::span<const byte_t> buf);
+
+    ProtocolPayload&
+    operator=(std::vector<byte_t>&& buf);
+
+    void
+    Clear();
+
+    byte_t*
+    data() noexcept;
+
+    const byte_t*
+    data() const noexcept;
+
+    size_t
+    size() const noexcept;
+
+    bool
+    empty() const noexcept;
+
+    byte_t*
+    begin() noexcept;
+
+    byte_t*
+    end() noexcept;
+
+    const byte_t*
+    begin() const noexcept;
+
+    const byte_t*
+    end() const noexcept;
+
+    std::span<byte_t>
+    Buffer() noexcept;
+
+    bool
+    operator==(const ProtocolPayload& other) const = default;
+
+   private:
+    std::vector<byte_t> _buf;
+  };
+
   /// outer message
   struct ProtocolFrame final : routing::IMessage
   {
-    using Encrypted_t = Encrypted<constants::service_proto_message_max_size>;
+    using Encrypted_t = ProtocolPayload;
     PQCipherBlock C{};
     Encrypted_t D{};
     uint64_t R;
@@ -83,24 +151,9 @@ namespace llarp::service
     size_t
     total_size() const noexcept override;
 
-    ProtocolFrame(const ProtocolFrame& other)
-        : IMessage{other}
-        , C(other.C)
-        , D(other.D)
-        , R(other.R)
-        , N(other.N)
-        , Z(other.Z)
-        , F(other.F)
-        , T(other.T)
-    {
-      S = other.S;
-      version = other.version;
-    }
-
-    ProtocolFrame() : IMessage{}
-    {
-      Clear();
-    }
+    ProtocolFrame();
+    ProtocolFrame(const ProtocolFrame& other);
+    ProtocolFrame(ProtocolFrame&& other) noexcept;
 
     ~ProtocolFrame() override;
 
@@ -108,13 +161,13 @@ namespace llarp::service
     operator==(const ProtocolFrame& other) const;
 
     bool
-    operator!=(const ProtocolFrame& other) const
-    {
-      return !(*this == other);
-    }
+    operator!=(const ProtocolFrame& other) const;
 
     ProtocolFrame&
     operator=(const ProtocolFrame& other);
+
+    ProtocolFrame&
+    operator=(ProtocolFrame&& other) noexcept;
 
     bool
     EncryptAndSign(
@@ -151,30 +204,18 @@ namespace llarp::service
     bool
     DecryptPayloadInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into) const;
 
+    /// Decrypt D in-place when the caller owns this ProtocolFrame exclusively (avoids copying D).
+    bool
+    DecryptPayloadInPlaceInto(const SharedSecret& sharedkey, std::vector<ProtocolMessage>& into);
+
     void
-    Clear() override
-    {
-      Zero(C);
-      D.Clear();
-      F.Zero();
-      T.Zero();
-      N.Zero();
-      Z.Zero();
-      R = 0;
-      version = constants::proto_version;
-    }
+    Clear() override;
 
     bool
     Verify(const ServiceInfo& from) const;
 
     runtime::Task<bool>
-    HandleMessage(routing::IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(routing::IMessageHandler* h, AbstractRouter* r) override;
   };
 
 }  // namespace llarp::service
-
-namespace llarp
-{
-  template <>
-  constexpr inline bool is_aligned_buffer<service::ProtocolFrame::Encrypted_t> = true;
-}  // namespace llarp

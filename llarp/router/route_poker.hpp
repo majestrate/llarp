@@ -43,10 +43,7 @@ namespace llarp
     DeleteAllRoutes();
 
     size_t
-    PokedRouteCount() const noexcept
-    {
-      return m_PokedRoutes.size();
-    }
+    PokedRouteCount() const noexcept;
 
    private:
     static runtime::Task<void>

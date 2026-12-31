@@ -133,7 +133,7 @@ namespace llarp::vpn
         errno = 0;
         return net::IPPacket{};
       }
-      throw std::error_code{errno, std::system_category()};
+      throw std::system_error{errno, std::system_category()};
     }
     pkt.resize(static_cast<size_t>(sz));
     return pkt;

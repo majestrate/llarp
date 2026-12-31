@@ -11,9 +11,16 @@ Rules:
 * code MUST pass clang-tidy before committing
 * code MUST be formatted with ./contrib/format.sh before committing
 * ALL builds MUST use -DCMAKE_BUILD_TYPE=Debug when testing changes
+* ALWAYS use angle brace includes
+* ALL CHANGES MUST HAVE EMPERICALLY PROVEN JUSTIFICATIONS
 * ALWAYS prefer coroutines over using a blocking call or mutex / lock
 * If an actor l-value reference gotten from a function call is used more than once in a local scope assign it to a local l-value reference
+* Prefer `runtime::Actor::invoke(resume_on, fn)` (or `invoke(fn)`) over manual `co_await actor.schedule()` hops
+* In non-`noexcept` functions, let `runtime::Actor::invoke()` throw `ActorNotRunning` rather than guarding with `if (not actor.running())` beforehand (exempt: shutdown/cleanup paths that must exit cleanly without throwing)
+* Avoid default/global lambda captures (`[&]`, `[=]`) where possible; list captures explicitly, capturing bare pointers by value and everything else by reference unless value capture is explicitly needed (if there are more than 4 captures of the same kind, a default capture of that kind is fine)
 * git commits MUST be small, concise, and focused on a single logical change
+* implementation ALWAYS belongs in compilation unit, NEVER header (exempt: templates)
+
 
 
 # AI Permissions

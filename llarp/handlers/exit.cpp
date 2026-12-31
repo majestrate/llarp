@@ -1,8 +1,10 @@
 #include <llarp/util/alloc.h>
 #include <llarp/handlers/exit.hpp>
+#include <llarp/vpn/platform.hpp>
 
 #include <llarp/dns/dns.hpp>
 #include <llarp/net/net.hpp>
+#include <llarp/net/net_if.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/util/str.hpp>
@@ -503,17 +505,21 @@ namespace llarp::handlers
   {
     while (auto pkt = co_await packets.next())
     {
-      if (weak_self.expired())
+      if (weak_self.expired() or not logic.running())
         co_return;
-      if (not co_await logic.schedule())
-        co_return;
-      if (auto self = weak_self.lock())
-        self->OnInetPacket(std::move(*pkt));
-      else
-        co_return;
-      if (not loop->running())
+      bool keep_going = false;
+      co_await logic.invoke([&weak_self, &pkt, &keep_going]() {
+        if (auto self = weak_self.lock())
+        {
+          self->OnInetPacket(std::move(*pkt));
+          keep_going = true;
+        }
+      });
+      if (not keep_going or not loop->running())
         co_return;
       co_await loop->schedule();
+      if (not loop->inEventLoop() or not loop->running())
+        co_return;
     }
   }
 
@@ -526,29 +532,30 @@ namespace llarp::handlers
   {
     while (t && co_await t->Wait())
     {
-      if (weak_self.expired())
+      if (weak_self.expired() or not logic.running())
       {
         t->stop();
         co_return;
       }
-      if (not co_await logic.schedule())
-      {
-        t->stop();
-        co_return;
-      }
-      if (auto self = weak_self.lock())
-        self->Flush();
-      else
-      {
-        t->stop();
-        co_return;
-      }
-      if (not loop->running())
+      bool keep_going = false;
+      co_await logic.invoke([&weak_self, &keep_going]() {
+        if (auto self = weak_self.lock())
+        {
+          self->Flush();
+          keep_going = true;
+        }
+      });
+      if (not keep_going or not loop->running())
       {
         t->stop();
         co_return;
       }
       co_await loop->schedule();
+      if (not loop->inEventLoop() or not loop->running())
+      {
+        t->stop();
+        co_return;
+      }
     }
   }
 
@@ -855,7 +862,6 @@ namespace llarp::handlers
         m_OurRange = *maybe;
       }
     }
-    const auto host_str = m_OurRange.BaseAddressString();
     // string, or just a plain char array?
     m_IfAddr = m_OurRange.addr;
     m_NextAddr = net::ToHost(m_IfAddr);

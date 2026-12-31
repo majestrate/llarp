@@ -1,5 +1,6 @@
 #pragma once
 #include <llarp.hpp>
+#include <llarp/nodedb.hpp>
 
 #include <mocks/mock_network.hpp>
 #include <mocks/mock_router.hpp>

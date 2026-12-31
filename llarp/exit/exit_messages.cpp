@@ -63,9 +63,9 @@ namespace llarp::routing
   }
 
   runtime::Task<bool>
-  ObtainExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  ObtainExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return co_await h->HandleObtainExitMessage(*this, r);
+    return h->HandleObtainExitMessage(*this, r);
   }
 
   bool
@@ -83,9 +83,9 @@ namespace llarp::routing
   }
 
   runtime::Task<bool>
-  GrantExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  GrantExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return co_await h->HandleGrantExitMessage(*this, r);
+    return h->HandleGrantExitMessage(*this, r);
   }
 
   bool
@@ -103,9 +103,9 @@ namespace llarp::routing
   }
 
   runtime::Task<bool>
-  RejectExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  RejectExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return co_await h->HandleRejectExitMessage(*this, r);
+    return h->HandleRejectExitMessage(*this, r);
   }
 
   bool
@@ -123,15 +123,15 @@ namespace llarp::routing
   }
 
   runtime::Task<bool>
-  UpdateExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  UpdateExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return co_await h->HandleUpdateExitMessage(*this, r);
+    return h->HandleUpdateExitMessage(*this, r);
   }
 
   runtime::Task<bool>
-  UpdateExitVerifyMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  UpdateExitVerifyMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return co_await h->HandleUpdateExitVerifyMessage(*this, r);
+    return h->HandleUpdateExitVerifyMessage(*this, r);
   }
 
   bool
@@ -149,9 +149,9 @@ namespace llarp::routing
   }
 
   runtime::Task<bool>
-  CloseExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  CloseExitMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return co_await h->HandleCloseExitMessage(*this, r);
+    return h->HandleCloseExitMessage(*this, r);
   }
 
   ObtainExitMessage::ObtainExitMessage() : IMessage()

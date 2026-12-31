@@ -4,6 +4,7 @@
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/service/identity.hpp>
 #include <llarp/util/logging.hpp>
 #include <utility>
 #include <algorithm>
@@ -22,12 +23,12 @@ namespace llarp::service
       const ConvoTag& t,
       ProtocolType proto)
       : loop(std::move(l))
-      , m_remote(std::move(r))
-      , m_LocalIdentity(localident)
       , introPubKey(introsetPubKey)
       , remoteIntro(remote)
       , handler(h)
       , tag(t)
+      , m_remote(std::move(r))
+      , m_LocalIdentity(localident)
   {
     msg.proto = proto;
   }
@@ -85,13 +86,13 @@ namespace llarp::service
     }
 
     auto& handlerActor = self->handler->actor();
-    if (not co_await handlerActor.schedule())
-      co_return nullptr;
-    // put values
-    self->handler->PutSenderFor(self->msg.tag, self->m_remote, false);
-    self->handler->PutCachedSessionKeyFor(self->msg.tag, self->sharedKey);
-    self->handler->PutIntroFor(self->msg.tag, self->remoteIntro);
-    self->handler->PutReplyIntroFor(self->msg.tag, self->msg.introReply);
-    co_return frame;
+    co_return co_await handlerActor.invoke([&self, &frame]() -> std::shared_ptr<ProtocolFrame> {
+      // put values
+      self->handler->PutSenderFor(self->msg.tag, self->m_remote, false);
+      self->handler->PutCachedSessionKeyFor(self->msg.tag, self->sharedKey);
+      self->handler->PutIntroFor(self->msg.tag, self->remoteIntro);
+      self->handler->PutReplyIntroFor(self->msg.tag, self->msg.introReply);
+      return frame;
+    });
   }
 }  // namespace llarp::service

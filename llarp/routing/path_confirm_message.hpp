@@ -14,7 +14,7 @@ namespace llarp::routing
     ~PathConfirmMessage() override = default;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
 
     void
     Clear() override;

@@ -2,8 +2,10 @@
 #include <llarp/iwp/linklayer.hpp>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/iwp/session.hpp>
+#include <llarp/iwp/worker.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 #include <llarp/config/key_manager.hpp>
 #include <llarp/constants/link_layer.hpp>
 #include <memory>
@@ -11,13 +13,113 @@
 
 #include <llarp/util/logging.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/crypto/crypto.hpp>
 #include <sodium/crypto_shorthash_siphash24.h>
 #include <llarp/util/aligned.hpp>
+#include <llarp/util/mem.hpp>
 #include <cstring>
 
 namespace llarp::iwp
 {
   static auto logcat = log::Cat("iwp");
+
+  namespace
+  {
+    runtime::Task<bool>
+    TryScheduleOnActor(runtime::Actor& actor)
+    {
+      if (actor.on_actor())
+        co_return actor.running();
+      if (not actor.running())
+        co_return false;
+      try
+      {
+        co_return co_await actor.invoke([] { return true; });
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        co_return false;
+      }
+    }
+
+    iwp::Worker&
+    RequireLinkWorker(LinkLayer& link)
+    {
+      auto* router = link.Router();
+      if (not router)
+        throw std::runtime_error{"LinkLayer has no router"};
+      auto* linkWorker = router->linkWorker().get();
+      if (not linkWorker or not linkWorker->Running())
+        throw std::runtime_error{"LinkLayer linkWorker is not running"};
+      return *linkWorker;
+    }
+
+    struct ResolvedSession
+    {
+      Session* ptr = nullptr;
+      std::shared_ptr<Session> looked_up;
+    };
+
+    ResolvedSession
+    ResolveSessionForPacket(
+        LinkLayer* layer,
+        const SockAddr& from,
+        bool& has_last,
+        SockAddr& last_from,
+        std::shared_ptr<Session>& last_session,
+        util::NullMutex& authed_mutex,
+        std::unordered_map<SockAddr, RouterID>& authed_addrs,
+        std::unordered_multimap<RouterID, std::shared_ptr<ILinkSession>>& authed_links,
+        util::NullMutex& pending_mutex,
+        std::unordered_map<SockAddr, std::shared_ptr<ILinkSession>>& pending,
+        bool allow_inbound,
+        size_t max_pending)
+    {
+      if (has_last and from == last_from)
+        return {.ptr = last_session.get(), .looked_up = {}};
+
+      std::shared_ptr<ILinkSession> session;
+      bool isNewSession = false;
+      {
+        util::NullLock authedLock{authed_mutex};
+        auto itr = authed_addrs.find(from);
+        if (itr == authed_addrs.end())
+        {
+          util::NullLock lock{pending_mutex};
+          auto it = pending.find(from);
+          if (it == pending.end())
+          {
+            if (not allow_inbound)
+              return {};
+            if (pending.size() >= max_pending)
+            {
+              log::warning(logcat, "dropping inbound session from {}: pending session limit", from);
+              return {};
+            }
+            isNewSession = true;
+            it = pending.emplace(from, std::make_shared<Session>(layer, from)).first;
+          }
+          session = it->second;
+        }
+        else
+        {
+          if (auto s_itr = authed_links.find(itr->second); s_itr != authed_links.end())
+            session = s_itr->second;
+        }
+      }
+      if (not session)
+        return {};
+      auto looked_up = std::static_pointer_cast<Session>(std::move(session));
+      Session* iwp_ptr = looked_up.get();
+      if (not isNewSession)
+      {
+        last_from = from;
+        last_session = looked_up;
+        has_last = true;
+      }
+      return {.ptr = iwp_ptr, .looked_up = std::move(looked_up)};
+    }
+  }  // namespace
 
   LinkLayer::LinkLayer(
       std::shared_ptr<KeyManager> keyManager,
@@ -31,41 +133,41 @@ namespace llarp::iwp
       , m_MaxIntrosPerMinute{maxIntrosPerMinute}
   {
     static_assert(
-        std::tuple_size_v<decltype(m_IntroReplayKey)> == crypto_shorthash_siphashx24_KEYBYTES);
-    llarp::Randomize(m_IntroReplayKey);
-    llarp::Randomize(m_IntroBucketSalt);
+        std::tuple_size_v<decltype(m_IntroReplay.key)> == crypto_shorthash_siphashx24_KEYBYTES);
+    llarp::Randomize(m_IntroReplay.key);
+    llarp::Randomize(m_IntroReplay.bucketSalt);
   }
 
   void
   LinkLayer::MaybeRotateIntroBucketSalt(llarp_time_t now) noexcept
   {
-    if (m_IntroBucketSaltLastRotate == std::nullopt)
+    if (m_IntroReplay.bucketSaltLastRotate == std::nullopt)
     {
-      m_IntroBucketSaltLastRotate = now;
+      m_IntroReplay.bucketSaltLastRotate = now;
       return;
     }
-    auto& last_rotate = *m_IntroBucketSaltLastRotate;
+    auto& last_rotate = *m_IntroReplay.bucketSaltLastRotate;
     if (now < last_rotate)
       return;
     const auto elapsed = now - last_rotate;
     if (elapsed >= IntroBucketSaltRotateInterval)
     {
       if (elapsed < IntroBucketSaltRotateInterval + (IntroReplayRotateInterval * 2))
-        m_PrevIntroBucketSalt = m_IntroBucketSalt;
+        m_IntroReplay.prevBucketSalt = m_IntroReplay.bucketSalt;
       else
-        m_PrevIntroBucketSalt.reset();
-      llarp::Randomize(m_IntroBucketSalt);
+        m_IntroReplay.prevBucketSalt.reset();
+      llarp::Randomize(m_IntroReplay.bucketSalt);
       last_rotate = now;
       return;
     }
-    if (m_PrevIntroBucketSalt != std::nullopt and elapsed >= IntroReplayRotateInterval * 2)
+    if (m_IntroReplay.prevBucketSalt != std::nullopt and elapsed >= IntroReplayRotateInterval * 2)
     {
-      m_PrevIntroBucketSalt.reset();
+      m_IntroReplay.prevBucketSalt.reset();
     }
   }
 
-  size_t
-  LinkLayer::IntroReplayBucketIndex(
+  uint64_t
+  LinkLayer::IntroBucketHash(
       const SockAddr& from, const AlignedBuffer<sizeof(uint64_t)>& salt) const noexcept
   {
     const auto ip = from.getIPv6();
@@ -78,14 +180,21 @@ namespace llarp::iwp
         reinterpret_cast<unsigned char*>(&bucketHash),
         input.data(),
         input.size(),
-        reinterpret_cast<const unsigned char*>(m_IntroReplayKey.data()));
-    return static_cast<size_t>(bucketHash % IntroReplayNumBuckets);
+        reinterpret_cast<const unsigned char*>(m_IntroReplay.key.data()));
+    return bucketHash;
+  }
+
+  size_t
+  LinkLayer::IntroReplayBucketIndex(
+      const SockAddr& from, const AlignedBuffer<sizeof(uint64_t)>& salt) const noexcept
+  {
+    return static_cast<size_t>(IntroBucketHash(from, salt) % IntroReplayNumBuckets);
   }
 
   size_t
   LinkLayer::IntroReplayBucketIndex(const SockAddr& from) const noexcept
   {
-    return IntroReplayBucketIndex(from, m_IntroBucketSalt);
+    return IntroReplayBucketIndex(from, m_IntroReplay.bucketSalt);
   }
 
   std::pair<uint64_t, uint64_t>
@@ -103,7 +212,7 @@ namespace llarp::iwp
         out.data(),
         input.data(),
         input.size(),
-        reinterpret_cast<const unsigned char*>(m_IntroReplayKey.data()));
+        reinterpret_cast<const unsigned char*>(m_IntroReplay.key.data()));
     uint64_t h1 = 0;
     uint64_t h2 = 0;
     std::memcpy(&h1, out.data(), sizeof(h1));
@@ -114,17 +223,8 @@ namespace llarp::iwp
   size_t
   LinkLayer::IntroRateBucketIndex(const SockAddr& from) const noexcept
   {
-    const auto ip = from.getIPv6();
-    std::array<unsigned char, sizeof(m_IntroBucketSalt) + sizeof(ip)> input{};
-    std::memcpy(input.data(), m_IntroBucketSalt.data(), m_IntroBucketSalt.size());
-    std::memcpy(input.data() + m_IntroBucketSalt.size(), &ip, sizeof(ip));
-    uint64_t bucketHash = 0;
-    crypto_shorthash_siphash24(
-        reinterpret_cast<unsigned char*>(&bucketHash),
-        input.data(),
-        input.size(),
-        reinterpret_cast<const unsigned char*>(m_IntroReplayKey.data()));
-    return static_cast<size_t>(bucketHash % IntroRateNumBuckets);
+    return static_cast<size_t>(
+        IntroBucketHash(from, m_IntroReplay.bucketSalt) % IntroRateNumBuckets);
   }
 
   bool
@@ -133,7 +233,7 @@ namespace llarp::iwp
     if (m_MaxIntrosPerMinute == 0)
       return true;
     MaybeRotateIntroBucketSalt(now);
-    auto& bucket = m_IntroRateBuckets[IntroRateBucketIndex(from)];
+    auto& bucket = m_IntroReplay.rateBuckets[IntroRateBucketIndex(from)];
 
     if (bucket.lastRotate == std::nullopt)
     {
@@ -179,13 +279,15 @@ namespace llarp::iwp
       return true;
     MaybeRotateIntroBucketSalt(now);
     const auto [h1, h2] = HashIntro(from, introBody);
-    auto& curBucket = m_IntroReplayBuckets[IntroReplayBucketIndex(from, m_IntroBucketSalt)];
+    auto& curBucket =
+        m_IntroReplay.replayBuckets[IntroReplayBucketIndex(from, m_IntroReplay.bucketSalt)];
     curBucket.MaybeRotate(now);
     if (curBucket.Contains(h1, h2))
       return true;
-    if (m_PrevIntroBucketSalt != std::nullopt)
+    if (m_IntroReplay.prevBucketSalt != std::nullopt)
     {
-      auto& prevBucket = m_IntroReplayBuckets[IntroReplayBucketIndex(from, *m_PrevIntroBucketSalt)];
+      auto& prevBucket =
+          m_IntroReplay.replayBuckets[IntroReplayBucketIndex(from, *m_IntroReplay.prevBucketSalt)];
       prevBucket.MaybeRotate(now);
       return prevBucket.Contains(h1, h2);
     }
@@ -199,19 +301,20 @@ namespace llarp::iwp
       return false;
     MaybeRotateIntroBucketSalt(now);
     const auto [h1, h2] = HashIntro(from, introBody);
-    if (m_PrevIntroBucketSalt != std::nullopt)
+    if (m_IntroReplay.prevBucketSalt != std::nullopt)
     {
-      const auto prevIdx = IntroReplayBucketIndex(from, *m_PrevIntroBucketSalt);
-      const auto curIdx = IntroReplayBucketIndex(from, m_IntroBucketSalt);
+      const auto prevIdx = IntroReplayBucketIndex(from, *m_IntroReplay.prevBucketSalt);
+      const auto curIdx = IntroReplayBucketIndex(from, m_IntroReplay.bucketSalt);
       if (prevIdx != curIdx)
       {
-        auto& prevBucket = m_IntroReplayBuckets[prevIdx];
+        auto& prevBucket = m_IntroReplay.replayBuckets[prevIdx];
         prevBucket.MaybeRotate(now);
         if (prevBucket.Contains(h1, h2))
           return false;
       }
     }
-    auto& bucket = m_IntroReplayBuckets[IntroReplayBucketIndex(from, m_IntroBucketSalt)];
+    auto& bucket =
+        m_IntroReplay.replayBuckets[IntroReplayBucketIndex(from, m_IntroReplay.bucketSalt)];
     return bucket.Insert(h1, h2, now);
   }
 
@@ -265,95 +368,95 @@ namespace llarp::iwp
   LinkLayer::RunRecvLoop()
   {
     auto& ownActor = actor();
-    if (not co_await ownActor.schedule())
-      co_return;
-    std::vector<std::shared_ptr<Session>> touched;
-    touched.reserve(8);
-    while (true)
-    {
-      auto packets = co_await RecvFrom();
-      if (packets.empty())
-        co_return;
-      touched.clear();
-      SockAddr last_from{};
-      std::shared_ptr<ILinkSession> last_session;
-      bool has_last = false;
-      for (auto& [from, pkt] : packets)
+    co_await ownActor.invoke([this, &ownActor]() -> runtime::Task<void> {
+      std::vector<std::shared_ptr<Session>> touched;
+      touched.reserve(8);
+      while (true)
       {
-        std::shared_ptr<ILinkSession> session;
-        bool isNewSession = false;
-        if (has_last and from == last_from)
+        auto packets = co_await RecvFrom();
+        if (packets.empty())
+          co_return;
+        touched.clear();
+        SockAddr last_from{};
+        std::shared_ptr<Session> last_session;
+        Session* last_touched = nullptr;
+        bool has_last = false;
+        for (auto& [from, pkt] : packets)
         {
-          session = last_session;
-        }
-        else
-        {
-          Lock_t authedLock{m_AuthedLinksMutex};
-          auto itr = m_AuthedAddrs.find(from);
-          if (itr == m_AuthedAddrs.end())
-          {
-            Lock_t lock{m_PendingMutex};
-            auto it = m_Pending.find(from);
-            if (it == m_Pending.end())
+          auto [iwp_ptr, looked_up] = ResolveSessionForPacket(
+              this,
+              from,
+              has_last,
+              last_from,
+              last_session,
+              m_AuthedLinksMutex,
+              m_AuthedAddrs,
+              m_AuthedLinks,
+              m_PendingMutex,
+              m_Pending,
+              m_Inbound,
+              MaxPendingSessions);
+          if (not iwp_ptr)
+            continue;
+
+          auto mark_touched = [&]() {
+            if (iwp_ptr == last_touched)
+              return;
+            last_touched = iwp_ptr;
+            for (const auto& existing : touched)
             {
-              if (not m_Inbound)
-                continue;
-              if (m_Pending.size() >= MaxPendingSessions)
-              {
-                log::warning(
-                    logcat, "dropping inbound session from {}: pending session limit", from);
-                continue;
-              }
-              isNewSession = true;
-              it = m_Pending.emplace(from, std::make_shared<Session>(this, from)).first;
+              if (existing.get() == iwp_ptr)
+                return;
             }
-            session = it->second;
-          }
-          else
+            touched.push_back(looked_up ? std::move(looked_up) : last_session);
+          };
+          if (iwp_ptr->IsEstablished())
           {
-            if (auto s_itr = m_AuthedLinks.find(itr->second); s_itr != m_AuthedLinks.end())
-              session = s_itr->second;
+            iwp_ptr->RecvEstablished(std::move(pkt));
+            mark_touched();
+            continue;
           }
-          if (session and not isNewSession)
+          // Keep a strong ref alive across the coroutine suspension.
+          auto session_ref = looked_up ? looked_up : last_session;
+          const bool ok = co_await session_ref->Recv_LL(std::move(pkt));
+          if (not ownActor.on_actor())
+            co_return;
+          // Invalidate the batch-local cache across suspension: the session may have
+          // closed or been replaced in m_Pending/m_AuthedAddrs while suspended.
+          if (has_last and last_session.get() == iwp_ptr)
           {
-            last_from = from;
-            last_session = session;
-            has_last = true;
+            has_last = false;
+            last_session.reset();
           }
-        }
-        if (session)
-        {
-          auto iwp_session = std::static_pointer_cast<Session>(session);
-          if (iwp_session->IsEstablished())
+          if (ok)
           {
-            iwp_session->RecvEstablished(std::move(pkt));
-            if (std::ranges::find(touched, iwp_session) == touched.end())
-              touched.push_back(std::move(iwp_session));
-          }
-          else
-          {
-            bool success = co_await session->Recv_LL(std::move(pkt));
-            if (not success)
+            if (iwp_ptr != last_touched)
             {
-              log::debug(logcat, "handshake failed; removing from pending sessions list");
-              Lock_t lock{m_PendingMutex};
-              if (auto pending = m_Pending.find(from);
-                  pending != m_Pending.end() and pending->second == session)
-                m_Pending.erase(pending);
-              if (has_last and last_session == session)
+              last_touched = iwp_ptr;
+              bool already_touched = false;
+              for (const auto& existing : touched)
               {
-                has_last = false;
-                last_session.reset();
+                if (existing.get() == iwp_ptr)
+                {
+                  already_touched = true;
+                  break;
+                }
               }
+              if (not already_touched)
+                touched.push_back(std::move(session_ref));
             }
-            else if (std::ranges::find(touched, iwp_session) == touched.end())
-              touched.push_back(std::move(iwp_session));
+            continue;
           }
+          log::debug(logcat, "handshake failed; removing from pending sessions list");
+          Lock_t lock{m_PendingMutex};
+          if (auto pending = m_Pending.find(from);
+              pending != m_Pending.end() and pending->second.get() == iwp_ptr)
+            m_Pending.erase(pending);
         }
+        for (auto& s : touched)
+          s->FlushCryptoQueues();
       }
-      for (auto& s : touched)
-        s->FlushCryptoQueues();
-    }
+    });
   }
 
   std::shared_ptr<ILinkSession>
@@ -397,29 +500,32 @@ namespace llarp::iwp
     m_PlaintextDirty.store(true, std::memory_order_seq_cst);
     if (m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
       return;
-    ownActor.dispatch([this] { return RunScheduledWakeup(); });
+    const bool need_defer = ownActor.on_actor();
+    ownActor.dispatch([this, need_defer] { return RunScheduledWakeup(need_defer); });
   }
 
   runtime::Task<void>
-  LinkLayer::RunScheduledWakeup()
+  LinkLayer::RunScheduledWakeup(bool need_defer)
   {
     auto& ownActor = actor();
-    if (not co_await ownActor.defer())
+    if (need_defer and not co_await ownActor.defer())
     {
       m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
       co_return;
     }
     while (m_PlaintextDirty.exchange(false, std::memory_order_seq_cst))
     {
+      if (not ownActor.running())
+        break;
       co_await HandleWakeupPlaintext();
-      if (not co_await ownActor.schedule())
+      if (not ownActor.on_actor() and not co_await TryScheduleOnActor(ownActor))
         break;
     }
     m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
     if (m_PlaintextDirty.load(std::memory_order_seq_cst) and ownActor.running()
         and not m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
     {
-      ownActor.dispatch([this] { return RunScheduledWakeup(); });
+      ownActor.dispatch([this] { return RunScheduledWakeup(true); });
     }
   }
 
@@ -450,12 +556,12 @@ namespace llarp::iwp
   LinkLayer::EnqueueHashing(std::shared_ptr<Session> s)
   {
     auto& ownActor = actor();
-    if (not co_await ownActor.schedule())
-      co_return;
-    m_CollectHash.emplace(std::move(s));
-    if (ownActor.running() and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
-      co_await FlushHashing();
-    log::debug(logcat, "trigger hashing");
+    co_await ownActor.invoke([this, &ownActor, s = std::move(s)]() mutable -> runtime::Task<void> {
+      m_CollectHash.emplace(std::move(s));
+      if (ownActor.running() and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
+        co_await FlushHashing();
+      log::debug(logcat, "trigger hashing");
+    });
   }
 
   runtime::Task<void>
@@ -473,7 +579,7 @@ namespace llarp::iwp
       for (auto& session : sessions)
       {
         co_await session->TriggerHashGen();
-        if (not co_await ownActor.schedule())
+        if (not co_await TryScheduleOnActor(ownActor))
         {
           m_HashingScheduled.store(false, std::memory_order_release);
           co_return;
@@ -488,48 +594,285 @@ namespace llarp::iwp
     }
   }
 
+  uint64_t
+  LinkLayer::AllocateSessionKey() noexcept
+  {
+    return m_Crypto.nextSessionKey.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  void
+  LinkLayer::EraseSessionCrypto(uint64_t key)
+  {
+    m_Crypto.hash.EraseKey(key);
+    m_Crypto.verify.EraseKey(key);
+    m_Crypto.encrypt.EraseKey(key);
+    m_Crypto.decrypt.EraseKey(key);
+  }
+
+  void
+  LinkLayer::SubmitHash(
+      std::shared_ptr<Session> session, uint64_t key, std::vector<HashRequest> requests)
+  {
+    if (requests.empty())
+      return;
+    auto& linkWorker = RequireLinkWorker(*this);
+    const auto ticket = m_Crypto.hash.AllocateTicket(key);
+    auto weak_link = weak_from_this();
+    std::weak_ptr<Session> weak_session = std::move(session);
+    if (not linkWorker.Hash(
+            std::move(weak_link), std::move(weak_session), key, ticket, std::move(requests)))
+    {
+      m_Crypto.hash.Drop(key, ticket, [this]() { TriggerOrderedCryptoFlush(); });
+    }
+  }
+
+  void
+  LinkLayer::SubmitVerify(
+      std::shared_ptr<Session> session, uint64_t key, std::vector<VerifyRequest> requests)
+  {
+    if (requests.empty())
+      return;
+    auto& linkWorker = RequireLinkWorker(*this);
+    const auto ticket = m_Crypto.verify.AllocateTicket(key);
+    auto weak_link = weak_from_this();
+    std::weak_ptr<Session> weak_session = std::move(session);
+    if (not linkWorker.Verify(
+            std::move(weak_link), std::move(weak_session), key, ticket, std::move(requests)))
+    {
+      m_Crypto.verify.Drop(key, ticket, [this]() { TriggerOrderedCryptoFlush(); });
+    }
+  }
+
+  void
+  LinkLayer::SubmitEncrypt(
+      std::shared_ptr<Session> session,
+      uint64_t key,
+      SharedSecret sessionKey,
+      std::vector<ILinkSession::Packet_t> pkts)
+  {
+    if (pkts.empty())
+      return;
+    auto& linkWorker = RequireLinkWorker(*this);
+    const auto ticket = m_Crypto.encrypt.AllocateTicket(key);
+    auto weak_link = weak_from_this();
+    std::weak_ptr<Session> weak_session = std::move(session);
+    if (not linkWorker.Encrypt(
+            std::move(weak_link),
+            std::move(weak_session),
+            key,
+            ticket,
+            sessionKey,
+            std::move(pkts)))
+    {
+      m_Crypto.encrypt.Drop(key, ticket, [this]() { TriggerOrderedCryptoFlush(); });
+    }
+  }
+
+  void
+  LinkLayer::SubmitDecrypt(
+      std::shared_ptr<Session> session,
+      uint64_t key,
+      SharedSecret sessionKey,
+      std::vector<ILinkSession::Packet_t> pkts,
+      llarp_time_t now)
+  {
+    if (pkts.empty())
+      return;
+    auto& linkWorker = RequireLinkWorker(*this);
+    const auto ticket = m_Crypto.decrypt.AllocateTicket(key);
+    auto weak_link = weak_from_this();
+    std::weak_ptr<Session> weak_session = std::move(session);
+    if (not linkWorker.Decrypt(
+            std::move(weak_link),
+            std::move(weak_session),
+            key,
+            ticket,
+            sessionKey,
+            std::move(pkts),
+            now))
+    {
+      m_Crypto.decrypt.Drop(key, ticket, [this]() { TriggerOrderedCryptoFlush(); });
+    }
+  }
+
+  void
+  LinkLayer::TriggerOrderedCryptoFlush()
+  {
+    auto& ownActor = actor();
+    if (not ownActor.running())
+      return;
+    m_Crypto.dirty.store(true, std::memory_order_release);
+    if (not m_Crypto.flushScheduled.exchange(true, std::memory_order_seq_cst))
+    {
+      ownActor.dispatch([weak = weak_from_this()]() {
+        if (auto self = weak.lock())
+          self->FlushOrderedCrypto();
+      });
+    }
+  }
+
+  void
+  LinkLayer::FlushOrderedCrypto()
+  {
+    auto& ownActor = actor();
+    using TimePoint = decltype(m_Crypto.hash)::TimePoint;
+    auto mergeDeadline = [](std::optional<TimePoint>& dst, std::optional<TimePoint> candidate) {
+      if (candidate and (not dst or *candidate < *dst))
+        dst = candidate;
+    };
+
+    while (true)
+    {
+      m_Crypto.dirty.store(false, std::memory_order_release);
+      m_Crypto.hash.CancelScheduledFlush();
+      m_Crypto.verify.CancelScheduledFlush();
+      m_Crypto.decrypt.CancelScheduledFlush();
+      m_Crypto.encrypt.CancelScheduledFlush();
+
+      std::optional<TimePoint> deadline;
+      mergeDeadline(deadline, m_Crypto.hash.Drain([](HashedMessageBatchEvent&& ev) {
+        if (auto s = ev.session.lock())
+          s->OnMessagesHashed(ev.msgs);
+      }));
+
+      mergeDeadline(deadline, m_Crypto.verify.Drain([](VerifiedMessageBatchEvent&& ev) {
+        if (auto s = ev.session.lock())
+          s->OnMessagesVerified(std::move(ev.msgs));
+      }));
+
+      mergeDeadline(deadline, m_Crypto.decrypt.Drain([this](DecryptedBatchEvent&& ev) {
+        auto s = ev.session.lock();
+        if (not s or s->m_State == Session::State::Closed)
+          return;
+        bool pushed_any = false;
+        for (auto& p : ev.events)
+        {
+          p.seq = m_Crypto.nextPlaintextSeq++;
+          if (s->m_PlaintextRecv.tryPushBack(std::move(p)) == thread::QueueReturn::Success)
+          {
+            pushed_any = true;
+          }
+          else
+          {
+            s->m_Stats.totalDroppedRX.fetch_add(1, std::memory_order_relaxed);
+            s->m_Stats.totalDroppedRXPackets.fetch_add(1, std::memory_order_relaxed);
+          }
+        }
+        if (pushed_any)
+        {
+          s->m_PlaintextEmpty.clear(std::memory_order_release);
+          WakeupPlaintext(s);
+        }
+      }));
+
+      std::vector<EncryptedBatchEvent> toSend;
+      mergeDeadline(deadline, m_Crypto.encrypt.Drain([&toSend](EncryptedBatchEvent&& ev) {
+        toSend.emplace_back(std::move(ev));
+      }));
+
+      if (deadline and not m_Crypto.retryArmed and ownActor.running())
+      {
+        const auto now = decltype(m_Crypto.hash)::Clock::now();
+        const auto delay = (*deadline > now)
+            ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms
+            : 1ms;
+        m_Crypto.retryArmed = true;
+        ownActor.dispatch([weak = weak_from_this(), delay]() {
+          if (auto self = weak.lock())
+            return self->RetryOrderedCryptoAfter(delay);
+          return runtime::make_ready_task();
+        });
+      }
+
+      for (auto& ev : toSend)
+      {
+        auto s = ev.session.lock();
+        if (not s or s->m_State == Session::State::Closed or ev.pkts.empty())
+          continue;
+        if (not ownActor.running())
+          break;
+        EncryptWorker::SendEncryptedPackets(std::move(s), std::move(ev.pkts));
+      }
+
+      if (not ownActor.running())
+      {
+        m_Crypto.flushScheduled.store(false, std::memory_order_seq_cst);
+        return;
+      }
+      if (not m_Crypto.dirty.load(std::memory_order_acquire))
+      {
+        m_Crypto.flushScheduled.store(false, std::memory_order_seq_cst);
+        if (not m_Crypto.dirty.load(std::memory_order_acquire)
+            or m_Crypto.flushScheduled.exchange(true, std::memory_order_seq_cst))
+          break;
+      }
+    }
+  }
+
+  runtime::Task<void>
+  LinkLayer::RetryOrderedCryptoAfter(llarp_time_t delay)
+  {
+    auto& ownActor = actor();
+    try
+    {
+      co_await Loop()->sleep(delay, ownActor);
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      m_Crypto.retryArmed = false;
+      co_return;
+    }
+    if (not ownActor.running())
+    {
+      m_Crypto.retryArmed = false;
+      co_return;
+    }
+    m_Crypto.retryArmed = false;
+    TriggerOrderedCryptoFlush();
+  }
+
   runtime::Task<void>
   LinkLayer::HandleWakeupPlaintext()
   {
     auto& ownActor = actor();
-    if (not co_await ownActor.schedule())
-      co_return;
-    while (auto maybe = m_PlaintextReady.tryPopFront())
-    {
-      if (auto session = maybe->lock())
+    co_await ownActor.invoke([this, &ownActor]() -> runtime::Task<void> {
+      while (auto maybe = m_PlaintextReady.tryPopFront())
       {
-        session->ClearPlaintextQueued();
-        co_await session->HandlePlaintext();
-        if (not co_await ownActor.schedule())
-          co_return;
-      }
-    }
-    if (m_PlaintextOverflow.exchange(false, std::memory_order_acq_rel))
-    {
-      std::vector<std::shared_ptr<Session>> overflowSessions;
-      {
-        Lock_t l(m_AuthedLinksMutex);
-        for (const auto& [id, link] : m_AuthedLinks)
+        if (auto session = maybe->lock())
         {
-          if (auto s = std::dynamic_pointer_cast<Session>(link); s and s->HasPendingPlaintext())
-            overflowSessions.emplace_back(std::move(s));
+          session->ClearPlaintextQueued();
+          co_await session->HandlePlaintext();
+          if (not co_await TryScheduleOnActor(ownActor))
+            co_return;
         }
       }
+      if (m_PlaintextOverflow.exchange(false, std::memory_order_acq_rel))
       {
-        Lock_t l(m_PendingMutex);
-        for (const auto& [addr, link] : m_Pending)
+        std::vector<std::shared_ptr<Session>> overflowSessions;
         {
-          if (auto s = std::dynamic_pointer_cast<Session>(link); s and s->HasPendingPlaintext())
-            overflowSessions.emplace_back(std::move(s));
+          Lock_t l(m_AuthedLinksMutex);
+          for (const auto& [id, link] : m_AuthedLinks)
+          {
+            if (auto s = std::dynamic_pointer_cast<Session>(link); s and s->HasPendingPlaintext())
+              overflowSessions.emplace_back(std::move(s));
+          }
+        }
+        {
+          Lock_t l(m_PendingMutex);
+          for (const auto& [addr, link] : m_Pending)
+          {
+            if (auto s = std::dynamic_pointer_cast<Session>(link); s and s->HasPendingPlaintext())
+              overflowSessions.emplace_back(std::move(s));
+          }
+        }
+        for (auto& s : overflowSessions)
+        {
+          co_await s->HandlePlaintext();
+          if (not co_await TryScheduleOnActor(ownActor))
+            co_return;
         }
       }
-      for (auto& s : overflowSessions)
-      {
-        co_await s->HandlePlaintext();
-        if (not co_await ownActor.schedule())
-          co_return;
-      }
-    }
+    });
   }
 
   size_t

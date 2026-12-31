@@ -15,8 +15,7 @@ namespace llarp::service
 {
   IServiceLookup::IServiceLookup(
       ILookupHolder* p, runtime::Actor& actor, uint64_t tx, std::string n, llarp_time_t timeout)
-      : m_parent(p)
-      , txid(tx)
+      : txid(tx)
       , name(std::move(n))
       , m_Actor{actor}
       , m_created{time_now_ms()}
@@ -86,7 +85,9 @@ namespace llarp::service
       co_await Awaiter{state};
     }
     if (auto* actor = state->actor)
-      co_await actor->schedule();
+      co_await actor->invoke([]() {});
+    if (not state->response)
+      co_return TimeoutResponse();
     co_return std::move(*state->response);
   }
 
@@ -98,10 +99,65 @@ namespace llarp::service
     if (!msg)
       co_return false;
     auto& pathActor = path->owningActor();
-    co_await pathActor.schedule();
-    const bool sent = co_await path->SendRoutingMessage(*msg, r);
-    if (not sent and state->actor)
-      co_await state->actor->schedule();
+    const bool sent = co_await pathActor.invoke(
+        [&]() -> runtime::Task<bool> { co_return co_await path->SendRoutingMessage(*msg, r); });
+    if (not sent)
+    {
+      if (auto* actor = state->actor)
+        co_await actor->invoke([]() {});
+    }
     co_return sent;
   }
+  IServiceLookup::ResponseState::ResponseState(runtime::Actor* a) : actor{a}
+  {}
+
+  void
+  IServiceLookup::ResponseState::Resolve(LookupResponse_t resp)
+  {
+    if (resolved)
+      return;
+    resolved = true;
+    response.emplace(std::move(resp));
+    if (auto h = std::exchange(handle, {}))
+      h.resume();
+  }
+
+  runtime::Actor&
+  IServiceLookup::actor() const noexcept
+  {
+    return m_Actor;
+  }
+
+  bool
+  IServiceLookup::IsTimedOut(llarp_time_t now) const
+  {
+    return TimeLeft(now) == 0ms;
+  }
+
+  llarp_time_t
+  IServiceLookup::TimeLeft(llarp_time_t now) const
+  {
+    return ComputeTimeLeft(m_created, m_timeout, now);
+  }
+
+  llarp_time_t
+  IServiceLookup::ComputeTimeLeft(llarp_time_t created, llarp_time_t timeout, llarp_time_t now)
+  {
+    if (now >= created + timeout)
+      return 0s;
+    return (created + timeout) - now;
+  }
+
+  bool
+  IServiceLookup::IsFor(EndpointBase::AddressVariant_t) const
+  {
+    return false;
+  }
+
+  LookupResponse_t
+  IServiceLookup::TimeoutResponse() const
+  {
+    return std::set<EncryptedIntroSet>{};
+  }
+
 }  // namespace llarp::service

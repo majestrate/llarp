@@ -22,7 +22,7 @@ namespace llarp::vpn
 
     /// start any platform specific operations before running
     virtual void
-    Start() {};
+    Start();
 
     /// stop operation and tear down anything that Start() set up.
     virtual void
@@ -46,17 +46,7 @@ namespace llarp::vpn
     WritePacket(net::IPPacket pkt) = 0;
 
     runtime::Task<bool>
-    WritePackets(std::span<const std::span<const byte_t>> packets) override
-    {
-      bool ok = true;
-      for (const auto& buf : packets)
-      {
-        net::IPPacket pkt;
-        if (not pkt.Load(buf) or not WritePacket(std::move(pkt)))
-          ok = false;
-      }
-      co_return ok;
-    }
+    WritePackets(std::span<const std::span<const byte_t>> packets) override;
 
     /// get pollable fd for reading
     virtual int

@@ -206,13 +206,16 @@ TEST_CASE("Four distinct routers failing over a hop marks it globally bad", "[pr
   const auto target = MakeRouter('t');
 
   for (int i = 0; i < 4; ++i)
-    llarp::test::run_on(actor, profiling.MarkPairFail(MakeRouter(static_cast<char>('a' + i)), target));
+    llarp::test::run_on(
+        actor, profiling.MarkPairFail(MakeRouter(static_cast<char>('a' + i)), target));
 
   REQUIRE(llarp::test::run_on(actor, profiling.IsBadForPath(target)));
   REQUIRE(llarp::test::run_on(actor, profiling.ShouldPurge(target)));
 }
 
-TEST_CASE("A router that only succeeds with a small peer set is exhausting, not globally bad", "[profiling]")
+TEST_CASE(
+    "A router that only succeeds with a small peer set is exhausting, not globally bad",
+    "[profiling]")
 {
   llarp::runtime::Actor actor;
   llarp::Profiling profiling{actor};
@@ -224,13 +227,13 @@ TEST_CASE("A router that only succeeds with a small peer set is exhausting, not 
   llarp::test::run_on(actor, profiling.MarkPairSuccess(exhausted, goodA));
   llarp::test::run_on(actor, profiling.MarkPairSuccess(exhausted, goodB));
   for (int i = 0; i < 4; ++i)
-    llarp::test::run_on(actor, profiling.MarkPairFail(exhausted, MakeRouter(static_cast<char>('a' + i))));
+    llarp::test::run_on(
+        actor, profiling.MarkPairFail(exhausted, MakeRouter(static_cast<char>('a' + i))));
 
   REQUIRE(llarp::test::run_on(actor, profiling.IsPeerExhausting(exhausted)));
   REQUIRE(not llarp::test::run_on(actor, profiling.IsBadForPath(exhausted)));
   REQUIRE(not llarp::test::run_on(actor, profiling.IsBadForPathAfter(exhausted, goodA)));
-  REQUIRE(llarp::test::run_on(
-      actor, profiling.IsBadForPathAfter(exhausted, MakeRouter('a'))));
+  REQUIRE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(exhausted, MakeRouter('a'))));
 }
 
 TEST_CASE("Four pair failures with no successes are not peer exhaustion", "[profiling]")
@@ -241,7 +244,8 @@ TEST_CASE("Four pair failures with no successes are not peer exhaustion", "[prof
   const auto router = MakeRouter('r');
 
   for (int i = 0; i < 4; ++i)
-    llarp::test::run_on(actor, profiling.MarkPairFail(router, MakeRouter(static_cast<char>('a' + i))));
+    llarp::test::run_on(
+        actor, profiling.MarkPairFail(router, MakeRouter(static_cast<char>('a' + i))));
 
   REQUIRE(not llarp::test::run_on(actor, profiling.IsPeerExhausting(router)));
 }
@@ -310,7 +314,8 @@ TEST_CASE("Path success and healthy marks credit pairs without wiping timeouts",
   for (int i = 0; i < llarp::Profiling::profiling_chances + 1; ++i)
     llarp::test::run_on(actor, profiling.MarkPathTimeout(*path));
 
-  REQUIRE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(MakeRouter('d'), MakeRouter('e'))));
+  REQUIRE(
+      llarp::test::run_on(actor, profiling.IsBadForPathAfter(MakeRouter('d'), MakeRouter('e'))));
   llarp::test::run_on(actor, profiling.MarkPathHealthy(*path));
   REQUIRE(llarp::test::run_on(actor, profiling.NumPairs()) > 0);
 }
@@ -324,8 +329,7 @@ TEST_CASE("Hop stats replies are capped", "[profiling]")
   for (int i = 0; i < 10; ++i)
   {
     llarp::test::run_on(
-        actor,
-        profiling.MarkPairSuccess(MakeRouter(static_cast<char>('a' + i)), MakeRouter('z')));
+        actor, profiling.MarkPairSuccess(MakeRouter(static_cast<char>('a' + i)), MakeRouter('z')));
   }
 
   const auto stats = llarp::test::run_on(actor, profiling.GetHopStats());
@@ -350,8 +354,9 @@ TEST_CASE("Remote success does not clear a local bad pair", "[profiling]")
   remote.from = a;
   remote.to = b;
   remote.successCount = 20;
-  REQUIRE(llarp::test::run_on(
-      actor, profiling.ApplyRemoteHopStats(b, std::vector<llarp::HopStatsRecord>{remote})));
+  REQUIRE(
+      llarp::test::run_on(
+          actor, profiling.ApplyRemoteHopStats(b, std::vector<llarp::HopStatsRecord>{remote})));
   REQUIRE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(a, b)));
 }
 
@@ -391,8 +396,9 @@ TEST_CASE("Thin local history can be corroborated by a remote pair fail", "[prof
   remote.from = a;
   remote.to = b;
   remote.failCount = llarp::Profiling::profiling_chances;
-  REQUIRE(llarp::test::run_on(
-      actor, profiling.ApplyRemoteHopStats(a, std::vector<llarp::HopStatsRecord>{remote})));
+  REQUIRE(
+      llarp::test::run_on(
+          actor, profiling.ApplyRemoteHopStats(a, std::vector<llarp::HopStatsRecord>{remote})));
   REQUIRE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(a, b)));
   REQUIRE(not llarp::test::run_on(actor, profiling.ShouldQueryHopStats(a, b)));
 }
@@ -433,8 +439,10 @@ TEST_CASE("Other routers reports can corroborate everyone failing over a hop", "
     record.from = reporter;
     record.to = target;
     record.failCount = llarp::Profiling::profiling_chances;
-    REQUIRE(llarp::test::run_on(
-        actor, profiling.ApplyRemoteHopStats(reporter, std::vector<llarp::HopStatsRecord>{record})));
+    REQUIRE(
+        llarp::test::run_on(
+            actor,
+            profiling.ApplyRemoteHopStats(reporter, std::vector<llarp::HopStatsRecord>{record})));
   }
 
   REQUIRE(llarp::test::run_on(actor, profiling.IsBadForPath(target)));
@@ -505,9 +513,10 @@ TEST_CASE("ApplyRemoteHopStats rejects self-loops and third-party records", "[pr
   selfLoop.from = attacker;
   selfLoop.to = attacker;
   selfLoop.failCount = llarp::Profiling::profiling_chances;
-  REQUIRE_FALSE(llarp::test::run_on(
-      actor,
-      profiling.ApplyRemoteHopStats(attacker, std::vector<llarp::HopStatsRecord>{selfLoop})));
+  REQUIRE_FALSE(
+      llarp::test::run_on(
+          actor,
+          profiling.ApplyRemoteHopStats(attacker, std::vector<llarp::HopStatsRecord>{selfLoop})));
 
   // Third-party failure records (neither from nor to equals the reporting peer) must be rejected
   // and must not mark the target globally bad via RemoteFailedOverBy.
@@ -536,10 +545,11 @@ TEST_CASE("ApplyRemoteHopStats rejects self-loops and third-party records", "[pr
   validFromAttacker.from = attacker;
   validFromAttacker.to = target;
   validFromAttacker.failCount = llarp::Profiling::profiling_chances;
-  REQUIRE(llarp::test::run_on(
-      actor,
-      profiling.ApplyRemoteHopStats(
-          attacker, std::vector<llarp::HopStatsRecord>{invalidThirdParty, validFromAttacker})));
+  REQUIRE(
+      llarp::test::run_on(
+          actor,
+          profiling.ApplyRemoteHopStats(
+              attacker, std::vector<llarp::HopStatsRecord>{invalidThirdParty, validFromAttacker})));
   REQUIRE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(attacker, target)));
   REQUIRE_FALSE(llarp::test::run_on(actor, profiling.IsBadForPathAfter(victim, target)));
 }
@@ -560,7 +570,44 @@ TEST_CASE("Profiling::Save clears save-in-flight flag on exception", "[profiling
   REQUIRE_THROWS_AS(
       llarp::test::run_on(actor, profiling.Save(path, stoppedDiskActor)),
       llarp::runtime::ActorNotRunning);
+  // Failed save attempts back off to avoid 4Hz retry storms while still retrying after backoff.
+  REQUIRE_FALSE(profiling.ShouldSave(now + 250ms));
+  REQUIRE_FALSE(profiling.ShouldSave(now + llarp::Profiling::SaveRetryBackoff - 1ms));
+  REQUIRE(profiling.ShouldSave(now + llarp::Profiling::SaveRetryBackoff));
   REQUIRE(profiling.ShouldSave(now + 2min));
   REQUIRE(profiling.BeginSave(now + 2min));
+  fs::remove(path);
+}
+
+TEST_CASE(
+    "Profiling::SaveNow and LoadNow round-trip large pair maps (>128B per pair)", "[profiling]")
+{
+  llarp::runtime::Actor actor;
+  llarp::Profiling profiling{actor};
+  profiling.Enable();
+
+  constexpr size_t num_pairs = 64;
+  for (size_t i = 0; i < num_pairs; ++i)
+  {
+    llarp::RouterID from;
+    llarp::RouterID to;
+    from.Fill(static_cast<byte_t>(i + 1));
+    to.Fill(static_cast<byte_t>(i + 100));
+    llarp::test::run_on(actor, profiling.MarkPairSuccess(from, to));
+    llarp::test::run_on(actor, profiling.MarkPairFail(from, to));
+    llarp::test::run_on(actor, profiling.MarkPairTimeout(from, to));
+  }
+  REQUIRE(llarp::test::run_on(actor, profiling.NumPairs()) == num_pairs);
+
+  const auto path = fs::path{"profiling-pairs-roundtrip-test.dat"};
+  fs::remove(path);
+  REQUIRE(llarp::test::run_fn(actor, [&] { return profiling.SaveNow(path); }));
+  REQUIRE(fs::exists(path));
+  REQUIRE(fs::file_size(path) > num_pairs * 128);
+
+  llarp::Profiling loaded{actor};
+  loaded.Enable();
+  REQUIRE(llarp::test::run_fn(actor, [&] { return loaded.LoadNow(path); }));
+  REQUIRE(llarp::test::run_on(actor, loaded.NumPairs()) == num_pairs);
   fs::remove(path);
 }

@@ -4,6 +4,13 @@ namespace llarp
 {
   DiscardMessage::DiscardMessage() : ILinkMessage()
   {}
+  DiscardMessage::DiscardMessage(const DiscardMessage&) = default;
+  DiscardMessage::DiscardMessage(DiscardMessage&&) noexcept = default;
+  DiscardMessage&
+  DiscardMessage::operator=(const DiscardMessage&) = default;
+  DiscardMessage&
+  DiscardMessage::operator=(DiscardMessage&&) noexcept = default;
+  DiscardMessage::~DiscardMessage() = default;
 
   void
   DiscardMessage::Clear()
@@ -18,7 +25,7 @@ namespace llarp
   }
 
   runtime::Task<bool>
-  DiscardMessage::HandleMessage(AbstractRouter* /*router*/) const
+  DiscardMessage::HandleMessage(AbstractRouter* /*router*/)
   {
     return runtime::make_ready_task(true);
   }
@@ -39,8 +46,8 @@ namespace llarp::routing
   }
 
   runtime::Task<bool>
-  DataDiscardMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  DataDiscardMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return co_await h->HandleDataDiscardMessage(*this, r);
+    return h->HandleDataDiscardMessage(*this, r);
   }
 }  // namespace llarp::routing

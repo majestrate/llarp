@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/convotag.hpp>
+#include <llarp/util/mem.hpp>
 #include <algorithm>
 #include <llarp/net/ip.hpp>
 

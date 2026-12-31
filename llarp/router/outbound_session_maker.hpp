@@ -4,12 +4,12 @@
 
 #include <llarp/router/i_rc_lookup_handler.hpp>
 #include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/single_flight.hpp>
 
 #include <llarp/profiling.hpp>
 #include <llarp/router/connect_reachability_tracker.hpp>
 
 #include <unordered_map>
-#include <list>
 #include <memory>
 #include <vector>
 
@@ -22,32 +22,6 @@ namespace llarp
 
   struct OutboundSessionMaker final : public IOutboundSessionMaker
   {
-    struct SessionWaiter
-    {
-      OutboundSessionMaker& owner;
-      RouterID router{};
-      std::optional<RouterContact> rc{};
-      SessionResult result{SessionResult::Timeout};
-      std::coroutine_handle<> handle{};
-
-      bool
-      await_ready() const noexcept
-      {
-        return false;
-      }
-
-      bool
-      await_suspend(std::coroutine_handle<> h);
-
-      SessionResult
-      await_resume() const noexcept
-      {
-        return result;
-      }
-    };
-
-    using WaitersQueue = std::list<SessionWaiter*>;
-
    public:
     explicit OutboundSessionMaker(runtime::Actor& actor);
 
@@ -99,10 +73,7 @@ namespace llarp
         runtime::Actor& worker);
 
     void
-    SetOurRouter(RouterID r)
-    {
-      us = std::move(r);
-    }
+    SetOurRouter(RouterID r);
 
     runtime::Actor&
     Actor() noexcept;
@@ -116,9 +87,6 @@ namespace llarp
     size_t maxConnectedRouters = 6;
 
    private:
-    static runtime::Task<void>
-    ResumeOnLoop(EventLoop_ptr loop, std::coroutine_handle<> coro);
-
     runtime::Task<void>
     StartSessionTo(RouterID router);
 
@@ -146,17 +114,11 @@ namespace llarp
     runtime::Task<void>
     FinalizeRequest(const RouterID& router, const SessionResult type);
 
-    void
-    RegisterWaiter(SessionWaiter* waiter);
-
-    void
-    ResumeWaiter(SessionWaiter* waiter);
-
     runtime::Actor& m_Actor;
 
     std::unordered_map<RouterID, std::shared_ptr<PendingSession>> pendingSessions;
 
-    std::unordered_map<RouterID, WaitersQueue> pendingWaiters;
+    runtime::SingleFlight<RouterID, SessionResult> m_PendingLookups;
 
     AbstractRouter* _router = nullptr;
     ILinkManager* _linkManager = nullptr;

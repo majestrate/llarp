@@ -13,6 +13,7 @@
 #include <llarp/path/transit_hop.hpp>
 #include <llarp/router/route_poker.hpp>
 #include <llarp/routing/transfer_traffic_message.hpp>
+#include <llarp/service/endpoint_sessions.hpp>
 #include <llarp/service/identity.hpp>
 #include <llarp/vpn/platform.hpp>
 
@@ -419,19 +420,20 @@ namespace
     void
     init_identity()
     {
-      m_Identity.RegenerateKeys();
+      AttachEndpoint();
+      m_Endpoint->LoadKeyFile();
     }
 
-    ConvoMap&
+    llarp::service::ConvoMap&
     sessions_mut()
     {
-      return Sessions();
+      return m_Endpoint->SessionState().sessions;
     }
 
     bool
     has_snode_entry(const llarp::AlignedBuffer<32>& key) const
     {
-      return m_SNodes.find(key) != m_SNodes.end();
+      return m_AddrMap.snodes.find(key) != m_AddrMap.snodes.end();
     }
 
     bool
@@ -444,6 +446,21 @@ namespace
       {
         std::scoped_lock lk{sent_mtx};
         sent.push_back(SentRecord{tag, {payload.begin(), payload.end()}, t});
+        return true;
+      }
+      return llarp::handlers::TunEndpoint::SendToOrQueue(tag, payload, t);
+    }
+
+    bool
+    SendToOrQueue(
+        llarp::service::ConvoTag tag,
+        std::vector<byte_t>& payload,
+        llarp::service::ProtocolType t) override
+    {
+      if (intercept_sends)
+      {
+        std::scoped_lock lk{sent_mtx};
+        sent.push_back(SentRecord{tag, std::move(payload), t});
         return true;
       }
       return llarp::handlers::TunEndpoint::SendToOrQueue(tag, payload, t);
@@ -879,4 +896,82 @@ TEST_CASE("ExitEndpoint Flush preserves IPv6 ServiceProtocol", "[handlers][exit]
   }
 
   ep->Stop();
+}
+
+TEST_CASE("tun::AddressMap allocates, evicts, and persists entries", "[handlers][tun]")
+{
+  llarp::handlers::tun::AddressMap map;
+  map.ourRange = llarp::IPRange::FromIPv4(10, 99, 4, 1, 30);
+  map.ourIP = map.ourRange.addr;
+  map.InitAllocator();
+
+  llarp::service::Identity id1;
+  llarp::service::Identity id2;
+  id1.RegenerateKeys();
+  id2.RegenerateKeys();
+  const auto addr1 = id1.pub.Addr();
+  const auto addr2 = id2.pub.Addr();
+
+  const auto ip1 = map.ObtainIPForAddr(addr1, 100s, "test-tun");
+  REQUIRE(ip1 != llarp::net::ipv6addr_t{});
+  CHECK(map.HasLocalIP(ip1));
+  CHECK(map.HasAddress(addr1.as_array()));
+  CHECK_FALSE(map.IsSNode(addr1.as_array()));
+
+  // Pool has exactly one allocatable IP (.2); next allocation evicts addr1.
+  const auto ip2 = map.ObtainIPForAddr(addr2, 200s, "test-tun");
+  REQUIRE(ip2 == ip1);
+  CHECK_FALSE(map.HasAddress(addr1.as_array()));
+  CHECK(map.HasAddress(addr2.as_array()));
+
+  const auto tempFile = fs::temp_directory_path() / "llarp-tun-addr-map-test.bt";
+  fs::remove(tempFile);
+  map.persistFile = tempFile;
+  map.SaveToDisk("test-tun", [](const llarp::service::Address&) { return true; });
+
+  llarp::handlers::tun::AddressMap reloaded;
+  reloaded.ourRange = map.ourRange;
+  reloaded.ourIP = map.ourIP;
+  reloaded.InitAllocator();
+  reloaded.persistFile = tempFile;
+  reloaded.LoadFromDisk(200s, "test-tun");
+  CHECK(reloaded.HasAddress(addr2.as_array()));
+  CHECK(reloaded.HasLocalIP(ip2));
+  fs::remove(tempFile);
+}
+
+TEST_CASE("tun::ExitRouter caches exit selection and validates inbound exits", "[handlers][tun]")
+{
+  llarp::test::TestRouter router;
+  llarp::handlers::tun::ExitRouter exitRouter;
+  llarp::net::IPRangeMap<llarp::service::Address> exitMap;
+
+  llarp::service::Identity exit1;
+  llarp::service::Identity exit2;
+  exit1.RegenerateKeys();
+  exit2.RegenerateKeys();
+  const auto addr1 = exit1.pub.Addr();
+  const auto addr2 = exit2.pub.Addr();
+  const auto dst = llarp::net::ExpandV4(llarp::net::ipaddr_ipv4_bits(8, 8, 8, 8));
+
+  exitMap.Insert(llarp::IPRange::FromIPv4(8, 8, 8, 0, 24), addr1);
+  size_t stratCalls = 0;
+  auto pickFirst = [&stratCalls](std::unordered_set<llarp::service::Address> c) {
+    ++stratCalls;
+    return *c.begin();
+  };
+
+  const auto chosen1 = exitRouter.ObtainExitAddressFor(dst, router.Net(), exitMap, pickFirst);
+  REQUIRE(chosen1.has_value());
+  CHECK(*chosen1 == addr1);
+  CHECK(stratCalls == 1);
+
+  // Subsequent lookup hits cache and does not re-run selection strategy.
+  const auto chosen2 = exitRouter.ObtainExitAddressFor(dst, router.Net(), exitMap, pickFirst);
+  REQUIRE(chosen2.has_value());
+  CHECK(*chosen2 == addr1);
+  CHECK(stratCalls == 1);
+
+  CHECK(exitRouter.MatchesInboundExit(dst, addr1));
+  CHECK_FALSE(exitRouter.MatchesInboundExit(dst, addr2));
 }

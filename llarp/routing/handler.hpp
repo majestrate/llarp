@@ -46,7 +46,7 @@ namespace llarp::routing
     HandleRejectExitMessage(const RejectExitMessage& msg, AbstractRouter* r) = 0;
 
     virtual runtime::Task<bool>
-    HandleTransferTrafficMessage(const TransferTrafficMessage& msg, AbstractRouter* r) = 0;
+    HandleTransferTrafficMessage(TransferTrafficMessage& msg, AbstractRouter* r) = 0;
 
     virtual runtime::Task<bool>
     HandleUpdateExitMessage(const UpdateExitMessage& msg, AbstractRouter* r) = 0;
@@ -64,7 +64,7 @@ namespace llarp::routing
     HandlePathTransferMessage(const PathTransferMessage& msg, AbstractRouter* r) = 0;
 
     virtual runtime::Task<bool>
-    HandleHiddenServiceFrame(const service::ProtocolFrame& msg) = 0;
+    HandleHiddenServiceFrame(service::ProtocolFrame&& msg) = 0;
 
     virtual runtime::Task<bool>
     HandlePathConfirmMessage(const PathConfirmMessage& msg, AbstractRouter* r) = 0;

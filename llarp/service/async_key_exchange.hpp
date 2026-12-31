@@ -2,7 +2,6 @@
 
 #include <llarp/crypto/types.hpp>
 #include <llarp/runtime/task.hpp>
-#include <llarp/service/identity.hpp>
 #include <llarp/service/protocol.hpp>
 
 namespace llarp
@@ -12,12 +11,11 @@ namespace llarp
 
 namespace llarp::service
 {
+  struct Identity;
   struct AsyncKeyExchange : public std::enable_shared_from_this<AsyncKeyExchange>
   {
     EventLoop_ptr loop;
     SharedSecret sharedKey;
-    ServiceInfo m_remote;
-    const Identity& m_LocalIdentity;
     ProtocolMessage msg;
     Introduction intro;
     const PQPubKey introPubKey;
@@ -39,6 +37,10 @@ namespace llarp::service
     /// on the event loop, and return the encrypted frame (or nullptr on failure).
     runtime::Task<std::shared_ptr<ProtocolFrame>>
     EncryptAsync(AbstractRouter* router, std::shared_ptr<ProtocolFrame> frame);
+
+   private:
+    ServiceInfo m_remote;
+    const Identity& m_LocalIdentity;
   };
 
 }  // namespace llarp::service

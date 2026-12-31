@@ -38,29 +38,17 @@ namespace llarp::service
       std::optional<LookupResponse_t> response{};
       bool resolved = false;
 
-      explicit ResponseState(runtime::Actor* a) : actor{a}
-      {}
+      explicit ResponseState(runtime::Actor* a);
 
       void
-      Resolve(LookupResponse_t resp)
-      {
-        if (resolved)
-          return;
-        resolved = true;
-        response.emplace(std::move(resp));
-        if (auto h = std::exchange(handle, {}))
-          h.resume();
-      }
+      Resolve(LookupResponse_t resp);
     };
 
     IServiceLookup() = delete;
     virtual ~IServiceLookup();
 
     runtime::Actor&
-    actor() const noexcept
-    {
-      return m_Actor;
-    }
+    actor() const noexcept;
 
     /// deliver lookup result for introsets and resume awaiting coroutine
     void
@@ -80,25 +68,14 @@ namespace llarp::service
 
     /// determine if this request has timed out
     bool
-    IsTimedOut(llarp_time_t now) const
-    {
-      return TimeLeft(now) == 0ms;
-    }
+    IsTimedOut(llarp_time_t now) const;
 
     /// return how long this request has left to be fulfilled
     llarp_time_t
-    TimeLeft(llarp_time_t now) const
-    {
-      return ComputeTimeLeft(m_created, m_timeout, now);
-    }
+    TimeLeft(llarp_time_t now) const;
 
     static llarp_time_t
-    ComputeTimeLeft(llarp_time_t created, llarp_time_t timeout, llarp_time_t now)
-    {
-      if (now >= created + timeout)
-        return 0s;
-      return (created + timeout) - now;
-    }
+    ComputeTimeLeft(llarp_time_t created, llarp_time_t timeout, llarp_time_t now);
 
     /// build request message for service lookup
     virtual std::shared_ptr<routing::IMessage>
@@ -108,17 +85,12 @@ namespace llarp::service
     runtime::Task<bool>
     SendRequestViaPath(path::Path_ptr p, AbstractRouter* r);
 
-    ILookupHolder* m_parent;
     uint64_t txid;
     const std::string name;
     RouterID endpoint;
 
     /// return true if this lookup is for a remote address
-    virtual bool
-    IsFor(EndpointBase::AddressVariant_t) const
-    {
-      return false;
-    }
+    virtual bool IsFor(EndpointBase::AddressVariant_t) const;
 
    protected:
     IServiceLookup(
@@ -129,10 +101,7 @@ namespace llarp::service
         llarp_time_t timeout = 10s);
 
     virtual LookupResponse_t
-    TimeoutResponse() const
-    {
-      return std::set<EncryptedIntroSet>{};
-    }
+    TimeoutResponse() const;
 
     runtime::Actor& m_Actor;
     const llarp_time_t m_created, m_timeout;

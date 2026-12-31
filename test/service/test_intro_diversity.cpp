@@ -5,10 +5,16 @@
 #include <llarp/dht/messages/gotrouter.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/path/pathbuilder.hpp>
+#include <llarp/routing/path_transfer_message.hpp>
 #include <llarp/service/async_key_exchange.hpp>
 #include <llarp/service/auth.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_auth.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
+#include <llarp/service/endpoint_sessions.hpp>
+#include <llarp/service/identity.hpp>
 #include <llarp/service/outbound_context.hpp>
+#include <llarp/service/outbound_intro_selector.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/fairness_metrics.hpp>
 
@@ -35,14 +41,14 @@ namespace
     explicit TestEndpoint(llarp::AbstractRouter* r) : llarp::service::Endpoint{r, nullptr}
     {}
 
-    llarp::path::PathSet_ptr
-    GetSelf() override
+    std::shared_ptr<void>
+    GetOwnerSelf() override
     {
       return shared_from_this();
     }
 
-    std::weak_ptr<llarp::path::PathSet>
-    GetWeak() override
+    std::weak_ptr<void>
+    GetOwnerWeak() override
     {
       return weak_from_this();
     }
@@ -105,13 +111,20 @@ namespace
     void
     SetAuthPolicy(std::shared_ptr<llarp::service::IAuthPolicy> policy)
     {
-      m_AuthPolicy = std::move(policy);
+      Auth().SetPolicy(std::move(policy));
     }
 
     void
     FlushTrafficNow()
     {
       TriggerTrafficFlush();
+    }
+
+    void
+    AddRemoteSession(std::shared_ptr<llarp::service::OutboundContext> ctx)
+    {
+      const auto addr = ctx->Addr();
+      SessionState().remoteSessions.emplace(addr, std::move(ctx));
     }
   };
 
@@ -322,7 +335,7 @@ TEST_CASE_METHOD(
   std::map<llarp::RouterID, size_t> afterUpdateCounts;
   for (int i = 0; i < 30; ++i)
   {
-    auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+    auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
     const auto initialRouter = ctx->NextIntro().router;
     REQUIRE(not initialRouter.IsZero());
 
@@ -341,7 +354,7 @@ TEST_CASE_METHOD(
 
   // Calling ShiftIntroRouter(RouterID{}) repeatedly must distribute across multiple healthy
   // intros rather than deterministically picking the single maximum-expiresAt intro.
-  auto shiftCtx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto shiftCtx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   std::set<llarp::RouterID> shiftChoices;
   for (int i = 0; i < 40; ++i)
   {
@@ -365,7 +378,7 @@ TEST_CASE_METHOD(
   const auto t0 = router.Now();
   std::vector<llarp::RouterID> routers;
   const auto introset = MakeIntroSet(4, t0, routers);
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
 
   // Mark 3 of the 4 intros bad; the only remaining healthy intro must be selected every time.
   for (size_t i = 0; i < 3; ++i)
@@ -490,11 +503,11 @@ TEST_CASE_METHOD(
   const auto now = router.Now();
   const auto hop1 = llarp::test::MakeKeyedRC();
   const auto hop2 = llarp::test::MakeKeyedRC();
-  auto epPath1 = MakeReadyPath(router, ep, ep->actor(), hop1, now);
-  auto epPath2 = MakeReadyPath(router, ep, ep->actor(), hop2, now);
+  auto epPath1 = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop1, now);
+  auto epPath2 = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop2, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ep->AddPath(epPath1);
-    ep->AddPath(epPath2);
+    ep->Paths().AddPath(epPath1);
+    ep->Paths().AddPath(epPath2);
   });
 
   // AsyncFrameDecrypt keeps epRef alive while auth is suspended.
@@ -517,13 +530,13 @@ TEST_CASE_METHOD(
   // OutboundContext::AsyncGenIntro and UpdateIntroSet retain Endpoint self references.
   std::vector<llarp::RouterID> routers;
   auto introset = MakeIntroSet(1, now, routers);
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   auto ctxHop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = ctxHop.id();
   ctx->remoteIntro = introset.intros[0];
-  auto ctxPath = MakeReadyPath(router, ctx, ep->actor(), ctxHop, now);
+  auto ctxPath = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), ctxHop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ctx->AddPath(ctxPath);
+    ctx->Paths().AddPath(ctxPath);
     const std::array<byte_t, 4> payload{byte_t{1}, byte_t{2}, byte_t{3}, byte_t{4}};
     const auto refsBeforeGen = ep.use_count();
     ctx->UpdateIntroSet();
@@ -560,11 +573,11 @@ TEST_CASE_METHOD(
   const auto now = router.Now();
   const auto hop1 = llarp::test::MakeKeyedRC();
   const auto hop2 = llarp::test::MakeKeyedRC();
-  auto path1 = MakeReadyPath(router, ep, ep->actor(), hop1, now);
-  auto path2 = MakeReadyPath(router, ep, ep->actor(), hop2, now);
+  auto path1 = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop1, now);
+  auto path2 = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop2, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ep->AddPath(path1);
-    ep->AddPath(path2);
+    ep->Paths().AddPath(path1);
+    ep->Paths().AddPath(path2);
   });
 
   std::atomic<size_t> lookupAttempts{0};
@@ -600,11 +613,11 @@ TEST_CASE_METHOD(
   auto introset = MakeIntroSet(1, now, routers);
   auto hop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = hop.id();
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   ctx->remoteIntro = introset.intros[0];
-  auto path = MakeReadyPath(router, ctx, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), hop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ctx->AddPath(path);
+    ctx->Paths().AddPath(path);
     ep->SetAuthInfoForEndpoint(ctx->Addr(), llarp::service::AuthInfo{"secret"});
     // Simulate KeepAlive initiating auth before map_exit calls AsyncSendAuth.
     ctx->KeepAlive();
@@ -642,7 +655,7 @@ TEST_CASE_METHOD(
   CHECK(cached.reason == "welcome");
 
   // Cached rejection is also returned immediately without hanging.
-  auto ctxRej = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctxRej = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   llarp::test::run_fn(ep->actor(), [&]() {
     ctxRej->ResolveAuth(
         llarp::service::AuthResult{llarp::service::AuthResultCode::eAuthRejected, "denied"});
@@ -652,11 +665,11 @@ TEST_CASE_METHOD(
   CHECK(cachedRej.reason == "denied");
 
   // If an intro was already generated without auth, AsyncSendAuth fails instead of hanging.
-  auto ctxNoAuth = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctxNoAuth = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   ctxNoAuth->remoteIntro = introset.intros[0];
-  auto path2 = MakeReadyPath(router, ctxNoAuth, ep->actor(), hop, now);
+  auto path2 = MakeReadyPath(router, ctxNoAuth->Paths().GetSelf(), ep->actor(), hop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ctxNoAuth->AddPath(path2);
+    ctxNoAuth->Paths().AddPath(path2);
     const std::array<byte_t, 4> payload{byte_t{9}, byte_t{8}, byte_t{7}, byte_t{6}};
     ctxNoAuth->AsyncGenIntro(payload, llarp::service::ProtocolType::Control);
   });
@@ -682,7 +695,7 @@ TEST_CASE_METHOD(
 
   const auto now = router.Now();
   const auto hop = llarp::test::MakeKeyedRC();
-  auto path = MakeReadyPath(router, ep, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop, now);
   llarp::service::Identity clientIdent;
   clientIdent.RegenerateKeys();
 
@@ -695,6 +708,7 @@ TEST_CASE_METHOD(
   llarp::test::run_on(
       ep->actor(),
       zeroFrame.AsyncDecryptAndVerify(router.loop(), path, ep->GetIdentity(), ep.get(), false));
+  llarp::test::wait_idle(router.workerActor());
   llarp::test::wait_idle(ep->actor());
   CHECK(policy->callCount.load(std::memory_order_relaxed) == 0);
 
@@ -705,10 +719,12 @@ TEST_CASE_METHOD(
   llarp::test::run_on(
       ep->actor(),
       frame.AsyncDecryptAndVerify(router.loop(), path, ep->GetIdentity(), ep.get(), false));
+  llarp::test::wait_idle(router.workerActor());
   llarp::test::wait_idle(ep->actor());
   llarp::test::run_on(
       ep->actor(),
       frame.AsyncDecryptAndVerify(router.loop(), path, ep->GetIdentity(), ep.get(), false));
+  llarp::test::wait_idle(router.workerActor());
   llarp::test::wait_idle(ep->actor());
   CHECK(policy->callCount.load(std::memory_order_relaxed) == 1);
   CHECK_FALSE(llarp::test::run_fn(ep->actor(), [&]() { return ep->BeginIntroAuth(tag); }));
@@ -762,11 +778,11 @@ TEST_CASE_METHOD(
   const auto now = router.Now();
   std::vector<llarp::RouterID> routers;
   const auto introset = MakeIntroSet(1, now, routers);
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   REQUIRE(ctx->Stop());
 
   const auto hop = llarp::test::MakeKeyedRC();
-  auto path = MakeReadyPath(router, ep, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop, now);
 
   llarp::service::Identity peerIdent;
   peerIdent.RegenerateKeys();
@@ -789,9 +805,10 @@ TEST_CASE_METHOD(
   wrongFrame.R = 0;
   wrongFrame.T = unrelatedTag;
   llarp::Randomize(wrongFrame.F);
-  CHECK(llarp::test::run_fn(
-      ep->actor(), [&]() { return ctx->HandlePathHiddenServiceFrameFast(path, wrongFrame); }));
-  CHECK(ep->m_SendQueue.empty());
+  CHECK(llarp::test::run_fn(ep->actor(), [&]() {
+    return ctx->HandlePathHiddenServiceFrameFast(path, std::move(wrongFrame));
+  }));
+  CHECK(llarp::service::EndpointTestPeer::SendQueueEmpty(*ep));
   CHECK(ep->HasConvoTag(unrelatedTag));
   CHECK(ep->HasConvoTag(ctx->currentConvoTag));
 
@@ -801,9 +818,10 @@ TEST_CASE_METHOD(
   matchFrame.R = 0;
   matchFrame.T = ctx->currentConvoTag;
   llarp::Randomize(matchFrame.F);
-  CHECK(llarp::test::run_fn(
-      ep->actor(), [&]() { return ctx->HandlePathHiddenServiceFrameFast(path, matchFrame); }));
-  auto sent = ep->m_SendQueue.drain();
+  CHECK(llarp::test::run_fn(ep->actor(), [&]() {
+    return ctx->HandlePathHiddenServiceFrameFast(path, std::move(matchFrame));
+  }));
+  auto sent = llarp::service::EndpointTestPeer::DrainSendQueue(*ep);
   REQUIRE(sent.size() == 1);
   CHECK(sent[0].first->T.R == 1);
   CHECK(sent[0].first->T.T == ctx->currentConvoTag);
@@ -830,9 +848,9 @@ TEST_CASE_METHOD(
   llarp::service::Identity remoteIdent;
   remoteIdent.RegenerateKeys();
   introset.addressKeys = remoteIdent.pub;
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   const auto hop = llarp::test::MakeKeyedRC();
-  auto path = MakeReadyPath(router, ep, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop, now);
 
   llarp::SharedSecret sessionKey{};
   llarp::Randomize(sessionKey);
@@ -840,7 +858,9 @@ TEST_CASE_METHOD(
   llarp::Randomize(intro.router);
   llarp::Randomize(intro.pathID);
   llarp::test::run_fn(ep->actor(), [&]() {
-    REQUIRE(ep->InsertSessionIfAbsent(ctx->currentConvoTag, remoteIdent.pub, false, intro, sessionKey));
+    ep->AddRemoteSession(ctx);
+    REQUIRE(
+        ep->InsertSessionIfAbsent(ctx->currentConvoTag, remoteIdent.pub, false, intro, sessionKey));
   });
 
   // Forged R=0 frame on fast path and slow path must not update inbound traffic state.
@@ -849,12 +869,13 @@ TEST_CASE_METHOD(
   forged.T = ctx->currentConvoTag;
   llarp::Randomize(forged.F);
   llarp::Randomize(forged.N);
-  llarp::test::run_fn(ep->actor(), [&]() { ctx->HandlePathHiddenServiceFrameFast(path, forged); });
+  llarp::service::ProtocolFrame forgedReset = forged;
+  llarp::test::run_fn(
+      ep->actor(), [&]() { ctx->HandlePathHiddenServiceFrameFast(path, std::move(forged)); });
   llarp::test::wait_idle(ep->actor());
   CHECK_FALSE(ctx->ShouldKeepAlive(now + ctx->sendTimeout));
 
   // Forged R=1 frame must not update inbound traffic state either.
-  llarp::service::ProtocolFrame forgedReset = forged;
   forgedReset.R = 1;
   llarp::test::run_on(ep->actor(), ctx->HandleHiddenServiceFrame(path, forgedReset));
   CHECK_FALSE(ctx->ShouldKeepAlive(now + ctx->sendTimeout));
@@ -894,9 +915,9 @@ TEST_CASE_METHOD(
   llarp::service::Identity remoteIdent;
   remoteIdent.RegenerateKeys();
   introset.addressKeys = remoteIdent.pub;
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   const auto hop = llarp::test::MakeKeyedRC();
-  auto path = MakeReadyPath(router, ep, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop, now);
 
   llarp::SharedSecret sessionKey{};
   llarp::Randomize(sessionKey);
@@ -916,7 +937,7 @@ TEST_CASE_METHOD(
   llarp::test::run_on(ep->actor(), ep->HandleHiddenServiceFrame(path, forged));
   llarp::test::run_on(ep->actor(), ctx->HandleHiddenServiceFrame(path, forged));
   CHECK(ep->HasConvoTag(ctx->currentConvoTag));
-  CHECK(ep->m_SendQueue.empty());
+  CHECK(llarp::service::EndpointTestPeer::SendQueueEmpty(*ep));
 
   // Genuinely unknown non-zero tag still emits an R=1 reset frame.
   llarp::service::ProtocolFrame unknown{};
@@ -924,7 +945,7 @@ TEST_CASE_METHOD(
   llarp::Randomize(unknown.T);
   llarp::Randomize(unknown.F);
   llarp::test::run_on(ep->actor(), ep->HandleHiddenServiceFrame(path, unknown));
-  auto resets = ep->m_SendQueue.drain();
+  auto resets = llarp::service::EndpointTestPeer::DrainSendQueue(*ep);
   REQUIRE(resets.size() == 1);
   CHECK(resets[0].first->T.R == 1);
   CHECK(resets[0].first->T.T == unknown.T);
@@ -941,7 +962,7 @@ TEST_CASE_METHOD(
     CHECK(ep->TryFastHiddenServiceFrame(path, pendingFrame));
   });
   CHECK(ep->HasConvoTag(incompleteTag));
-  CHECK(ep->m_SendQueue.empty());
+  CHECK(llarp::service::EndpointTestPeer::SendQueueEmpty(*ep));
 
   ep->actor().stop();
 }
@@ -988,9 +1009,9 @@ TEST_CASE_METHOD(
   CHECK(sentCount.load(std::memory_order_relaxed) == 0);
 
   // Now provide a ready path for replyIntro.router and flush again; queued packet must be sent.
-  auto path = MakeReadyPath(router, ep, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop, now);
   llarp::test::run_fn(ep->actor(), [&]() {
-    ep->AddPath(path);
+    ep->Paths().AddPath(path);
     ep->FlushTrafficNow();
   });
   const auto waitStart = std::chrono::steady_clock::now();
@@ -1066,11 +1087,11 @@ TEST_CASE_METHOD(
   const auto hop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = hop.id();
   introset.intros[0].expiresAt = now + 10min;
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   ctx->remoteIntro = introset.intros[0];
   ctx->markedBad = true;
 
-  auto path = MakeReadyPath(router, ctx, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), hop, now);
   CHECK(ctx->HandlePathDataDrop(path, ctx->remoteIntro.pathID, 42));
   CHECK(ctx->markedBad);
 
@@ -1089,7 +1110,7 @@ TEST_CASE_METHOD(
 
   const auto now = router.Now();
   const auto hop = llarp::test::MakeKeyedRC();
-  auto path = MakeReadyPath(router, ep, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ep->GetSelf(), ep->actor(), hop, now);
 
   llarp::service::Identity peerIdent;
   peerIdent.RegenerateKeys();
@@ -1158,9 +1179,9 @@ TEST_CASE_METHOD(
       introset.sntrupKey.begin());
   auto hop = llarp::test::MakeKeyedRC();
   introset.intros[0].router = hop.id();
-  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, ep.get());
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
   ctx->remoteIntro = introset.intros[0];
-  auto path = MakeReadyPath(router, ctx, ep->actor(), hop, now);
+  auto path = MakeReadyPath(router, ctx->Paths().GetSelf(), ep->actor(), hop, now);
 
   llarp::SharedSecret key{};
   llarp::Randomize(key);
@@ -1172,7 +1193,7 @@ TEST_CASE_METHOD(
 
   std::optional<llarp::service::AuthResult> authOutcome;
   llarp::test::run_fn(ep->actor(), [&]() {
-    ctx->AddPath(path);
+    ctx->Paths().AddPath(path);
     REQUIRE(ep->InsertSessionIfAbsent(ctx->currentConvoTag, remoteIdent.pub, false, intro, key));
     REQUIRE(ep->InsertSessionIfAbsent(otherTag, remoteIdent.pub, false, intro, key));
     ep->SetAuthInfoForEndpoint(ctx->Addr(), llarp::service::AuthInfo{"token"});
@@ -1263,4 +1284,159 @@ TEST_CASE_METHOD(
   CHECK_FALSE(llarp::test::run_fn(ep->actor(), [&]() { return ep->HasPendingOutboundFlush(remote); }));
 
   ep->actor().stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "EndpointPathBuilder aliases Endpoint lifetime and enforces intro-path policy",
+    "[service][pathbuilder]")
+{
+  llarp::test::TestRouter router;
+  auto ep = std::make_shared<TestEndpoint>(&router);
+  ep->LoadKeyFile();
+
+  auto weakPathSet = ep->GetWeak();
+  auto weakOwner = ep->GetOwnerWeak();
+  auto aliased = ep->Paths().GetSelf();
+  CHECK(aliased.get() == &ep->Paths());
+  CHECK(ep.use_count() == 2);
+
+  ep.reset();
+  CHECK_FALSE(weakPathSet.expired());
+  CHECK_FALSE(weakOwner.expired());
+
+  aliased.reset();
+  CHECK(weakPathSet.expired());
+  CHECK(weakOwner.expired());
+
+  size_t introDiedCount = 0;
+  llarp::runtime::Actor actor;
+  llarp::service::EndpointPathBuilder builder{
+      &router,
+      actor,
+      llarp::path::min_intro_paths,
+      llarp::path::default_len,
+      llarp::service::EndpointPathBuilder::Hooks{
+          .name = []() { return std::string{"unit-builder"}; },
+          .shouldBundleRC = []() { return false; },
+          .snodeBlacklist = []() { return std::set<llarp::RouterID>{}; },
+          .onIntroPathDied = [&introDiedCount]() { ++introDiedCount; },
+          .shouldPublishDescriptors = [](llarp_time_t) { return false; },
+          .publishIntroSet = [](const llarp::service::EncryptedIntroSet&, llarp::AbstractRouter*) {
+            return false;
+          },
+          .blacklistSNode = [](const llarp::RouterID&) {},
+          .onGotIntro = [](std::shared_ptr<const llarp::dht::GotIntroMessage>) { return false; },
+          .onGotRouter = [](std::shared_ptr<const llarp::dht::GotRouterMessage>) { return false; },
+          .onGotName = [](std::shared_ptr<const llarp::dht::GotNameMessage>) { return false; },
+          .onHSFrame =
+              [](llarp::path::Path_ptr,
+                 llarp::service::ProtocolFrame&&) -> llarp::runtime::Task<bool> {
+            co_return false;
+          },
+          .onHSFrameFast = [](llarp::path::Path_ptr, llarp::service::ProtocolFrame&&) {
+            return false;
+          },
+          .onSendPacketToRemote = [](std::span<const byte_t>, llarp::service::ProtocolType) {},
+          .getSelf = []() -> llarp::path::PathSet_ptr { return nullptr; },
+          .getWeak = []() -> std::weak_ptr<llarp::path::PathSet> { return {}; },
+      }};
+
+  const auto now = router.Now();
+  CHECK(builder.GetRoles() == llarp::path::ePathRoleIntro);
+  CHECK(builder.ShouldBuildMore(now));
+
+  auto dummyHop = llarp::test::MakeKeyedRC();
+  auto nonIntroPath = std::make_shared<llarp::path::Path>(
+      std::vector<llarp::RouterContact>{dummyHop.rc},
+      std::weak_ptr<llarp::path::PathSet>{},
+      llarp::path::ePathRoleDHT,
+      "non-intro",
+      actor);
+  builder.HandlePathDied(nonIntroPath);
+  CHECK(introDiedCount == 0);
+
+  auto introPath = std::make_shared<llarp::path::Path>(
+      std::vector<llarp::RouterContact>{dummyHop.rc},
+      std::weak_ptr<llarp::path::PathSet>{},
+      llarp::path::ePathRoleIntro,
+      "intro",
+      actor);
+  builder.HandlePathDied(introPath);
+  CHECK(introDiedCount == 1);
+}
+
+TEST_CASE(
+    "OutboundIntroSelector penalties, TTL decay, and introset updates",
+    "[service][outbound_intro_selector]")
+{
+  auto makeIntro = [](uint8_t fill, llarp_time_t expiresAt) {
+    llarp::service::Introduction intro{};
+    intro.router.Fill(fill);
+    intro.pathID.Fill(fill);
+    intro.expiresAt = expiresAt;
+    return intro;
+  };
+
+  const llarp_time_t now = 1000s;
+  llarp::service::IntroSet initial{};
+  initial.timestampSignedAt = now;
+  const auto introA = makeIntro(0x11, now + 600s);
+  const auto introB = makeIntro(0x22, now + 600s);
+  initial.intros = {introA, introB};
+
+  llarp::service::OutboundIntroSelector selector{initial, 0, now};
+  REQUIRE(selector.nextIntro == introA);
+
+  // Mark introA bad: first strike expires after BadIntroBaseTTL (30s).
+  selector.MarkIntroBad(introA, now);
+  CHECK(selector.IsIntroBad(introA, now));
+  CHECK(selector.IsIntroBad(introA, now + 29s));
+  CHECK_FALSE(selector.IsIntroBad(introA, now + 30s));
+
+  // Avoid introA while healthy alternative introB exists.
+  const std::set<llarp::RouterID> emptyBlacklist;
+  auto picked = selector.SelectDiverseIntro(introA.router, now, false, introA, emptyBlacklist);
+  REQUIRE(picked.has_value());
+  CHECK(*picked == introB);
+
+  // Stale and zero-timestamp updates are ignored.
+  llarp::service::IntroSet zeroTs = initial;
+  zeroTs.timestampSignedAt = 0s;
+  CHECK(
+      selector.ApplyIntroSetUpdate(zeroTs, now + 5s, introA, emptyBlacklist)
+      == llarp::service::OutboundIntroSelector::UpdateOutcome::IgnoredZeroTimestamp);
+
+  llarp::service::IntroSet stale = initial;
+  stale.timestampSignedAt = now - 10s;
+  CHECK(
+      selector.ApplyIntroSetUpdate(stale, now + 5s, introA, emptyBlacklist)
+      == llarp::service::OutboundIntroSelector::UpdateOutcome::IgnoredStale);
+
+  // Fresher introset keeps healthy preferred router introB.
+  llarp::service::IntroSet fresher = initial;
+  fresher.timestampSignedAt = now + 20s;
+  CHECK(
+      selector.ApplyIntroSetUpdate(fresher, now + 20s, introB, emptyBlacklist)
+      == llarp::service::OutboundIntroSelector::UpdateOutcome::Applied);
+  CHECK(selector.nextIntro == introB);
+}
+
+TEST_CASE(
+    "OutboundContext Paths() returns aliasing PathSet pointers backed by OutboundContext",
+    "[service][outbound_path_builder]")
+{
+  llarp::test::TestRouter router;
+  auto ep = std::make_shared<TestEndpoint>(&router);
+  ep->actor().start("test-ep");
+  const auto now = router.Now();
+  std::vector<llarp::RouterID> routers;
+  const auto introset = MakeIntroSet(2, now, routers);
+  auto ctx = std::make_shared<llarp::service::OutboundContext>(introset, *ep);
+
+  auto selfPtr = ctx->Paths().GetSelf();
+  auto weakPtr = ctx->Paths().GetWeak();
+  CHECK(selfPtr.get() == &ctx->Paths());
+  CHECK(weakPtr.lock().get() == &ctx->Paths());
+  CHECK(selfPtr.use_count() == 2);
 }

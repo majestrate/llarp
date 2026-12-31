@@ -103,14 +103,11 @@ namespace llarp::consensus
 
     // We exhausted the queue so repopulate it and try again
 
+    (void)router;
+    (void)now;
+    (void)requeue;
     testing_queue.clear();
-    const auto all = router->GetRouterWhitelist();
-    testing_queue.insert(testing_queue.begin(), all.begin(), all.end());
-
-    std::shuffle(testing_queue.begin(), testing_queue.end(), rng);
-
-    // Recurse with the rebuilt list, but don't let it try rebuilding again
-    return next_random(router, now, false);
+    return std::nullopt;
   }
 
   std::vector<std::pair<RouterID, int>>

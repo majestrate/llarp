@@ -4,7 +4,7 @@
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/routing/message.hpp>
-#include <llarp/service/intro_set.hpp>
+#include <llarp/service/intro.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/util/time.hpp>
 #include <llarp/runtime/task.hpp>
@@ -12,6 +12,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <set>
 #include <tuple>
 #include <unordered_set>
 #include <unordered_map>
@@ -44,6 +45,7 @@ namespace llarp::dht
 
 namespace llarp::service
 {
+  struct EncryptedIntroSet;
   struct ProtocolFrame;
 }  // namespace llarp::service
 
@@ -158,12 +160,12 @@ namespace llarp::path
 
     /// called when a path receives an inbound hidden service ProtocolFrame
     virtual runtime::Task<bool>
-    HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&);
+    HandlePathHiddenServiceFrame(Path_ptr, service::ProtocolFrame&&);
 
     /// Synchronous fast path for inbound hidden service ProtocolFrames when already on
     /// the path's owning actor. Returns true if handled.
     virtual bool
-    HandlePathHiddenServiceFrameFast(Path_ptr, const service::ProtocolFrame&);
+    HandlePathHiddenServiceFrameFast(Path_ptr, service::ProtocolFrame&&);
 
     /// called when a path receives exit traffic
     virtual bool

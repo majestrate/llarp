@@ -319,19 +319,19 @@ namespace llarp::serialize
   void
   BEncode::encode(bt_dict_producer& out, const ILinkMessage& msg)
   {
-    if (const auto* m = dynamic_cast<const DiscardMessage*>(&msg))
+    if (const auto* m = dynamic_cast<const RelayUpstreamMessage*>(&msg))
       encode(out, *m);
-    else if (const auto* m = dynamic_cast<const DHTImmediateMessage*>(&msg))
-      encode(out, *m);
-    else if (const auto* m = dynamic_cast<const LinkIntroMessage*>(&msg))
+    else if (const auto* m = dynamic_cast<const RelayDownstreamMessage*>(&msg))
       encode(out, *m);
     else if (const auto* m = dynamic_cast<const LR_CommitMessage*>(&msg))
       encode(out, *m);
     else if (const auto* m = dynamic_cast<const LR_StatusMessage*>(&msg))
       encode(out, *m);
-    else if (const auto* m = dynamic_cast<const RelayDownstreamMessage*>(&msg))
+    else if (const auto* m = dynamic_cast<const DHTImmediateMessage*>(&msg))
       encode(out, *m);
-    else if (const auto* m = dynamic_cast<const RelayUpstreamMessage*>(&msg))
+    else if (const auto* m = dynamic_cast<const LinkIntroMessage*>(&msg))
+      encode(out, *m);
+    else if (const auto* m = dynamic_cast<const DiscardMessage*>(&msg))
       encode(out, *m);
     else
       throw std::invalid_argument{"unhandled link message type"};

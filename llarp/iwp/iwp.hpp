@@ -3,7 +3,11 @@
 #include <llarp/link/server.hpp>
 #include <llarp/iwp/linklayer.hpp>
 #include <memory>
-#include <llarp/config/key_manager.hpp>
+
+namespace llarp
+{
+  struct KeyManager;
+}  // namespace llarp
 
 namespace llarp::iwp
 {

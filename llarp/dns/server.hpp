@@ -1,18 +1,23 @@
 #pragma once
 
 #include <llarp/dns/message.hpp>
-#include <llarp/dns/platform.hpp>
 #include <llarp/config/config.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/net.hpp>
 #include <llarp/runtime/actor.hpp>
-#include <llarp/vpn/i_packet_sink.hpp>
 #include <llarp/util/compare_ptr.hpp>
 #include <array>
 #include <set>
 
+namespace llarp::vpn
+{
+  class IPacketSink;
+}  // namespace llarp::vpn
+
 namespace llarp::dns
 {
+  class I_Platform;
+
   /// a job handling 1 dns query
   class QueryJob_Base
   {

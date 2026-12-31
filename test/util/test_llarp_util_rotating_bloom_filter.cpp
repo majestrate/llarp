@@ -1,22 +1,12 @@
 #include <llarp/util/rotating_bloom_filter.hpp>
+#include <llarp/util/splitmix64.hpp>
 
 #include <catch2/catch.hpp>
 
 #include <cstdint>
 
 using llarp::util::RotatingBloomFilter;
-
-namespace
-{
-  uint64_t
-  SplitMix64(uint64_t x) noexcept
-  {
-    x += 0x9e3779b97f4a7c15ULL;
-    x = (x ^ (x >> 30U)) * 0xbf58476d1ce4e5b9ULL;
-    x = (x ^ (x >> 27U)) * 0x94d049bb133111ebULL;
-    return x ^ (x >> 31U);
-  }
-}  // namespace
+using llarp::util::SplitMix64;
 
 TEST_CASE("RotatingBloomFilter detects duplicates and decays across rotations", "[bloom-filter]")
 {

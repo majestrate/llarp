@@ -45,6 +45,12 @@ namespace llarp
     LR_CommitMessage(std::array<EncryptedFrame, 8> _frames);
 
     LR_CommitMessage() = default;
+    LR_CommitMessage(const LR_CommitMessage&);
+    LR_CommitMessage(LR_CommitMessage&&) noexcept;
+    LR_CommitMessage&
+    operator=(const LR_CommitMessage&);
+    LR_CommitMessage&
+    operator=(LR_CommitMessage&&) noexcept;
 
     ~LR_CommitMessage() override = default;
 
@@ -52,7 +58,7 @@ namespace llarp
     Clear() override;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) const override;
+    HandleMessage(AbstractRouter* router) override;
 
     runtime::Task<bool>
     AsyncDecrypt(llarp::path::PathContext* context) const;

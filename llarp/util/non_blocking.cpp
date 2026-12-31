@@ -1,5 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/util/non_blocking.hpp>
+#include <llarp/util/fd.hpp>
 #include <stdexcept>
 #include <fmt/format.h>
 #include <fcntl.h>

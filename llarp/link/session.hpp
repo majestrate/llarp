@@ -5,6 +5,7 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/runtime/task.hpp>
+#include <llarp/runtime/waiter.hpp>
 #include <llarp/util/types.hpp>
 
 #include <coroutine>
@@ -62,17 +63,33 @@ namespace llarp
     virtual runtime::Task<void> Tick(llarp_time_t) = 0;
 
     /// intrusive delivery waiter for coroutine SendMessageBuffer
-    struct DeliveryWaiter
-    {
-      std::coroutine_handle<> handle{};
-      DeliveryStatus status{DeliveryStatus::eDeliveryDropped};
-
-      void
-      Resolve(DeliveryStatus st);
-    };
+    using DeliveryResolver = runtime::Resolver<DeliveryStatus>;
 
     using Packet_t = std::vector<byte_t>;
     using Message_t = std::vector<byte_t>;
+
+    /// Zero-copy slice of an owned inbound link message buffer (e.g., single-fragment XMIT
+    /// payload inside the decrypted UDP packet buffer, avoiding an extra allocation and memcpy).
+    struct MessageSlice
+    {
+      Message_t data;
+      size_t offset = 0;
+      size_t length = 0;
+
+      MessageSlice() = default;
+      explicit MessageSlice(Message_t&& buf) noexcept;
+      MessageSlice(Message_t&& buf, size_t off, size_t len) noexcept;
+      MessageSlice(const MessageSlice&);
+      MessageSlice(MessageSlice&&) noexcept;
+      MessageSlice&
+      operator=(const MessageSlice&);
+      MessageSlice&
+      operator=(MessageSlice&&) noexcept;
+      ~MessageSlice();
+
+      std::span<const byte_t>
+      Span() const noexcept;
+    };
 
     /// send a message buffer to the remote endpoint
     virtual runtime::Task<DeliveryStatus>
@@ -109,10 +126,7 @@ namespace llarp
 
     /// return true if the session identity is bound and ready for link messages
     virtual bool
-    IsReady() const
-    {
-      return IsEstablished();
-    }
+    IsReady() const;
 
     /// return true if this session has timed out
     virtual bool

@@ -1247,6 +1247,11 @@ namespace llarp
       return ret;
     }
 
+    /// Attempt to parse the next value as a string->string pair without advancing the consumer.
+    /// Throws if the next value is not a string.
+    std::pair<std::string_view, std::string_view>
+    peek_string() const;
+
     /// Attempt to parse the next value as a string->byte span pair (and advance just past it).
     /// Throws if the next value is not a string.
     std::pair<std::string_view, std::span<const byte_t>>
@@ -1359,36 +1364,7 @@ namespace llarp
     ///
     /// Verification of the signature is up to the caller.  See also consume_signature().
     std::tuple<std::string_view, std::span<const byte_t>, std::span<const byte_t>>
-    next_signature()
-    {
-      std::tuple<std::string_view, std::span<const byte_t>, std::span<const byte_t>> ret;
-      auto& [k, msg, sig] = ret;
-      // Figuring out `msg` gets a little complicated.
-      //
-      // It would be easier if we knew that the key hadn't yet been consumed, because then we
-      // could just get the message from `start` to our current position, but we have no guarantee
-      // of that (because the user might have called something like is_string() that has already
-      // consumed the key), so we can't rely on it and we have to back up over what the encoded
-      // key size would have been.
-      //
-      // So start out by always getting the key so we have only one case to deal with:
-      k = key();
-
-      // What we need for msg is from `start` and ending at the beginning of `LMN:somekey`, where
-      // LMN is some base-10 integer, but `data.data()` currently points at the *end* of that
-      // value.  So first we can back up over the key value itself, the `:`, and the last digit
-      // (`N`):
-      const byte_t* msgend = data.data() - k.size() - 2;
-
-      // But in case this is a long key, we might need to back up over more digits (L, M):
-      for (size_t x = k.size(); x >= 10; x /= 10)
-        msgend--;
-
-      msg = {start, static_cast<size_t>(msgend - start)};
-      sig = consume_bytespan();
-
-      return ret;
-    }
+    next_signature();
 
     /// Skips ahead until we find the first key >= the given key or reach the end of the dict.
     /// Returns true if we found an exact match, false if we reached some greater value or the end.

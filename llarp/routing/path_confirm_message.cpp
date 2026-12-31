@@ -11,9 +11,11 @@ namespace llarp::routing
   {}
 
   runtime::Task<bool>
-  PathConfirmMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  PathConfirmMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
-    co_return h&& co_await h->HandlePathConfirmMessage(*this, r);
+    if (not h)
+      return runtime::make_ready_task(false);
+    return h->HandlePathConfirmMessage(*this, r);
   }
 
   void

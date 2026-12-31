@@ -15,7 +15,7 @@ namespace llarp::routing
     ~DHTMessage() override = default;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
 
     void
     Clear() override;

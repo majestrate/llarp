@@ -50,17 +50,17 @@ namespace llarp::dht
     const auto now = dht.Now();
     const auto rc = co_await dht.GetRouter()->nodedb()->FindClosestTo(k);
     auto& logicActor = dht.GetRouter()->logicActor();
-    if (not co_await logicActor.schedule())
-      co_return false;
-    if (rc.pubkey == targetKey and not rc.IsExpired(now) and not rc.ExpiresSoon(now))
-    {
-      replies.emplace_back(new GotRouterMessage(k, txid, {rc}, false));
-      co_return true;
-    }
-    peer = Key_t(rc.pubkey);
-    // lookup if we don't have it in our nodedb or it is expiring/expired
-    dht.LookupRouterForPath(targetKey, txid, pathID, peer);
-    co_return true;
+    co_return co_await logicActor.invoke([&, this] {
+      if (rc.pubkey == targetKey and not rc.IsExpired(now) and not rc.ExpiresSoon(now))
+      {
+        replies.emplace_back(new GotRouterMessage(k, txid, {rc}, false));
+        return true;
+      }
+      peer = Key_t(rc.pubkey);
+      // lookup if we don't have it in our nodedb or it is expiring/expired
+      dht.LookupRouterForPath(targetKey, txid, pathID, peer);
+      return true;
+    });
   }
 
   FindRouterMessage::~FindRouterMessage() = default;

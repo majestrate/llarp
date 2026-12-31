@@ -1,10 +1,17 @@
 #include <llarp/util/alloc.h>
 #include <llarp/messages/dht_immediate.hpp>
 
+#include <llarp/dht/message.hpp>
 #include <llarp/router/abstractrouter.hpp>
 
 namespace llarp
 {
+  DHTImmediateMessage::DHTImmediateMessage() = default;
+  DHTImmediateMessage::DHTImmediateMessage(DHTImmediateMessage&&) noexcept = default;
+  DHTImmediateMessage&
+  DHTImmediateMessage::operator=(DHTImmediateMessage&&) noexcept = default;
+  DHTImmediateMessage::~DHTImmediateMessage() = default;
+
   void
   DHTImmediateMessage::Clear()
   {
@@ -13,7 +20,7 @@ namespace llarp
   }
 
   runtime::Task<bool>
-  DHTImmediateMessage::HandleMessage(AbstractRouter* router) const
+  DHTImmediateMessage::HandleMessage(AbstractRouter* router)
   {
     DHTImmediateMessage reply;
     reply.session = session;
@@ -21,9 +28,12 @@ namespace llarp
     auto& logicActor = router->logicActor();
     for (auto& msg : msgs)
     {
-      result &= co_await msg->HandleMessage(router->dht(), reply.msgs);
-      if (not co_await logicActor.schedule())
+      const bool ok = co_await logicActor.invoke([&msg, router, &reply]() -> runtime::Task<bool> {
+        co_return co_await msg->HandleMessage(router->dht(), reply.msgs);
+      });
+      if (not logicActor.on_actor())
         co_return false;
+      result &= ok;
     }
     if (reply.msgs.size())
     {

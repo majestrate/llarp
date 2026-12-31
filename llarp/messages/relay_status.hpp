@@ -58,6 +58,12 @@ namespace llarp
     LR_StatusMessage(std::array<EncryptedFrame, 8> _frames);
 
     LR_StatusMessage() = default;
+    LR_StatusMessage(const LR_StatusMessage&);
+    LR_StatusMessage(LR_StatusMessage&&) noexcept;
+    LR_StatusMessage&
+    operator=(const LR_StatusMessage&);
+    LR_StatusMessage&
+    operator=(LR_StatusMessage&&) noexcept;
 
     ~LR_StatusMessage() override = default;
 
@@ -65,7 +71,7 @@ namespace llarp
     Clear() override;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) const override;
+    HandleMessage(AbstractRouter* router) override;
 
     void
     SetDummyFrames();

@@ -137,7 +137,7 @@ namespace
 
     llarp::runtime::Task<bool>
     HandleTransferTrafficMessage(
-        const llarp::routing::TransferTrafficMessage&, llarp::AbstractRouter*) override
+        llarp::routing::TransferTrafficMessage&, llarp::AbstractRouter*) override
     {
       co_return false;
     }
@@ -184,7 +184,7 @@ namespace
     }
 
     llarp::runtime::Task<bool>
-    HandleHiddenServiceFrame(const llarp::service::ProtocolFrame&) override
+    HandleHiddenServiceFrame(llarp::service::ProtocolFrame&&) override
     {
       co_return false;
     }

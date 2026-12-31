@@ -6,6 +6,8 @@
 #include <vector>
 #include <chrono>
 #include <iterator>
+#include <memory>
+#include <span>
 #include <charconv>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -108,9 +110,11 @@ namespace llarp
   parse_int(const std::string_view str, T& value, int base = 10)
   {
     T tmp;
-    auto* strend = str.data() + str.size();
-    auto [p, ec] = std::from_chars(str.data(), strend, tmp, base);
-    if (ec != std::errc() || p != strend)
+    const std::span<const char> chars{str};
+    const auto* begin = std::to_address(chars.begin());
+    const auto* end = std::to_address(chars.end());
+    auto [p, ec] = std::from_chars(begin, end, tmp, base);
+    if (ec != std::errc() || p != end)
       return false;
     value = tmp;
     return true;

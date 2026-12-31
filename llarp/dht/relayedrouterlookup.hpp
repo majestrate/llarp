@@ -3,7 +3,11 @@
 
 #include <llarp/path/path_types.hpp>
 #include <llarp/router_contact.hpp>
-#include <llarp/router_id.hpp>
+
+namespace llarp
+{
+  struct RouterID;
+}  // namespace llarp
 
 namespace llarp::dht
 {

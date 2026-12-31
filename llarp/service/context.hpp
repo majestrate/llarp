@@ -1,11 +1,14 @@
 #pragma once
 
-#include <llarp/handlers/tun.hpp>
-#include <llarp/net/net.hpp>
-#include <llarp/config/config.hpp>
 #include <llarp/service/endpoint.hpp>
 
 #include <unordered_map>
+#include <utility>
+
+namespace llarp
+{
+  struct Config;
+}  // namespace llarp
 
 namespace llarp::service
 {
@@ -59,8 +62,9 @@ namespace llarp::service
     StartAll();
 
    private:
-    AbstractRouter* const m_Router;
-    std::unordered_map<std::string, std::shared_ptr<Endpoint>> m_Endpoints;
+    AbstractRouter& m_Router;
+    std::unordered_map<std::string, std::pair<std::shared_ptr<Endpoint>, std::shared_ptr<void>>>
+        m_Endpoints;
     std::list<std::shared_ptr<Endpoint>> m_Stopped;
   };
 }  // namespace llarp::service

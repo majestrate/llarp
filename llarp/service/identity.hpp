@@ -1,6 +1,5 @@
 #pragma once
 
-#include <llarp/config/key_manager.hpp>
 #include <llarp/constants/proto.hpp>
 #include <llarp/crypto/types.hpp>
 #include <memory>
@@ -8,6 +7,7 @@
 #include <llarp/service/intro_set.hpp>
 #include <llarp/service/vanity.hpp>
 #include <llarp/util/buffer.hpp>
+#include <llarp/util/fs.hpp>
 
 #include <tuple>
 

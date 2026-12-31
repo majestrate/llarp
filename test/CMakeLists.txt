@@ -24,6 +24,7 @@ add_executable(testAll
   path/test_path.cpp
   path/test_path_builder.cpp
   runtime/test_llarp_runtime_actor.cpp
+  runtime/test_llarp_runtime_completion_promise.cpp
   path/test_path_build_failures.cpp
   profiling/test_llarp_profiling.cpp
   router/test_connect_reachability_tracker.cpp
@@ -31,6 +32,7 @@ add_executable(testAll
   router/test_router_fixes.cpp
   link/test_iwp_messages.cpp
   link/test_link_factory.cpp
+  link/test_link_message_parser.cpp
   router/test_llarp_router_version.cpp
   router/test_llarp_rc_caps.cpp
   routing/test_llarp_routing_transfer_traffic.cpp
@@ -52,6 +54,7 @@ add_executable(testAll
   util/test_llarp_util_mem.cpp
   util/test_llarp_util_replay_filter.cpp
   util/test_llarp_util_rotating_bloom_filter.cpp
+  util/test_llarp_util_splitmix64.cpp
   util/test_llarp_util_str.cpp
   vpn/test_packet_router.cpp
   test_llarp_encrypted_frame.cpp

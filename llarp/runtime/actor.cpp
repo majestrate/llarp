@@ -105,6 +105,38 @@ namespace llarp::runtime
   }
 
   bool
+  Actor::SafeScheduleAwaiter::await_ready() const noexcept
+  {
+    return not actor.running() or actor.on_actor();
+  }
+
+  bool
+  Actor::SafeScheduleAwaiter::await_suspend(std::coroutine_handle<> handle) const
+  {
+    try
+    {
+      actor.try_post(std::move(handle));
+      return true;
+    }
+    catch (const ActorNotRunning&)
+    {
+      return false;
+    }
+  }
+
+  bool
+  Actor::SafeScheduleAwaiter::await_resume() const noexcept
+  {
+    return actor.on_actor();
+  }
+
+  Actor::SafeScheduleAwaiter
+  Actor::try_schedule() noexcept
+  {
+    return SafeScheduleAwaiter{*this};
+  }
+
+  bool
   Actor::DeferAwaiter::await_ready() const
   {
     actor.throw_if_not_running();

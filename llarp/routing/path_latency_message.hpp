@@ -14,6 +14,6 @@ namespace llarp::routing
     Clear() override;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
   };
 }  // namespace llarp::routing

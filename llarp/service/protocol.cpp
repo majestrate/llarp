@@ -8,7 +8,9 @@
 #include <llarp/serialize.hpp>
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/mem.hpp>
+#include <llarp/service/auth.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/identity.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <utility>
 
@@ -24,6 +26,13 @@ namespace llarp::service
   ProtocolMessage::ProtocolMessage(const ConvoTag& t) : tag(t)
   {}
 
+  ProtocolMessage::ProtocolMessage(const ProtocolMessage&) = default;
+  ProtocolMessage::ProtocolMessage(ProtocolMessage&&) noexcept = default;
+  ProtocolMessage&
+  ProtocolMessage::operator=(const ProtocolMessage&) = default;
+  ProtocolMessage&
+  ProtocolMessage::operator=(ProtocolMessage&&) noexcept = default;
+
   ProtocolMessage::~ProtocolMessage() = default;
 
   void
@@ -32,6 +41,12 @@ namespace llarp::service
     payload.resize(buf.size());
     if (not buf.empty())
       memcpy(payload.data(), buf.data(), buf.size());
+  }
+
+  void
+  ProtocolMessage::PutBuffer(std::vector<byte_t>&& buf) noexcept
+  {
+    payload = std::move(buf);
   }
 
   bool
@@ -79,53 +94,220 @@ namespace llarp::service
     return std::vector<char>{view.begin(), view.end()};
   }
 
+  ProtocolPayload::ProtocolPayload() = default;
+
+  ProtocolPayload::ProtocolPayload(const byte_t* buf, size_t sz)
+  {
+    if (sz <= MaxSize)
+    {
+      if (buf)
+        _buf.assign(buf, buf + sz);
+      else
+        _buf.assign(sz, byte_t{0});
+    }
+  }
+
+  ProtocolPayload::ProtocolPayload(const ProtocolPayload&) = default;
+  ProtocolPayload::ProtocolPayload(ProtocolPayload&&) noexcept = default;
+  ProtocolPayload&
+  ProtocolPayload::operator=(const ProtocolPayload&) = default;
+  ProtocolPayload&
+  ProtocolPayload::operator=(ProtocolPayload&&) noexcept = default;
+  ProtocolPayload::~ProtocolPayload() = default;
+
+  ProtocolPayload&
+  ProtocolPayload::operator=(std::span<const byte_t> buf)
+  {
+    if (buf.size() <= MaxSize)
+      _buf.assign(buf.begin(), buf.end());
+    else
+      _buf.clear();
+    return *this;
+  }
+
+  ProtocolPayload&
+  ProtocolPayload::operator=(std::vector<byte_t>&& buf)
+  {
+    if (buf.size() <= MaxSize)
+      _buf = std::move(buf);
+    else
+      _buf.clear();
+    return *this;
+  }
+
+  void
+  ProtocolPayload::Clear()
+  {
+    if (not _buf.empty())
+    {
+      llarp::Zero(_buf);
+      _buf.clear();
+    }
+  }
+
+  byte_t*
+  ProtocolPayload::data() noexcept
+  {
+    return _buf.data();
+  }
+
+  const byte_t*
+  ProtocolPayload::data() const noexcept
+  {
+    return _buf.data();
+  }
+
+  size_t
+  ProtocolPayload::size() const noexcept
+  {
+    return _buf.size();
+  }
+
+  bool
+  ProtocolPayload::empty() const noexcept
+  {
+    return _buf.empty();
+  }
+
+  byte_t*
+  ProtocolPayload::begin() noexcept
+  {
+    return _buf.data();
+  }
+
+  byte_t*
+  ProtocolPayload::end() noexcept
+  {
+    return _buf.data() + _buf.size();
+  }
+
+  const byte_t*
+  ProtocolPayload::begin() const noexcept
+  {
+    return _buf.data();
+  }
+
+  const byte_t*
+  ProtocolPayload::end() const noexcept
+  {
+    return _buf.data() + _buf.size();
+  }
+
+  std::span<byte_t>
+  ProtocolPayload::Buffer() noexcept
+  {
+    return _buf;
+  }
+
+  ProtocolFrame::ProtocolFrame() : IMessage{}
+  {
+    Clear();
+  }
+
+  ProtocolFrame::ProtocolFrame(const ProtocolFrame& other)
+      : IMessage{other}
+      , C(other.C)
+      , D(other.D)
+      , R(other.R)
+      , N(other.N)
+      , Z(other.Z)
+      , F(other.F)
+      , T(other.T)
+  {
+    S = other.S;
+    version = other.version;
+  }
+
+  ProtocolFrame::ProtocolFrame(ProtocolFrame&& other) noexcept
+      : IMessage{std::move(other)}
+      , C(other.C)
+      , D(std::move(other.D))
+      , R(other.R)
+      , N(other.N)
+      , Z(other.Z)
+      , F(other.F)
+      , T(other.T)
+  {}
+
   ProtocolFrame::~ProtocolFrame() = default;
+
+  void
+  ProtocolFrame::Clear()
+  {
+    Zero(C);
+    D.Clear();
+    F.Zero();
+    T.Zero();
+    N.Zero();
+    Z.Zero();
+    R = 0;
+    version = constants::proto_version;
+  }
+
+  namespace
+  {
+    bool
+    DecryptPayloadBufferInto(
+        std::span<byte_t> buf,
+        const KeyExchangeNonce& nonce,
+        const SharedSecret& sharedkey,
+        std::vector<ProtocolMessage>& msgs)
+    {
+      if (buf.empty())
+        return false;
+      TunnelNonce n{};
+      MemWipe wipe{&n};
+      static_assert(KeyExchangeNonce::SIZE == n.size());
+      std::ranges::copy(nonce, n.begin());
+      CryptoManager::instance()->xchacha20(buf, sharedkey, n);
+      auto read = span_const_cast(buf);
+      try
+      {
+        if (buf[0] == 'd')
+        {
+          auto& msg = msgs.emplace_back();
+          serialize::Decode(read, msg);
+          return true;
+        }
+        if (buf[0] == 'l')
+        {
+          bt_list_consumer list{read};
+          while (not list.is_finished())
+          {
+            auto nested = list.consume_dict_consumer();
+            serialize::BEncode::decode(nested, msgs.emplace_back());
+          }
+          return true;
+        }
+      }
+      catch (const std::exception&)
+      {
+        return false;
+      }
+      return false;
+    }
+  }  // namespace
 
   bool
   ProtocolFrame::DecryptPayloadInto(
       const SharedSecret& sharedkey, std::vector<ProtocolMessage>& msgs) const
   {
     Encrypted_t tmp = D;
-    auto buf = tmp.Buffer();
-    if (buf.empty())
-      return false;
-    TunnelNonce n{};
-    MemWipe wipe{&n};
-    static_assert(decltype(N)::SIZE == n.size());
-    std::ranges::copy(N, n.begin());
-    CryptoManager::instance()->xchacha20(buf, sharedkey, n);
-    auto read = span_const_cast(buf);
-    try
-    {
-      if (buf[0] == 'd')
-      {
-        auto& msg = msgs.emplace_back();
-        serialize::Decode(read, msg);
-        return true;
-      }
-      if (buf[0] == 'l')
-      {
-        bt_list_consumer list{read};
-        while (not list.is_finished())
-        {
-          auto nested = list.consume_dict_consumer();
-          serialize::BEncode::decode(nested, msgs.emplace_back());
-        }
-        return true;
-      }
-    }
-    catch (const std::exception&)
-    {
-      return false;
-    }
-    return false;
+    return DecryptPayloadBufferInto(tmp.Buffer(), N, sharedkey, msgs);
+  }
+
+  bool
+  ProtocolFrame::DecryptPayloadInPlaceInto(
+      const SharedSecret& sharedkey, std::vector<ProtocolMessage>& msgs)
+  {
+    return DecryptPayloadBufferInto(D.Buffer(), N, sharedkey, msgs);
   }
 
   bool
   ProtocolFrame::Sign(const Identity& localIdent)
   {
     Z.Zero();
-    std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
+    std::array<byte_t, constants::service_proto_frame_max_size> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     // encode
@@ -148,7 +330,7 @@ namespace llarp::service
   ProtocolFrame::EncryptAndSign(
       const ProtocolMessage& msg, const SharedSecret& sessionKey, const Identity& localIdent)
   {
-    std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
+    std::array<byte_t, constants::service_proto_frame_max_size> tmp;
     auto buf_storage = std::span<byte_t>(tmp);
     auto buf = buf_storage;
     // encode message
@@ -203,10 +385,20 @@ namespace llarp::service
   ProtocolFrame::EncryptAndSign(
       std::deque<ProtocolMessage>& msgs, const SharedSecret& sessionKey, const Identity& localIdent)
   {
+    if (msgs.empty())
+      return false;
+    if (msgs.size() == 1)
     {
-      std::array<byte_t, constants::service_proto_message_max_size> tmp{};
-      std::array<byte_t, constants::service_proto_message_max_size> item_tmp{};
-      bt_list_producer out{reinterpret_cast<char*>(tmp.data()), tmp.size()};
+      if (not EncryptAndSign(msgs.front(), sessionKey, localIdent))
+        return false;
+      msgs.pop_front();
+      return true;
+    }
+    std::array<byte_t, constants::service_proto_frame_max_size> tmp;
+    {
+      std::array<byte_t, constants::service_proto_message_max_size> item_tmp;
+      bt_list_producer out{
+          reinterpret_cast<char*>(tmp.data()), constants::service_proto_message_max_size};
       while (not msgs.empty())
       {
         auto& msg = msgs.front();
@@ -221,7 +413,7 @@ namespace llarp::service
           break;
         }
         const auto encoded = llarp::span_consumed(item_storage, item_buf);
-        if (out.view().size() + encoded.size() > tmp.size())
+        if (out.view().size() + encoded.size() > constants::service_proto_message_max_size)
           break;
         out.append_encoded(
             std::string_view{reinterpret_cast<const char*>(encoded.data()), encoded.size()});
@@ -244,7 +436,6 @@ namespace llarp::service
       Z.Zero();
     }
     {
-      std::array<uint8_t, constants::service_proto_frame_max_size> tmp{};
       auto buf_storage = std::span<byte_t>(tmp);
       auto buf = buf_storage;
       // encode frame
@@ -345,15 +536,15 @@ namespace llarp::service
       auto crypto = CryptoManager::instance();
       SharedSecret K;
       SharedSecret sharedKey;
-      // copy
-      ProtocolFrame frame(self->frame);
+      // copy ciphertext only (C is 1 KiB and untouched) so self->frame.Verify can run on original D
+      ProtocolPayload payload_copy = self->frame.D;
       if (!crypto->pqe_decrypt(self->frame.C, K, pq_keypair_to_secret(self->m_LocalIdentity.pq)))
       {
         log::error(logcat, "pqke failed C={}", self->frame.C);
         return;
       }
       // decrypt
-      auto buf = frame.D.Buffer();
+      auto buf = payload_copy.Buffer();
       if (buf.empty())
         return;
       {
@@ -488,31 +679,35 @@ namespace llarp::service
                     auto maybe_result = co_await frame_ctx->handler->AsyncProcessAuthMessage(m);
                     if (not maybe_result)
                       co_return;
-                    if (not co_await ctxHandlerActor.schedule())
-                      co_return;
-                    auto still_alive = frame_ctx->handlerAlive.lock();
-                    if (not still_alive)
-                      co_return;
-                    auto& result = *maybe_result;
-                    auto* h = frame_ctx->handler;
-                    if (result.code == AuthResultCode::eAuthAccepted)
-                    {
-                      if (h->HasConvoTag(m->tag)
-                          or not h->InsertSessionIfAbsent(
-                              m->tag, m->sender, true, m->introReply, sharedKey))
-                      {
-                        log::error(logcat, "dropping duplicate convo tag after auth T={}", m->tag);
-                        co_return;
-                      }
-                      auth_guard.reset();
-                      h->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);
-                      log::info(logcat, "auth okay for T={} from {}", m->tag, m->sender.Addr());
-                      ProtocolMessage::ProcessAsync(frame_ctx->path, reply_from, m);
-                    }
-                    else
-                    {
-                      log::warning(logcat, "auth not okay for T={}: {}", m->tag, result.reason);
-                    }
+                    co_await ctxHandlerActor.invoke(
+                        [&frame_ctx, &maybe_result, &m, &sharedKey, &auth_guard, &reply_from]() {
+                          auto still_alive = frame_ctx->handlerAlive.lock();
+                          if (not still_alive)
+                            return;
+                          auto& result = *maybe_result;
+                          auto* h = frame_ctx->handler;
+                          if (result.code == AuthResultCode::eAuthAccepted)
+                          {
+                            if (h->HasConvoTag(m->tag)
+                                or not h->InsertSessionIfAbsent(
+                                    m->tag, m->sender, true, m->introReply, sharedKey))
+                            {
+                              log::error(
+                                  logcat, "dropping duplicate convo tag after auth T={}", m->tag);
+                              return;
+                            }
+                            auth_guard.reset();
+                            h->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);
+                            log::info(
+                                logcat, "auth okay for T={} from {}", m->tag, m->sender.Addr());
+                            ProtocolMessage::ProcessAsync(frame_ctx->path, reply_from, m);
+                          }
+                          else
+                          {
+                            log::warning(
+                                logcat, "auth not okay for T={}: {}", m->tag, result.reason);
+                          }
+                        });
                   });
             }
           });
@@ -522,6 +717,9 @@ namespace llarp::service
   ProtocolFrame&
   ProtocolFrame::operator=(const ProtocolFrame& other)
   {
+    if (this == &other)
+      return *this;
+    IMessage::operator=(other);
     C = other.C;
     D = other.D;
     F = other.F;
@@ -534,6 +732,22 @@ namespace llarp::service
     return *this;
   }
 
+  ProtocolFrame&
+  ProtocolFrame::operator=(ProtocolFrame&& other) noexcept
+  {
+    if (this == &other)
+      return *this;
+    IMessage::operator=(std::move(other));
+    C = other.C;
+    D = std::move(other.D);
+    F = other.F;
+    N = other.N;
+    Z = other.Z;
+    T = other.T;
+    R = other.R;
+    return *this;
+  }
+
   namespace
   {
     runtime::Task<void>
@@ -543,27 +757,24 @@ namespace llarp::service
       AsyncFrameDecrypt::Work(std::move(dh));
     }
 
-    runtime::Task<void>
-    RunFastFrameDecrypt(
-        AbstractRouter* router,
-        path::Path_ptr recvPath,
-        ProtocolFrame frame,
-        SharedSecret shared,
-        ServiceInfo si,
+    void
+    DecryptAndEnqueueFastFrame(
+        path::Path_ptr& recvPath,
+        ProtocolFrame& frame,
+        const SharedSecret& shared,
+        const ServiceInfo& si,
         Endpoint* handler,
-        std::shared_ptr<path::PathSet> epRef,
-        std::weak_ptr<bool> handlerAlive,
-        thread::KeyedTicket ticket)
+        const std::shared_ptr<path::PathSet>& epRef,
+        const std::weak_ptr<bool>& handlerAlive,
+        thread::KeyedTicket& ticket)
     {
-      co_await router->ScheduleWork();
-
       bool ok = frame.Verify(si);
       std::vector<ProtocolMessage> rawMsgs;
       if (not ok)
       {
         log::error(logcat, "Signature failure from {}", si.Addr());
       }
-      else if (not frame.DecryptPayloadInto(shared, rawMsgs))
+      else if (not frame.DecryptPayloadInPlaceInto(shared, rawMsgs))
       {
         log::error(logcat, "failed to decrypt message from {}", si.Addr());
         ok = false;
@@ -590,14 +801,28 @@ namespace llarp::service
           handler->EnqueueOrderedRecv(
               frame.T, std::move(ticket), std::move(recvPath), frame.F, std::move(result));
         (void)epRef;
-        co_return;
+        return;
       }
 
       if (auto alive = handlerAlive.lock())
-      {
-        handler->EnqueueOrderedRecv(frame.T, std::move(ticket), recvPath, frame.F, {});
-      }
+        handler->DropOrderedRecv(frame.T, ticket);
       (void)epRef;
+    }
+
+    runtime::Task<void>
+    RunFastFrameDecrypt(
+        AbstractRouter* router,
+        path::Path_ptr recvPath,
+        ProtocolFrame frame,
+        SharedSecret shared,
+        ServiceInfo si,
+        Endpoint* handler,
+        std::shared_ptr<path::PathSet> epRef,
+        std::weak_ptr<bool> handlerAlive,
+        thread::KeyedTicket ticket)
+    {
+      co_await router->ScheduleWork();
+      DecryptAndEnqueueFastFrame(recvPath, frame, shared, si, handler, epRef, handlerAlive, ticket);
     }
   }  // namespace
 
@@ -672,8 +897,8 @@ namespace llarp::service
     auto handlerAlive = handler->AliveToken();
     auto* router = handler->Router();
     auto ticket = handler->AllocateRecvTicket(frame.T);
-    co_await router->ScheduleWork();
 
+    co_await router->ScheduleWork();
     bool ok = frame.Verify(si);
     std::vector<ProtocolMessage> rawMsgs;
     if (not ok)
@@ -691,21 +916,31 @@ namespace llarp::service
       ok = false;
     }
 
-    std::vector<std::shared_ptr<ProtocolMessage>> result;
-    if (ok)
+    if (not ok)
     {
-      result.reserve(rawMsgs.size());
-      for (auto& msg : rawMsgs)
-      {
-        auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
-        msg_ptr->handler = handler;
-        msg_ptr->tag = frame.T;
-        msg_ptr->tunnel_flags = frame.tunnel_flags;
-        result.push_back(std::move(msg_ptr));
-      }
+      if (auto alive = handlerAlive.lock())
+        handler->DropOrderedRecv(frame.T, ticket);
+      (void)epRef;
+      auto& handlerActor = handler->actor();
+      co_return co_await handlerActor.invoke(
+          [&epRef]() -> std::optional<std::vector<std::shared_ptr<ProtocolMessage>>> {
+            (void)epRef;
+            return std::nullopt;
+          });
     }
 
-    if (ok and not returnOnActor)
+    std::vector<std::shared_ptr<ProtocolMessage>> result;
+    result.reserve(rawMsgs.size());
+    for (auto& msg : rawMsgs)
+    {
+      auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(msg));
+      msg_ptr->handler = handler;
+      msg_ptr->tag = frame.T;
+      msg_ptr->tunnel_flags = frame.tunnel_flags;
+      result.push_back(std::move(msg_ptr));
+    }
+
+    if (not returnOnActor)
     {
       if (auto alive = handlerAlive.lock())
         handler->EnqueueOrderedRecv(
@@ -722,14 +957,11 @@ namespace llarp::service
     }
 
     auto& handlerActor = handler->actor();
-    co_await handlerActor.schedule();
-    auto alive = handlerAlive.lock();
-    if (not alive)
-      co_return std::vector<std::shared_ptr<ProtocolMessage>>{};
-    (void)epRef;
-    if (not ok)
-      co_return std::nullopt;
-    co_return result;
+    co_return co_await handlerActor.invoke(
+        [&epRef, &result]() -> std::optional<std::vector<std::shared_ptr<ProtocolMessage>>> {
+          (void)epRef;
+          return std::move(result);
+        });
   }
 
   bool
@@ -737,6 +969,12 @@ namespace llarp::service
   {
     return C == other.C && D == other.D && N == other.N && Z == other.Z && T == other.T
         && S == other.S && version == other.version;
+  }
+
+  bool
+  ProtocolFrame::operator!=(const ProtocolFrame& other) const
+  {
+    return not(*this == other);
   }
 
   size_t
@@ -774,33 +1012,26 @@ namespace llarp::service
   bool
   ProtocolFrame::Verify(const ServiceInfo& svc) const
   {
-    ProtocolFrame copy(*this);
-    // save signature
-    // zero out signature for verify
-    copy.Z.Zero();
-    // serialize
-    std::array<byte_t, constants::service_proto_frame_max_size> tmp{};
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
+    // Serialize directly with zeroed signature without copying ProtocolFrame (~3.3 KiB) or
+    // zero-initializing the 4 KiB stack serialization buffer.
+    std::array<byte_t, constants::service_proto_frame_max_size> tmp;
     try
     {
-      serialize::Encode(buf, copy);
+      bt_dict_producer out{reinterpret_cast<char*>(tmp.data()), tmp.size()};
+      serialize::BEncode::encode(out, *this, true);
+      const auto view = out.view<byte_t>();
+      return svc.Verify(view, Z);
     }
     catch (const std::exception&)
     {
       log::error(logcat, "bencode fail");
       return false;
     }
-
-    // rewind buffer
-    buf = llarp::span_consumed(buf_storage, buf);
-    // verify
-    return svc.Verify(buf, Z);
   }
 
   runtime::Task<bool>
-  ProtocolFrame::HandleMessage(routing::IMessageHandler* h, AbstractRouter* /*r*/) const
+  ProtocolFrame::HandleMessage(routing::IMessageHandler* h, AbstractRouter* /*r*/)
   {
-    co_return co_await h->HandleHiddenServiceFrame(*this);
+    return h->HandleHiddenServiceFrame(std::move(*this));
   }
 }  // namespace llarp::service

@@ -2,6 +2,7 @@
 
 #include <llarp/router_contact.hpp>
 #include <llarp/router_id.hpp>
+#include <llarp/runtime/waiter.hpp>
 
 #include <coroutine>
 #include <memory>
@@ -19,11 +20,7 @@ namespace llarp::runtime
 
 namespace llarp::service
 {
-  struct RouterLookupWaiter
-  {
-    std::coroutine_handle<> handle{};
-    std::vector<RouterContact> results{};
-  };
+  using RouterLookupResolver = runtime::Resolver<std::vector<RouterContact>>;
 
   struct RouterLookupJob
   {
@@ -33,12 +30,12 @@ namespace llarp::service
         RouterID router,
         std::shared_ptr<NodeDB> nodedb,
         runtime::Actor* logicActor,
-        RouterLookupWaiter* waiter);
+        RouterLookupResolver* resolver);
 
     RouterID router;
     std::shared_ptr<NodeDB> nodedb;
     runtime::Actor* logicActor;
-    RouterLookupWaiter* waiter;
+    RouterLookupResolver* resolver;
     uint64_t txid;
     llarp_time_t started;
 

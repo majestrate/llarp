@@ -1,74 +1,35 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/lns_tracker.hpp>
 
+#include <utility>
+
 namespace llarp::service
 {
-  bool
-  LNSLookupTracker::RegisterWaiter(std::string name, std::size_t numPeers, NameLookupWaiter* waiter)
+  runtime::Task<std::optional<LNSLookupTracker::Addr_t>>
+  LNSLookupTracker::Lookup(std::string name, runtime::Task<std::optional<Addr_t>> lookup)
   {
-    auto [itr, inserted] = m_PendingLookups.try_emplace(std::move(name), numPeers, waiter);
-    if (not inserted)
-    {
-      itr->second.m_Waiters.push_back(waiter);
-      return false;
-    }
-    return true;
-  }
+    if (not m_PendingLookups.try_begin(name))
+      co_return co_await m_PendingLookups.wait(name, [] {});
 
-  void
-  LNSLookupTracker::ReportResult(const std::string& name, std::optional<Addr_t> found)
-  {
-    auto it = m_PendingLookups.find(name);
-    if (it == m_PendingLookups.end())
-      return;
-    if (found)
-      it->second.m_CurrentValues.insert(*found);
-    it->second.m_ResultsGotten++;
-    if (it->second.IsDone())
+    std::optional<Addr_t> result;
+    try
     {
-      auto info = std::move(it->second);
-      m_PendingLookups.erase(it);
-      const auto finalResult = info.FinalResult();
-      for (auto* w : info.m_Waiters)
-      {
-        w->result = finalResult;
-        w->handle.resume();
-      }
+      result = co_await std::move(lookup);
     }
+    catch (...)
+    {
+      m_PendingLookups.resolve(name, std::nullopt);
+      throw;
+    }
+    m_PendingLookups.resolve(name, result);
+    co_return result;
   }
 
   void
   LNSLookupTracker::CancelAll()
   {
-    auto pending = std::exchange(m_PendingLookups, {});
-    for (auto& [name, info] : pending)
-    {
-      for (auto* w : info.m_Waiters)
-      {
-        w->result = std::nullopt;
-        if (auto h = std::exchange(w->handle, {}))
-          h.resume();
-      }
-    }
+    m_PendingLookups.resolve_all(std::nullopt);
   }
-
-  bool
-  LNSLookupTracker::LookupInfo::IsDone() const
-  {
-    return m_ResultsGotten == m_ResultsNeeded;
-  }
-
-  std::optional<LNSLookupTracker::Addr_t>
-  LNSLookupTracker::LookupInfo::FinalResult() const
-  {
-    if (m_CurrentValues.size() == 1)
-      return *m_CurrentValues.begin();
-    return std::nullopt;
-  }
-
-  LNSLookupTracker::LookupInfo::LookupInfo(std::size_t wantResults, NameLookupWaiter* waiter)
-      : m_Waiters{waiter}, m_ResultsNeeded{wantResults}
-  {}
 
   LNSLookupTracker::~LNSLookupTracker()
   {

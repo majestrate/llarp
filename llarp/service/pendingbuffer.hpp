@@ -15,6 +15,14 @@ namespace llarp::service
     Buffer();
 
     PendingBuffer(std::span<const byte_t> buf, ProtocolType t);
+    PendingBuffer(std::vector<byte_t>&& buf, ProtocolType t) noexcept;
+    PendingBuffer(const PendingBuffer&);
+    PendingBuffer(PendingBuffer&&) noexcept;
+    PendingBuffer&
+    operator=(const PendingBuffer&);
+    PendingBuffer&
+    operator=(PendingBuffer&&) noexcept;
+    ~PendingBuffer();
   };
 
 }  // namespace llarp::service

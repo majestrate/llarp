@@ -194,9 +194,10 @@ namespace llarp
   AsyncFrameDecrypter::AsyncDecrypt(const EncryptedFrame& frame, runtime::Actor& worker)
   {
     target = frame;
-    co_await worker.schedule();
-    if (target.DecryptInPlace(seckey))
-      co_return target.Buffer().subspan(EncryptedFrameOverheadSize);
-    co_return std::nullopt;
+    co_return co_await worker.invoke([this]() -> std::optional<std::span<byte_t>> {
+      if (target.DecryptInPlace(seckey))
+        return target.Buffer().subspan(EncryptedFrameOverheadSize);
+      return std::nullopt;
+    });
   }
 }  // namespace llarp

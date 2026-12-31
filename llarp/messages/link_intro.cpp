@@ -14,7 +14,7 @@ namespace llarp
   static auto logcat = log::Cat("link-layer");
 
   runtime::Task<bool>
-  LinkIntroMessage::HandleMessage(AbstractRouter* /*router*/) const
+  LinkIntroMessage::HandleMessage(AbstractRouter* /*router*/)
   {
     co_return session != nullptr and co_await session->HandleLIM(*this);
   }
@@ -51,40 +51,47 @@ namespace llarp
   runtime::Task<bool>
   LinkIntroMessage::Verify(runtime::Actor& worker) const
   {
-    if (not co_await worker.schedule())
-      co_return false;
-    LinkIntroMessage copy;
-    copy = *this;
-    copy.Z.Zero();
-    std::array<byte_t, MaxSize> tmp;
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
-    try
-    {
-      serialize::Encode(buf, copy);
-    }
-    catch (const std::exception&)
-    {
-      co_return false;
-    }
-    buf = llarp::span_consumed(buf_storage, buf);
-    // outer signature
-    if (!CryptoManager::instance()->verify(rc.pubkey, buf, Z))
-    {
-      log::error(logcat, "outer signature failure");
-      co_return false;
-    }
-    // verify RC
-    if (!rc.Verify(llarp::time_now_ms()))
-    {
-      log::error(logcat, "invalid RC in link intro");
-      co_return false;
-    }
-    co_return true;
+    co_return co_await worker.invoke([this]() -> bool {
+      LinkIntroMessage copy;
+      copy = *this;
+      copy.Z.Zero();
+      std::array<byte_t, MaxSize> tmp;
+      auto buf_storage = std::span<byte_t>(tmp);
+      auto buf = buf_storage;
+      try
+      {
+        serialize::Encode(buf, copy);
+      }
+      catch (const std::exception&)
+      {
+        return false;
+      }
+      buf = llarp::span_consumed(buf_storage, buf);
+      // outer signature
+      if (!CryptoManager::instance()->verify(rc.pubkey, buf, Z))
+      {
+        log::error(logcat, "outer signature failure");
+        return false;
+      }
+      // verify RC
+      if (!rc.Verify(llarp::time_now_ms()))
+      {
+        log::error(logcat, "invalid RC in link intro");
+        return false;
+      }
+      return true;
+    });
   }
 
   LinkIntroMessage::LinkIntroMessage() : ILinkMessage()
   {}
+  LinkIntroMessage::LinkIntroMessage(const LinkIntroMessage&) = default;
+  LinkIntroMessage::LinkIntroMessage(LinkIntroMessage&&) noexcept = default;
+  LinkIntroMessage&
+  LinkIntroMessage::operator=(const LinkIntroMessage&) = default;
+  LinkIntroMessage&
+  LinkIntroMessage::operator=(LinkIntroMessage&&) noexcept = default;
+  LinkIntroMessage::~LinkIntroMessage() = default;
 
   const char*
   LinkIntroMessage::Name() const

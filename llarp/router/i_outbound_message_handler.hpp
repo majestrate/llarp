@@ -104,13 +104,13 @@ namespace llarp
     virtual runtime::Task<void>
     Pump() = 0;
 
+    virtual void
+    TriggerPump();
+
     virtual runtime::Task<void>
     RemovePath(PathID_t pathid) = 0;
 
     virtual OutboundQueueStats
-    GetQueueStats() const
-    {
-      return {};
-    }
+    GetQueueStats() const;
   };
 }  // namespace llarp

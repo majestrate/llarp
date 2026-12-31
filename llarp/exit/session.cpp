@@ -3,13 +3,17 @@
 
 #include <llarp/crypto/crypto.hpp>
 #include <llarp/endpoint_base.hpp>
+#include <llarp/exit/exit_messages.hpp>
 #include <llarp/messages/relay.hpp>
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/path.hpp>
 #include <llarp/router/abstractrouter.hpp>
+#include <llarp/runtime/broadcast.hpp>
 #include <llarp/util/logging.hpp>
+#include <llarp/vpn/i_packet_sink.hpp>
+#include <ranges>
 #include <utility>
 
 namespace llarp::exit
@@ -73,7 +77,7 @@ namespace llarp::exit
   {
     if (numHops == 1)
     {
-      if (auto maybe = co_await m_router->nodedb()->Get(m_ExitRouter))
+      if (auto maybe = co_await m_router.nodedb()->Get(m_ExitRouter))
         co_return std::vector<RouterContact>{*maybe};
       co_return std::nullopt;
     }
@@ -102,32 +106,31 @@ namespace llarp::exit
             co_return;
           }
           log::info(logcat, "asking {} for exit", self->m_ExitRouter);
-          auto backoff = co_await path->ObtainExit(std::move(req), self->m_router);
+          auto backoff = co_await path->ObtainExit(std::move(req), &self->m_router);
           if (not backoff)
           {
             log::error(logcat, "failed to send exit request");
             co_return;
           }
           auto& builderActor = self->BuilderActor();
-          if (not co_await builderActor.schedule())
-            co_return;
-          self->HandleGotExit(path, *backoff);
+          co_await builderActor.invoke(
+              [&self, &path, &backoff]() { self->HandleGotExit(path, *backoff); });
         });
   }
 
   void
   BaseSession::ReadyWaiter::await_suspend(std::coroutine_handle<> h)
   {
-    handle = h;
+    resolver.handle = h;
     owner.m_PendingWaiters.push_back(this);
   }
 
   BaseSession_ptr
   BaseSession::ReadyWaiter::await_resume()
   {
-    if (not session and owner.IsReady())
+    if (not resolver.status and owner.IsReady())
       return owner.shared_from_this();
-    return std::move(session);
+    return std::move(resolver.status);
   }
 
   bool
@@ -150,35 +153,40 @@ namespace llarp::exit
 
     auto waiters = std::exchange(m_PendingWaiters, {});
     auto self = success ? shared_from_this() : nullptr;
-    for (auto* w : waiters)
-    {
-      w->session = self;
-      w->handle.resume();
-    }
+    runtime::broadcast(
+        waiters | std::views::transform([](ReadyWaiter* w) { return &w->resolver; }), self);
   }
 
   void
   BaseSession::ResetInternalState()
   {
     auto sendExitClose = [&](const llarp::path::Path_ptr p) {
-      const static auto roles = llarp::path::ePathRoleExit | llarp::path::ePathRoleSVC;
+      constexpr auto roles = llarp::path::ePathRoleExit | llarp::path::ePathRoleSVC;
       if (p->SupportsAnyRoles(roles))
       {
         log::info(logcat, "{} closing exit path", p->Name());
         routing::CloseExitMessage msg;
         if (msg.Sign(m_ExitIdentity))
         {
-          auto sendTask = p->SendExitClose(msg, m_router);
           auto& pathActor = p->owningActor();
-          pathActor.dispatch(
-              [path = p,
-               sendTask = std::move(sendTask),
-               clearRoles = roles]() mutable -> runtime::Task<void> {
-                if (co_await std::move(sendTask))
-                  path->ClearRoles(clearRoles);
-                else
-                  log::warning(logcat, "{} failed to send exit close message", path->Name());
-              });
+          if (pathActor.running())
+          {
+            try
+            {
+              pathActor.dispatch(
+                  [path = p, msg = std::move(msg), router = &m_router, clearRoles = roles]()
+                      -> runtime::Task<void> {
+                    if (co_await path->SendExitClose(msg, router))
+                      path->ClearRoles(clearRoles);
+                    else
+                      log::warning(logcat, "{} failed to send exit close message", path->Name());
+                  });
+            }
+            catch (const runtime::ActorNotRunning&)
+            {
+              log::debug(logcat, "{} path actor stopped before sending exit close", p->Name());
+            }
+          }
         }
         else
           log::warning(logcat, "{} failed to send exit close message", p->Name());
@@ -199,20 +207,29 @@ namespace llarp::exit
         routing::CloseExitMessage msg;
         if (msg.Sign(m_ExitIdentity))
         {
-          auto sendTask = p->SendExitClose(msg, m_router);
           auto& pathActor = p->owningActor();
-          pathActor.dispatch(
-              [path = p, sendTask = std::move(sendTask)]() mutable -> runtime::Task<void> {
-                if (not co_await std::move(sendTask))
-                  log::warning(logcat, "{} failed to send exit close message", path->Name());
-              });
+          if (pathActor.running())
+          {
+            try
+            {
+              pathActor.dispatch(
+                  [path = p, msg = std::move(msg), router = &m_router]() -> runtime::Task<void> {
+                    if (not co_await path->SendExitClose(msg, router))
+                      log::warning(logcat, "{} failed to send exit close message", path->Name());
+                  });
+            }
+            catch (const runtime::ActorNotRunning&)
+            {
+              log::debug(logcat, "{} path actor stopped before sending exit close", p->Name());
+            }
+          }
         }
         else
           log::warning(logcat, "{} failed to send exit close message", p->Name());
       }
     };
     ForEachPath(sendExitClose);
-    m_router->pathContext().RemovePathSet(shared_from_this());
+    m_router.pathContext().RemovePathSet(shared_from_this());
     return path::Builder::Stop();
   }
 
@@ -235,7 +252,7 @@ namespace llarp::exit
       llarp::net::IPPacket pkt{buf};
       if (pkt.empty())
         return false;
-      m_LastUse = m_router->Now();
+      m_LastUse = m_router.Now();
       m_Downstream.emplace(counter, pkt);
       return true;
     }
@@ -246,7 +263,7 @@ namespace llarp::exit
   BaseSession::HandlePathDataDrop(llarp::path::Path_ptr p, const PathID_t& path, uint64_t s)
   {
     log::error(logcat, "dropped traffic on exit {} S={} P={}", m_ExitRouter, s, path);
-    p->EnterState(path::ePathIgnore, m_router->Now());
+    p->EnterState(path::ePathIgnore, m_router.Now());
     return true;
   }
 
@@ -305,17 +322,18 @@ namespace llarp::exit
   BaseSession::LookupAndConnectExit()
   {
     auto self = shared_from_this();
-    auto results = co_await m_router->LookupRouter(m_ExitRouter);
-    auto& logicActor = m_router->logicActor();
-    co_await logicActor.schedule();
-    if (not results.empty())
-      m_router->TryConnectAsync(results[0], 5);
+    auto results = co_await m_router.LookupRouter(m_ExitRouter);
+    auto& logicActor = m_router.logicActor();
+    co_await logicActor.invoke([this, &results]() {
+      if (not results.empty())
+        m_router.TryConnectAsync(results[0], 5);
+    });
   }
 
   bool
   BaseSession::FlushUpstream()
   {
-    auto now = m_router->Now();
+    auto now = m_router.Now();
     auto path = PickEstablishedPath(llarp::path::ePathRoleExit);
     if (path)
     {
@@ -334,7 +352,7 @@ namespace llarp::exit
         actor.dispatch(
             [p = std::move(path),
              msgs = std::move(batch),
-             router = m_router]() mutable -> runtime::Task<void> {
+             router = &m_router]() mutable -> runtime::Task<void> {
               for (auto& msg : msgs)
               {
                 msg.S = p->NextSeqNo();
@@ -353,24 +371,21 @@ namespace llarp::exit
       m_Upstream.clear();
       if (numHops == 1)
       {
-        auto& logicActor = m_router->logicActor();
+        auto& logicActor = m_router.logicActor();
         logicActor.dispatch(
-            [weak = weak_from_this(), r = m_router, &logicActor, exitRouter = m_ExitRouter]()
+            [weak = weak_from_this(), r = &m_router, &logicActor, exitRouter = m_ExitRouter]()
                 -> runtime::Task<void> {
               auto self = weak.lock();
               if (not self)
                 co_return;
               if (const auto maybe = co_await r->nodedb()->Get(exitRouter); maybe.has_value())
               {
-                if (not co_await logicActor.schedule())
-                  co_return;
-                r->TryConnectAsync(*maybe, 5);
+                co_await logicActor.invoke([r, &maybe]() { r->TryConnectAsync(*maybe, 5); });
                 co_return;
               }
               auto& builderActor = self->BuilderActor();
-              if (not co_await builderActor.schedule())
-                co_return;
-              co_await self->LookupAndConnectExit();
+              co_await builderActor.invoke(
+                  [&self]() -> runtime::Task<void> { co_await self->LookupAndConnectExit(); });
             });
       }
       else if (UrgentBuild(now))

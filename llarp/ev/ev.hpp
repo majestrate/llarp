@@ -159,6 +159,9 @@ namespace llarp
     schedule_soon() = 0;
 
     // Suspends the calling coroutine for `delay_ms` and resumes it on the given actor.
+    // Best-effort hop: if the event loop or `resume_on` stops before wake-up, returns early
+    // without throwing `ActorNotRunning`. Callers touching actor-owned state after `sleep()`
+    // MUST check `resume_on.on_actor()`.
     virtual runtime::Task<void>
     sleep(llarp_time_t delay_ms, runtime::Actor& resume_on) = 0;
 

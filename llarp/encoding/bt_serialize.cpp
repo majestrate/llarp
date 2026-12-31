@@ -247,6 +247,13 @@ namespace llarp
     return key_;
   }
 
+  std::pair<std::string_view, std::string_view>
+  bt_dict_consumer::peek_string() const
+  {
+    auto copy = *this;
+    return copy.next_string();
+  }
+
   std::pair<std::string_view, std::span<const byte_t>>
   bt_dict_consumer::next_span()
   {
@@ -339,6 +346,38 @@ namespace llarp
     if (data.size() != 1)
       throw bt_deserialize_invalid{"Dict finished without consuming the entire buffer"};
   }
+
+  std::tuple<std::string_view, std::span<const byte_t>, std::span<const byte_t>>
+  bt_dict_consumer::next_signature()
+  {
+    std::tuple<std::string_view, std::span<const byte_t>, std::span<const byte_t>> ret;
+    auto& [k, msg, sig] = ret;
+    // Figuring out `msg` gets a little complicated.
+    //
+    // It would be easier if we knew that the key hadn't yet been consumed, because then we
+    // could just get the message from `start` to our current position, but we have no guarantee
+    // of that (because the user might have called something like is_string() that has already
+    // consumed the key), so we can't rely on it and we have to back up over what the encoded
+    // key size would have been.
+    //
+    // So start out by always getting the key so we have only one case to deal with:
+    k = key();
+
+    // What we need for msg is from `start` and ending at the beginning of `LMN:somekey`, where
+    // LMN is some base-10 integer, but `data.data()` currently points at the *end* of that
+    // value.  So first we can back up over the key value itself, the `:`, and the last digit
+    // (`N`):
+    const byte_t* msgend = data.data() - k.size() - 2;
+
+    // But in case this is a long key, we might need to back up over more digits (L, M):
+    for (size_t x = k.size(); x >= 10; x /= 10)
+      msgend--;
+
+    msg = {start, static_cast<size_t>(msgend - start)};
+    sig = consume_bytespan();
+
+    return ret;
+  }
 }  // namespace llarp
 
 namespace llarp::detail
@@ -402,16 +441,17 @@ namespace llarp::detail
       throw bt_deserialize_invalid_type{
           "Expected 0-9 but found '"s + static_cast<char>(s[0]) + "'"};
     auto next = s;
-    auto len = static_cast<size_t>(extract_unsigned(next));
+    const uint64_t raw_len = extract_unsigned(next);
     if (next.empty() || static_cast<char>(next[0]) != ':')
       throw bt_deserialize_invalid{"Did not find expected ':' during string deserialization"};
     next = next.subspan(1);
 
-    if (len > next.size())
+    if (raw_len > next.size())
       throw bt_deserialize_invalid{
           "String deserialization failed: encoded string length is longer than the "
           "serialized data"};
 
+    const auto len = static_cast<size_t>(raw_len);
     val = next.subspan(0, len);
     s = next.subspan(len);
   }

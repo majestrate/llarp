@@ -35,17 +35,20 @@ namespace llarp::dht
     auto reply =
         std::make_unique<GotHopStatsMessage>(Key_t{us}, txid, us, std::vector<HopStatsRecord>{});
     if (not targetKey or *targetKey == us)
-    {
       reply->records = co_await router->routerProfiling().GetHopStats(peer);
-      auto& logicActor = router->logicActor();
-      if (not co_await logicActor.schedule())
-        co_return false;
-    }
-    if (not reply->Sign(router->identity()))
-    {
-      log::warning(logcat, "failed to sign hop stats reply");
+
+    auto& workerActor = router->workerActor();
+    auto& logicActor = router->logicActor();
+    const bool signed_ok = co_await workerActor.invoke(logicActor, [router, &reply] {
+      if (not reply->Sign(router->identity()))
+      {
+        log::warning(logcat, "failed to sign hop stats reply");
+        return false;
+      }
+      return true;
+    });
+    if (not signed_ok)
       co_return false;
-    }
     replies.emplace_back(std::move(reply));
     co_return true;
   }

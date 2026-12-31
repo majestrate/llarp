@@ -389,7 +389,7 @@ namespace llarp::serialize
     decode(bt_dict_consumer& in, service::ProtocolMessage& msg);
 
     static void
-    encode(bt_dict_producer& out, const service::ProtocolFrame& frame);
+    encode(bt_dict_producer& out, const service::ProtocolFrame& frame, bool is_unsigned = false);
     static void
     decode(bt_dict_consumer& in, service::ProtocolFrame& frame);
 

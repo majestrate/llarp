@@ -19,6 +19,8 @@ namespace llarp::detail
     bool error{false};
   };
 
+  inline constexpr size_t udp_sendmmsg_batch_size = 512;
+
   SendMMsgResult
   udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
 }  // namespace llarp::detail
@@ -44,6 +46,11 @@ namespace llarp
     // If listen hasn't been called then a random IP/port will be used.
     virtual runtime::Task<bool>
     send(const SockAddr& dest, std::span<const byte_t> buf) = 0;
+
+    // Sends a batch of packets directly on the calling thread when supported without racing
+    // against socket close. Returns nullopt if direct sending is unavailable.
+    virtual std::optional<detail::SendMMsgResult>
+    TrySendMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
 
     // Sends a batch of packets to the given recipient asynchronously.
     // On Linux, uses sendmmsg directly when an fd is available; otherwise loops over send().

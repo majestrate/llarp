@@ -7,7 +7,6 @@
 #include <llarp/path/path_types.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/router_id.hpp>
-#include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/rotating_bloom_filter.hpp>
 #include <llarp/util/thread/queue.hpp>
 
@@ -15,6 +14,7 @@
 #include <deque>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -92,7 +92,7 @@ namespace llarp::path
     TriggerGather();
 
     runtime::Task<void>
-    GatherLoop();
+    GatherLoop(bool need_defer);
 
     runtime::Task<void>
     Gather();
@@ -103,6 +103,8 @@ namespace llarp::path
 
     void
     Start(size_t upstream_threads, size_t downstream_threads);
+    void
+    Stop();
     void
     SubmitUpstream(std::weak_ptr<TransitHop> hop, IHopHandler::TrafficEvent_t ev);
     void
@@ -192,8 +194,7 @@ namespace llarp::path
         const routing::UpdateExitVerifyMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
-    HandleTransferTrafficMessage(
-        const routing::TransferTrafficMessage& msg, AbstractRouter* r) override;
+    HandleTransferTrafficMessage(routing::TransferTrafficMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
     HandleUpdateExitMessage(const routing::UpdateExitMessage& msg, AbstractRouter* r) override;
@@ -207,7 +208,7 @@ namespace llarp::path
     HandleCloseExitMessage(const routing::CloseExitMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
-    HandleHiddenServiceFrame(const service::ProtocolFrame& frame) override;
+    HandleHiddenServiceFrame(service::ProtocolFrame&& frame) override;
 
     bool
     HandleGotIntroMessage(const dht::GotIntroMessage& msg);
@@ -260,10 +261,8 @@ namespace llarp::path
     static constexpr size_t UnassignedShard = std::numeric_limits<size_t>::max();
     std::atomic<size_t> m_UpstreamShard{UnassignedShard};
     std::atomic<size_t> m_DownstreamShard{UnassignedShard};
-    util::RotatingBloomFilter m_UpstreamReplayFilter{
-        ReplayRotateInterval, ReplayFilterWords, ReplayFilterHashes, ReplayFilterMaxItems};
-    util::RotatingBloomFilter m_DownstreamReplayFilter{
-        ReplayRotateInterval, ReplayFilterWords, ReplayFilterHashes, ReplayFilterMaxItems};
+    std::optional<util::RotatingBloomFilter> m_UpstreamReplayFilter;
+    std::optional<util::RotatingBloomFilter> m_DownstreamReplayFilter;
     std::deque<std::vector<RelayUpstreamMessage>> m_PendingUpstreamChunks;
     bool m_DrainingUpstream{false};
     uint64_t m_DroppedUpstreamChunks{0};

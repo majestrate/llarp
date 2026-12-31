@@ -42,98 +42,98 @@ namespace llarp::dht
     auto closestRCs =
         co_await dht.GetRouter()->nodedb()->FindManyClosestTo(addr, IntroSetStorageRedundancy);
     auto& logicActor = dht.GetRouter()->logicActor();
-    if (not co_await logicActor.schedule())
-      co_return false;
-    if (closestRCs.size() != IntroSetStorageRedundancy)
-    {
-      log::warning(
-          logcat, "Received PublishIntroMessage but only know {} nodes", closestRCs.size());
-      replies.emplace_back(new GotIntroMessage({}, txID));
-      co_return true;
-    }
-
-    const auto& us = dht.OurKey();
-
-    // function to identify the closest 4 routers we know of for this introset
-    auto propagateIfNotUs = [&](size_t index) {
-      assert(index < IntroSetStorageRedundancy);
-
-      const auto& rc = closestRCs[index];
-      const Key_t peer{rc.pubkey};
-
-      if (peer == us)
+    co_return co_await logicActor.invoke([this, &closestRCs, &replies, &dht, &addr] {
+      if (closestRCs.size() != IntroSetStorageRedundancy)
       {
-        log::info(logcat, "we are peer {} so storing instead of propagating", index);
-
-        dht.services()->PutNode(introset);
-        replies.emplace_back(new GotIntroMessage({introset}, txID));
+        log::warning(
+            logcat, "Received PublishIntroMessage but only know {} nodes", closestRCs.size());
+        replies.emplace_back(new GotIntroMessage({}, txID));
+        return true;
       }
-      else
-      {
-        log::info(logcat, "propagating to peer {}", index);
-        if (relayed)
+
+      const auto& us = dht.OurKey();
+
+      // function to identify the closest 4 routers we know of for this introset
+      auto propagateIfNotUs = [&](size_t index) {
+        assert(index < IntroSetStorageRedundancy);
+
+        const auto& rc = closestRCs[index];
+        const Key_t peer{rc.pubkey};
+
+        if (peer == us)
         {
-          dht.PropagateLocalIntroSet(pathID, txID, introset, peer, 0);
+          log::info(logcat, "we are peer {} so storing instead of propagating", index);
+
+          dht.services()->PutNode(introset);
+          replies.emplace_back(new GotIntroMessage({introset}, txID));
         }
         else
         {
-          dht.PropagateIntroSetTo(From, txID, introset, peer, 0);
+          log::info(logcat, "propagating to peer {}", index);
+          if (relayed)
+          {
+            dht.PropagateLocalIntroSet(pathID, txID, introset, peer, 0);
+          }
+          else
+          {
+            dht.PropagateIntroSetTo(From, txID, introset, peer, 0);
+          }
         }
-      }
-    };
+      };
 
-    if (relayed)
-    {
-      if (relayOrder >= IntroSetStorageRedundancy)
+      if (relayed)
       {
-        log::warning(
-            logcat, "Received PublishIntroMessage with invalid relayOrder: {}", relayOrder);
-        replies.emplace_back(new GotIntroMessage({}, txID));
-        co_return true;
-      }
-
-      log::info(logcat, "Relaying PublishIntroMessage for {}, txid={}", addr, txID);
-
-      propagateIfNotUs(relayOrder);
-    }
-    else
-    {
-      int candidateNumber = -1;
-      int index = 0;
-      for (const auto& rc : closestRCs)
-      {
-        if (rc.pubkey == dht.OurKey())
+        if (relayOrder >= IntroSetStorageRedundancy)
         {
-          candidateNumber = index;
-          break;
+          log::warning(
+              logcat, "Received PublishIntroMessage with invalid relayOrder: {}", relayOrder);
+          replies.emplace_back(new GotIntroMessage({}, txID));
+          return true;
         }
-        ++index;
-      }
 
-      if (candidateNumber >= 0)
-      {
-        log::info(
-            logcat,
-            "Received PubIntro for {}, txid={} and we are candidate {}",
-            addr,
-            txID,
-            candidateNumber);
-        dht.services()->PutNode(introset);
-        replies.emplace_back(new GotIntroMessage({introset}, txID));
+        log::info(logcat, "Relaying PublishIntroMessage for {}, txid={}", addr, txID);
+
+        propagateIfNotUs(relayOrder);
       }
       else
       {
-        log::warning(
-            logcat,
-            "!!! Received PubIntro with relayed==false but we aren't"
-            " candidate, intro derived key: {}, txid={}, message from: {}",
-            addr,
-            txID,
-            From);
-      }
-    }
+        int candidateNumber = -1;
+        int index = 0;
+        for (const auto& rc : closestRCs)
+        {
+          if (rc.pubkey == dht.OurKey())
+          {
+            candidateNumber = index;
+            break;
+          }
+          ++index;
+        }
 
-    co_return true;
+        if (candidateNumber >= 0)
+        {
+          log::info(
+              logcat,
+              "Received PubIntro for {}, txid={} and we are candidate {}",
+              addr,
+              txID,
+              candidateNumber);
+          dht.services()->PutNode(introset);
+          replies.emplace_back(new GotIntroMessage({introset}, txID));
+        }
+        else
+        {
+          log::warning(
+              logcat,
+              "!!! Received PubIntro with relayed==false but we aren't"
+              " candidate, intro derived key: {}, txid={}, message from: {}",
+              addr,
+              txID,
+              From);
+        }
+      }
+
+      return true;
+    });
   }
 
   PublishIntroMessage::PublishIntroMessage(const Key_t& from, bool relayed_)

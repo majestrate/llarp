@@ -10,7 +10,6 @@
 #include <llarp/link/link_manager.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/messages/link_message_parser.hpp>
-#include <llarp/nodedb.hpp>
 #include <llarp/path/path_context.hpp>
 #include <llarp/path/path_health_tracker.hpp>
 #include <llarp/profiling.hpp>
@@ -30,6 +29,7 @@
 
 namespace llarp
 {
+  class NodeDB;
 
   struct Router : public AbstractRouter, public ILinkEventHandler
   {
@@ -118,15 +118,6 @@ namespace llarp
 
     void
     ModifyOurRC(std::function<std::optional<RouterContact>(RouterContact)> modify) override;
-
-    void
-    SetRouterWhitelist(
-        const std::vector<RouterID>& whitelist,
-        const std::vector<RouterID>& greylist,
-        const std::vector<RouterID>& unfunded) override;
-
-    std::unordered_set<RouterID>
-    GetRouterWhitelist() const override;
 
     exit::Context&
     exitContext() override;
@@ -503,7 +494,8 @@ namespace llarp
 
     runtime::Task<void>
     HandleLinkMessages(
-        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs) override;
+        std::shared_ptr<ILinkSession> session,
+        std::vector<ILinkSession::MessageSlice> msgs) override;
 
     runtime::Task<bool>
     SignLinkBuffer(Signature& sig, std::span<const byte_t> buf) override;
@@ -543,9 +535,6 @@ namespace llarp
 
     std::atomic<bool> _stopping;
     std::atomic<bool> _running;
-
-    /// should we obey the service node whitelist?
-    bool whitelistRouters = false;
 
     bool m_isServiceNode = false;
   };

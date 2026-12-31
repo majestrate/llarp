@@ -1,5 +1,4 @@
 #pragma once
-#include <llarp/config/key_manager.hpp>
 #include <string_view>
 #include <functional>
 #include <memory>
@@ -8,6 +7,8 @@
 
 namespace llarp
 {
+  struct KeyManager;
+
   /// LinkFactory is responsible for returning std::functions that create the
   /// link layer types
   struct LinkFactory

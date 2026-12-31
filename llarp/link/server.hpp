@@ -20,6 +20,11 @@
 #include <unordered_map>
 #include <vector>
 
+namespace llarp::detail
+{
+  struct SendMMsgResult;
+}
+
 namespace llarp
 {
 
@@ -53,7 +58,7 @@ namespace llarp
     /// handle a batch of inbound link-layer messages from a session in a single actor hop
     virtual runtime::Task<void>
     HandleLinkMessages(
-        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::Message_t> msgs);
+        std::shared_ptr<ILinkSession> session, std::vector<ILinkSession::MessageSlice> msgs);
 
     /// sign a buffer with our identity key
     virtual runtime::Task<bool>
@@ -267,6 +272,10 @@ namespace llarp
     std::optional<int>
     GetUDPFD() const;
 
+    // Attempts a synchronous sendmmsg batch without borrowing a raw fd across socket close.
+    std::optional<detail::SendMMsgResult>
+    TrySendUDPMMsg(const SockAddr& dest, std::span<const std::span<const byte_t>> bufs) const;
+
     // Gets a pointer to the router owning us.
     AbstractRouter*
     Router() const;
@@ -299,7 +308,6 @@ namespace llarp
 
     AbstractRouter* m_Router;
     SockAddr m_ourAddr;
-    std::shared_ptr<llarp::UDPHandle> m_udp;
     SecretKey m_SecretKey;
 
     using AuthedLinks = std::unordered_multimap<RouterID, std::shared_ptr<ILinkSession>>;
@@ -331,7 +339,7 @@ namespace llarp
     EnqueueRecv(RecvBatch_t batch);
 
     runtime::Task<void>
-    RunScheduledPump();
+    RunScheduledPump(bool need_defer);
 
     runtime::Task<void>
     RunUDPRecvLoop();
@@ -346,6 +354,11 @@ namespace llarp
     std::atomic<bool> m_PumpScheduled{false};
     std::atomic<bool> m_PumpDirty{false};
     mutable runtime::Actor m_Actor;
+
+   protected:
+    // Declared last so it is destroyed first, stopping direct-recv callbacks before
+    // m_Actor, m_RecvWaiter, m_RecvQueueDrops, and session maps are torn down.
+    std::shared_ptr<llarp::UDPHandle> m_udp;
   };
 
   using LinkLayer_ptr = std::shared_ptr<ILinkLayer>;

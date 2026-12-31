@@ -64,59 +64,56 @@ namespace llarp::path
   runtime::Task<void>
   PathBuildFailureTracker::Decay(llarp_time_t now)
   {
-    if (not co_await m_Actor.schedule())
-      co_return;
-    DecayNow(now);
+    co_await m_Actor.invoke([this, now]() { DecayNow(now); });
   }
 
   runtime::Task<std::vector<RouterID>>
   PathBuildFailureTracker::RecordFailure(
       std::span<const RouterID> hops, std::optional<RouterID> failedAt, llarp_time_t now)
   {
-    if (not co_await m_Actor.schedule())
-      co_return std::vector<RouterID>{};
+    co_return co_await m_Actor.invoke([this, hops, failedAt, now]() -> std::vector<RouterID> {
+      DecayNow(now);
 
-    DecayNow(now);
+      std::vector<RouterID> becameInvalid;
+      auto note = [&](const RouterID& relay, const RouterID& peer) {
+        if (NoteFailedBuildOver(relay, peer, now))
+          becameInvalid.push_back(relay);
+      };
 
-    std::vector<RouterID> becameInvalid;
-    auto note = [&](const RouterID& relay, const RouterID& peer) {
-      if (NoteFailedBuildOver(relay, peer, now))
-        becameInvalid.push_back(relay);
-    };
+      if (hops.size() < 2)
+        return becameInvalid;
 
-    if (hops.size() < 2)
-      co_return becameInvalid;
-
-    if (failedAt)
-    {
-      std::optional<size_t> failedIndex;
-      for (size_t idx = 0; idx < hops.size(); ++idx)
+      if (failedAt)
       {
-        if (hops[idx] == *failedAt)
+        std::optional<size_t> failedIndex;
+        for (size_t idx = 0; idx < hops.size(); ++idx)
         {
-          failedIndex = idx;
-          break;
+          if (hops[idx] == *failedAt)
+          {
+            failedIndex = idx;
+            break;
+          }
+        }
+
+        if (failedIndex and *failedIndex > 0)
+        {
+          const auto& previous = hops[*failedIndex - 1];
+          // The previous hop failed to build over the implicated relay.
+          note(*failedAt, previous);
         }
       }
 
-      if (failedIndex and *failedIndex > 0)
-      {
-        const auto& previous = hops[*failedIndex - 1];
-        // The previous hop failed to build over the implicated relay.
-        note(*failedAt, previous);
-      }
-    }
-
-    co_return becameInvalid;
+      return becameInvalid;
+    });
   }
 
   runtime::Task<bool>
   PathBuildFailureTracker::IsInvalid(const RouterID& relay, llarp_time_t now)
   {
-    if (not co_await m_Actor.schedule())
-      co_return false;
-    DecayNow(now);
-    co_return m_Invalid.count(relay) != 0;
+    co_return co_await m_Actor.invoke([this, relay, now]() -> bool {
+      DecayNow(now);
+      return m_Invalid.count(relay) != 0;
+    });
   }
 
   runtime::Actor&

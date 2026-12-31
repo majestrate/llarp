@@ -48,19 +48,19 @@ namespace llarp::dht
       auto closestRCs = co_await dht.GetRouter()->nodedb()->FindManyClosestTo(
           location, IntroSetStorageRedundancy);
       auto& logicActor = dht.GetRouter()->logicActor();
-      if (not co_await logicActor.schedule())
-        co_return false;
+      co_return co_await logicActor.invoke([this, &closestRCs, &replies, &dht] {
+        if (closestRCs.size() <= relayOrder)
+        {
+          log::warning(logcat, "Can't fulfill FindIntro for relayOrder: {}", relayOrder);
+          replies.emplace_back(new GotIntroMessage({}, txID));
+          return true;
+        }
 
-      if (closestRCs.size() <= relayOrder)
-      {
-        log::warning(logcat, "Can't fulfill FindIntro for relayOrder: {}", relayOrder);
-        replies.emplace_back(new GotIntroMessage({}, txID));
-        co_return true;
-      }
-
-      const auto& entry = closestRCs[relayOrder];
-      Key_t peer = Key_t(entry.pubkey);
-      dht.LookupIntroSetForPath(location, txID, pathID, peer, 0);
+        const auto& entry = closestRCs[relayOrder];
+        Key_t peer = Key_t(entry.pubkey);
+        dht.LookupIntroSetForPath(location, txID, pathID, peer, 0);
+        return true;
+      });
     }
     else
     {

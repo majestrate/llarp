@@ -15,11 +15,11 @@ namespace llarp::iwp
       uint64_t msgid,
       ILinkSession::Message_t msg,
       llarp_time_t now,
-      ILinkSession::DeliveryWaiter* waiter,
+      ILinkSession::DeliveryResolver* resolver,
       uint16_t priority)
       : m_Data{std::move(msg)}
       , m_MsgID{msgid}
-      , m_Waiter{waiter}
+      , m_Resolver{resolver}
       , m_LastFlush{now}
       , m_StartedAt{now}
       , m_ResendPriority{priority}
@@ -45,9 +45,9 @@ namespace llarp::iwp
   void
   OutboundMessage::Completed()
   {
-    if (auto* waiter = std::exchange(m_Waiter, nullptr))
+    if (auto* resolver = std::exchange(m_Resolver, nullptr))
     {
-      waiter->Resolve(ILinkSession::DeliveryStatus::eDeliverySuccess);
+      resolver->Resolve(ILinkSession::DeliveryStatus::eDeliverySuccess);
     }
   }
 
@@ -83,8 +83,8 @@ namespace llarp::iwp
   }
 
   void
-  OutboundMessage::FlushUnAcked(
-      std::function<void(ILinkSession::Packet_t)> sendpkt,
+  OutboundMessage::FlushUnAckedInto(
+      std::vector<ILinkSession::Packet_t>& out,
       llarp_time_t now,
       bool resend_xmit,
       std::optional<size_t> max_frag_idx)
@@ -92,7 +92,7 @@ namespace llarp::iwp
     bool sent_any = false;
     if (resend_xmit && (not m_ReceivedACK || not m_Acks.test(0)))
     {
-      sendpkt(XMIT());
+      out.emplace_back(XMIT());
       sent_any = true;
     }
     /// overhead for a data packet in plaintext
@@ -111,12 +111,25 @@ namespace llarp::iwp
         llarp::write_host_as_big(m_MsgID, frag.data() + 4 + PacketOverhead);
         std::ranges::copy(
             std::span{m_Data}.subspan(idx, fragsz), frag.data() + PacketOverhead + Overhead + 2);
-        sendpkt(std::move(frag));
+        out.emplace_back(std::move(frag));
         sent_any = true;
       }
     }
     if (sent_any || not max_frag_idx.has_value())
       m_LastFlush = now;
+  }
+
+  void
+  OutboundMessage::FlushUnAcked(
+      std::function<void(ILinkSession::Packet_t)> sendpkt,
+      llarp_time_t now,
+      bool resend_xmit,
+      std::optional<size_t> max_frag_idx)
+  {
+    std::vector<ILinkSession::Packet_t> pkts;
+    FlushUnAckedInto(pkts, now, resend_xmit, max_frag_idx);
+    for (auto& pkt : pkts)
+      sendpkt(std::move(pkt));
   }
 
   bool
@@ -142,9 +155,9 @@ namespace llarp::iwp
   void
   OutboundMessage::InformTimeout()
   {
-    if (auto* waiter = std::exchange(m_Waiter, nullptr))
+    if (auto* resolver = std::exchange(m_Resolver, nullptr))
     {
-      waiter->Resolve(ILinkSession::DeliveryStatus::eDeliveryTimeout);
+      resolver->Resolve(ILinkSession::DeliveryStatus::eDeliveryTimeout);
     }
   }
 
@@ -238,11 +251,17 @@ namespace llarp::iwp
     return now > m_LastActiveAt && now - m_LastActiveAt > ReceivalTimeout;
   }
 
+  ILinkSession::Packet_t
+  InboundMessage::MakeACKS(llarp_time_t now)
+  {
+    m_LastACKSent = now;
+    return ACKS();
+  }
+
   void
   InboundMessage::SendACKS(std::function<void(ILinkSession::Packet_t)> sendpkt, llarp_time_t now)
   {
-    sendpkt(ACKS());
-    m_LastACKSent = now;
+    sendpkt(MakeACKS(now));
   }
 
   bool

@@ -16,11 +16,11 @@ namespace llarp::service
       RouterID r,
       std::shared_ptr<NodeDB> db,
       runtime::Actor* logic,
-      RouterLookupWaiter* w)
+      RouterLookupResolver* res)
       : router(std::move(r))
       , nodedb(std::move(db))
       , logicActor(logic)
-      , waiter(w)
+      , resolver(res)
       , txid(id)
       , started(start)
   {}
@@ -36,12 +36,8 @@ namespace llarp::service
         return db->Remove(r);
       });
     }
-    if (auto* w = std::exchange(waiter, nullptr))
-    {
-      w->results = std::move(result);
-      if (auto h = std::exchange(w->handle, {}))
-        h.resume();
-    }
+    if (auto* res = std::exchange(resolver, nullptr))
+      res->Resolve(std::move(result));
   }
 
   bool

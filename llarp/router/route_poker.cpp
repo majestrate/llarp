@@ -1,10 +1,13 @@
 #include <llarp/util/alloc.h>
 #include <llarp/router/route_poker.hpp>
+#include <llarp/vpn/platform.hpp>
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/service/context.hpp>
+#include <llarp/config/config.hpp>
 #include <llarp/dns/platform.hpp>
+#include <llarp/dns/server.hpp>
 #include <unordered_set>
 
 namespace llarp
@@ -21,11 +24,12 @@ namespace llarp
     auto& gw = m_PokedRoutes[ip];
     if (m_CurrentGateway)
     {
+      const auto next_gw = *m_CurrentGateway;
       // remove existing mapping as needed
       if (has_existing)
         DisableRoute(ip, gw);
       // update and add new mapping
-      gw = *m_CurrentGateway;
+      gw = next_gw;
       log::info(logcat, "add route {} via {}", ip, gw);
       EnableRoute(ip, gw);
     }
@@ -71,11 +75,14 @@ namespace llarp
     repeater->start(100ms);
     while (co_await repeater->Wait())
     {
-      if (not co_await logic.schedule())
-        co_return;
-      if (auto ptr = self.lock())
-        co_await ptr->Update();
-      else
+      if (not co_await logic.invoke([&self]() -> runtime::Task<bool> {
+            if (auto ptr = self.lock())
+            {
+              co_await ptr->Update();
+              co_return true;
+            }
+            co_return false;
+          }))
         co_return;
       if (not loop->running())
         co_return;
@@ -222,46 +229,56 @@ namespace llarp
   {
     auto self = shared_from_this();
     auto& logicActor = m_Router->logicActor();
-    co_await logicActor.schedule();
-    bool was_up = m_up;
-    m_up = true;
-    if (not was_up)
-    {
-      if (not IsEnabled())
-      {
-        log::warning(logcat, "RoutePoker coming up, but route poking is disabled by config");
-      }
-      else if (not m_CurrentGateway)
-      {
-        log::warning(logcat, "RokerPoker came up, but we don't know of a gateway!");
-      }
-      else
-      {
-        log::info(logcat, "RoutePoker coming up; poking routes");
+    bool need_routes = false;
+    if (not co_await logicActor.invoke([this, &need_routes] {
+          const bool was_up = m_up;
+          m_up = true;
+          if (not was_up)
+          {
+            if (not IsEnabled())
+            {
+              log::warning(logcat, "RoutePoker coming up, but route poking is disabled by config");
+            }
+            else if (not m_CurrentGateway)
+            {
+              log::warning(logcat, "RokerPoker came up, but we don't know of a gateway!");
+            }
+            else
+            {
+              log::info(logcat, "RoutePoker coming up; poking routes");
+              need_routes = true;
+              return true;
+            }
+            SetDNSMode(true);
+          }
+          return true;
+        }))
+      co_return;
 
-        auto peers = co_await m_Router->GetPeers(false);
-        co_await logicActor.schedule();
-        if (not m_up)
-          co_return;
+    if (not need_routes)
+      co_return;
 
-        vpn::IRouteManager& route = m_Router->GetVPNPlatform()->RouteManager();
+    auto peers = co_await m_Router->GetPeers(false);
+    co_await logicActor.invoke([this, &peers] {
+      if (not m_up)
+        return;
 
-        // black hole all routes if enabled
-        if (m_Router->GetConfig()->network.m_BlackholeRoutes)
-          route.AddBlackhole();
+      vpn::IRouteManager& route = m_Router->GetVPNPlatform()->RouteManager();
 
-        // explicit route pokes for first hops
-        for (const auto& peer : peers)
-          AddRoute(peer.remoteAddr.getIPv4());
-        // add default route
-        const auto ep = m_Router->hiddenServiceContext().GetDefault();
-        if (auto* vpn = ep->GetVPNInterface())
-          route.AddDefaultRouteViaInterface(*vpn);
-        log::info(logcat, "route poker up");
-      }
-    }
-    if (not was_up)
+      // black hole all routes if enabled
+      if (m_Router->GetConfig()->network.m_BlackholeRoutes)
+        route.AddBlackhole();
+
+      // explicit route pokes for first hops
+      for (const auto& peer : peers)
+        AddRoute(peer.remoteAddr.getIPv4());
+      // add default route
+      const auto ep = m_Router->hiddenServiceContext().GetDefault();
+      if (auto* vpn = ep->GetVPNInterface())
+        route.AddDefaultRouteViaInterface(*vpn);
+      log::info(logcat, "route poker up");
       SetDNSMode(true);
+    });
   }
 
   runtime::Task<void>
@@ -269,31 +286,41 @@ namespace llarp
   {
     auto self = shared_from_this();
     auto& logicActor = m_Router->logicActor();
-    co_await logicActor.schedule();
-    const bool was_up = m_up;
-    m_up = false;
+    bool was_up = false;
+    if (not co_await logicActor.invoke([this, &was_up] {
+          was_up = m_up;
+          m_up = false;
+          return true;
+        }))
+      co_return;
 
     auto peers = co_await m_Router->GetPeers(false);
-    co_await logicActor.schedule();
+    co_await logicActor.invoke([this, &peers, &was_up] {
+      // unpoke routes for first hops
+      for (const auto& peer : peers)
+        DelRoute(peer.remoteAddr.getIPv4());
 
-    // unpoke routes for first hops
-    for (const auto& peer : peers)
-      DelRoute(peer.remoteAddr.getIPv4());
+      // remove default route
+      if (IsEnabled() and was_up)
+      {
+        vpn::IRouteManager& route = m_Router->GetVPNPlatform()->RouteManager();
+        const auto ep = m_Router->hiddenServiceContext().GetDefault();
+        if (auto* vpn = ep->GetVPNInterface())
+          route.DelDefaultRouteViaInterface(*vpn);
 
-    // remove default route
-    if (IsEnabled() and was_up)
-    {
-      vpn::IRouteManager& route = m_Router->GetVPNPlatform()->RouteManager();
-      const auto ep = m_Router->hiddenServiceContext().GetDefault();
-      if (auto* vpn = ep->GetVPNInterface())
-        route.DelDefaultRouteViaInterface(*vpn);
+        // delete route blackhole
+        route.DelBlackhole();
+        log::info(logcat, "route poker down");
+      }
+      if (was_up)
+        SetDNSMode(false);
+    });
+  }
 
-      // delete route blackhole
-      route.DelBlackhole();
-      log::info(logcat, "route poker down");
-    }
-    if (was_up)
-      SetDNSMode(false);
+  size_t
+  RoutePoker::PokedRouteCount() const noexcept
+  {
+    return m_PokedRoutes.size();
   }
 
 }  // namespace llarp

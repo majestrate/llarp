@@ -177,12 +177,15 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return false;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    auto itr = m_Profiles.find(r);
-    if (itr == m_Profiles.end())
-      co_return false;
-    co_return not itr->second.IsGoodForConnect(chances);
+    auto fn = [&] {
+      auto itr = m_Profiles.find(r);
+      if (itr == m_Profiles.end())
+        return false;
+      return not itr->second.IsGoodForConnect(chances);
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   bool
@@ -372,16 +375,19 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return false;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    if (EveryoneFailsOver(r))
-      co_return true;
-    if (static_cast<const Profiling*>(this)->IsPeerExhausting(r))
-      co_return false;
-    auto itr = m_Profiles.find(r);
-    if (itr == m_Profiles.end())
-      co_return false;
-    co_return not itr->second.IsGoodForPath(chances);
+    auto fn = [&] {
+      if (EveryoneFailsOver(r))
+        return true;
+      if (static_cast<const Profiling*>(this)->IsPeerExhausting(r))
+        return false;
+      auto itr = m_Profiles.find(r);
+      if (itr == m_Profiles.end())
+        return false;
+      return not itr->second.IsGoodForPath(chances);
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   runtime::Task<bool>
@@ -389,32 +395,35 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return false;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    if (EveryoneFailsOver(next))
-      co_return true;
-    if (PairIsBad(PairKey{prev, next}, chances))
-      co_return true;
-    if (static_cast<const Profiling*>(this)->IsPeerExhausting(prev))
-    {
-      auto success = SuccessPeers(prev);
-      if (success.empty())
-        success = RemoteSuccessPeers(prev, prev);
-      if (success.count(next) == 0)
+    auto fn = [&] {
+      if (EveryoneFailsOver(next))
+        return true;
+      if (PairIsBad(PairKey{prev, next}, chances))
+        return true;
+      if (static_cast<const Profiling*>(this)->IsPeerExhausting(prev))
       {
-        if (const auto* local = FindPair(prev, next))
+        auto success = SuccessPeers(prev);
+        if (success.empty())
+          success = RemoteSuccessPeers(prev, prev);
+        if (success.count(next) == 0)
         {
-          if (local->failCount > 0 or local->timeoutCount > 0)
-            co_return true;
-        }
-        if (const auto* remote = FindRemotePair(prev, next))
-        {
-          if (remote->failCount > 0 or remote->timeoutCount > 0)
-            co_return true;
+          if (const auto* local = FindPair(prev, next))
+          {
+            if (local->failCount > 0 or local->timeoutCount > 0)
+              return true;
+          }
+          if (const auto* remote = FindRemotePair(prev, next))
+          {
+            if (remote->failCount > 0 or remote->timeoutCount > 0)
+              return true;
+          }
         }
       }
-    }
-    co_return false;
+      return false;
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   runtime::Task<bool>
@@ -422,9 +431,10 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return false;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    co_return static_cast<const Profiling&>(*this).IsPeerExhausting(r);
+    auto fn = [&] { return static_cast<const Profiling&>(*this).IsPeerExhausting(r); };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   runtime::Task<bool>
@@ -432,12 +442,15 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return false;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    auto itr = m_Profiles.find(r);
-    if (itr == m_Profiles.end())
-      co_return false;
-    co_return not itr->second.IsGood(chances);
+    auto fn = [&] {
+      auto itr = m_Profiles.find(r);
+      if (itr == m_Profiles.end())
+        return false;
+      return not itr->second.IsGood(chances);
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   runtime::Task<bool>
@@ -445,20 +458,23 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return false;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    if (static_cast<const Profiling*>(this)->IsPeerExhausting(r))
-    {
+    auto fn = [&] {
+      if (static_cast<const Profiling*>(this)->IsPeerExhausting(r))
+      {
+        auto itr = m_Profiles.find(r);
+        return itr != m_Profiles.end() and not itr->second.IsGoodForConnect(profiling_chances);
+      }
+      if (EveryoneFailsOver(r))
+        return true;
       auto itr = m_Profiles.find(r);
-      co_return itr != m_Profiles.end() and not itr->second.IsGoodForConnect(profiling_chances);
-    }
-    if (EveryoneFailsOver(r))
-      co_return true;
-    auto itr = m_Profiles.find(r);
-    if (itr == m_Profiles.end())
-      co_return false;
-    co_return not itr->second.IsGoodForPath(profiling_chances)
-        or not itr->second.IsGoodForConnect(profiling_chances);
+      if (itr == m_Profiles.end())
+        return false;
+      return not itr->second.IsGoodForPath(profiling_chances)
+          or not itr->second.IsGoodForConnect(profiling_chances);
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   void
@@ -495,33 +511,37 @@ namespace llarp
   runtime::Task<void>
   Profiling::Tick(llarp_time_t now)
   {
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    for (auto itr = m_Profiles.begin(); itr != m_Profiles.end();)
-    {
-      itr->second.Tick(now);
-      if (itr->second.Empty())
-        itr = m_Profiles.erase(itr);
-      else
-        ++itr;
-    }
-    DecayPairs(now);
-    ExpireRemoteStats(now);
+    auto fn = [this, now] {
+      for (auto itr = m_Profiles.begin(); itr != m_Profiles.end();)
+      {
+        itr->second.Tick(now);
+        if (itr->second.Empty())
+          itr = m_Profiles.erase(itr);
+        else
+          ++itr;
+      }
+      DecayPairs(now);
+      ExpireRemoteStats(now);
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<size_t>
   Profiling::NumProfiles()
   {
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return 0;
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke([this] { return m_Profiles.size(); });
     co_return m_Profiles.size();
   }
 
   runtime::Task<size_t>
   Profiling::NumPairs()
   {
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return 0;
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke([this] { return m_Pairs.size(); });
     co_return m_Pairs.size();
   }
 
@@ -548,11 +568,15 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    auto& profile = ProfileFor(r);
-    profile.connectTimeoutCount += 1;
-    profile.lastUpdated = llarp::time_now_ms();
+    auto fn = [&] {
+      auto& profile = ProfileFor(r);
+      profile.connectTimeoutCount += 1;
+      profile.lastUpdated = llarp::time_now_ms();
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -560,33 +584,41 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    auto& profile = ProfileFor(r);
-    profile.connectGoodCount += 1;
-    profile.lastUpdated = llarp::time_now_ms();
+    auto fn = [&] {
+      auto& profile = ProfileFor(r);
+      profile.connectGoodCount += 1;
+      profile.lastUpdated = llarp::time_now_ms();
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
   Profiling::ClearProfile(const RouterID& r)
   {
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    m_Profiles.erase(r);
-    for (auto itr = m_Pairs.begin(); itr != m_Pairs.end();)
-    {
-      if (itr->first.from == r or itr->first.to == r)
-        itr = m_Pairs.erase(itr);
-      else
-        ++itr;
-    }
-    for (auto itr = m_RemotePairs.begin(); itr != m_RemotePairs.end();)
-    {
-      if (itr->first.answerer == r or itr->first.from == r or itr->first.to == r)
-        itr = m_RemotePairs.erase(itr);
-      else
-        ++itr;
-    }
+    auto fn = [&] {
+      m_Profiles.erase(r);
+      for (auto itr = m_Pairs.begin(); itr != m_Pairs.end();)
+      {
+        if (itr->first.from == r or itr->first.to == r)
+          itr = m_Pairs.erase(itr);
+        else
+          ++itr;
+      }
+      for (auto itr = m_RemotePairs.begin(); itr != m_RemotePairs.end();)
+      {
+        if (itr->first.answerer == r or itr->first.from == r or itr->first.to == r)
+          itr = m_RemotePairs.erase(itr);
+        else
+          ++itr;
+      }
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -594,11 +626,15 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    auto& profile = ProfileFor(r);
-    profile.pathFailCount += 1;
-    profile.lastUpdated = llarp::time_now_ms();
+    auto fn = [&] {
+      auto& profile = ProfileFor(r);
+      profile.pathFailCount += 1;
+      profile.lastUpdated = llarp::time_now_ms();
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -608,14 +644,18 @@ namespace llarp
       co_return;
     if (from == to)
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    auto& profile = PairFor(from, to);
-    profile.failCount /= 2;
-    if (profile.timeoutCount > 0)
-      profile.timeoutCount -= 1;
-    profile.successCount += 1;
-    profile.lastUpdated = llarp::time_now_ms();
+    auto fn = [&] {
+      auto& profile = PairFor(from, to);
+      profile.failCount /= 2;
+      if (profile.timeoutCount > 0)
+        profile.timeoutCount -= 1;
+      profile.successCount += 1;
+      profile.lastUpdated = llarp::time_now_ms();
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -625,11 +665,15 @@ namespace llarp
       co_return;
     if (from == to)
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    auto& profile = PairFor(from, to);
-    profile.failCount += 1;
-    profile.lastUpdated = llarp::time_now_ms();
+    auto fn = [&] {
+      auto& profile = PairFor(from, to);
+      profile.failCount += 1;
+      profile.lastUpdated = llarp::time_now_ms();
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -639,11 +683,15 @@ namespace llarp
       co_return;
     if (from == to)
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    auto& profile = PairFor(from, to);
-    profile.timeoutCount += 1;
-    profile.lastUpdated = llarp::time_now_ms();
+    auto fn = [&] {
+      auto& profile = PairFor(from, to);
+      profile.timeoutCount += 1;
+      profile.lastUpdated = llarp::time_now_ms();
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -651,21 +699,25 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    const auto now = llarp::time_now_ms();
-    for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
-    {
-      auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
-      profile.failCount += 1;
-      profile.lastUpdated = now;
-    }
-    for (size_t idx = 1; idx < p.hops.size(); ++idx)
-    {
-      auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
-      profile.pathFailCount += 1;
-      profile.lastUpdated = now;
-    }
+    auto fn = [&] {
+      const auto now = llarp::time_now_ms();
+      for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
+      {
+        auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
+        profile.failCount += 1;
+        profile.lastUpdated = now;
+      }
+      for (size_t idx = 1; idx < p.hops.size(); ++idx)
+      {
+        auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
+        profile.pathFailCount += 1;
+        profile.lastUpdated = now;
+      }
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -673,21 +725,25 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    const auto now = llarp::time_now_ms();
-    for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
-    {
-      auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
-      profile.timeoutCount += 1;
-      profile.lastUpdated = now;
-    }
-    for (size_t idx = 1; idx < p.hops.size(); ++idx)
-    {
-      auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
-      profile.pathTimeoutCount += 1;
-      profile.lastUpdated = now;
-    }
+    auto fn = [&] {
+      const auto now = llarp::time_now_ms();
+      for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
+      {
+        auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
+        profile.timeoutCount += 1;
+        profile.lastUpdated = now;
+      }
+      for (size_t idx = 1; idx < p.hops.size(); ++idx)
+      {
+        auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
+        profile.pathTimeoutCount += 1;
+        profile.lastUpdated = now;
+      }
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -695,32 +751,36 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    const auto now = llarp::time_now_ms();
-    for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
-    {
-      auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
-      profile.failCount /= 2;
-      if (profile.timeoutCount > 0)
-        profile.timeoutCount -= 1;
-      profile.successCount += 1;
-      profile.lastUpdated = now;
-    }
-    bool first = true;
-    for (const auto& hop : p.hops)
-    {
-      if (first)
+    auto fn = [&] {
+      const auto now = llarp::time_now_ms();
+      for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
       {
-        first = false;
-        continue;
+        auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
+        profile.failCount /= 2;
+        if (profile.timeoutCount > 0)
+          profile.timeoutCount -= 1;
+        profile.successCount += 1;
+        profile.lastUpdated = now;
       }
-      auto& profile = ProfileFor(hop.rc.pubkey);
-      profile.pathFailCount /= 2;
-      profile.pathTimeoutCount = profile.pathTimeoutCount > 0 ? profile.pathTimeoutCount - 1 : 0;
-      profile.pathSuccessCount += 1;
-      profile.lastUpdated = now;
-    }
+      bool first = true;
+      for (const auto& hop : p.hops)
+      {
+        if (first)
+        {
+          first = false;
+          continue;
+        }
+        auto& profile = ProfileFor(hop.rc.pubkey);
+        profile.pathFailCount /= 2;
+        profile.pathTimeoutCount = profile.pathTimeoutCount > 0 ? profile.pathTimeoutCount - 1 : 0;
+        profile.pathSuccessCount += 1;
+        profile.lastUpdated = now;
+      }
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<void>
@@ -728,21 +788,25 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return;
-    const auto now = llarp::time_now_ms();
-    for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
-    {
-      auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
-      profile.successCount += 1;
-      profile.lastUpdated = now;
-    }
-    for (size_t idx = 1; idx < p.hops.size(); ++idx)
-    {
-      auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
-      profile.pathSuccessCount += 1;
-      profile.lastUpdated = now;
-    }
+    auto fn = [&] {
+      const auto now = llarp::time_now_ms();
+      for (size_t idx = 0; idx + 1 < p.hops.size(); ++idx)
+      {
+        auto& profile = PairFor(p.hops[idx].rc.pubkey, p.hops[idx + 1].rc.pubkey);
+        profile.successCount += 1;
+        profile.lastUpdated = now;
+      }
+      for (size_t idx = 1; idx < p.hops.size(); ++idx)
+      {
+        auto& profile = ProfileFor(p.hops[idx].rc.pubkey);
+        profile.pathSuccessCount += 1;
+        profile.lastUpdated = now;
+      }
+    };
+    if (m_Actor.running())
+      co_await m_Actor.invoke(fn);
+    else
+      fn();
   }
 
   runtime::Task<std::vector<HopStatsRecord>>
@@ -750,34 +814,36 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return std::vector<HopStatsRecord>{};
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return std::vector<HopStatsRecord>{};
-
-    std::vector<std::pair<llarp_time_t, HopStatsRecord>> ranked;
-    ranked.reserve(m_Pairs.size());
-    for (const auto& [key, profile] : m_Pairs)
-    {
-      if (peer and key.from != *peer and key.to != *peer)
-        continue;
-      ranked.emplace_back(
-          profile.lastUpdated,
-          HopStatsRecord{
-              key.from,
-              key.to,
-              profile.successCount,
-              profile.failCount,
-              profile.timeoutCount,
-              profile.lastUpdated});
-    }
-    std::ranges::sort(
-        ranked, [](const auto& left, const auto& right) { return left.first > right.first; });
-    if (ranked.size() > HopStatsReplyCap)
-      ranked.resize(HopStatsReplyCap);
-    std::vector<HopStatsRecord> out;
-    out.reserve(ranked.size());
-    for (auto& item : ranked)
-      out.emplace_back(std::move(item.second));
-    co_return out;
+    auto fn = [&] {
+      std::vector<std::pair<llarp_time_t, HopStatsRecord>> ranked;
+      ranked.reserve(m_Pairs.size());
+      for (const auto& [key, profile] : m_Pairs)
+      {
+        if (peer and key.from != *peer and key.to != *peer)
+          continue;
+        ranked.emplace_back(
+            profile.lastUpdated,
+            HopStatsRecord{
+                key.from,
+                key.to,
+                profile.successCount,
+                profile.failCount,
+                profile.timeoutCount,
+                profile.lastUpdated});
+      }
+      std::ranges::sort(
+          ranked, [](const auto& left, const auto& right) { return left.first > right.first; });
+      if (ranked.size() > HopStatsReplyCap)
+        ranked.resize(HopStatsReplyCap);
+      std::vector<HopStatsRecord> out;
+      out.reserve(ranked.size());
+      for (auto& item : ranked)
+        out.emplace_back(std::move(item.second));
+      return out;
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   runtime::Task<bool>
@@ -785,24 +851,27 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return false;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    ExpireRemoteStats(llarp::time_now_ms());
-    const auto now = llarp::time_now_ms();
-    bool accepted = false;
-    for (const auto& record : records)
-    {
-      if (record.from == record.to or (record.from != from and record.to != from))
-        continue;
-      auto& profile = m_RemotePairs[RemotePairKey{from, record.from, record.to}];
-      profile.successCount = record.successCount;
-      profile.failCount = record.failCount;
-      profile.timeoutCount = record.timeoutCount;
-      profile.lastUpdated = now;
-      profile.lastDecay = now;
-      accepted = true;
-    }
-    co_return accepted;
+    auto fn = [&] {
+      ExpireRemoteStats(llarp::time_now_ms());
+      const auto now = llarp::time_now_ms();
+      bool accepted = false;
+      for (const auto& record : records)
+      {
+        if (record.from == record.to or (record.from != from and record.to != from))
+          continue;
+        auto& profile = m_RemotePairs[RemotePairKey{from, record.from, record.to}];
+        profile.successCount = record.successCount;
+        profile.failCount = record.failCount;
+        profile.timeoutCount = record.timeoutCount;
+        profile.lastUpdated = now;
+        profile.lastDecay = now;
+        accepted = true;
+      }
+      return accepted;
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   runtime::Task<bool>
@@ -810,16 +879,19 @@ namespace llarp
   {
     if (m_DisableProfiling.load())
       co_return false;
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    ExpireRemoteStats(llarp::time_now_ms());
-    if (HasFreshRemoteStats(target))
-      co_return false;
-    if (LocalHistoryThin(target, peer, profiling_chances))
-      co_return true;
-    if (FailedOverBy(target).size() + 1 >= DistinctFailOverThreshold)
-      co_return true;
-    co_return static_cast<const Profiling*>(this)->IsPeerExhausting(target);
+    auto fn = [&] {
+      ExpireRemoteStats(llarp::time_now_ms());
+      if (HasFreshRemoteStats(target))
+        return false;
+      if (LocalHistoryThin(target, peer, profiling_chances))
+        return true;
+      if (FailedOverBy(target).size() + 1 >= DistinctFailOverThreshold)
+        return true;
+      return static_cast<const Profiling*>(this)->IsPeerExhausting(target);
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   std::optional<std::vector<byte_t>>
@@ -827,7 +899,8 @@ namespace llarp
   {
     std::vector<byte_t> buf;
     buf.resize(
-        (m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8)) + (m_Pairs.size() * 128) + 16);
+        (m_Profiles.size() * (RouterProfile::MaxSize + 32 + 8))
+        + (m_Pairs.size() * PairProfile::MaxSize) + 32);
     auto storage = std::span<byte_t>{buf};
     auto out = storage;
     try
@@ -907,26 +980,33 @@ namespace llarp
   runtime::Task<std::optional<std::vector<byte_t>>>
   Profiling::EncodeForSave()
   {
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return std::nullopt;
-    if (m_DisableProfiling.load())
-    {
-      m_LastSave = llarp::time_now_ms();
-      co_return std::vector<byte_t>{};
-    }
-    co_return EncodeNow();
+    auto fn = [this]() -> std::optional<std::vector<byte_t>> {
+      if (m_DisableProfiling.load())
+      {
+        m_LastSave = llarp::time_now_ms();
+        return std::vector<byte_t>{};
+      }
+      return EncodeNow();
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   runtime::Task<void>
   Profiling::MarkSaved()
   {
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-    {
+    auto fn = [this] {
+      m_LastSave = llarp::time_now_ms();
       m_SaveInFlight.store(false);
-      co_return;
+    };
+    if (m_Actor.running())
+    {
+      co_await m_Actor.invoke(fn);
+      m_SaveInFlight.store(false);
     }
-    m_LastSave = llarp::time_now_ms();
-    m_SaveInFlight.store(false);
+    else
+      fn();
   }
 
   runtime::Task<bool>
@@ -956,17 +1036,20 @@ namespace llarp
       co_return false;
     if (encoded->empty())
       co_return true;
-    if (not co_await diskActor.schedule())
+    const bool wrote = co_await diskActor.invoke([&fpath, &encoded] {
+      try
+      {
+        util::dump_file(fpath, encoded->data(), encoded->size());
+      }
+      catch (const std::exception& e)
+      {
+        log::warning(logcat, "Failed to save profiling data to {}: {}", fpath, e.what());
+        return false;
+      }
+      return true;
+    });
+    if (not wrote)
       co_return false;
-    try
-    {
-      util::dump_file(fpath, encoded->data(), encoded->size());
-    }
-    catch (const std::exception& e)
-    {
-      log::warning(logcat, "Failed to save profiling data to {}: {}", fpath, e.what());
-      co_return false;
-    }
     co_await MarkSaved();
     co_return true;
   }
@@ -989,32 +1072,35 @@ namespace llarp
       log::warning(logcat, "failed to load router profiles from {}: {}", fname, e.what());
       co_return false;
     }
-    if (m_Actor.running() and not co_await m_Actor.schedule())
-      co_return false;
-    try
-    {
-      auto view =
-          std::span<const byte_t>{reinterpret_cast<const byte_t*>(data.data()), data.size()};
-      serialize::Decode(view, *this);
-    }
-    catch (const std::exception& e)
-    {
-      log::warning(logcat, "failed to load router profiles from {}: {}", fname, e.what());
-      co_return false;
-    }
-    const auto now = llarp::time_now_ms();
-    for (auto& [id, profile] : m_Profiles)
-    {
-      if (profile.lastDecay == 0s)
-        profile.lastDecay = now;
-    }
-    for (auto& [key, profile] : m_Pairs)
-    {
-      if (profile.lastDecay == 0s)
-        profile.lastDecay = now;
-    }
-    m_LastSave = now;
-    co_return true;
+    auto fn = [&] {
+      try
+      {
+        auto view =
+            std::span<const byte_t>{reinterpret_cast<const byte_t*>(data.data()), data.size()};
+        serialize::Decode(view, *this);
+      }
+      catch (const std::exception& e)
+      {
+        log::warning(logcat, "failed to load router profiles from {}: {}", fname, e.what());
+        return false;
+      }
+      const auto now = llarp::time_now_ms();
+      for (auto& [id, profile] : m_Profiles)
+      {
+        if (profile.lastDecay == 0s)
+          profile.lastDecay = now;
+      }
+      for (auto& [key, profile] : m_Pairs)
+      {
+        if (profile.lastDecay == 0s)
+          profile.lastDecay = now;
+      }
+      m_LastSave = now;
+      return true;
+    };
+    if (m_Actor.running())
+      co_return co_await m_Actor.invoke(fn);
+    co_return fn();
   }
 
   bool
@@ -1022,8 +1108,11 @@ namespace llarp
   {
     if (m_SaveInFlight.load())
       return false;
+    const llarp_time_t lastAttempt{m_LastSaveAttempt.load(std::memory_order_acquire)};
+    if (lastAttempt != 0s and now >= lastAttempt and now - lastAttempt < SaveRetryBackoff)
+      return false;
     auto dlt = now - m_LastSave;
-    return dlt > 1min;
+    return dlt > SaveInterval;
   }
 
   bool
@@ -1032,6 +1121,9 @@ namespace llarp
     if (not ShouldSave(now))
       return false;
     bool expected = false;
-    return m_SaveInFlight.compare_exchange_strong(expected, true);
+    if (not m_SaveInFlight.compare_exchange_strong(expected, true))
+      return false;
+    m_LastSaveAttempt.store(now.count(), std::memory_order_release);
+    return true;
   }
 }  // namespace llarp

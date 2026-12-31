@@ -6,6 +6,7 @@
 #include <llarp/link/server.hpp>
 #include <llarp/link/session.hpp>
 #include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/waiter.hpp>
 #include <llarp/util/codel.hpp>
 #include <llarp/util/thread/queue.hpp>
 #include <llarp/util/decaying_hashset.hpp>
@@ -14,7 +15,8 @@
 #include <llarp/router_id.hpp>
 
 #include <atomic>
-#include <list>
+#include <deque>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -72,7 +74,7 @@ namespace llarp
     Pump() override;
 
     void
-    TriggerPump();
+    TriggerPump() override;
 
     /* Called from outside this class to inform it that a path has died / expired
      * and its queue should be discarded.
@@ -99,18 +101,7 @@ namespace llarp
     GetQueueStats() const override;
 
    private:
-    struct SendWaiter
-    {
-      std::coroutine_handle<> handle{};
-      SendStatus status = SendStatus::Congestion;
-      AbstractRouter* router = nullptr;
-
-      void
-      Resolve(SendStatus s);
-
-      void
-      ResolveDirect(SendStatus s);
-    };
+    using SendResolver = runtime::Resolver<SendStatus>;
 
     /* A message that has been queued for sending, but not yet
      * processed into an individual path's message queue.
@@ -118,12 +109,13 @@ namespace llarp
     struct MessageQueueEntry
     {
       uint16_t priority;
-      /// Byte offset of Y[TUNNEL_NONCE_FLAGS_INDEX] inside `message` for relay v1 frames (0 =
-      /// none), enabling O(1) in-place ECN CE marking on CoDel congestion without re-encoding.
-      uint32_t tunnelFlagsOffset = 0;
+      uint32_t encodedSize = 0;
       uint64_t seqno = 0;
       std::vector<byte_t> message;
-      SendWaiter* waiter = nullptr;
+      /// Unencoded relay v1 message retained until dequeue so ECN flags are read via Flags()
+      /// and updated on the nonce without patching or dereferencing encoded bytes.
+      std::unique_ptr<ILinkMessage> relayECNMsg;
+      SendResolver* resolver = nullptr;
       PathID_t pathid;
       uint64_t flowKey = 0;
       RouterID router;
@@ -149,12 +141,82 @@ namespace llarp
       operator()(const QueueKey& key) const noexcept;
     };
 
-    using MessageQueueStats = OutboundQueueStats;
+    struct MessageQueueStats
+    {
+      std::atomic<uint64_t> queued{0};
+      std::atomic<uint64_t> dropped{0};
+      std::atomic<uint64_t> tailDropped{0};
+      std::atomic<uint64_t> codelDropped{0};
+      std::atomic<uint64_t> codelEcnMarked{0};
+      std::atomic<uint64_t> codelEcnEmitted{0};
+      std::atomic<uint64_t> codelEcnSuppressed{0};
+      std::atomic<uint64_t> sent{0};
+      std::atomic<uint64_t> backpressureStalls{0};
+      std::atomic<uint64_t> smallPacketProtected{0};
+      std::atomic<uint32_t> queueWatermark{0};
+      std::atomic<uint32_t> perTickMax{0};
+      std::atomic<uint32_t> numTicks{0};
+
+      OutboundQueueStats
+      Snapshot() const noexcept;
+    };
 
     using MessageQueue = util::descending_priority_queue<MessageQueueEntry>;
 
-    static runtime::Task<void>
-    ResumeOnLoop(EventLoop_ptr loop, std::coroutine_handle<> coro);
+    /// Two-lane message queue: O(1) FIFO deque for bulk priority-0 relay frames (with rare
+    /// out-of-order seqno insertion fallback) and a min-heap for priority > 0 control/ACK frames.
+    struct FastMessageQueue
+    {
+      std::deque<MessageQueueEntry> bulk;
+      MessageQueue priority;
+
+      bool
+      empty() const noexcept;
+
+      size_t
+      size() const noexcept;
+
+      void
+      push(MessageQueueEntry entry);
+
+      const MessageQueueEntry&
+      top() const noexcept;
+
+      MessageQueueEntry
+      pop_move();
+
+      void
+      clear();
+    };
+
+    struct PathLoadState
+    {
+      RouterID peer{};
+      double bytes{0.0};
+      util::CoDelState::TimePoint lastUpdate{};
+    };
+
+    struct PathQueueState
+    {
+      FastMessageQueue queue;
+      util::CoDelState codel;
+      util::TunnelCEMixer ceMixer;
+      size_t deficit{0};
+      PathLoadState load;
+      bool inRoundRobin{false};
+    };
+
+    struct PeerBatch
+    {
+      LinkLayer_ptr link;
+      std::vector<ILinkLayer::OutboundMessageItem> items;
+    };
+
+    struct PeerDispatchState
+    {
+      std::atomic<size_t> pending{0};
+      std::atomic<bool> deferred{false};
+    };
 
     /* If a session is not yet created with the destination router for a message,
      * a special queue is created for that router and an attempt is made to
@@ -169,6 +231,12 @@ namespace llarp
     bool
     EncodeBuffer(const ILinkMessage& msg, std::span<byte_t>& buf);
 
+    bool
+    EncodeEntry(MessageQueueEntry& entry, const ILinkMessage& msg, std::span<byte_t> scratch);
+
+    bool
+    FinalizeEntry(MessageQueueEntry& entry);
+
     /* sends the message along to the link layer, and hopefully out to the network */
     runtime::Task<void>
     Send(MessageQueueEntry ent);
@@ -178,14 +246,21 @@ namespace llarp
         RouterID remote,
         LinkLayer_ptr link,
         std::vector<ILinkLayer::OutboundMessageItem> batch,
-        size_t reserved = 0);
+        size_t reserved,
+        std::shared_ptr<PeerDispatchState> dispatchState);
 
     runtime::Task<SendStatus>
     SendAsync(
         RouterID router, LinkLayer_ptr link, ILinkSession::Message_t message, uint16_t priority);
 
     runtime::Task<void>
-    RunScheduledPump();
+    RunScheduledPump(bool called_on_actor);
+
+    runtime::Task<void>
+    PumpAsync();
+
+    void
+    PumpImpl();
 
     runtime::Task<void>
     RefreshSessionCache(RouterID remote);
@@ -254,24 +329,13 @@ namespace llarp
 
     std::unordered_map<RouterID, MessageQueue> pendingSessionMessageQueues GUARDED_BY(_mutex);
 
-    std::unordered_map<QueueKey, MessageQueue, QueueKeyHash> outboundMessageQueues;
-
-    std::unordered_map<QueueKey, util::CoDelState, QueueKeyHash> m_PathCoDel;
-    std::unordered_map<QueueKey, util::TunnelCEMixer, QueueKeyHash> m_PathCEMixer;
-    std::unordered_map<QueueKey, size_t, QueueKeyHash> m_PathDeficit;
-
-    struct PathLoadState
-    {
-      RouterID peer{};
-      double bytes{0.0};
-      util::CoDelState::TimePoint lastUpdate{};
-    };
-    std::unordered_map<QueueKey, PathLoadState, QueueKeyHash> m_PathLoad;
+    FastMessageQueue m_RoutingQueue;
+    std::unordered_map<QueueKey, PathQueueState, QueueKeyHash> m_PathQueues;
 
     static void
     DecayPathLoad(PathLoadState& state, util::CoDelState::TimePoint now) noexcept;
 
-    std::queue<QueueKey> roundRobinOrder;
+    std::deque<QueueKey> roundRobinOrder;
 
     struct CachedSession
     {
@@ -282,19 +346,44 @@ namespace llarp
     std::unordered_map<RouterID, CachedSession> m_SessionCache;
     std::unordered_set<RouterID> m_RefreshingSessions;
     std::unordered_map<RouterID, util::CoDelState::TimePoint> m_SessionRefreshRetryAt;
-    std::unordered_map<RouterID, size_t> m_PendingDispatched;
-    std::unordered_set<RouterID> m_DeferredPeers;
+    std::unordered_map<RouterID, std::shared_ptr<PeerDispatchState>> m_PeerDispatchState;
+
+    // Tick-scoped scratch containers reused across SendRoundRobin() calls (cleared each tick).
+    struct TickScratch
+    {
+      std::unordered_map<RouterID, PeerBatch> noWaitBatches;
+      std::unordered_map<RouterID, size_t> peerInflight;
+      std::unordered_set<RouterID> stalledPeers;
+      std::unordered_map<RouterID, size_t> peerBlockedLimit;
+      std::unordered_map<RouterID, size_t> peerActiveCount;
+      std::unordered_map<RouterID, double> peerActiveLoad;
+      std::unordered_map<QueueKey, RouterID, QueueKeyHash> activePathPeer;
+      std::unordered_map<QueueKey, size_t, QueueKeyHash> underShareBurstUsed;
+      std::unordered_map<RouterID, std::vector<std::shared_ptr<ILinkSession>>> liveSessions;
+
+      void
+      clear() noexcept;
+    };
+    TickScratch m_TickScratch;
+
+    struct StatsLogState
+    {
+      util::CoDelState::TimePoint lastLogAt{};
+      uint64_t dropped{0};
+      uint64_t tailDropped{0};
+      uint64_t codelDropped{0};
+      uint64_t codelEcnMarked{0};
+      uint64_t codelEcnEmitted{0};
+      uint64_t codelEcnSuppressed{0};
+      uint64_t backpressureStalls{0};
+      uint64_t smallPacketProtected{0};
+
+      bool
+      MaybeUpdate(const OutboundQueueStats& stats, util::CoDelState::TimePoint now);
+    };
 
     MessageQueueStats m_queueStats;
-    util::CoDelState::TimePoint m_LastStatsLogAt{};
-    uint64_t m_LastLoggedDropped{0};
-    uint64_t m_LastLoggedTailDropped{0};
-    uint64_t m_LastLoggedCodelDropped{0};
-    uint64_t m_LastLoggedCodelEcnMarked{0};
-    uint64_t m_LastLoggedCodelEcnEmitted{0};
-    uint64_t m_LastLoggedCodelEcnSuppressed{0};
-    uint64_t m_LastLoggedBackpressureStalls{0};
-    uint64_t m_LastLoggedSmallProtected{0};
+    StatsLogState m_StatsLog;
     util::ContentionKiller m_Killer;
     AbstractRouter* _router;
     std::atomic<uint64_t> m_NextSeqNo{0};
@@ -305,10 +394,6 @@ namespace llarp
     bool removedSomePaths{false};
     std::atomic<bool> m_PumpDirty{false};
     std::atomic<bool> m_PumpScheduled{false};
-
-    // paths cannot have pathid "0", so it can be used as the "pathid"
-    // for non-traffic (control) messages, so they can be prioritized.
-    static const QueueKey zeroKey;
   };
 
 }  // namespace llarp

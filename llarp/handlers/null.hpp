@@ -47,11 +47,11 @@ namespace llarp::handlers
     std::string
     GetIfName() const override;
 
-    path::PathSet_ptr
-    GetSelf() override;
+    std::shared_ptr<void>
+    GetOwnerSelf() override;
 
-    std::weak_ptr<path::PathSet>
-    GetWeak() override;
+    std::weak_ptr<void>
+    GetOwnerWeak() override;
 
     bool
     SupportsV6() const override;

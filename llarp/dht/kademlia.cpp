@@ -1,5 +1,7 @@
 #include <llarp/dht/kademlia.hpp>
 
+#include <llarp/router_contact.hpp>
+
 namespace llarp::dht
 {
   XorMetric::XorMetric(const Key_t& ourKey) : us(ourKey)

@@ -4,9 +4,12 @@
 
 #include <llarp/config/config.hpp>
 #include <llarp/config/key_manager.hpp>
+#include <llarp/crypto/crypto.hpp>
+#include <llarp/ev/ev.hpp>
 #include <llarp/link/i_link_manager.hpp>
 #include <llarp/link/server.hpp>
 #include <llarp/link/session.hpp>
+#include <llarp/messages/relay_commit.hpp>
 #include <llarp/nodedb.hpp>
 #include <llarp/profiling.hpp>
 #include <llarp/router/i_rc_lookup_handler.hpp>
@@ -14,9 +17,13 @@
 #include <llarp/router/rc_lookup_handler.hpp>
 #include <llarp/router/route_poker.hpp>
 #include <llarp/runtime/actor.hpp>
+#include <llarp/serialize.hpp>
+#include <llarp/util/logging.hpp>
 #include <llarp/util/time.hpp>
 
 #include <catch2/catch.hpp>
+#include <spdlog/sinks/callback_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <atomic>
 #include <chrono>
@@ -494,25 +501,6 @@ namespace
       return false;
     }
 
-    void
-    AddValidRouter(const llarp::RouterID& r) override
-    {
-      disallowed.erase(r);
-    }
-
-    void
-    RemoveValidRouter(const llarp::RouterID& r) override
-    {
-      disallowed.insert(r);
-    }
-
-    void
-    SetRouterWhitelist(
-        const std::vector<llarp::RouterID>&,
-        const std::vector<llarp::RouterID>&,
-        const std::vector<llarp::RouterID>&) override
-    {}
-
     llarp::runtime::Task<llarp::RCRequestOutcome>
     GetRC(llarp::RouterID r, bool) override
     {
@@ -535,34 +523,10 @@ namespace
       return disallowed.count(r) == 0;
     }
 
-    bool
-    IsGreylisted(const llarp::RouterID&) const override
-    {
-      return false;
-    }
-
-    bool
-    IsGreenlisted(const llarp::RouterID&) const override
-    {
-      return false;
-    }
-
-    bool
-    IsRegistered(const llarp::RouterID&) const override
-    {
-      return true;
-    }
-
     llarp::runtime::Task<bool>
     CheckRC(llarp::RouterContact) const override
     {
       co_return true;
-    }
-
-    bool
-    GetRandomWhitelistRouter(llarp::RouterID&) const override
-    {
-      return false;
     }
 
     bool
@@ -587,12 +551,6 @@ namespace
     NumberOfStrictConnectRouters() const override
     {
       return 0;
-    }
-
-    bool
-    HaveReceivedWhitelist() const override
-    {
-      return true;
     }
   };
 
@@ -759,8 +717,8 @@ namespace
     {
       workerActor.start("osm-test-w");
       osmActor.start("osm-test");
-      link = std::make_shared<StubLinkLayer>(
-          router.keyManager(), router.loop(), events, workerActor);
+      link =
+          std::make_shared<StubLinkLayer>(router.keyManager(), router.loop(), events, workerActor);
       link->actor().start("osm-fake-link");
       linkManager.AddLink(link, false);
       linkManager.maker = &osm;
@@ -858,9 +816,7 @@ namespace
 }  // namespace
 
 TEST_CASE_METHOD(
-    llarp::test::LlarpTest<>,
-    "Router::StopAsync calls Close off m_LogicActor",
-    "[router][h1]")
+    llarp::test::LlarpTest<>, "Router::StopAsync calls Close off m_LogicActor", "[router][h1]")
 {
   auto loop = std::make_shared<ThreadedEventLoop>();
   llarp::test::TestRouter router{std::make_shared<llarp::test::FakeEventLoop>(), true};
@@ -896,11 +852,10 @@ TEST_CASE_METHOD(
   {
     std::atomic<bool> resumed{false};
     auto coro = MakeManualWaiterCoro(resumed);
-    llarp::RCLookupHandler::LookupWaiter waiter{
-        .owner = router._rcLookupHandler, .router = unknown};
+    llarp::runtime::Resolver<llarp::RCRequestOutcome> resolver{.handle = coro.h};
 
     const bool suspended = llarp::test::run_fn(logicActor, [&] {
-      const bool s = waiter.await_suspend(coro.h);
+      const bool s = router._rcLookupHandler.RegisterLookup(unknown, &resolver);
       REQUIRE(s);
       REQUIRE_FALSE(resumed.load(std::memory_order_seq_cst));
       return s;
@@ -909,7 +864,7 @@ TEST_CASE_METHOD(
 
     llarp::test::wait_idle(logicActor);
     REQUIRE(resumed.load(std::memory_order_seq_cst));
-    REQUIRE(waiter.outcome.result == llarp::RCRequestResult::RouterNotFound);
+    REQUIRE(resolver.status.result == llarp::RCRequestResult::RouterNotFound);
   }
 
   SECTION("GetRC completes cleanly when DHT routing table is empty")
@@ -928,11 +883,10 @@ TEST_CASE_METHOD(
     auto releaseFut = release.get_future().share();
     std::atomic<bool> resumed{false};
     auto coro = MakeManualWaiterCoro(resumed);
-    llarp::RCLookupHandler::LookupWaiter waiter{
-        .owner = router._rcLookupHandler, .router = unknown};
+    llarp::runtime::Resolver<llarp::RCRequestOutcome> resolver{.handle = coro.h};
 
     logicActor.dispatch([&]() -> llarp::runtime::Task<void> {
-      REQUIRE(waiter.await_suspend(coro.h));
+      REQUIRE(router._rcLookupHandler.RegisterLookup(unknown, &resolver));
       entered.set_value();
       releaseFut.wait();
       co_return;
@@ -947,7 +901,7 @@ TEST_CASE_METHOD(
     stopper.join();
 
     REQUIRE(resumed.load(std::memory_order_seq_cst));
-    REQUIRE(waiter.outcome.result == llarp::RCRequestResult::RouterNotFound);
+    REQUIRE(resolver.status.result == llarp::RCRequestResult::RouterNotFound);
   }
 }
 
@@ -973,8 +927,7 @@ TEST_CASE_METHOD(
   link->RegisterSession(victim.id(), victimSess);
 
   auto& evHandler = static_cast<llarp::ILinkEventHandler&>(router);
-  llarp::test::run_on(
-      router.logicActor(), evHandler.OnSessionRenegotiate(victim.rc, attacker.rc));
+  llarp::test::run_on(router.logicActor(), evHandler.OnSessionRenegotiate(victim.rc, attacker.rc));
 
   REQUIRE(attackerSess->closed.load(std::memory_order_seq_cst));
   REQUIRE_FALSE(link->HasSession(attacker.id()));
@@ -1065,7 +1018,7 @@ TEST_CASE_METHOD(
   auto& profiler = fx.router.routerProfiling();
   auto& profilerActor = profiler.Actor();
   auto disallowed = MakePublicRelay(1121);
-  fx.rcLookup.RemoveValidRouter(disallowed.id());
+  fx.rcLookup.disallowed.insert(disallowed.id());
   auto inboundSess = std::make_shared<StubLinkSession>(disallowed.rc, fx.link.get(), true);
 
   // Unsolicited disallowed inbound sessions have no pending outbound attempt; they must not
@@ -1076,9 +1029,9 @@ TEST_CASE_METHOD(
   llarp::test::wait_idle(profilerActor);
 
   REQUIRE_FALSE(llarp::test::run_on(profilerActor, profiler.IsBadForConnect(disallowed.id())));
-  REQUIRE(llarp::test::run_on(
-              fx.osmActor, fx.osm.TakeExpiredUnreachable(fx.router.Now() + 2h))
-              .empty());
+  REQUIRE(
+      llarp::test::run_on(fx.osmActor, fx.osm.TakeExpiredUnreachable(fx.router.Now() + 2h))
+          .empty());
 
   // Genuine outbound timeouts with a pending attempt still record failure telemetry.
   auto failing = MakePublicRelay(1122);
@@ -1148,9 +1101,9 @@ TEST_CASE_METHOD(
   }
   llarp::test::wait_idle(fx.osmActor);
   llarp::test::wait_idle(profilerActor);
-  REQUIRE(llarp::test::run_on(
-              fx.osmActor, fx.osm.TakeExpiredUnreachable(fx.router.Now() + 2h))
-              .empty());
+  REQUIRE(
+      llarp::test::run_on(fx.osmActor, fx.osm.TakeExpiredUnreachable(fx.router.Now() + 2h))
+          .empty());
 }
 
 TEST_CASE_METHOD(
@@ -1173,4 +1126,152 @@ TEST_CASE_METHOD(
 
   poker->DeleteAllRoutes();
   REQUIRE(poker->PokedRouteCount() == 0);
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "LR_CommitMessage returns to logicActor after PersistSessionUntil before PutTransitHop",
+    "[router][path][relay-commit]")
+{
+  auto loop = std::make_shared<llarp::test::FakeEventLoop>();
+  llarp::test::TestRouter router{loop, true};
+  // Delegate PersistSessionUntil to LinkManager so it actually hops onto the link
+  // layer actor thread, matching production Router::PersistSessionUntil.
+  router.delegatePersistSession = true;
+  router.pathContext().AllowTransit();
+
+  DummyLinkEventHandler events;
+  auto link = std::make_shared<StubLinkLayer>(
+      router.keyManager(), router.loop(), events, router.workerActor());
+  link->SetRouter(&router);
+  auto& linkActor = link->actor();
+  linkActor.start("lrcm-link-actor");
+  router.linkManager().AddLink(link, true);
+
+  auto downstream = MakePublicRelay(1201);
+  auto upstream = MakePublicRelay(1202);
+  auto downSess = std::make_shared<StubLinkSession>(downstream.rc, link.get(), true);
+  auto upSess = std::make_shared<StubLinkSession>(upstream.rc, link.get(), false);
+  link->RegisterSession(downstream.id(), downSess);
+  link->RegisterSession(upstream.id(), upSess);
+
+  auto makeCommit = [&](const llarp::RouterID& nextHop, byte_t tag) {
+    auto* crypto = llarp::CryptoManager::instance();
+    llarp::SecretKey commSec;
+    crypto->encryption_keygen(commSec);
+
+    llarp::LR_CommitRecord rec;
+    rec.commkey = llarp::seckey_topublic(commSec);
+    rec.nextHop = nextHop;
+    rec.tunnelNonce.fill(tag);
+    rec.txid.Fill(static_cast<byte_t>(tag + 1));
+    rec.rxid.Fill(static_cast<byte_t>(tag + 2));
+    rec.version = llarp::constants::proto_version;
+    rec.lifetime = 10min;
+
+    std::array<llarp::EncryptedFrame, 8> frames{};
+    for (auto& f : frames)
+      f.Randomize();
+    auto buf = std::span<byte_t>(frames[0].data(), frames[0].size())
+                   .subspan(llarp::EncryptedFrameOverheadSize);
+    llarp::serialize::Encode(buf, rec);
+    llarp::SecretKey frameKey;
+    crypto->encryption_keygen(frameKey);
+    REQUIRE(
+        frames[0].EncryptInPlace(
+            frameKey, llarp::PubKey{llarp::seckey_topublic(router.encryption())}));
+
+    llarp::LR_CommitMessage msg{std::move(frames)};
+    msg.session = downSess.get();
+    return msg;
+  };
+
+  auto& logicActor = router.logicActor();
+  // Establish logicActor as the owner of PathContext::m_TransitPaths (util::NullMutex).
+  REQUIRE(
+      llarp::test::run_fn(logicActor, [&] { return router.pathContext().CurrentTransitPaths(); })
+      == 0);
+
+  // Terminal hop (SendPathConfirm path): nextHop == us.
+  auto terminalMsg = makeCommit(llarp::RouterID{router.pubkey()}, 0x10);
+  REQUIRE(llarp::test::run_on(logicActor, terminalMsg.HandleMessage(&router)));
+  REQUIRE(
+      llarp::test::run_fn(logicActor, [&] { return router.pathContext().CurrentTransitPaths(); })
+      == 1);
+
+  // Intermediate hop (SendLRCM path): nextHop == upstream.
+  auto forwardMsg = makeCommit(upstream.id(), 0x20);
+  REQUIRE(llarp::test::run_on(logicActor, forwardMsg.HandleMessage(&router)));
+  REQUIRE(
+      llarp::test::run_fn(logicActor, [&] { return router.pathContext().CurrentTransitPaths(); })
+      == 2);
+
+  link->Stop();
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "ILinkLayer::Stop stops tick repeater and closes sessions without ActorNotRunning",
+    "[router][link][shutdown]")
+{
+  std::mutex logMu;
+  std::vector<std::string> errors;
+  auto logger = spdlog::default_logger();
+  const auto prevLevel = logger->level();
+  auto sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+      [&logMu, &errors](const spdlog::details::log_msg& msg) {
+        if (msg.level >= spdlog::level::err)
+        {
+          std::scoped_lock lock{logMu};
+          errors.emplace_back(msg.payload.data(), msg.payload.size());
+        }
+      });
+  struct SinkGuard
+  {
+    std::shared_ptr<spdlog::logger> log;
+    spdlog::sink_ptr sink;
+    spdlog::level::level_enum prevLevel;
+    ~SinkGuard()
+    {
+      auto& sinks = log->sinks();
+      std::erase(sinks, sink);
+      log->set_level(prevLevel);
+      llarp::log::set_log_level(llarp::log::Level::lvl_info);
+    }
+  } guard{logger, sink, prevLevel};
+
+  logger->sinks().push_back(sink);
+  llarp::log::set_log_level(llarp::log::Level::lvl_error);
+
+  auto evLoop = llarp::EventLoop::create(1, 128);
+  std::thread loopThread([evLoop] { evLoop->run(); });
+  llarp::test::TestRouter router{std::make_shared<llarp::test::FakeEventLoop>(), true};
+  router._loop = evLoop;
+
+  DummyLinkEventHandler events;
+  auto link =
+      std::make_shared<StubLinkLayer>(router.keyManager(), evLoop, events, router.workerActor());
+  link->SetRouter(&router);
+  auto peer = MakePublicRelay(1203);
+  auto sess = std::make_shared<StubLinkSession>(peer.rc, link.get(), false);
+  link->RegisterSession(peer.id(), sess);
+
+  REQUIRE(link->Start());
+  // Wait for at least one link tick (100ms) on the link actor thread so NullMutex ownership
+  // is established on the actor thread before Stop() runs.
+  std::this_thread::sleep_for(120ms);
+  link->Stop();
+
+  // Wait past the 100ms link tick interval while the event loop is still running to verify
+  // the tick repeater was stopped and does not throw ActorNotRunning.
+  std::this_thread::sleep_for(150ms);
+
+  evLoop->stop();
+  if (loopThread.joinable())
+    loopThread.join();
+
+  CHECK(sess->closed.load(std::memory_order_seq_cst));
+  CHECK_FALSE(link->actor().running());
+  std::scoped_lock lock{logMu};
+  CHECK(errors.empty());
 }

@@ -6,6 +6,11 @@
 #include <memory>
 #include <span>
 
+namespace llarp::test
+{
+  struct LinkMessageParserTestPeer;
+}  // namespace llarp::test
+
 namespace llarp
 {
   struct AbstractRouter;
@@ -14,6 +19,8 @@ namespace llarp
 
   struct LinkMessageParser
   {
+    friend struct test::LinkMessageParserTestPeer;
+
     LinkMessageParser(AbstractRouter* router);
     ~LinkMessageParser();
 
@@ -21,19 +28,10 @@ namespace llarp
     runtime::Task<bool>
     ProcessFrom(ILinkSession* from, std::span<const byte_t> buf);
 
-    /// called when the message is fully read
-    /// return true when the message was accepted otherwise returns false
-    runtime::Task<bool>
-    MessageDone();
-
-    /// resets internal state
-    void
-    Reset();
-
    private:
+    bool
+    ParseFrom(ILinkSession* from, std::span<const byte_t> buf, std::unique_ptr<ILinkMessage>&);
     AbstractRouter* router;
-    ILinkSession* from;
-    ILinkMessage* msg;
 
     struct msg_holder_t;
 

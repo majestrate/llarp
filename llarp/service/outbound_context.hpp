@@ -1,70 +1,95 @@
 #pragma once
 
-#include <llarp/path/pathbuilder.hpp>
-#include <llarp/service/sendcontext.hpp>
+#include <llarp/service/info.hpp>
+#include <llarp/service/outbound_handshake.hpp>
+#include <llarp/service/outbound_intro_lookup.hpp>
+#include <llarp/service/outbound_intro_selector.hpp>
+#include <llarp/service/outbound_path_builder.hpp>
+#include <llarp/service/outbound_rx.hpp>
+#include <llarp/service/outbound_tx.hpp>
 
-#include <unordered_map>
-#include <unordered_set>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace llarp::service
 {
-  struct AsyncKeyExchange;
   struct Endpoint;
+  struct IDataHandler;
 
   /// context needed to initiate an outbound hidden service session
-  struct OutboundContext : public SendContext,
-                           public std::enable_shared_from_this<OutboundContext>,
-                           public path::Builder
+  struct OutboundContext : public std::enable_shared_from_this<OutboundContext>
   {
-    OutboundContext(const IntroSet& introSet, Endpoint* parent);
+    OutboundContext(const IntroSet& introSet, Endpoint& parent);
 
-    ~OutboundContext() override;
+    ~OutboundContext();
 
-    runtime::Task<void>
-    Tick(llarp_time_t now) override;
+    OutboundPathBuilder&
+    Paths() noexcept;
 
-    void
-    BlacklistSNode(const RouterID) override;
+    const OutboundPathBuilder&
+    Paths() const noexcept;
+
+    const llarp_time_t createdAt;
+    ServiceInfo remoteIdent;
+    Introduction remoteIntro;
+    llarp_time_t sendTimeout = path::build_timeout;
+    llarp_time_t connectTimeout = path::build_timeout * 2;
+    llarp_time_t shiftTimeout = (path::build_timeout * 5) / 2;
+    SharedSecret sharedKey;
+    ConvoTag currentConvoTag;
+    bool markedBad = false;
 
     bool
-    ShouldBundleRC() const override;
+    Send(std::shared_ptr<ProtocolFrame> f, path::Path_ptr path);
 
-    path::PathSet_ptr
-    GetSelf() override;
+    void
+    FlushUpstream();
+
+    runtime::Task<void>
+    FlushUpstreamAsync();
+
+    void
+    AsyncEncryptAndSendTo(std::vector<std::vector<byte_t>> payloads, ProtocolType t);
+
+    runtime::Task<void>
+    Tick(llarp_time_t now);
+
+    void
+    BlacklistSNode(const RouterID);
+
+    bool
+    ShouldBundleRC() const;
 
     std::shared_ptr<void>
-    SelfRef() override;
-
-    std::weak_ptr<path::PathSet>
-    GetWeak() override;
+    SelfRef();
 
     Address
     Addr() const;
 
     bool
-    Stop() override;
+    Stop();
 
     bool
-    HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s) override;
+    HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s);
 
     void
-    HandlePathDied(path::Path_ptr p) override;
-
-    /// set to true if we are updating the remote introset right now
-    bool updatingIntroSet;
+    HandlePathDied(path::Path_ptr p);
 
     /// update the current selected intro to be a new best introduction
     /// return true if we have changed intros
     bool
-    ShiftIntroduction(bool rebuild = true) override;
+    ShiftIntroduction(bool rebuild = true);
 
     /// shift the intro off the current router it is using
     void
-    ShiftIntroRouter(const RouterID remote) override;
+    ShiftIntroRouter(const RouterID remote);
 
     /// mark the current remote intro as bad
     void
-    MarkCurrentIntroBad(llarp_time_t now) override;
+    MarkCurrentIntroBad(llarp_time_t now);
 
     void
     MarkIntroBad(const Introduction& marked, llarp_time_t now);
@@ -75,24 +100,21 @@ namespace llarp::service
 
     /// Currently staged next introduction (exposed for diagnostics and tests).
     const Introduction&
-    NextIntro() const noexcept
-    {
-      return m_NextIntro;
-    }
+    NextIntro() const noexcept;
 
     /// return true if we are ready to send
     bool
     ReadyToSend() const;
 
-    runtime::Task<OutboundContext*>
-    WaitUntilReady(llarp_time_t timeout);
-
     /// for exits
     void
-    SendPacketToRemote(std::span<const byte_t>, ProtocolType t) override;
+    SendPacketToRemote(std::span<const byte_t>, ProtocolType t);
+
+    void
+    SendPacketToRemote(std::vector<byte_t>&& buf, ProtocolType t);
 
     bool
-    ShouldBuildMore(llarp_time_t now) const override;
+    ShouldBuildMore(llarp_time_t now) const;
 
     /// pump internal state
     /// return true to mark as dead
@@ -104,36 +126,47 @@ namespace llarp::service
     IsDone(llarp_time_t now) const;
 
     void
-    AsyncGenIntro(std::span<const byte_t>, ProtocolType t) override;
+    AsyncGenIntro(std::span<const byte_t>, ProtocolType t);
+
+    bool
+    AwaitingAuth() const noexcept;
+
+    void
+    ResolveAuth(AuthResult result);
+
+    void
+    FailPendingAuth(AuthResult result);
+
+    runtime::Task<AuthResult>
+    AsyncSendAuth();
 
     /// issues a lookup to find the current intro set of the remote service
     void
-    UpdateIntroSet() override;
+    UpdateIntroSet();
 
     void
-    HandlePathBuilt(path::Path_ptr path) override;
+    HandlePathBuilt(path::Path_ptr path);
 
     void
-    HandlePathBuildTimeout(path::Path_ptr path) override;
+    HandlePathBuildTimeout(path::Path_ptr path);
 
     void
-    HandlePathBuildFailedAt(path::Path_ptr path, RouterID hop) override;
+    HandlePathBuildFailedAt(path::Path_ptr path, RouterID hop);
 
     runtime::Task<std::optional<std::vector<RouterContact>>>
-    GetHopsForBuild() override;
+    GetHopsForBuild();
 
     runtime::Task<void>
     HandleHiddenServiceFrame(path::Path_ptr p, ProtocolFrame frame);
 
     runtime::Task<bool>
-    HandlePathHiddenServiceFrame(path::Path_ptr p, const service::ProtocolFrame& frame) override;
+    HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& frame);
 
     bool
-    HandlePathHiddenServiceFrameFast(
-        path::Path_ptr p, const service::ProtocolFrame& frame) override;
+    HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& frame);
 
     std::string
-    Name() const override;
+    Name() const;
 
     void
     KeepAlive();
@@ -164,69 +197,25 @@ namespace llarp::service
     SwapIntros();
 
     bool
-    IntroGenerated() const override;
+    IntroGenerated() const;
     bool
-    IntroSent() const override;
+    IntroSent() const;
 
     void
     SendPacketsToRemote();
 
-    bool
-    HandleStoppedHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame);
-
-    void
-    PruneBadIntros(llarp_time_t now);
-
-    std::optional<Introduction>
-    SelectDiverseIntro(const RouterID& avoidRouter, llarp_time_t now, bool preferSameRouter) const;
-
-    struct BadIntroEntry
-    {
-      llarp_time_t expiresAt = 0s;
-      uint32_t strikes = 0;
-    };
-
-    static constexpr llarp_time_t BadIntroBaseTTL = 30s;
-    static constexpr llarp_time_t BadIntroMaxTTL = 120s;
-
     const dht::Key_t location;
     const Address addr;
-    uint64_t m_UpdateIntrosetTX = 0;
-    IntroSet currentIntroSet;
-    Introduction m_NextIntro;
-    std::unordered_map<Introduction, BadIntroEntry> m_BadIntros;
-    llarp_time_t lastShift = 0s;
-    llarp_time_t m_LastInboundTraffic = 0s;
-    struct ReadyWaiter
-    {
-      std::coroutine_handle<> handle{};
-      OutboundContext* result = nullptr;
-      bool resolved = false;
-    };
-
-    void
-    ResolveReadyWaiters(OutboundContext* result);
-
-    std::vector<ReadyWaiter*> m_ReadyWaiters;
-    llarp_time_t m_LastIntrosetUpdateAt = 0s;
+    IDataHandler& m_DataHandler;
+    Endpoint& m_Endpoint;
+    // Declared before m_TX so &m_Paths outlives m_TX's reference.
+    OutboundPathBuilder m_Paths;
+    OutboundIntroSelector m_Intros;
+    OutboundIntroLookup m_IntroLookup;
+    OutboundHandshake m_Handshake;
+    OutboundTX m_TX;
+    OutboundRX m_RX;
     llarp_time_t m_LastKeepAliveAt = 0s;
-    llarp_time_t m_LastDeadResetAt = 0s;
-
-    std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
-    uint16_t m_LookupFails = 0;
-    uint16_t m_BuildFails = 0;
-    bool m_GotInboundTraffic = false;
-    bool generatedIntro = false;
-    bool sentIntro = false;
-    std::atomic<bool> m_SendScheduled{false};
-
-    static runtime::Task<void>
-    WaitReadyTimeout(
-        EventLoop_ptr loop,
-        std::shared_ptr<path::PathSet> epKeepAlive,
-        runtime::Actor& resumeOn,
-        std::weak_ptr<OutboundContext> weak,
-        llarp_time_t sleep_for);
   };
 
 }  // namespace llarp::service

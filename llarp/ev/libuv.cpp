@@ -1749,7 +1749,8 @@ namespace llarp::uv
       , m_DiskCalls{128}
       , m_WorkCalls{std::max<size_t>(1, 512 * worker_threads)}
   {
-    if (!(m_Impl = uvw::Loop::create()))
+    m_Impl = uvw::Loop::create();
+    if (not m_Impl)
       throw std::runtime_error{"Failed to construct libuv loop"};
 
 #ifdef LOKINET_DEBUG
@@ -1763,7 +1764,8 @@ namespace llarp::uv
 
     m_Run.store(true);
     m_nextID.store(0);
-    if (!(m_WakeUp = m_Impl->resource<uvw::AsyncHandle>()))
+    m_WakeUp = m_Impl->resource<uvw::AsyncHandle>();
+    if (not m_WakeUp)
       throw std::runtime_error{"Failed to create libuv async"};
     m_WakeUp->on<uvw::AsyncEvent>([this](const auto&, auto&) { tick_event_loop(); });
     m_Check = m_Impl->resource<uvw::CheckHandle>();
@@ -1871,7 +1873,16 @@ namespace llarp::uv
   Loop::sleep(llarp_time_t delay_ms, runtime::Actor& resume_on)
   {
     co_await sleep_on_loop(delay_ms);
-    co_await resume_on.schedule();
+    if (not resume_on.running())
+      co_return;
+    try
+    {
+      co_await resume_on.invoke([] {});
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      co_return;
+    }
   }
 
   runtime::Task<void>

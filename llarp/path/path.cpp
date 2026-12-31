@@ -276,8 +276,8 @@ namespace llarp::path
     {
       log::debug(logcat, "LR_Status message processed, path build successful");
       auto self = shared_from_this();
-      if (co_await actor.schedule())
-        co_await HandlePathConfirmMessage(r);
+      co_await actor.invoke(
+          [this, r]() -> runtime::Task<void> { co_await HandlePathConfirmMessage(r); });
     }
     else
     {
@@ -392,14 +392,13 @@ namespace llarp::path
       if (failedAt)
         edge = *failedAt;
       auto self = shared_from_this();
-      if (co_await actor.schedule())
-      {
+      co_await actor.invoke([this, self, r, edge]() {
         EnterState(ePathFailed, r->Now());
         if (auto parent = m_PathSet.lock())
         {
           parent->HandlePathBuildFailedAt(self, edge);
         }
-      }
+      });
     }
 
     // TODO: meaningful return value?
@@ -539,6 +538,8 @@ namespace llarp::path
             [loop = r->loop(), self = shared_from_this(), router = r, &actor]()
                 -> runtime::Task<void> {
               co_await loop->sleep(2s, actor);
+              if (not actor.on_actor())
+                co_return;
               if (self->m_LastLatencyTestID)
                 co_await self->SendLatencyMessage(router);
             });
@@ -552,8 +553,8 @@ namespace llarp::path
         if (not SupportsAllRoles(ePathRoleDHT))
         {
           co_await r->routerProfiling().MarkPathTimeout(*this);
-          if (not co_await actor.schedule())
-            co_return;
+          co_await actor.invoke([this, now]() { EnterState(ePathTimeout, now); });
+          co_return;
         }
         EnterState(ePathTimeout, now);
       }
@@ -600,7 +601,7 @@ namespace llarp::path
       }
       RelayUpstreamMessage msg;
       msg.version = ev.version;
-      msg.X = buf;
+      msg.X = std::move(ev.payload);
       msg.Y = ev.nonce;
       NormalizeTunnelNonce(msg.Y, ev.version);
       msg.pathid = path->TXID();
@@ -746,6 +747,12 @@ namespace llarp::path
 
   PathWorker::~PathWorker()
   {
+    Stop();
+  }
+
+  void
+  PathWorker::Stop()
+  {
     m_NumUpstreamShards.store(0, std::memory_order_seq_cst);
     m_NumDownstreamShards.store(0, std::memory_order_seq_cst);
     while (m_UpstreamInFlight.load(std::memory_order_seq_cst) != 0
@@ -758,7 +765,11 @@ namespace llarp::path
     for (auto& shard : m_DownstreamShards)
       shard->disable();
     for (auto& th : m_Workers)
-      th.join();
+    {
+      if (th.joinable())
+        th.join();
+    }
+    m_Workers.clear();
   }
 
   void
@@ -831,28 +842,40 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    if (not co_await actor.schedule())
-      co_return false;
-    if (not m_UpstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
-      co_return false;
-    TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
-    r->pathWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
-    co_return true;
+    co_return co_await actor.invoke([this, X = std::move(X), Y, r, version]() mutable -> bool {
+      if (not m_UpstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
+        return false;
+      TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
+      r->pathWorker().SubmitUpstream(weak_from_this(), std::move(pkt));
+      return true;
+    });
   }
 
   // handle data in downstream direction
   runtime::Task<bool>
   Path::HandleDownstream(std::vector<byte_t> X, TunnelNonce Y, AbstractRouter* r, uint64_t version)
   {
-    auto self = shared_from_this();
     auto& logicActor = r->logicActor();
-    if (not logicActor.on_actor() and not co_await logicActor.schedule())
-      co_return false;
-    if (not m_DownstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
-      co_return false;
-    TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
-    r->pathWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
-    co_return true;
+    if (logicActor.on_actor())
+    {
+      if (not m_DownstreamReplayFilter.Insert(ReplayFilterNonce(Y, version)))
+        return runtime::make_ready_task(false);
+      TrafficEvent_t pkt{.payload = std::move(X), .nonce = Y, .version = version};
+      r->pathWorker().SubmitDownstream(weak_from_this(), std::move(pkt));
+      return runtime::make_ready_task(true);
+    }
+    return logicActor.invoke(
+        [self = shared_from_this(),
+         payload = std::move(X),
+         nonce = Y,
+         router = r,
+         ver = version]() mutable -> bool {
+          if (not self->m_DownstreamReplayFilter.Insert(ReplayFilterNonce(nonce, ver)))
+            return false;
+          TrafficEvent_t pkt{.payload = std::move(payload), .nonce = nonce, .version = ver};
+          router->pathWorker().SubmitDownstream(self->weak_from_this(), std::move(pkt));
+          return true;
+        });
   }
 
   /// how long we wait for a path to become active again after it times out
@@ -909,7 +932,7 @@ namespace llarp::path
         msg.Y = XorTunnelNonce(msg.Y, hop.nonceXOR, ev.version);
         CryptoManager::instance()->xchacha20(buf, hop.shared, msg.Y);
       }
-      msg.X = buf;
+      msg.X = std::move(ev.payload);
       return m_DownstreamGather.tryPushBack(std::move(pair)) == thread::QueueReturn::Success;
     };
 
@@ -1085,47 +1108,53 @@ namespace llarp::path
     } guard{m_DrainingDownstream};
 
     auto& actor = owningActor();
-    if (not co_await actor.schedule())
-      co_return;
-
-    while (not m_PendingDownstreamChunks.empty())
-    {
-      auto chunk = std::move(m_PendingDownstreamChunks.front());
-      m_PendingDownstreamChunks.pop_front();
-      try
+    co_await actor.invoke([this, r, &actor]() -> runtime::Task<void> {
+      while (not m_PendingDownstreamChunks.empty())
       {
-        co_await HandleAllDownstream(std::move(chunk), r);
-      }
-      catch (const std::exception& e)
-      {
-        log::error(logcat, "{} failed to handle downstream chunk: {}", Name(), e.what());
-      }
-      catch (...)
-      {
-        log::error(
-            logcat, "{} failed to handle downstream chunk with non-standard exception", Name());
-      }
-      if (not actor.running())
-        break;
-      if (not co_await actor.schedule())
-        break;
-      if (not m_PendingDownstreamChunks.empty() and actor.running())
-      {
+        auto chunk = std::move(m_PendingDownstreamChunks.front());
+        m_PendingDownstreamChunks.pop_front();
         try
         {
-          // Yield to the back of owningActor()'s mailbox between chunks so sibling paths
-          // sharing the same actor get fair round-robin turns while this path preserves
-          // strict per-path packet order.
-          if (not co_await actor.defer())
+          co_await HandleAllDownstream(std::move(chunk), r);
+        }
+        catch (const std::exception& e)
+        {
+          log::error(logcat, "{} failed to handle downstream chunk: {}", Name(), e.what());
+        }
+        catch (...)
+        {
+          log::error(
+              logcat, "{} failed to handle downstream chunk with non-standard exception", Name());
+        }
+        if (not actor.running())
+          break;
+        try
+        {
+          if (not co_await actor.invoke([] { return true; }))
             break;
         }
-        catch (const std::exception&)
+        catch (const runtime::ActorNotRunning&)
         {
-          if (not actor.running())
-            break;
+          break;
+        }
+        if (not m_PendingDownstreamChunks.empty() and actor.running())
+        {
+          try
+          {
+            // Yield to the back of owningActor()'s mailbox between chunks so sibling paths
+            // sharing the same actor get fair round-robin turns while this path preserves
+            // strict per-path packet order.
+            if (not co_await actor.defer())
+              break;
+          }
+          catch (const std::exception&)
+          {
+            if (not actor.running())
+              break;
+          }
         }
       }
-    }
+    });
   }
 
   runtime::Task<void>
@@ -1133,41 +1162,47 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    if (not co_await actor.schedule())
-      co_return;
-    bool handled_any = false;
-    for (const auto& msg : msgs)
-    {
-      const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
-      const byte_t tunnel_flags = ExtractTunnelNonceFlags(msg.Y, msg.version);
-      m_RXRate += buf.size();
-      bool handled = false;
-      try
+    co_await actor.invoke([this, msgs = std::move(msgs), r, &actor]() -> runtime::Task<void> {
+      bool handled_any = false;
+      for (const auto& msg : msgs)
       {
-        handled = co_await HandleRoutingMessage(buf, r, tunnel_flags);
+        const std::span<const byte_t> buf{msg.X.data(), msg.X.size()};
+        const byte_t tunnel_flags = msg.Flags();
+        m_RXRate += buf.size();
+        bool handled = false;
+        try
+        {
+          handled = co_await HandleRoutingMessage(buf, r, tunnel_flags);
+        }
+        catch (const std::exception& e)
+        {
+          log::error(logcat, "{} exception handling inbound routing message: {}", Name(), e.what());
+        }
+        catch (...)
+        {
+          log::error(logcat, "{} non-standard exception handling inbound routing message", Name());
+        }
+        try
+        {
+          if (not co_await actor.invoke([this, handled, r]() {
+                if (handled)
+                  m_LastRecvMessage = r->Now();
+                return true;
+              }))
+            co_return;
+        }
+        catch (const runtime::ActorNotRunning&)
+        {
+          co_return;
+        }
+        if (handled)
+          handled_any = true;
+        else
+          DumpBuffer(buf);
       }
-      catch (const std::exception& e)
-      {
-        log::error(logcat, "{} exception handling inbound routing message: {}", Name(), e.what());
-      }
-      catch (...)
-      {
-        log::error(logcat, "{} non-standard exception handling inbound routing message", Name());
-      }
-      if (handled)
-      {
-        handled_any = true;
-        m_LastRecvMessage = r->Now();
-      }
-      else
-        DumpBuffer(buf);
-      if (not actor.running())
-        co_return;
-      if (not co_await actor.schedule())
-        co_return;
-    }
-    if (handled_any)
-      r->TriggerPump();
+      if (handled_any)
+        r->TriggerPump();
+    });
   }
 
   runtime::Task<bool>
@@ -1313,16 +1348,18 @@ namespace llarp::path
       intro.expiresAt = buildStarted + hops[0].lifetime;
       m_GotConfirm = true;
       auto& actor = owningActor();
-      if (not co_await actor.schedule())
+      const auto upstream =
+          co_await actor.invoke([this]() -> std::optional<RouterID> { return Upstream(); });
+      if (not upstream)
         co_return false;
 
       // persist session with upstream router until the path is done
-      co_await r->PersistSessionUntil(Upstream(), intro.expiresAt);
-      if (not co_await actor.schedule())
-        co_return false;
-      MarkActive(now);
-      co_await SendLatencyMessage(r);
-      co_return true;
+      co_await r->PersistSessionUntil(*upstream, intro.expiresAt);
+      co_return co_await actor.invoke([this, r, now]() -> runtime::Task<bool> {
+        MarkActive(now);
+        co_await SendLatencyMessage(r);
+        co_return true;
+      });
     }
     log::warning(logcat, "got unwarranted path confirm message on tx={} rx={}", RXID(), RXID());
     co_return false;
@@ -1335,7 +1372,7 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  Path::HandleHiddenServiceFrame(const service::ProtocolFrame& frame)
+  Path::HandleHiddenServiceFrame(service::ProtocolFrame&& frame)
   {
     if (auto parent = m_PathSet.lock())
     {
@@ -1344,10 +1381,11 @@ namespace llarp::path
       auto self = shared_from_this();
       auto& actor = owningActor();
       if (actor.on_actor())
-        co_return parent->HandlePathHiddenServiceFrameFast(std::move(self), frame);
-      co_return co_await parent->HandlePathHiddenServiceFrame(std::move(self), frame);
+        return runtime::make_ready_task(
+            parent->HandlePathHiddenServiceFrameFast(std::move(self), std::move(frame)));
+      return parent->HandlePathHiddenServiceFrame(std::move(self), std::move(frame));
     }
-    co_return false;
+    return runtime::make_ready_task(false);
   }
 
   template <typename Samples_t>
@@ -1389,8 +1427,15 @@ namespace llarp::path
       {
         co_await r->routerProfiling().MarkPathHealthy(*this);
         auto& actor = owningActor();
-        if (not co_await actor.schedule())
+        try
+        {
+          if (not co_await actor.invoke([] { return true; }))
+            co_return false;
+        }
+        catch (const runtime::ActorNotRunning&)
+        {
           co_return false;
+        }
       }
     }
     co_return true;
@@ -1406,11 +1451,11 @@ namespace llarp::path
     if (not co_await msg.HandleMessage(r->dht(), reply.M))
       co_return false;
     auto& logicActor = r->logicActor();
-    if (not co_await logicActor.schedule())
-      co_return false;
-    if (reply.M.size())
-      co_return co_await SendRoutingMessage(reply, r);
-    co_return true;
+    co_return co_await logicActor.invoke([this, &reply, r]() -> runtime::Task<bool> {
+      if (reply.M.size())
+        co_return co_await SendRoutingMessage(reply, r);
+      co_return true;
+    });
   }
 
   runtime::Task<bool>
@@ -1438,43 +1483,21 @@ namespace llarp::path
   {
     auto self = shared_from_this();
     auto& actor = owningActor();
-    if (not co_await actor.schedule())
-      co_return std::nullopt;
-    log::info(logcat, "{} sending exit request to {}", Name(), Endpoint());
-    m_ExitObtainTX = msg.T;
-    if (not co_await SendRoutingMessage(msg, r))
-      co_return std::nullopt;
-    if (not co_await actor.schedule())
-      co_return std::nullopt;
-    if (_status == ePathFailed || _status == ePathExpired)
-      co_return std::nullopt;
+    co_return co_await actor.invoke(
+        [this, msg = std::move(msg), r, &actor]() mutable
+            -> runtime::Task<std::optional<llarp_time_t>> {
+          log::info(logcat, "{} sending exit request to {}", Name(), Endpoint());
+          m_ExitObtainTX = msg.T;
+          if (not co_await SendRoutingMessage(msg, r))
+            co_return std::nullopt;
+          co_return co_await actor.invoke([this]() -> runtime::Task<std::optional<llarp_time_t>> {
+            if (_status == ePathFailed || _status == ePathExpired)
+              co_return std::nullopt;
 
-    struct Awaiter
-    {
-      Path* path;
-      ObtainExitWaiter waiter{};
-
-      bool
-      await_ready() const noexcept
-      {
-        return false;
-      }
-
-      void
-      await_suspend(std::coroutine_handle<> h)
-      {
-        waiter.handle = h;
-        path->m_ObtainExitWaiters.push_back(&waiter);
-      }
-
-      std::optional<llarp_time_t>
-      await_resume() const noexcept
-      {
-        return waiter.backoff;
-      }
-    };
-
-    co_return co_await Awaiter{.path = this};
+            co_return co_await runtime::Waiter<std::optional<llarp_time_t>>{
+                .resolvers = m_ObtainExitResolvers};
+          });
+        });
   }
 
   runtime::Task<bool>
@@ -1545,18 +1568,14 @@ namespace llarp::path
   bool
   Path::InformExitResult(std::optional<llarp_time_t> B)
   {
-    auto waiters = std::exchange(m_ObtainExitWaiters, {});
-    for (auto* waiter : waiters)
-    {
-      waiter->backoff = B;
-      if (auto h = std::exchange(waiter->handle, std::coroutine_handle<>{}))
-        h.resume();
-    }
+    auto resolvers = std::exchange(m_ObtainExitResolvers, {});
+    for (auto* resolver : resolvers)
+      resolver->Resolve(B);
     return true;
   }
 
   runtime::Task<bool>
-  Path::HandleTransferTrafficMessage(const routing::TransferTrafficMessage& msg, AbstractRouter* r)
+  Path::HandleTransferTrafficMessage(routing::TransferTrafficMessage& msg, AbstractRouter* r)
   {
     // check if we can handle exit data
     if (!SupportsAnyRoles(ePathRoleExit | ePathRoleSVC))

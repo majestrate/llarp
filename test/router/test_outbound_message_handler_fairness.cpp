@@ -1498,14 +1498,14 @@ TEST_CASE_METHOD(
   REQUIRE(relaySession->IsRelay());
   fx.link->RegisterSession(relayPeer.id(), relaySession);
 
-  // Enable whitelist mode without adding relayPeer.id().
+  // Restrict strict connect pubkeys to a different peer so relayPeer.id() is disallowed.
+  const auto allowedPeer = llarp::test::MakeKeyedRC();
   fx.router._rcLookupHandler.Init(
       fx.router.dht(),
       fx.router.nodedb(),
       &fx.router.hiddenServiceContext(),
+      {allowedPeer.id()},
       {},
-      {},
-      true,
       false);
   REQUIRE_FALSE(fx.router.rcLookupHandler().SessionIsAllowed(relayPeer.id()));
 
@@ -1520,7 +1520,13 @@ TEST_CASE_METHOD(
       llarp::test::run_on(omhActor, fx.omh.QueueMessage(relayPeer.id(), msg))
       == llarp::SendStatus::InvalidRouter);
 
-  fx.router.rcLookupHandler().AddValidRouter(relayPeer.id());
+  fx.router._rcLookupHandler.Init(
+      fx.router.dht(),
+      fx.router.nodedb(),
+      &fx.router.hiddenServiceContext(),
+      {relayPeer.id()},
+      {},
+      false);
   REQUIRE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(relayPeer.id(), msg)));
 }
 
@@ -1639,4 +1645,68 @@ TEST_CASE_METHOD(
     }
     REQUIRE(fx.link->SnapshotSent().size() == 20);
   }
+}
+
+TEST_CASE_METHOD(
+    llarp::test::LlarpTest<>,
+    "OutboundMessageHandler active-only round-robin re-activates drained paths and fast-paths "
+    "on-actor batch sends",
+    "[router][omh][fastpath]")
+{
+  OMHTestFixture fx;
+  auto& omhActor = fx.omh.actor();
+
+  llarp::PathID_t pathA{};
+  llarp::PathID_t pathB{};
+  llarp::Randomize(pathA);
+  llarp::Randomize(pathB);
+
+  // Prime session cache with one regular message on pathA and drain completely.
+  const auto warmMsg = MakeRelayMsg(pathA, 256, 0);
+  REQUIRE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(fx.peer.id(), warmMsg)));
+  fx.FlushOMH();
+  REQUIRE(fx.link->SnapshotSent().size() == 1);
+
+  // Re-activate drained pathA and activate pathB via on-actor QueueMessagesNoWait,
+  // verifying zero-suspend ready task and priority > 0 preemption over bulk frames.
+  auto bulkA = MakeRelayMsg(pathA, 512, 0);
+  auto ackA = MakeRelayMsg(pathA, 64, llarp::RELAY_ACK_PRIORITY);
+  auto bulkB = MakeRelayMsg(pathB, 512, 0);
+
+  bool readyA = false;
+  bool readyB = false;
+  llarp::test::run_fn(omhActor, [&] {
+    const std::array<const llarp::ILinkMessage*, 2> batchA{&bulkA, &ackA};
+    auto taskA = fx.omh.QueueMessagesNoWait(fx.peer.id(), batchA);
+    readyA = taskA.await_ready();
+    REQUIRE(taskA.await_resume());
+
+    const llarp::ILinkMessage* batchBPtr = &bulkB;
+    auto taskB = fx.omh.QueueMessagesNoWait(
+        fx.peer.id(), std::span<const llarp::ILinkMessage* const>{&batchBPtr, 1});
+    readyB = taskB.await_ready();
+    REQUIRE(taskB.await_resume());
+  });
+  CHECK(readyA);
+  CHECK(readyB);
+
+  fx.FlushOMH();
+  const auto sent = fx.link->SnapshotSent();
+  REQUIRE(sent.size() == 4);
+  // On pathA, priority ACK must precede the bulk frame enqueued before it.
+  size_t ackIdx = 0;
+  size_t bulkAIdx = 0;
+  bool sawB = false;
+  for (size_t i = 1; i < sent.size(); ++i)
+  {
+    if (sent[i].pathid == pathA and sent[i].priority == llarp::RELAY_ACK_PRIORITY)
+      ackIdx = i;
+    else if (sent[i].pathid == pathA and sent[i].priority == 0)
+      bulkAIdx = i;
+    else if (sent[i].pathid == pathB)
+      sawB = true;
+  }
+  CHECK(ackIdx > 0);
+  CHECK(bulkAIdx > ackIdx);
+  CHECK(sawB);
 }

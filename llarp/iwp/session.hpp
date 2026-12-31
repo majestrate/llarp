@@ -5,6 +5,8 @@
 #include <llarp/iwp/message_buffer.hpp>
 
 #include <concepts>
+#include <deque>
+#include <limits>
 #include <map>
 #include <ranges>
 #include <set>
@@ -44,10 +46,36 @@ namespace llarp::iwp
   class DecryptWorker;
   struct LinkLayer;
 
+  struct HashRequest
+  {
+    uint64_t msgid = 0;
+    ILinkSession::Message_t data;
+  };
+
+  struct HashedMessage
+  {
+    uint64_t msgid = 0;
+    ShortHash digest{};
+  };
+
+  struct VerifyRequest
+  {
+    uint64_t msgid = 0;
+    ILinkSession::Message_t data;
+    ShortHash expected{};
+  };
+
+  struct VerifiedMessage
+  {
+    uint64_t msgid = 0;
+    ILinkSession::Message_t data;
+  };
+
   struct Session : ILinkSession, std::enable_shared_from_this<Session>
   {
     friend EncryptWorker;
     friend DecryptWorker;
+    friend struct LinkLayer;
     friend struct SessionTestPeer;
     using Time_t = std::chrono::milliseconds;
 
@@ -112,6 +140,9 @@ namespace llarp::iwp
 
     void
     QueueEncryptPacket(std::span<const byte_t> data, bool highPriority = false);
+
+    void
+    QueueEncryptPacket(Packet_t&& data, bool highPriority = false);
 
     runtime::Task<void>
     Start() override;
@@ -197,7 +228,19 @@ namespace llarp::iwp
 
     void
     QueueHashedMessage(OutboundMessage& msg);
-    using PlaintextEvent_t = std::pair<uint64_t, Packet_t>;
+
+    void
+    OnMessagesHashed(std::span<const HashedMessage> msgs);
+
+    void
+    OnMessagesVerified(std::vector<VerifiedMessage> msgs);
+
+    struct PlaintextEvent_t
+    {
+      uint64_t seq = 0;
+      Packet_t pkt;
+      bool pre_verified = false;
+    };
 
    private:
     enum class State
@@ -223,7 +266,8 @@ namespace llarp::iwp
     StateToString(State state);
 
     /// parent link layer
-    LinkLayer* const m_Parent;
+    LinkLayer& m_Parent;
+    const uint64_t m_CompletionKey;
     const llarp_time_t m_CreatedAt;
     std::atomic<llarp_time_t::rep> m_LastTX{0};
     llarp_time_t m_LastRX = 0s;
@@ -246,21 +290,7 @@ namespace llarp::iwp
       std::atomic<uint64_t> totalRetransmitsTX{0};
 
       SessionStats
-      Snapshot() const noexcept
-      {
-        return SessionStats{
-            .currentRateRX = currentRateRX.load(std::memory_order_relaxed),
-            .currentRateTX = currentRateTX.load(std::memory_order_relaxed),
-            .totalPacketsRX = totalPacketsRX.load(std::memory_order_relaxed),
-            .totalAckedTX = totalAckedTX.load(std::memory_order_relaxed),
-            .totalDroppedTX = totalDroppedTX.load(std::memory_order_relaxed),
-            .totalDroppedRX = totalDroppedRX.load(std::memory_order_relaxed),
-            .totalDroppedTXPackets = totalDroppedTXPackets.load(std::memory_order_relaxed),
-            .totalDroppedRXPackets = totalDroppedRXPackets.load(std::memory_order_relaxed),
-            .totalInFlightTX = totalInFlightTX.load(std::memory_order_relaxed),
-            .totalRetransmitsTX = totalRetransmitsTX.load(std::memory_order_relaxed),
-        };
-      }
+      Snapshot() const noexcept;
     };
 
     AtomicSessionStats m_Stats;
@@ -320,19 +350,15 @@ namespace llarp::iwp
     /// saturation cannot force high-priority drops.
     static constexpr size_t MaxPrioritySendQueueHeadroom = 128;
 
-    void
-    QueueEncryptBulkMessage(CryptoQueue_t pkts);
-
     CryptoQueue_t
     TakeBulkCryptoQueue();
 
     CryptoQueue_t m_EncryptPriorityNext;
     CryptoQueue_t m_EncryptNext;
-    std::vector<CryptoQueue_t> m_EncryptBulkMsgs;
     CryptoQueue_t m_DecryptNext;
 
     std::set<uint64_t> m_ToHash;
-    std::vector<ILinkSession::Message_t> m_VerifiedDeliverBatch;
+    std::vector<ILinkSession::MessageSlice> m_VerifiedDeliverBatch;
 
     const SockAddr m_RemoteAddr;
     uint32_t m_ConsecutiveTXTimeouts = 0;
@@ -347,15 +373,19 @@ namespace llarp::iwp
 
     /// are we inbound session ?
     const bool m_Inbound;
+    static constexpr size_t UnassignedShard = std::numeric_limits<size_t>::max();
+    std::atomic<size_t> m_EncryptShard{UnassignedShard};
+    std::atomic<size_t> m_DecryptShard{UnassignedShard};
     std::atomic_flag m_PlaintextEmpty;
     std::atomic<bool> m_PlaintextQueued{false};
+    std::deque<PlaintextEvent_t> m_PlaintextInOrder{};
     std::map<uint64_t, Packet_t> m_PlaintextQueue{};
     bool m_HasQueuedTX{false};
     std::atomic_flag m_SentClosed;
 
     template <typename Iter_t>
     void
-    maybe_queue_verify(Iter_t itr);
+    maybe_queue_verify(Iter_t itr, std::vector<VerifyRequest>& pendingVerify);
 
     runtime::Task<bool>
     HandleGotIntro(Packet_t pkt);
@@ -363,7 +393,7 @@ namespace llarp::iwp
     runtime::Task<bool>
     HandleGotIntroAck(Packet_t pkt);
 
-    bool
+    runtime::Task<bool>
     HandleCreateSessionRequest(Packet_t pkt);
 
     void
@@ -371,6 +401,12 @@ namespace llarp::iwp
 
     bool
     DecryptMessageInPlace(Packet_t& pkt);
+
+    bool
+    DecryptMessageInPlace(Packet_t& pkt, const SharedSecret& key, llarp_time_t now);
+
+    bool
+    DecryptMessageInPlace(Packet_t& pkt, llarp_time_t now);
 
     runtime::Task<void>
     GenerateAndSendIntro();
@@ -391,16 +427,20 @@ namespace llarp::iwp
     SendOurLIMDetached();
 
     void
-    HandleXMIT(const Packet_t& msg);
+    HandleXMIT(
+        Packet_t&& msg,
+        bool pre_verified,
+        llarp_time_t now,
+        std::vector<VerifyRequest>& pendingVerify);
 
-    runtime::Task<void>
-    HandleDATA(const Packet_t& msg);
+    void
+    HandleDATA(const Packet_t& msg, llarp_time_t now, std::vector<VerifyRequest>& pendingVerify);
 
-    runtime::Task<void>
-    HandleACKS(const Packet_t& msg);
+    void
+    HandleACKS(const Packet_t& msg, llarp_time_t now);
 
-    runtime::Task<void>
-    HandleNACK(const Packet_t& msg);
+    void
+    HandleNACK(const Packet_t& msg, llarp_time_t now);
 
     void
     HandlePING(const Packet_t& msg);

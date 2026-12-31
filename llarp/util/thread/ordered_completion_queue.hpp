@@ -338,6 +338,19 @@ namespace llarp::thread
       return Ticket{.generation = it->second.generation, .seq = it->second.nextTicket++};
     }
 
+    /// Discard a previously allocated ticket for `key` from any worker thread so
+    /// Drain() skips it immediately instead of waiting for the reorder timeout.
+    template <typename ScheduleFn>
+    void
+    Drop(const Key& key, Ticket ticket, ScheduleFn&& scheduleFlush)
+    {
+      // Still trigger a flush even if m_Dropped is full so the actor drains existing backlog and
+      // advances any stalled gap.
+      (void)m_Dropped.tryPushBack(DroppedEntry{.key = key, .ticket = ticket});
+      if (not m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
+        scheduleFlush();
+    }
+
     /// Submit a completed value for `key` from any worker thread and invoke scheduleFlush()
     /// at most once while a flush is already scheduled or running.
     template <typename ScheduleFn>
@@ -348,9 +361,9 @@ namespace llarp::thread
           != QueueReturn::Success)
       {
         // Record the dropped ticket so Drain() can skip the missing sequence number immediately
-        // instead of stalling subsequent completions for this flow. Still trigger a flush even if
-        // m_Dropped is also full so the actor drains existing backlog and advances any stalled gap.
-        (void)m_Dropped.tryPushBack(DroppedEntry{.key = key, .ticket = ticket});
+        // instead of stalling subsequent completions for this flow.
+        Drop(key, ticket, std::forward<ScheduleFn>(scheduleFlush));
+        return;
       }
       if (not m_FlushScheduled.exchange(true, std::memory_order_seq_cst))
         scheduleFlush();

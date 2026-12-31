@@ -24,13 +24,13 @@ namespace llarp::path
   }
 
   runtime::Task<bool>
-  PathSet::HandlePathHiddenServiceFrame(Path_ptr, const service::ProtocolFrame&)
+  PathSet::HandlePathHiddenServiceFrame(Path_ptr, service::ProtocolFrame&&)
   {
     return runtime::make_ready_task(false);
   }
 
   bool
-  PathSet::HandlePathHiddenServiceFrameFast(Path_ptr, const service::ProtocolFrame&)
+  PathSet::HandlePathHiddenServiceFrameFast(Path_ptr, service::ProtocolFrame&&)
   {
     return false;
   }
@@ -168,22 +168,12 @@ namespace llarp::path
   runtime::Task<void>
   PathSet::Tick(llarp_time_t)
   {
-    std::unordered_set<RouterID> endpoints;
-    {
-      Lock_t l(m_PathsMutex);
-      for (auto& item : m_Paths)
-      {
-        endpoints.emplace(item.second->Endpoint());
-      }
-    }
-
+    Lock_t l(m_PathsMutex);
     m_PathCache.clear();
-    for (const auto& ep : endpoints)
+    for (const auto& [key, path] : m_Paths)
     {
-      if (auto path = GetPathByRouter(ep))
-      {
-        m_PathCache[ep] = path->weak_from_this();
-      }
+      if (path and path->IsReady() and path->SupportsAnyRoles(ePathRoleAny))
+        m_PathCache.try_emplace(path->Endpoint(), path->weak_from_this());
     }
     co_return;
   }
@@ -254,9 +244,7 @@ namespace llarp::path
       {
         if (itr->second->Endpoint() == id)
         {
-          if (chosen == nullptr)
-            chosen = itr->second;
-          else if (chosen->intro.expiresAt < itr->second->intro.expiresAt)
+          if (chosen == nullptr or chosen->intro.expiresAt < itr->second->intro.expiresAt)
             chosen = itr->second;
         }
       }
@@ -286,10 +274,9 @@ namespace llarp::path
       {
         if (itr->second->Endpoint() == id)
         {
-          if (chosen == nullptr)
-            chosen = itr->second;
-          else if (
-              chosen->intro.latency != 0s and chosen->intro.latency > itr->second->intro.latency)
+          if (chosen == nullptr
+              or (chosen->intro.latency != 0s
+                  and chosen->intro.latency > itr->second->intro.latency))
             chosen = itr->second;
         }
       }

@@ -12,7 +12,7 @@ namespace llarp::routing
   /// (e.g. dht::IMessage::HandleMessage()) in-place and is the case where a
   /// client receives a DHT message
   runtime::Task<bool>
-  DHTMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r) const
+  DHTMessage::HandleMessage(IMessageHandler* h, AbstractRouter* r)
   {
     // set source as us
     const llarp::dht::Key_t us(r->pubkey());

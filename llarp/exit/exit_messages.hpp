@@ -33,7 +33,7 @@ namespace llarp::routing
     Verify() const;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
   };
 
   struct GrantExitMessage final : IMessage
@@ -51,7 +51,7 @@ namespace llarp::routing
     Verify(const PubKey& pk) const;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
 
     void
     Clear() override;
@@ -76,7 +76,7 @@ namespace llarp::routing
     Verify(const llarp::PubKey& pk) const;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
   };
 
   struct UpdateExitVerifyMessage final : IMessage
@@ -92,7 +92,7 @@ namespace llarp::routing
     Clear() override;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
   };
 
   struct UpdateExitMessage final : IMessage
@@ -110,7 +110,7 @@ namespace llarp::routing
     Verify(const PubKey& pk) const;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
 
     void
     Clear() override;
@@ -124,7 +124,7 @@ namespace llarp::routing
     Signature Z;
 
     runtime::Task<bool>
-    HandleMessage(IMessageHandler* h, AbstractRouter* r) const override;
+    HandleMessage(IMessageHandler* h, AbstractRouter* r) override;
 
     bool
     Sign(const SecretKey& sk);

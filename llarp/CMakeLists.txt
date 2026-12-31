@@ -20,6 +20,7 @@ add_library(lokinet-util
   encoding/bt_value_producer.cpp
   encoding/hex.cpp
   path/path_types.cpp
+  util/aligned.cpp
   util/buffer.cpp
   util/fd.cpp
   util/file.cpp
@@ -32,6 +33,7 @@ add_library(lokinet-util
   util/replay_filter.cpp
   util/rotating_bloom_filter.cpp
   util/service_manager.cpp
+  util/splitmix64.cpp
   util/str.cpp
   util/thread/barrier.cpp
   util/thread/queue.cpp
@@ -39,6 +41,7 @@ add_library(lokinet-util
   util/thread/threading.cpp
   util/time.cpp
   runtime/actor.cpp
+  runtime/completion_promise.cpp
 )
 
 
@@ -207,14 +210,6 @@ add_library(lokinet-dht
   dht/taglookup.cpp
 )
 
-# lokinet-layer-flow is the flow layer which sits atop the routing layer which manages
-# flows between lokinet snapp endpoints be they .loki or .snode
-add_library(lokinet-layer-flow
-  STATIC
-  layers/flow/stub.cpp # todo: remove me
-)
-
-
 # lokinet-layer-onion is the "dumb" onion routing layer with builds manages and does i/o
 # with onion paths. onion paths anonymize routing layer pdu.
 add_library(lokinet-layer-onion
@@ -266,6 +261,7 @@ add_library(lokinet-context
   STATIC
   context.cpp
   link/link_manager.cpp
+  router/i_outbound_message_handler.cpp
   router/outbound_message_handler.cpp
   router/connect_reachability_tracker.cpp
   router/outbound_session_maker.cpp
@@ -289,25 +285,27 @@ add_library(lokinet-layer-routing
   serialize/routing.cpp
 )
 
-# kitchen sink to be removed after refactor
-add_library(lokinet-service-deprecated-kitchensink
+# flow layer (formerly lokinet-service-deprecated-kitchensink)
+add_library(lokinet-layer-flow
   STATIC
   endpoint_base.cpp
-  exit/context.cpp
-  exit/endpoint.cpp
-  exit/exit_messages.cpp
-  exit/policy.cpp
-  exit/session.cpp
-  handlers/exit.cpp
-  handlers/null.cpp
-  handlers/tun.cpp
   service/name.cpp
   service/address.cpp
   service/async_key_exchange.cpp
   service/auth.cpp
   service/convotag.cpp
   service/context.cpp
-  service/endpoint_state.cpp
+  service/endpoint_auth.cpp
+  service/endpoint_crypto.cpp
+  service/endpoint_exit.cpp
+  service/endpoint_intro_lookup.cpp
+  service/endpoint_introset.cpp
+  service/endpoint_lns.cpp
+  service/endpoint_path_builder.cpp
+  service/endpoint_router_lookup.cpp
+  service/endpoint_rx.cpp
+  service/endpoint_sessions.cpp
+  service/endpoint_tx.cpp
   service/endpoint_types.cpp
   service/endpoint_util.cpp
   service/endpoint.cpp
@@ -320,10 +318,15 @@ add_library(lokinet-service-deprecated-kitchensink
   service/lookup.cpp
   service/name.cpp
   service/outbound_context.cpp
+  service/outbound_handshake.cpp
+  service/outbound_intro_lookup.cpp
+  service/outbound_intro_selector.cpp
+  service/outbound_path_builder.cpp
+  service/outbound_rx.cpp
+  service/outbound_tx.cpp
   service/pendingbuffer.cpp
   service/protocol.cpp
   service/router_lookup_job.cpp
-  service/sendcontext.cpp
   service/session.cpp
   service/tag.cpp
   serialize/service.cpp
@@ -331,7 +334,21 @@ add_library(lokinet-service-deprecated-kitchensink
 
 add_library(lokinet-layer-platform
   STATIC
-  layers/platform/stub.cpp # todo: remove me
+  exit/context.cpp
+  exit/endpoint.cpp
+  exit/exit_messages.cpp
+  exit/policy.cpp
+  exit/session.cpp
+  handlers/exit.cpp
+  handlers/null.cpp
+  handlers/tun.cpp
+  handlers/tun_addr_map.cpp
+  handlers/tun_dns.cpp
+  handlers/tun_exit.cpp
+  handlers/tun_netif.cpp
+  handlers/tun_rx.cpp
+  handlers/tun_service_adapter.cpp
+  handlers/tun_tx.cpp
 )
 
 
@@ -453,8 +470,8 @@ link_lokinet_layers(
 # set me to OFF to disable old codepath
 set(use_old_impl ON)
 if(use_old_impl)
-  # flow layer deprecated-kitchensink (remove me after refactor)
-  lokinet_link_lib(lokinet-service-deprecated-kitchensink
+  # flow layer (formerly lokinet-service-deprecated-kitchensink)
+  lokinet_link_lib(lokinet-layer-flow
     lokinet-dns
     lokinet-nodedb
     lokinet-context
@@ -463,7 +480,7 @@ if(use_old_impl)
     lokinet-dht
     lokinet-platform
   )
-  target_link_libraries(lokinet-layers INTERFACE lokinet-service-deprecated-kitchensink)
+  target_link_libraries(lokinet-layers INTERFACE lokinet-layer-flow)
 endif()
 
 target_link_libraries(lokinet-layers INTERFACE

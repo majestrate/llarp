@@ -9,7 +9,9 @@
 #include <llarp/path/pathset.hpp>
 #include <llarp/router_id.hpp>
 #include <llarp/routing/handler.hpp>
+#include <llarp/runtime/waiter.hpp>
 #include <llarp/service/intro.hpp>
+#include <llarp/util/decaying_hashset.hpp>
 #include <llarp/util/thread/queue.hpp>
 
 #include <algorithm>
@@ -114,6 +116,8 @@ namespace llarp::path
     ~PathWorker();
     void
     Start(size_t upstream_threads, size_t downstream_threads);
+    void
+    Stop();
     void
     SubmitUpstream(
         std::weak_ptr<Path> path,
@@ -298,8 +302,7 @@ namespace llarp::path
         const routing::UpdateExitVerifyMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
-    HandleTransferTrafficMessage(
-        const routing::TransferTrafficMessage& msg, AbstractRouter* r) override;
+    HandleTransferTrafficMessage(routing::TransferTrafficMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
     HandleUpdateExitMessage(const routing::UpdateExitMessage& msg, AbstractRouter* r) override;
@@ -327,7 +330,7 @@ namespace llarp::path
     HandlePathTransferMessage(const routing::PathTransferMessage& msg, AbstractRouter* r) override;
 
     runtime::Task<bool>
-    HandleHiddenServiceFrame(const service::ProtocolFrame& frame) override;
+    HandleHiddenServiceFrame(service::ProtocolFrame&& frame) override;
 
     bool
     HandleGotIntroMessage(const dht::GotIntroMessage& msg);
@@ -392,13 +395,9 @@ namespace llarp::path
     bool
     InformExitResult(std::optional<llarp_time_t> b);
 
-    struct ObtainExitWaiter
-    {
-      std::coroutine_handle<> handle{};
-      std::optional<llarp_time_t> backoff{};
-    };
+    using ObtainExitResolver = runtime::Resolver<std::optional<llarp_time_t>>;
 
-    std::vector<ObtainExitWaiter*> m_ObtainExitWaiters;
+    std::vector<ObtainExitResolver*> m_ObtainExitResolvers;
     llarp_time_t m_LastRecvMessage = 0s;
     llarp_time_t m_LastLatencyTestTime = 0s;
     uint64_t m_LastLatencyTestID = 0;

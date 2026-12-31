@@ -3,10 +3,8 @@
 #include <llarp/service/pendingbuffer.hpp>
 #include <llarp/service/router_lookup_job.hpp>
 #include <llarp/service/session.hpp>
-#include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/thread/queue.hpp>
 
-#include <coroutine>
 #include <deque>
 #include <memory>
 #include <queue>
@@ -57,15 +55,6 @@ namespace llarp::service
 
   /// set of outbound addresses to maintain to
   using OutboundSessions_t = std::unordered_set<Address>;
-
-  /// intrusive waiter for EnsurePathToService
-  struct ServiceLookupWaiter
-  {
-    std::coroutine_handle<> handle{};
-    OutboundContext* ctx = nullptr;
-  };
-
-  using LNSNameCache = std::unordered_map<std::string, std::pair<Address, llarp_time_t>>;
 
   struct OverheadStats
   {

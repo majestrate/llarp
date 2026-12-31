@@ -17,6 +17,13 @@ namespace llarp
 {
   static auto logcat = log::Cat("path");
 
+  LR_StatusMessage::LR_StatusMessage(const LR_StatusMessage&) = default;
+  LR_StatusMessage::LR_StatusMessage(LR_StatusMessage&&) noexcept = default;
+  LR_StatusMessage&
+  LR_StatusMessage::operator=(const LR_StatusMessage&) = default;
+  LR_StatusMessage&
+  LR_StatusMessage::operator=(LR_StatusMessage&&) noexcept = default;
+
   void
   LR_StatusMessage::Clear()
   {
@@ -27,7 +34,7 @@ namespace llarp
   }
 
   runtime::Task<bool>
-  LR_StatusMessage::HandleMessage(AbstractRouter* router) const
+  LR_StatusMessage::HandleMessage(AbstractRouter* router)
   {
     log::debug(logcat, "Received LR_Status message from ({})", session->GetPubKey());
     if (frames.size() != path::max_len)
@@ -132,9 +139,11 @@ namespace llarp
       std::shared_ptr<path::TransitHop> hop)
   {
     auto& hopActor = hop->owningActor();
-    if (not co_await hopActor.schedule())
-      co_return;
-    co_await SendMessage(router, nextHop, std::move(msg), std::move(hop));
+    co_await hopActor.invoke(
+        [router, nextHop, msg = std::move(msg), hop = std::move(hop)]() mutable
+            -> runtime::Task<void> {
+          co_await SendMessage(router, nextHop, std::move(msg), std::move(hop));
+        });
   }
 
   runtime::Task<void>

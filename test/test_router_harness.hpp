@@ -33,8 +33,7 @@ namespace llarp::test
   class FakeRepeater final : public llarp::EventLoopRepeater
   {
    public:
-    void
-    start(llarp_time_t) override;
+    void start(llarp_time_t) override;
 
     llarp::runtime::Task<bool>
     Wait() override;
@@ -77,8 +76,8 @@ namespace llarp::test
     std::shared_ptr<llarp::EventLoopPoller>
     add_poller(int) override;
 
-    llarp::runtime::AsyncGenerator<llarp::net::IPPacket>
-    add_network_interface(std::shared_ptr<llarp::vpn::NetworkInterface>) override;
+    llarp::runtime::AsyncGenerator<llarp::net::IPPacket> add_network_interface(
+        std::shared_ptr<llarp::vpn::NetworkInterface>) override;
 
     std::shared_ptr<llarp::EventLoopTicker>
     make_ticker() override;
@@ -143,6 +142,7 @@ namespace llarp::test
     std::function<bool(const llarp::RouterID&, const llarp::ILinkMessage&)> onQueue;
     std::function<void(const llarp::RouterID&, const std::optional<llarp::RouterID>&)>
         onQueryHopStats;
+    bool delegatePersistSession = false;
 
     explicit TestRouter(
         std::shared_ptr<FakeEventLoop> loopPtr = std::make_shared<FakeEventLoop>(),
@@ -162,8 +162,7 @@ namespace llarp::test
     bool
     IsServiceNode() const override;
 
-    bool
-    IsBootstrapNode(llarp::RouterID) const override;
+    bool IsBootstrapNode(llarp::RouterID) const override;
 
     llarp::runtime::Task<std::vector<llarp::PeerInfo>>
     GetPeers(bool) const override;
@@ -185,8 +184,7 @@ namespace llarp::test
 
     llarp::runtime::Task<bool>
     QueueManyToOrQueue(
-        const llarp::RouterID& remote,
-        std::span<const llarp::ILinkMessage* const> msgs) override;
+        const llarp::RouterID& remote, std::span<const llarp::ILinkMessage* const> msgs) override;
 
     llarp::runtime::Task<void>
     QueryHopStats(

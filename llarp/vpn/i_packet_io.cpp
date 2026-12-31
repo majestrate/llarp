@@ -11,6 +11,23 @@ namespace llarp::vpn
   }
 
   void
+  I_Packet_IO::Start()
+  {}
+
+  runtime::Task<bool>
+  I_Packet_IO::WritePackets(std::span<const std::span<const byte_t>> packets)
+  {
+    bool ok = true;
+    for (const auto& buf : packets)
+    {
+      net::IPPacket pkt;
+      if (not pkt.Load(buf) or not WritePacket(std::move(pkt)))
+        ok = false;
+    }
+    co_return ok;
+  }
+
+  void
   I_Packet_IO::Stop()
   {
     std::vector<std::coroutine_handle<>> waiters;

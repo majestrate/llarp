@@ -24,6 +24,13 @@ namespace llarp
     static constexpr size_t MaxSize = MAX_RC_SIZE + 256;
 
     LinkIntroMessage();
+    LinkIntroMessage(const LinkIntroMessage&);
+    LinkIntroMessage(LinkIntroMessage&&) noexcept;
+    LinkIntroMessage&
+    operator=(const LinkIntroMessage&);
+    LinkIntroMessage&
+    operator=(LinkIntroMessage&&) noexcept;
+    ~LinkIntroMessage() override;
 
     RouterContact rc;
     KeyExchangeNonce N;
@@ -31,7 +38,7 @@ namespace llarp
     uint64_t P;
 
     runtime::Task<bool>
-    HandleMessage(AbstractRouter* router) const override;
+    HandleMessage(AbstractRouter* router) override;
 
     runtime::Task<bool>
     Sign(ILinkEventHandler& events);

@@ -89,6 +89,7 @@ namespace llarp
   RouterContact::Clear()
   {
     addrs.clear();
+    netID = NetID{};
     signature.Zero();
     Zero(nickname);
     enckey.Zero();

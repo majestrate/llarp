@@ -331,16 +331,6 @@ namespace llarp
     virtual bool
     CheckRenegotiateValid(RouterContact newRc, RouterContact oldRC) = 0;
 
-    /// set router's service node whitelist
-    virtual void
-    SetRouterWhitelist(
-        const std::vector<RouterID>& whitelist,
-        const std::vector<RouterID>& greylist,
-        const std::vector<RouterID>& unfundedlist) = 0;
-
-    virtual std::unordered_set<RouterID>
-    GetRouterWhitelist() const = 0;
-
     /// snapshot connected link sessions
     virtual runtime::Task<std::vector<PeerInfo>>
     GetPeers(bool randomize = false) const = 0;
