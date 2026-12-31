@@ -104,4 +104,16 @@ namespace llarp::dns
     return IsValid();
   }
 
+  bool
+  SRVData::operator<(const SRVData& other) const
+  {
+    return toTupleRef() < other.toTupleRef();
+  }
+
+  bool
+  SRVData::operator==(const SRVData& other) const
+  {
+    return toTupleRef() == other.toTupleRef();
+  }
+
 }  // namespace llarp::dns

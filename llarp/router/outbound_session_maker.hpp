@@ -73,10 +73,7 @@ namespace llarp
         runtime::Actor& worker);
 
     void
-    SetOurRouter(RouterID r)
-    {
-      us = std::move(r);
-    }
+    SetOurRouter(RouterID r);
 
     runtime::Actor&
     Actor() noexcept;

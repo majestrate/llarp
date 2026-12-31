@@ -575,4 +575,10 @@ namespace llarp
     co_await m_Actor.invoke(finalize);
   }
 
+  void
+  OutboundSessionMaker::SetOurRouter(RouterID r)
+  {
+    us = std::move(r);
+  }
+
 }  // namespace llarp

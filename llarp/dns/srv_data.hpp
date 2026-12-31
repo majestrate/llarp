@@ -43,16 +43,10 @@ namespace llarp::dns
 
     /// so we can put SRVData in a std::set
     bool
-    operator<(const SRVData& other) const
-    {
-      return toTupleRef() < other.toTupleRef();
-    }
+    operator<(const SRVData& other) const;
 
     bool
-    operator==(const SRVData& other) const
-    {
-      return toTupleRef() == other.toTupleRef();
-    }
+    operator==(const SRVData& other) const;
 
     static SRVData
     fromTuple(SRVTuple tuple);

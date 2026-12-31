@@ -317,4 +317,10 @@ namespace llarp
     });
   }
 
+  size_t
+  RoutePoker::PokedRouteCount() const noexcept
+  {
+    return m_PokedRoutes.size();
+  }
+
 }  // namespace llarp
