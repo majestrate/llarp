@@ -2,6 +2,7 @@
 
 #include <llarp/config/config.hpp>
 #include <llarp/dns/server.hpp>
+#include <llarp/handlers/tun_addr_map.hpp>
 #include <llarp/endpoint_base.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/ip.hpp>
@@ -258,14 +259,7 @@ namespace llarp::handlers
     void
     MarkIPActiveForever(net::ipv6addr_t ip);
 
-    /// maps ip to key
-    std::unordered_map<net::ipv6addr_t, AlignedBuffer<32>> m_IPToAddr;
-    /// maps key to ip
-    std::unordered_map<AlignedBuffer<32>, net::ipv6addr_t> m_AddrToIP;
-
-    /// maps key to true if key is a service node, maps key to false if key is
-    /// a hidden service
-    std::unordered_map<AlignedBuffer<32>, bool> m_SNodes;
+    TunAddressMap m_AddrMap;
 
     /// maps ip address to an exit endpoint, useful when we have multiple exits on a range
     std::unordered_map<net::ipv6addr_t, service::Address> m_ExitIPToExitAddress;
@@ -333,10 +327,6 @@ namespace llarp::handlers
     runtime::Task<void>
     EnsureAndSendPacketAsync(std::variant<service::Address, RouterID> to);
 
-    /// our ip address
-    net::ipv6addr_t m_OurIP;
-    /// our network interface's ipv6 address
-    net::ipv6addr_t m_OurIPv6;
     /// how long to wait for path alignment
     llarp_time_t m_PathAlignmentTimeout;
 
@@ -351,20 +341,9 @@ namespace llarp::handlers
 
     DnsConfig m_DnsConfig;
 
-    /// maps ip address to timestamp last active
-    std::unordered_map<net::ipv6addr_t, llarp_time_t> m_IPActivity;
-
-    /// next ip address to allocate (host byte order)
-    huint128_t m_NextIP;
-    /// highest ip address to allocate
-    net::ipv6addr_t m_MaxIP;
-    /// our ip range we are using
-    llarp::IPRange m_OurRange;
     /// list of strict connect addresses for hooks
     std::vector<SockAddr> m_StrictConnectAddrs;
     std::string m_IfName;
-
-    std::optional<net::ipv6addr_t> m_BaseV6Address;
 
     std::shared_ptr<vpn::NetworkInterface> m_NetIf;
 
@@ -379,9 +358,6 @@ namespace llarp::handlers
     std::optional<net::TrafficPolicy> m_TrafficPolicy;
     /// ranges we advetise as reachable
     std::set<IPRange> m_OwnedRanges;
-
-    /// a file to load / store the ephemeral address map to
-    std::optional<fs::path> m_PersistAddrMapFile;
 
     /// for raw packet dns
     std::shared_ptr<vpn::I_Packet_IO> m_RawDNS;

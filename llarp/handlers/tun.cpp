@@ -406,7 +406,7 @@ namespace llarp::handlers
     m_TrafficPolicy = conf.m_TrafficPolicy;
     m_OwnedRanges = conf.m_OwnedRanges;
 
-    m_BaseV6Address = conf.m_baseV6Address;
+    m_AddrMap.baseV6Address = conf.m_baseV6Address;
 
     if (conf.m_PathAlignmentTimeout)
     {
@@ -430,127 +430,22 @@ namespace llarp::handlers
       m_IfName = *maybe;
     }
 
-    m_OurRange = conf.m_ifaddr;
-    if (!m_OurRange.addr.n)
+    m_AddrMap.ourRange = conf.m_ifaddr;
+    if (!m_AddrMap.ourRange.addr.n)
     {
       const auto maybe = m_router->Net().FindFreeRange();
       if (not maybe.has_value())
       {
         throw std::runtime_error("cannot find free address range");
       }
-      m_OurRange = *maybe;
+      m_AddrMap.ourRange = *maybe;
     }
 
-    m_OurIP = m_OurRange.addr;
+    m_AddrMap.ourIP = m_AddrMap.ourRange.addr;
     m_UseV6 = false;
 
-    m_PersistAddrMapFile = conf.m_AddrMapPersistFile;
-    if (m_PersistAddrMapFile)
-    {
-      const auto& file = *m_PersistAddrMapFile;
-      if (fs::exists(file))
-      {
-        bool shouldLoadFile = true;
-        {
-          constexpr auto LastModifiedWindow = 1min;
-          const auto lastmodified = fs::last_write_time(file);
-          const auto now = decltype(lastmodified)::clock::now();
-          if (now < lastmodified or now - lastmodified > LastModifiedWindow)
-          {
-            shouldLoadFile = false;
-          }
-        }
-        std::vector<char> data;
-        if (auto maybe = util::OpenFileStream<fs::ifstream>(file, std::ios_base::binary);
-            maybe and shouldLoadFile)
-        {
-          log::info(logcat, "{} loading address map file from {}", Name(), file);
-          maybe->seekg(0, std::ios_base::end);
-          const size_t len = maybe->tellg();
-          maybe->seekg(0, std::ios_base::beg);
-          data.resize(len);
-          log::info(logcat, "{} reading {} bytes", Name(), len);
-          maybe->read(data.data(), data.size());
-        }
-        else
-        {
-          if (shouldLoadFile)
-          {
-            log::info(
-                logcat, "{} address map file {} does not exist, so we won't load it", Name(), file);
-          }
-          else
-            log::info(logcat, "{} address map file {} not loaded because it's stale", Name(), file);
-        }
-        if (not data.empty())
-        {
-          std::string_view bdata{data.data(), data.size()};
-          log::debug(logcat, "{} parsing address map data: {}", Name(), bdata);
-          const auto parsed = llarp::bt_deserialize<llarp::bt_dict>(llarp::to_const_span(bdata));
-          for (const auto& [key, value] : parsed)
-          {
-            net::ipv6addr_t ip{};
-            if (not ip.FromString(key))
-            {
-              log::warning(logcat, "{} malformed IP in addr map data: {}", Name(), key);
-              continue;
-            }
-            if (m_OurIP == ip)
-              continue;
-            if (not m_OurRange.Contains(ip))
-            {
-              log::warning(logcat, "{} out of range IP in addr map data: {}", Name(), ip);
-              continue;
-            }
-            EndpointBase::AddressVariant_t addr;
-
-            if (const auto* str = std::get_if<std::string>(&value))
-            {
-              if (auto maybe = service::ParseAddress(*str))
-              {
-                addr = *maybe;
-              }
-              else
-              {
-                log::warning(logcat, "{} invalid address in addr map: {}", Name(), *str);
-                continue;
-              }
-            }
-            else
-            {
-              log::warning(logcat, "{} invalid first entry in addr map, not a string", Name());
-              continue;
-            }
-            if (const auto* loki = std::get_if<service::Address>(&addr))
-            {
-              m_IPToAddr.emplace(ip, loki->as_array());
-              m_AddrToIP.emplace(loki->as_array(), ip);
-              m_SNodes[loki->as_array()] = false;
-              log::info(logcat, "{} remapped {} to {}", Name(), ip, *loki);
-            }
-            if (const auto* snode = std::get_if<RouterID>(&addr))
-            {
-              m_IPToAddr.emplace(ip, snode->as_array());
-              m_AddrToIP.emplace(snode->as_array(), ip);
-              m_SNodes[snode->as_array()] = true;
-              log::info(logcat, "{} remapped {} to {}", Name(), ip, *snode);
-            }
-            if (m_NextIP < net::ToHost(ip))
-              m_NextIP = net::ToHost(ip);
-            // make sure we dont unmap this guy
-            MarkIPActive(ip);
-          }
-        }
-      }
-      else
-      {
-        log::info(
-            logcat,
-            "{} skipping loading addr map at {} as it does not currently exist",
-            Name(),
-            file);
-      }
-    }
+    m_AddrMap.persistFile = conf.m_AddrMapPersistFile;
+    m_AddrMap.LoadFromDisk(m_Endpoint->Now(), Name());
 
     return m_Endpoint->BaseConfigure(conf, dnsConf);
   }
@@ -558,7 +453,7 @@ namespace llarp::handlers
   bool
   TunEndpoint::HasLocalIP(const net::ipv6addr_t& ip) const
   {
-    return m_IPToAddr.find(ip) != m_IPToAddr.end();
+    return m_AddrMap.HasLocalIP(ip);
   }
 
   void
@@ -621,13 +516,7 @@ namespace llarp::handlers
   std::optional<std::variant<service::Address, RouterID>>
   TunEndpoint::ObtainAddrForIP(net::ipv6addr_t ip) const
   {
-    auto itr = m_IPToAddr.find(ip);
-    if (itr == m_IPToAddr.end())
-      return std::nullopt;
-    if (m_SNodes.at(itr->second))
-      return RouterID{itr->second};
-    else
-      return service::Address{itr->second};
+    return m_AddrMap.ObtainAddrForIP(ip);
   }
 
   runtime::Task<std::optional<dns::Message>>
@@ -1020,7 +909,7 @@ namespace llarp::handlers
         if (auto maybe = dns::DecodePTR(msg.questions[0].qname))
         {
           auto ip = net::ToNet(*maybe);
-          return m_OurRange.Contains(ip) or ip == m_OurIPv6;
+          return m_AddrMap.ourRange.Contains(ip) or ip == m_AddrMap.ourIPv6;
         }
         return false;
       }
@@ -1038,18 +927,8 @@ namespace llarp::handlers
   bool
   TunEndpoint::MapAddress(const service::Address& addr, net::ipv6addr_t ip, bool SNode)
   {
-    auto itr = m_IPToAddr.find(ip);
-    if (itr != m_IPToAddr.end())
-    {
-      log::warning(logcat, "{} already mapped to {}", ip, service::Address(itr->second).ToString());
+    if (not m_AddrMap.MapAddress(addr, ip, SNode, m_Endpoint->Now(), Name()))
       return false;
-    }
-    log::info(logcat, "{} map {} to {}", Name(), addr.ToString(), ip);
-
-    m_IPToAddr[ip] = addr.as_array();
-    m_AddrToIP[addr.as_array()] = ip;
-    m_SNodes[addr.as_array()] = SNode;
-    MarkIPActiveForever(ip);
     MarkAddressOutbound(addr);
     return true;
   }
@@ -1142,10 +1021,10 @@ namespace llarp::handlers
   bool
   TunEndpoint::SetupTun()
   {
-    m_NextIP = net::ToHost(m_OurIP);
-    m_MaxIP = m_OurRange.HighestAddr();
-    log::info(logcat, "{} set {} to have address {}", Name(), m_IfName, m_OurIP);
-    log::info(logcat, "{} allocated up to {} on range {}", Name(), m_MaxIP, m_OurRange);
+    m_AddrMap.InitAllocator();
+    log::info(logcat, "{} set {} to have address {}", Name(), m_IfName, m_AddrMap.ourIP);
+    log::info(
+        logcat, "{} allocated up to {} on range {}", Name(), m_AddrMap.maxIP, m_AddrMap.ourRange);
 
     const service::Address ourAddr = m_Endpoint->GetIdentity().pub.Addr();
 
@@ -1155,12 +1034,12 @@ namespace llarp::handlers
     }
 
     vpn::InterfaceInfo info;
-    info.addrs.emplace_back(m_OurRange);
+    info.addrs.emplace_back(m_AddrMap.ourRange);
 
-    if (m_BaseV6Address)
+    if (m_AddrMap.baseV6Address)
     {
-      IPRange v6range = m_OurRange;
-      v6range.addr = (*m_BaseV6Address) | m_OurRange.addr;
+      IPRange v6range = m_AddrMap.ourRange;
+      v6range.addr = (*m_AddrMap.baseV6Address) | m_AddrMap.ourRange.addr;
       log::info(logcat, "{} using v6 range: {}", Name(), v6range);
       info.addrs.emplace_back(v6range, AF_INET6);
     }
@@ -1188,17 +1067,17 @@ namespace llarp::handlers
         m_PacketRouter,
         weak_from_this()));
 
-    m_OurIPv6 = net::ipv6addr_t::from_host(
+    m_AddrMap.ourIPv6 = net::ipv6addr_t::from_host(
         llarp::uint128_t{
-            0xfd2e'6c6f'6b69'0000, net::ToHost(llarp::net::TruncateV6(m_OurRange.addr)).h});
+            0xfd2e'6c6f'6b69'0000, net::ToHost(llarp::net::TruncateV6(m_AddrMap.ourRange.addr)).h});
 
     if (auto maybe = m_router->Net().GetInterfaceIPv6Address(m_IfName))
     {
-      m_OurIPv6 = *maybe;
-      log::info(logcat, "{} has ipv6 address {}", Name(), m_OurIPv6);
+      m_AddrMap.ourIPv6 = *maybe;
+      log::info(logcat, "{} has ipv6 address {}", Name(), m_AddrMap.ourIPv6);
     }
 
-    if (not MapAddress(ourAddr, m_OurIPv6, false))
+    if (not MapAddress(ourAddr, m_AddrMap.ourIPv6, false))
       return false;
 
     log::info(logcat, "{} setting up dns...", Name());
@@ -1211,8 +1090,8 @@ namespace llarp::handlers
   TunEndpoint::NotifyParams() const
   {
     auto env = m_Endpoint->BaseNotifyParams();
-    env.emplace("IP_ADDR", m_OurIP.ToString());
-    env.emplace("IF_ADDR", m_OurRange.ToString());
+    env.emplace("IP_ADDR", m_AddrMap.ourIP.ToString());
+    env.emplace("IF_ADDR", m_AddrMap.ourRange.ToString());
     env.emplace("IF_NAME", m_IfName);
     std::string strictConnect;
     for (const auto& addr : m_StrictConnectAddrs)
@@ -1243,26 +1122,7 @@ namespace llarp::handlers
     if (m_RawDNS)
       m_RawDNS->Stop();
     // save address map if applicable
-    if (m_PersistAddrMapFile and not platform::is_android)
-    {
-      const auto& file = *m_PersistAddrMapFile;
-      log::info(logcat, "{} saving address map to {}", Name(), file);
-      if (auto maybe = util::OpenFileStream<fs::ofstream>(file, std::ios_base::binary))
-      {
-        std::map<std::string, std::string> addrmap;
-        for (const auto& [ip, addr] : m_IPToAddr)
-        {
-          if (not m_SNodes.at(addr))
-          {
-            const service::Address a{addr};
-            if (HasInboundConvo(a))
-              addrmap[ip.ToString()] = a.ToString();
-          }
-        }
-        const auto data = llarp::bt_serialize(addrmap);
-        maybe->write(data.data(), data.size());
-      }
-    }
+    m_AddrMap.SaveToDisk(Name(), [this](const service::Address& a) { return HasInboundConvo(a); });
     if (m_DNS)
       m_DNS->Stop();
     return m_Endpoint->BaseStop();
@@ -1326,8 +1186,8 @@ namespace llarp::handlers
     {
       dst = net::ExpandV4(net::TruncateV6(dst));
     }
-    auto itr = m_IPToAddr.find(dst);
-    if (itr == m_IPToAddr.end())
+    auto itr = m_AddrMap.ipToAddr.find(dst);
+    if (itr == m_AddrMap.ipToAddr.end())
     {
       service::Address addr{};
 
@@ -1363,7 +1223,7 @@ namespace llarp::handlers
     }
     std::variant<service::Address, RouterID> to;
     service::ProtocolType type;
-    if (m_SNodes.at(itr->second))
+    if (m_AddrMap.IsSNode(itr->second))
     {
       to = RouterID{itr->second};
       type = service::ProtocolType::TrafficV4;
@@ -1371,7 +1231,7 @@ namespace llarp::handlers
     else
     {
       to = service::Address{itr->second};
-      type = m_Endpoint->Exit().enabled and src != m_OurIP and src != m_OurIPv6
+      type = m_Endpoint->Exit().enabled and src != m_AddrMap.ourIP and src != m_AddrMap.ourIPv6
           ? service::ProtocolType::Exit
           : pkt.ServiceProtocol();
     }
@@ -1618,7 +1478,7 @@ namespace llarp::handlers
       else
       {
         // non exit traffic on exit
-        dst = m_OurIP;
+        dst = m_AddrMap.ourIP;
       }
     }
     else if (t == service::ProtocolType::Exit)
@@ -1626,12 +1486,12 @@ namespace llarp::handlers
       // client side exit traffic from exit
       if (pkt.IsV4())
       {
-        dst = m_OurIP;
+        dst = m_AddrMap.ourIP;
         src = pkt.src4to6();
       }
       else if (pkt.IsV6())
       {
-        dst = m_OurIPv6;
+        dst = m_AddrMap.ourIPv6;
         src = pkt.srcv6();
       }
       // find what exit we think this should be for
@@ -1655,7 +1515,7 @@ namespace llarp::handlers
     {
       // snapp traffic
       src = ObtainIPForAddr(addr);
-      dst = m_OurIP;
+      dst = m_AddrMap.ourIP;
     }
     WriteIPPacket(std::move(pkt), src, dst, seqno);
     return true;
@@ -1704,114 +1564,31 @@ namespace llarp::handlers
   net::ipv6addr_t
   TunEndpoint::GetIfAddr() const
   {
-    return m_OurIP;
+    return m_AddrMap.ourIP;
   }
 
   net::ipv6addr_t
   TunEndpoint::ObtainIPForAddr(std::variant<service::Address, RouterID> addr)
   {
-    llarp_time_t now = m_Endpoint->Now();
-    net::ipv6addr_t nextIP = {0};
-    AlignedBuffer<32> ident{};
-    bool snode = false;
-
-    var::visit([&ident](auto&& val) { std::ranges::copy(val, ident.data()); }, addr);
-
-    if (std::get_if<RouterID>(&addr))
-    {
-      snode = true;
-    }
-
-    {
-      // previously allocated address
-      auto itr = m_AddrToIP.find(ident);
-      if (itr != m_AddrToIP.end())
-      {
-        // mark ip active
-        MarkIPActive(itr->second);
-        return itr->second;
-      }
-    }
-    // allocate new address
-    if (m_NextIP < net::ToHost(m_MaxIP))
-    {
-      do
-      {
-        nextIP = net::ToNet(++m_NextIP);
-      } while (m_IPToAddr.find(nextIP) != m_IPToAddr.end() && m_NextIP < net::ToHost(m_MaxIP));
-      if (net::ToHost(nextIP) < net::ToHost(m_MaxIP))
-      {
-        m_AddrToIP[ident] = nextIP;
-        m_IPToAddr[nextIP] = ident;
-        m_SNodes[ident] = snode;
-        var::visit(
-            [&](auto&& remote) { log::info(logcat, "{} mapped {} to {}", Name(), remote, nextIP); },
-            addr);
-        MarkIPActive(nextIP);
-        return nextIP;
-      }
-    }
-
-    // we are full
-    // expire least active ip
-    // TODO: prevent DoS
-    bool found = false;
-    net::ipv6addr_t oldest_ip{};
-    llarp_time_t oldest_age = 0s;
-
-    // find oldest entry
-    for (const auto& [ip, last_active] : m_IPActivity)
-    {
-      if (last_active <= now)
-      {
-        const auto age = now - last_active;
-        if (not found || age > oldest_age)
-        {
-          found = true;
-          oldest_ip = ip;
-          oldest_age = age;
-        }
-      }
-    }
-    if (not found)
-    {
-      log::warning(logcat, "{} IP pool exhausted with no evictable entries", Name());
-      return net::ipv6addr_t{};
-    }
-    // remap address
-    if (auto old_itr = m_IPToAddr.find(oldest_ip); old_itr != m_IPToAddr.end())
-    {
-      m_AddrToIP.erase(old_itr->second);
-      m_SNodes.erase(old_itr->second);
-    }
-    m_IPToAddr[oldest_ip] = ident;
-    m_AddrToIP[ident] = oldest_ip;
-    m_SNodes[ident] = snode;
-    nextIP = oldest_ip;
-
-    // mark ip active
-    m_IPActivity[nextIP] = std::max(m_IPActivity[nextIP], now);
-
-    return nextIP;
+    return m_AddrMap.ObtainIPForAddr(addr, m_Endpoint->Now(), Name());
   }
 
   bool
   TunEndpoint::HasRemoteForIP(net::ipv6addr_t ip) const
   {
-    return m_IPToAddr.find(ip) != m_IPToAddr.end();
+    return m_AddrMap.HasRemoteForIP(ip);
   }
 
   void
   TunEndpoint::MarkIPActive(net::ipv6addr_t ip)
   {
-    log::debug(logcat, "{} address {} is active", Name(), ip);
-    m_IPActivity[ip] = std::max(m_Endpoint->Now(), m_IPActivity[ip]);
+    m_AddrMap.MarkIPActive(ip, m_Endpoint->Now(), Name());
   }
 
   void
   TunEndpoint::MarkIPActiveForever(net::ipv6addr_t ip)
   {
-    m_IPActivity[ip] = llarp_time_t::max();
+    m_AddrMap.MarkIPActiveForever(ip);
   }
 
   TunEndpoint::~TunEndpoint() = default;
@@ -1883,7 +1660,7 @@ namespace llarp::handlers
   bool
   TunEndpoint::HasAddress(const AlignedBuffer<32>& addr) const
   {
-    return m_AddrToIP.find(addr) != m_AddrToIP.end();
+    return m_AddrMap.HasAddress(addr);
   }
 
 }  // namespace llarp::handlers

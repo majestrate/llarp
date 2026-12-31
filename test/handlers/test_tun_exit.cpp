@@ -432,7 +432,7 @@ namespace
     bool
     has_snode_entry(const llarp::AlignedBuffer<32>& key) const
     {
-      return m_SNodes.find(key) != m_SNodes.end();
+      return m_AddrMap.snodes.find(key) != m_AddrMap.snodes.end();
     }
 
     bool
