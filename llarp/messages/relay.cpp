@@ -22,7 +22,7 @@ namespace llarp
     {
       if (version >= RELAY_VERSION_ECN)
       {
-        ::randombytes(Y.data(), TUNNEL_NONCE_TRAILING_OFFSET);
+        Randomize(std::span<byte_t>{Y}.first(TUNNEL_NONCE_TRAILING_OFFSET));
         ZeroTrailingNonceBytes(Y);
       }
       else
@@ -219,6 +219,12 @@ namespace llarp
     return priority;
   }
 
+  byte_t
+  RelayUpstreamMessage::Flags() const noexcept
+  {
+    return ExtractTunnelNonceFlags(Y, version);
+  }
+
   const char*
   RelayDownstreamMessage::Name() const
   {
@@ -229,6 +235,12 @@ namespace llarp
   RelayDownstreamMessage::Priority() const
   {
     return 0;
+  }
+
+  byte_t
+  RelayDownstreamMessage::Flags() const noexcept
+  {
+    return ExtractTunnelNonceFlags(Y, version);
   }
 
   void

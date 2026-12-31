@@ -20,6 +20,7 @@ add_library(lokinet-util
   encoding/bt_value_producer.cpp
   encoding/hex.cpp
   path/path_types.cpp
+  util/aligned.cpp
   util/buffer.cpp
   util/fd.cpp
   util/file.cpp

@@ -212,6 +212,9 @@ namespace llarp
     Name() const override;
     uint16_t
     Priority() const override;
+
+    byte_t
+    Flags() const noexcept;
   };
 
   struct RelayDownstreamMessage : public ILinkMessage
@@ -239,6 +242,9 @@ namespace llarp
 
     uint16_t
     Priority() const override;
+
+    byte_t
+    Flags() const noexcept;
   };
 
   void

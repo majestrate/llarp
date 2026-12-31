@@ -12,6 +12,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstring>
+#include <span>
 #include <tuple>
 #include <type_traits>
 
@@ -89,6 +90,9 @@ namespace llarp
     if constexpr (std::is_same_v<T, service::ConvoTag>)
       t.data()[0] = 0xfc;
   }
+
+  void
+  Randomize(std::span<byte_t> buf);
 
   template <typename T>
     requires is_aligned_buffer<T> or is_std_array<T>
