@@ -15,8 +15,7 @@ namespace llarp::service
 {
   IServiceLookup::IServiceLookup(
       ILookupHolder* p, runtime::Actor& actor, uint64_t tx, std::string n, llarp_time_t timeout)
-      : m_parent(p)
-      , txid(tx)
+      : txid(tx)
       , name(std::move(n))
       , m_Actor{actor}
       , m_created{time_now_ms()}

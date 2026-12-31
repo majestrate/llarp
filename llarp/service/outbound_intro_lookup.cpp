@@ -16,7 +16,7 @@ namespace llarp::service
 
   void
   OutboundIntroLookup::Update(
-      Endpoint* endpoint,
+      Endpoint& endpoint,
       const dht::Key_t& location,
       const Address& addr,
       llarp_time_t now,
@@ -31,19 +31,19 @@ namespace llarp::service
     lastUpdateAt = now;
     // Use the parent endpoint's paths because outbound context does not implement
     // path::PathSet::HandleGotIntroMessage.
-    const auto paths = GetManyPathsWithUniqueEndpoints(&endpoint->Paths(), 2, location);
+    const auto paths = GetManyPathsWithUniqueEndpoints(&endpoint.Paths(), 2, location);
     uint64_t relayOrder = 0;
-    auto& epActor = endpoint->actor();
-    auto epRef = endpoint->GetSelf();
+    auto& epActor = endpoint.actor();
+    auto epRef = endpoint.GetSelf();
     for (const auto& path : paths)
     {
       auto* job = new HiddenServiceAddressLookup(
-          endpoint,
+          &endpoint,
           location,
           PubKey{addr.as_array()},
           path->Endpoint(),
           relayOrder,
-          endpoint->GenTXID(),
+          endpoint.GenTXID(),
           (UpdateInterval / 2) + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
       ++relayOrder;
       updating = true;
@@ -52,13 +52,13 @@ namespace llarp::service
           [this,
            self = std::move(self),
            ep = epRef,
-           endpoint,
+           &endpoint,
            &epActor,
            lookup = job,
            p = path,
            cb = onResult]() mutable -> runtime::Task<void> {
             (void)ep;
-            auto res = co_await lookup->Run(std::move(p), endpoint->Router());
+            auto res = co_await lookup->Run(std::move(p), endpoint.Router());
             co_await epActor.invoke([this, &res, &cb]() {
               if (not res)
               {

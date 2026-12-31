@@ -31,7 +31,7 @@ namespace llarp::service
 
     void
     Update(
-        Endpoint* endpoint,
+        Endpoint& endpoint,
         const dht::Key_t& location,
         const Address& addr,
         llarp_time_t now,

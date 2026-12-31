@@ -108,7 +108,6 @@ namespace llarp::service
     runtime::Task<bool>
     SendRequestViaPath(path::Path_ptr p, AbstractRouter* r);
 
-    ILookupHolder* m_parent;
     uint64_t txid;
     const std::string name;
     RouterID endpoint;

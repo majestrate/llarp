@@ -72,7 +72,7 @@ namespace llarp::service
 
   runtime::Task<AuthResult>
   OutboundHandshake::AsyncSendAuth(
-      Endpoint* endpoint, const Address& remoteAddr, const GenIntroFn& genIntro)
+      Endpoint& endpoint, const Address& remoteAddr, const GenIntroFn& genIntro)
   {
     auto completedResult = [this]() -> AuthResult {
       if (authResult)
@@ -88,7 +88,7 @@ namespace llarp::service
 
     if (authState == AuthState::None)
     {
-      const auto maybe = endpoint->MaybeGetAuthInfoForEndpoint(remoteAddr);
+      const auto maybe = endpoint.MaybeGetAuthInfoForEndpoint(remoteAddr);
       if (not maybe)
         co_return AuthResult{.code = AuthResultCode::eAuthAccepted, .reason = "no auth needed"};
       if (generatedIntro)
@@ -114,8 +114,8 @@ namespace llarp::service
   OutboundHandshake::AsyncGenIntro(
       std::span<const byte_t> payload,
       ProtocolType t,
-      Endpoint* endpoint,
-      IDataHandler* dataHandler,
+      Endpoint& endpoint,
+      IDataHandler& dataHandler,
       const ServiceInfo& remoteIdent,
       const IntroSet& currentIntroSet,
       const Introduction& remoteIntro,
@@ -149,12 +149,12 @@ namespace llarp::service
     auto frame = std::make_shared<ProtocolFrame>();
     frame->Clear();
     auto ex = std::make_shared<AsyncKeyExchange>(
-        endpoint->Loop(),
+        endpoint.Loop(),
         remoteIdent,
-        endpoint->GetIdentity(),
+        endpoint.GetIdentity(),
         currentIntroSet.sntrupKey,
         remoteIntro,
-        dataHandler,
+        &dataHandler,
         convoTag,
         t);
 
@@ -166,16 +166,16 @@ namespace llarp::service
     if (t == ProtocolType::Auth)
       authState = AuthState::Pending;
     // ensure we have a sender put for this convo tag
-    dataHandler->PutSenderFor(convoTag, currentIntroSet.addressKeys, false);
+    dataHandler.PutSenderFor(convoTag, currentIntroSet.addressKeys, false);
 
-    auto& epActor = endpoint->actor();
-    auto epRef = endpoint->GetSelf();
+    auto& epActor = endpoint.actor();
+    auto epRef = endpoint.GetSelf();
     const auto latency = remoteIntro.latency;
     epActor.dispatch(
         [this,
          self = std::move(selfRef),
          ep = std::move(epRef),
-         endpoint,
+         &endpoint,
          &epActor,
          p = std::move(path),
          keyex = std::move(ex),
@@ -185,9 +185,9 @@ namespace llarp::service
          send = std::move(sendFrame)]() mutable -> runtime::Task<void> {
           (void)ep;
           (void)self;
-          auto encrypted = co_await keyex->EncryptAsync(endpoint->Router(), std::move(f));
+          auto encrypted = co_await keyex->EncryptAsync(endpoint.Router(), std::move(f));
           co_await epActor.invoke(
-              [this, &encrypted, &p, &proto, &epActor, &send, endpoint, latency]()
+              [this, &encrypted, &p, &proto, &epActor, &send, &endpoint, latency]()
                   -> runtime::Task<void> {
                 if (not encrypted or not send(std::move(encrypted), p))
                 {
@@ -199,7 +199,7 @@ namespace llarp::service
                             .reason = "failed to send auth intro"});
                   co_return;
                 }
-                co_await endpoint->Loop()->sleep(latency, epActor);
+                co_await endpoint.Loop()->sleep(latency, epActor);
                 if (not epActor.on_actor())
                   co_return;
                 sentIntro = true;

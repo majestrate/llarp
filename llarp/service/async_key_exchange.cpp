@@ -23,12 +23,12 @@ namespace llarp::service
       const ConvoTag& t,
       ProtocolType proto)
       : loop(std::move(l))
-      , m_remote(std::move(r))
-      , m_LocalIdentity(localident)
       , introPubKey(introsetPubKey)
       , remoteIntro(remote)
       , handler(h)
       , tag(t)
+      , m_remote(std::move(r))
+      , m_LocalIdentity(localident)
   {
     msg.proto = proto;
   }

@@ -317,8 +317,8 @@ namespace llarp::service
     m_Handshake.AsyncGenIntro(
         payload,
         t,
-        &m_Endpoint,
-        &m_DataHandler,
+        m_Endpoint,
+        m_DataHandler,
         remoteIdent,
         m_Intros.currentIntroSet,
         remoteIntro,
@@ -353,7 +353,7 @@ namespace llarp::service
   OutboundContext::AsyncSendAuth()
   {
     co_return co_await m_Handshake.AsyncSendAuth(
-        &m_Endpoint, remoteIdent.Addr(), [this](std::span<const byte_t> data, ProtocolType proto) {
+        m_Endpoint, remoteIdent.Addr(), [this](std::span<const byte_t> data, ProtocolType proto) {
           AsyncGenIntro(data, proto);
         });
   }
@@ -368,7 +368,7 @@ namespace llarp::service
   OutboundContext::UpdateIntroSet()
   {
     m_IntroLookup.Update(
-        &m_Endpoint,
+        m_Endpoint,
         location,
         addr,
         m_Paths.Now(),

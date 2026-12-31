@@ -16,8 +16,6 @@ namespace llarp::service
   {
     EventLoop_ptr loop;
     SharedSecret sharedKey;
-    ServiceInfo m_remote;
-    const Identity& m_LocalIdentity;
     ProtocolMessage msg;
     Introduction intro;
     const PQPubKey introPubKey;
@@ -39,6 +37,10 @@ namespace llarp::service
     /// on the event loop, and return the encrypted frame (or nullptr on failure).
     runtime::Task<std::shared_ptr<ProtocolFrame>>
     EncryptAsync(AbstractRouter* router, std::shared_ptr<ProtocolFrame> frame);
+
+   private:
+    ServiceInfo m_remote;
+    const Identity& m_LocalIdentity;
   };
 
 }  // namespace llarp::service

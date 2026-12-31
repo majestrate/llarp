@@ -66,14 +66,14 @@ namespace llarp::service
     FailPendingAuth(AuthResult result);
 
     runtime::Task<AuthResult>
-    AsyncSendAuth(Endpoint* endpoint, const Address& remoteAddr, const GenIntroFn& genIntro);
+    AsyncSendAuth(Endpoint& endpoint, const Address& remoteAddr, const GenIntroFn& genIntro);
 
     void
     AsyncGenIntro(
         std::span<const byte_t> payload,
         ProtocolType t,
-        Endpoint* endpoint,
-        IDataHandler* dataHandler,
+        Endpoint& endpoint,
+        IDataHandler& dataHandler,
         const ServiceInfo& remoteIdent,
         const IntroSet& currentIntroSet,
         const Introduction& remoteIntro,
