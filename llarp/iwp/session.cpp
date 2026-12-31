@@ -371,7 +371,19 @@ namespace llarp::iwp
     }
     if (m_SentClosed.test_and_set())
       co_return;
-    co_await EncryptAndSend(close_msg);
+    try
+    {
+      co_await EncryptAndSend(close_msg);
+    }
+    catch (const std::exception& e)
+    {
+      log::debug(
+          logcat,
+          "{} ignoring close send error to {} during shutdown: {}",
+          m_Parent.PrintableName(),
+          m_RemoteAddr,
+          e.what());
+    }
 
     log::info(logcat, "{} closing connection to {}", m_Parent.PrintableName(), m_RemoteAddr);
   }
@@ -1108,7 +1120,7 @@ namespace llarp::iwp
     const bool ok = co_await worker.invoke(linkActor, [self, &pkt, &key, now]() {
       return self->DecryptMessageInPlace(pkt, key, now);
     });
-    if (not linkActor.on_actor())
+    if (not linkActor.on_actor() or m_State == State::Closed)
       co_return false;
     if (not ok)
     {
@@ -1203,7 +1215,7 @@ namespace llarp::iwp
             return IntroCryptoStatus::BadDH;
           return IntroCryptoStatus::Ok;
         });
-    if (not linkActor.on_actor())
+    if (not linkActor.on_actor() or m_State == State::Closed)
       co_return false;
     if (cryptoStatus == IntroCryptoStatus::BadSig)
     {
@@ -1236,7 +1248,7 @@ namespace llarp::iwp
     std::ranges::copy(token, reply.data() + PacketOverhead);
     m_LastRX = m_Parent.Now();
     co_await EncryptAndSend(reply);
-    if (not co_await TryScheduleOnActor(linkActor))
+    if (not co_await TryScheduleOnActor(linkActor) or m_State == State::Closed)
       co_return false;
     log::debug(logcat, "sent intro ack to {}", m_RemoteAddr);
     m_State = State::Introduction;
@@ -1266,7 +1278,7 @@ namespace llarp::iwp
     const bool ok = co_await worker.invoke(linkActor, [self, &pkt, &key, now]() {
       return self->DecryptMessageInPlace(pkt, key, now);
     });
-    if (not linkActor.on_actor())
+    if (not linkActor.on_actor() or m_State == State::Closed)
       co_return false;
     if (not ok)
     {
@@ -1280,7 +1292,7 @@ namespace llarp::iwp
     // random nounce
     CryptoManager::instance()->randbytes(reply.data() + HMACSIZE, TUNNONCESIZE);
     co_await EncryptAndSend(reply);
-    if (not co_await TryScheduleOnActor(linkActor))
+    if (not co_await TryScheduleOnActor(linkActor) or m_State == State::Closed)
       co_return false;
     log::debug(logcat, "sent session request to {}", m_RemoteAddr);
     m_State = State::LinkIntro;

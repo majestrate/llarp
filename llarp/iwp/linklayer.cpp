@@ -421,13 +421,10 @@ namespace llarp::iwp
           const bool ok = co_await session_ref->Recv_LL(std::move(pkt));
           if (not ownActor.on_actor())
             co_return;
-          // Invalidate the batch-local cache across suspension: the session may have
+          // Invalidate the batch-local cache across suspension: any session may have
           // closed or been replaced in m_Pending/m_AuthedAddrs while suspended.
-          if (has_last and last_session.get() == iwp_ptr)
-          {
-            has_last = false;
-            last_session.reset();
-          }
+          has_last = false;
+          last_session.reset();
           if (ok)
           {
             if (iwp_ptr != last_touched)
@@ -498,10 +495,9 @@ namespace llarp::iwp
     if (not ownActor.running())
       return;
     m_PlaintextDirty.store(true, std::memory_order_seq_cst);
-    if (m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
-      return;
     const bool need_defer = ownActor.on_actor();
-    ownActor.dispatch([this, need_defer] { return RunScheduledWakeup(need_defer); });
+    ownActor.dispatch_once(
+        m_PlaintextScheduled, [this, need_defer] { return RunScheduledWakeup(need_defer); });
   }
 
   runtime::Task<void>
@@ -522,10 +518,9 @@ namespace llarp::iwp
         break;
     }
     m_PlaintextScheduled.store(false, std::memory_order_seq_cst);
-    if (m_PlaintextDirty.load(std::memory_order_seq_cst) and ownActor.running()
-        and not m_PlaintextScheduled.exchange(true, std::memory_order_seq_cst))
+    if (m_PlaintextDirty.load(std::memory_order_seq_cst))
     {
-      ownActor.dispatch([this] { return RunScheduledWakeup(true); });
+      ownActor.dispatch_once(m_PlaintextScheduled, [this] { return RunScheduledWakeup(true); });
     }
   }
 
@@ -543,13 +538,20 @@ namespace llarp::iwp
     if (ownActor.on_actor())
     {
       m_CollectHash.emplace(std::move(s));
-      if (ownActor.running() and not m_HashingScheduled.exchange(true, std::memory_order_acq_rel))
-        ownActor.dispatch([this] { return FlushHashing(); });
+      ownActor.dispatch_once(m_HashingScheduled, [this] { return FlushHashing(); });
       return;
     }
     if (not ownActor.running())
       return;
-    ownActor.dispatch([this, s = std::move(s)]() mutable { return EnqueueHashing(std::move(s)); });
+    try
+    {
+      ownActor.dispatch(
+          [this, s = std::move(s)]() mutable { return EnqueueHashing(std::move(s)); });
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      return;
+    }
   }
 
   runtime::Task<void>
@@ -702,13 +704,10 @@ namespace llarp::iwp
     if (not ownActor.running())
       return;
     m_Crypto.dirty.store(true, std::memory_order_release);
-    if (not m_Crypto.flushScheduled.exchange(true, std::memory_order_seq_cst))
-    {
-      ownActor.dispatch([weak = weak_from_this()]() {
-        if (auto self = weak.lock())
-          self->FlushOrderedCrypto();
-      });
-    }
+    ownActor.dispatch_once(m_Crypto.flushScheduled, [weak = weak_from_this()]() {
+      if (auto self = weak.lock())
+        self->FlushOrderedCrypto();
+    });
   }
 
   void

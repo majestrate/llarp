@@ -48,12 +48,14 @@ namespace llarp::iwp
     }
     if (not session->m_DeferredDrainScheduled.exchange(true, std::memory_order_seq_cst))
     {
-      loop->spawn(DrainDeferredTXAsync(std::move(session), loop));
+      auto linkWeak = session->m_Parent.weak_from_this();
+      loop->spawn(DrainDeferredTXAsync(std::move(session), std::move(linkWeak), loop));
     }
   }
 
   runtime::Task<void>
-  EncryptWorker::DrainDeferredTXAsync(std::shared_ptr<Session> session, EventLoop_ptr loop)
+  EncryptWorker::DrainDeferredTXAsync(
+      std::shared_ptr<Session> session, std::weak_ptr<LinkLayer> linkWeak, EventLoop_ptr loop)
   {
     // EventLoop::spawn runs synchronously up to the first suspension on the caller thread;
     // always hop onto the event loop thread before draining or touching m_udp so deferred
@@ -63,7 +65,8 @@ namespace llarp::iwp
     {
       while (auto maybe = session->m_DeferredTX.tryPopFront())
       {
-        if (not loop->running())
+        auto link = linkWeak.lock();
+        if (not loop->running() or not link)
         {
           session->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
           session->m_Stats.totalDroppedTXPackets.fetch_add(

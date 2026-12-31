@@ -597,6 +597,24 @@ namespace llarp::iwp
     }
 
     static bool
+    IsClosed(const Session& s)
+    {
+      return s.m_State == Session::State::Closed;
+    }
+
+    static runtime::Task<bool>
+    HandleGotIntroAck(Session& s, ILinkSession::Packet_t pkt)
+    {
+      return s.HandleGotIntroAck(std::move(pkt));
+    }
+
+    static uint64_t
+    TotalDroppedTX(const Session& s)
+    {
+      return s.m_Stats.totalDroppedTX.load(std::memory_order_acquire);
+    }
+
+    static bool
     IsBackpressured(const Session& s)
     {
       return s.m_Backpressured.load(std::memory_order_acquire);
@@ -2849,4 +2867,91 @@ TEST_CASE("IWP DecryptWorker pre-verifies single-fragment XMIT and rejects bad d
   REQUIRE(delivered.size() == 1);
   CHECK(delivered[0] == validPayload);
   CHECK_FALSE(f.session->HasPendingPlaintext());
+}
+
+TEST_CASE("IWP Session closed during handshake worker invoke is not resurrected", "[iwp]")
+{
+  IWPSessionTestFixture f;
+  auto& linkActor = f.linkLayer->actor();
+  auto& workerActor = f.workerActor;
+
+  // Build a valid encrypted IntroAck packet matching f.session's key.
+  ILinkSession::Packet_t introAck(iwp::PacketOverhead + 24, byte_t{0x33});
+  const auto key = SessionTestPeer::SessionKey(*f.session);
+  TunnelNonce nonce{};
+  std::ranges::copy(std::span{introAck.data() + HMACSIZE, nonce.size()}, nonce.begin());
+  auto plain = std::span<byte_t>{introAck}.subspan(PacketOverhead);
+  CryptoManager::instance()->xchacha20(plain, key, nonce);
+  auto macBuf = std::span<byte_t>{introAck.data() + HMACSIZE, introAck.size() - HMACSIZE};
+  CryptoManager::instance()->hmac(introAck.data(), macBuf, key);
+
+  // Hold workerActor so HandleGotIntroAck suspends inside worker.invoke(linkActor, ...).
+  std::atomic<bool> inWorker{false};
+  std::atomic<bool> releaseWorker{false};
+  workerActor.dispatch([&inWorker, &releaseWorker]() {
+    inWorker.store(true, std::memory_order_release);
+    inWorker.notify_all();
+    releaseWorker.wait(false, std::memory_order_acquire);
+  });
+  inWorker.wait(false, std::memory_order_acquire);
+
+  std::promise<bool> handshakeRes;
+  auto handshakeFut = handshakeRes.get_future();
+  linkActor.dispatch(
+      [sess = f.session, pkt = std::move(introAck), &handshakeRes]() mutable
+          -> runtime::Task<void> {
+        const bool ok = co_await SessionTestPeer::HandleGotIntroAck(*sess, std::move(pkt));
+        handshakeRes.set_value(ok);
+      });
+  llarp::test::wait_idle(linkActor);
+
+  // Close the session on linkActor while HandleGotIntroAck is suspended on workerActor.
+  llarp::test::run_on(linkActor, f.session->Close());
+  REQUIRE(SessionTestPeer::IsClosed(*f.session));
+
+  // Release workerActor and verify HandleGotIntroAck does not resurrect the closed session.
+  releaseWorker.store(true, std::memory_order_release);
+  releaseWorker.notify_all();
+
+  REQUIRE(handshakeFut.wait_for(5s) == std::future_status::ready);
+  CHECK_FALSE(handshakeFut.get());
+  CHECK(SessionTestPeer::IsClosed(*f.session));
+}
+
+TEST_CASE("IWP EncryptWorker DrainDeferredTXAsync exits cleanly if LinkLayer is destroyed", "[iwp]")
+{
+  sodium::CryptoLibSodium crypto;
+  auto loop = std::make_shared<DeferredTestEventLoop>(std::thread::id{});
+  auto router = std::make_unique<mocks::HasherRouter>(loop, nullptr);
+  auto keyManager = std::make_shared<KeyManager>();
+  crypto.identity_keygen(keyManager->identityKey);
+  crypto.encryption_keygen(keyManager->encryptionKey);
+  crypto.encryption_keygen(keyManager->transportKey);
+  RouterContact serverRC;
+  serverRC.pubkey = keyManager->identityKey.toPublic();
+  serverRC.enckey = keyManager->encryptionKey.toPublic();
+  SigningLinkEventHandler events{serverRC, keyManager->identityKey, crypto};
+  runtime::Actor workerActor;
+  workerActor.start("test-iwp-drain-w");
+
+  auto link = std::make_shared<iwp::LinkLayer>(keyManager, loop, events, workerActor, true);
+  link->Bind(router.get(), SockAddr{10, 0, 0, 1, huint16_t{1090}});
+  auto session = std::make_shared<iwp::Session>(link.get(), SockAddr{"10.0.0.9", huint16_t{1090}});
+
+  // Enqueue a deferred TX batch: DeferredTestEventLoop suspends DrainDeferredTXAsync at
+  // loop->schedule().
+  std::vector<ILinkSession::Packet_t> batch{ILinkSession::Packet_t(64, byte_t{0xAA})};
+  SessionTestPeer::EnqueueDeferredTX(session, loop, std::move(batch));
+  REQUIRE(SessionTestPeer::DeferredUDPCount(*session) == 1);
+
+  // Destroy LinkLayer while DrainDeferredTXAsync is still queued on loop.
+  link.reset();
+
+  // Flushing scheduled coroutines must drop the deferred batch cleanly without dereferencing
+  // Session::m_Parent.
+  REQUIRE_NOTHROW(loop->flush_scheduled());
+  CHECK(SessionTestPeer::DeferredUDPCount(*session) == 0);
+  CHECK(SessionTestPeer::TotalDroppedTX(*session) == 1);
+
+  workerActor.stop();
 }
