@@ -5,6 +5,7 @@
 #include <llarp/service/outbound_handshake.hpp>
 #include <llarp/service/outbound_intro_lookup.hpp>
 #include <llarp/service/outbound_intro_selector.hpp>
+#include <llarp/service/outbound_rx.hpp>
 #include <llarp/service/outbound_tx.hpp>
 
 #include <unordered_map>
@@ -206,20 +207,14 @@ namespace llarp::service
     void
     SendPacketsToRemote();
 
-    bool
-    HandleStoppedHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame);
-
     const dht::Key_t location;
     const Address addr;
     OutboundIntroSelector m_Intros;
     OutboundIntroLookup m_IntroLookup;
     OutboundHandshake m_Handshake;
     OutboundTX m_TX;
-    llarp_time_t m_LastInboundTraffic = 0s;
+    OutboundRX m_RX;
     llarp_time_t m_LastKeepAliveAt = 0s;
-    llarp_time_t m_LastDeadResetAt = 0s;
-
-    bool m_GotInboundTraffic = false;
   };
 
 }  // namespace llarp::service

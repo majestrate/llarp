@@ -97,6 +97,17 @@ namespace llarp::service
                 .remoteIntroLatency = [this]() { return remoteIntro.latency; },
                 .sendWriteQueues = [this]() { SendPacketsToRemote(); },
             }}
+      , m_RX{
+            *parent,
+            *parent,
+            *parent->Router(),
+            OutboundRX::Hooks{
+                .selfRef = [this]() -> std::shared_ptr<void> { return shared_from_this(); },
+                .isStopped = [this]() { return IsStopped(); },
+                .currentConvoTag = [this]() { return currentConvoTag; },
+                .awaitingAuth = [this]() { return AwaitingAuth(); },
+                .resolveAuth = [this](AuthResult res) { ResolveAuth(std::move(res)); },
+            }}
 
   {
     Randomize(currentConvoTag);
@@ -217,51 +228,17 @@ namespace llarp::service
     path::Builder::HandlePathBuildFailedAt(p, hop);
   }
 
-  bool
-  OutboundContext::HandleStoppedHiddenServiceFrame(path::Path_ptr p, const ProtocolFrame& frame)
-  {
-    if (not IsStopped())
-      return false;
-    if (not frame.R and not currentConvoTag.IsZero() and frame.T == currentConvoTag
-        and not frame.F.IsZero() and m_Endpoint)
-    {
-      const auto now = m_Endpoint->Now();
-      if (m_LastDeadResetAt == 0s or now >= m_LastDeadResetAt + 250ms)
-      {
-        m_LastDeadResetAt = now;
-        m_Endpoint->SendResetConvoTag(frame.T, std::move(p), frame.F);
-        if (auto* r = m_Endpoint->Router())
-          r->TriggerPump();
-      }
-    }
-    return true;
-  }
-
   runtime::Task<bool>
   OutboundContext::HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& frame)
   {
-    auto& epActor = m_Endpoint->actor();
-    epActor.dispatch([self = shared_from_this(), p = std::move(p), f = std::move(frame)]() mutable {
-      return self->HandleHiddenServiceFrame(std::move(p), std::move(f));
-    });
-    return runtime::make_ready_task(true);
+    return m_RX.HandlePathFrame(std::move(p), std::move(frame));
   }
 
   bool
   OutboundContext::HandlePathHiddenServiceFrameFast(
       path::Path_ptr p, service::ProtocolFrame&& frame)
   {
-    auto& epActor = m_Endpoint->actor();
-    if (not epActor.on_actor())
-      return false;
-    if (HandleStoppedHiddenServiceFrame(p, frame))
-      return true;
-    if (not AwaitingAuth() and m_Endpoint->TryFastHiddenServiceFrame(p, frame))
-      return true;
-    epActor.dispatch([self = shared_from_this(), p = std::move(p), f = std::move(frame)]() mutable {
-      return self->HandleHiddenServiceFrame(std::move(p), std::move(f));
-    });
-    return true;
+    return m_RX.HandlePathFrameFast(std::move(p), std::move(frame));
   }
 
   void
@@ -400,7 +377,7 @@ namespace llarp::service
       }
     }
 
-    if (m_GotInboundTraffic and m_LastInboundTraffic + sendTimeout <= now)
+    if (m_RX.gotInboundTraffic and m_RX.lastInboundTraffic + sendTimeout <= now)
     {
       // timeout on other side
       UpdateIntroSet();
@@ -438,7 +415,7 @@ namespace llarp::service
     if (not m_Intros.nextIntro.router.IsZero())
       m_Endpoint->EnsureRouterIsKnown(m_Intros.nextIntro.router);
 
-    const auto timeout = std::max(m_TX.lastGoodSend, m_LastInboundTraffic);
+    const auto timeout = std::max(m_TX.lastGoodSend, m_RX.lastInboundTraffic);
     if (m_TX.lastGoodSend > 0s and now >= timeout + (sendTimeout / 2))
     {
       // send a keep alive to keep this session alive
@@ -451,7 +428,7 @@ namespace llarp::service
     }
 
     // check for half open state where we can send but we get nothing back
-    if (m_LastInboundTraffic == 0s and now - createdAt > connectTimeout)
+    if (m_RX.lastInboundTraffic == 0s and now - createdAt > connectTimeout)
     {
       log::warning(logcat, "{} half open state, we can send but we got nothing back", Name());
       return true;
@@ -594,19 +571,13 @@ namespace llarp::service
   void
   OutboundContext::MarkInboundTrafficVerified(llarp_time_t now)
   {
-    m_LastInboundTraffic = now;
-    m_GotInboundTraffic = true;
+    m_RX.MarkInboundTrafficVerified(now);
   }
 
   bool
   OutboundContext::ShouldKeepAlive(llarp_time_t now) const
   {
-    const auto SendKeepAliveInterval = sendTimeout / 2;
-    if (not m_GotInboundTraffic)
-      return false;
-    if (m_LastInboundTraffic == 0s)
-      return false;
-    return (now - m_LastKeepAliveAt) >= SendKeepAliveInterval;
+    return m_RX.ShouldKeepAlive(now, sendTimeout, m_LastKeepAliveAt);
   }
 
   runtime::Task<void>
@@ -624,98 +595,7 @@ namespace llarp::service
   runtime::Task<void>
   OutboundContext::HandleHiddenServiceFrame(path::Path_ptr p, ProtocolFrame frame)
   {
-    auto self = shared_from_this();
-    auto& epActor = m_Endpoint->actor();
-    co_await epActor.invoke([this, &epActor, &p, &frame]() -> runtime::Task<void> {
-      if (HandleStoppedHiddenServiceFrame(p, frame))
-        co_return;
-      const bool matchesCurrent = not currentConvoTag.IsZero() and frame.T == currentConvoTag;
-      if (frame.R)
-      {
-        // handle discard
-        ServiceInfo si;
-        if (!m_Endpoint->GetSenderFor(frame.T, si))
-        {
-          log::warning(logcat, "no sender for T={}", frame.T);
-          co_return;
-        }
-        SharedSecret sessionKey{};
-        const bool haveSessionKey = m_DataHandler->GetCachedSessionKeyFor(frame.T, sessionKey);
-        auto& worker = m_router->workerActor();
-        auto verified = co_await worker.invoke(
-            epActor, [&frame, &si, &sessionKey, haveSessionKey]() -> std::optional<std::string> {
-              // verify source
-              if (not frame.Verify(si))
-                return std::nullopt;
-              if (not haveSessionKey)
-                return std::string{};
-              std::vector<ProtocolMessage> msgs{};
-              if (frame.DecryptPayloadInto(sessionKey, msgs))
-              {
-                for (const auto& msg : msgs)
-                {
-                  if (msg.proto == ProtocolType::Auth and not msg.payload.empty())
-                    return std::string{
-                        reinterpret_cast<const char*>(msg.payload.data()), msg.payload.size()};
-                }
-              }
-              return std::string{};
-            });
-        if (verified == std::nullopt)
-        {
-          log::warning(logcat, "signature verification failed, T={}", frame.T);
-          co_return;
-        }
-        if (matchesCurrent)
-          MarkInboundTrafficVerified(m_Endpoint->Now());
-        // remove convotag it doesn't exist
-        log::warning(logcat, "remove convotag T={} R={}", frame.T, frame.R);
-
-        AuthResult result{.code = AuthResultCode::eAuthFailed, .reason = "unknown reason"};
-        if (const auto maybe = AuthResultCodeFromInt(frame.R))
-          result.code = *maybe;
-        if (not verified->empty())
-          result.reason = std::move(*verified);
-
-        m_Endpoint->RemoveConvoTag(frame.T);
-        if (matchesCurrent)
-          ResolveAuth(std::move(result));
-        co_return;
-      }
-      const auto& ident = m_Endpoint->GetIdentity();
-      const bool need_auth_result = matchesCurrent and AwaitingAuth();
-      auto msgs = co_await frame.AsyncDecryptAndVerify(
-          m_Endpoint->Loop(), p, ident, m_Endpoint, need_auth_result);
-      if (not msgs)
-      {
-        log::error(logcat, "failed to decrypt and verify frame");
-        if (not frame.T.IsZero() and not m_Endpoint->HasConvoTag(frame.T))
-        {
-          log::warning(logcat, "resetting unknown convotag T={}", frame.T);
-          m_Endpoint->SendResetConvoTag(frame.T, std::move(p), frame.F);
-        }
-        co_return;
-      }
-      if (not need_auth_result)
-        co_return;
-      MarkInboundTrafficVerified(m_Endpoint->Now());
-      if (AwaitingAuth())
-      {
-        for (const auto& msg : *msgs)
-        {
-          if (msg->proto != ProtocolType::Auth)
-            continue;
-          AuthResult result{.code = AuthResultCode::eAuthAccepted, .reason = "OK"};
-          if (not msg->payload.empty())
-          {
-            result.reason = std::string{
-                reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()};
-          }
-          ResolveAuth(std::move(result));
-          break;
-        }
-      }
-    });
+    co_await m_RX.HandleFrame(std::move(p), std::move(frame));
   }
 
   void
