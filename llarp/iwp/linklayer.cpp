@@ -2,8 +2,10 @@
 #include <llarp/iwp/linklayer.hpp>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/iwp/session.hpp>
+#include <llarp/iwp/worker.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 #include <llarp/config/key_manager.hpp>
 #include <llarp/constants/link_layer.hpp>
 #include <memory>
@@ -38,6 +40,18 @@ namespace llarp::iwp
       {
         co_return false;
       }
+    }
+
+    iwp::Worker&
+    RequireLinkWorker(LinkLayer& link)
+    {
+      auto* router = link.Router();
+      if (not router)
+        throw std::runtime_error{"LinkLayer has no router"};
+      auto* linkWorker = router->linkWorker().get();
+      if (not linkWorker or not linkWorker->Running())
+        throw std::runtime_error{"LinkLayer linkWorker is not running"};
+      return *linkWorker;
     }
 
     struct ResolvedSession
@@ -601,41 +615,15 @@ namespace llarp::iwp
   {
     if (requests.empty())
       return;
-    auto& worker = Worker();
-    if (not worker.running())
-      return;
+    auto& linkWorker = RequireLinkWorker(*this);
     const auto ticket = m_Crypto.hash.AllocateTicket(key);
     auto weak_link = weak_from_this();
     std::weak_ptr<Session> weak_session = std::move(session);
-    worker.dispatch([weak_link = std::move(weak_link),
-                     weak_session = std::move(weak_session),
-                     key,
-                     ticket,
-                     requests = std::move(requests)]() mutable {
-      auto link = weak_link.lock();
-      if (not link)
-        return;
-      auto schedule = [&link]() { link->TriggerOrderedCryptoFlush(); };
-      if (weak_session.expired())
-      {
-        link->m_Crypto.hash.Drop(key, ticket, schedule);
-        return;
-      }
-      std::vector<HashedMessage> hashed;
-      hashed.reserve(requests.size());
-      auto* crypto = CryptoManager::instance();
-      for (const auto& req : requests)
-      {
-        ShortHash digest{};
-        crypto->shorthash(digest, std::span<const byte_t>{req.data});
-        hashed.emplace_back(HashedMessage{.msgid = req.msgid, .digest = digest});
-      }
-      link->m_Crypto.hash.Complete(
-          key,
-          ticket,
-          HashedMessageBatchEvent{.session = std::move(weak_session), .msgs = std::move(hashed)},
-          schedule);
-    });
+    if (not linkWorker.Hash(
+            std::move(weak_link), std::move(weak_session), key, ticket, std::move(requests)))
+    {
+      m_Crypto.hash.Drop(key, ticket, [this]() { TriggerOrderedCryptoFlush(); });
+    }
   }
 
   void
@@ -644,53 +632,15 @@ namespace llarp::iwp
   {
     if (requests.empty())
       return;
-    auto& worker = Worker();
-    if (not worker.running())
-      return;
+    auto& linkWorker = RequireLinkWorker(*this);
     const auto ticket = m_Crypto.verify.AllocateTicket(key);
     auto weak_link = weak_from_this();
     std::weak_ptr<Session> weak_session = std::move(session);
-    worker.dispatch([weak_link = std::move(weak_link),
-                     weak_session = std::move(weak_session),
-                     key,
-                     ticket,
-                     requests = std::move(requests)]() mutable {
-      auto link = weak_link.lock();
-      if (not link)
-        return;
-      auto schedule = [&link]() { link->TriggerOrderedCryptoFlush(); };
-      auto s = weak_session.lock();
-      if (not s)
-      {
-        link->m_Crypto.verify.Drop(key, ticket, schedule);
-        return;
-      }
-      std::vector<VerifiedMessage> verified;
-      verified.reserve(requests.size());
-      auto* crypto = CryptoManager::instance();
-      for (auto& req : requests)
-      {
-        ShortHash computed{};
-        crypto->shorthash(computed, std::span<const byte_t>{req.data});
-        if (not llarp::ConstTimeEq(computed, req.expected))
-        {
-          log::warning(logcat, "hash mismatch for message {} from {}", req.msgid, s->m_RemoteAddr);
-          continue;
-        }
-        verified.emplace_back(VerifiedMessage{.msgid = req.msgid, .data = std::move(req.data)});
-      }
-      if (verified.empty())
-      {
-        link->m_Crypto.verify.Drop(key, ticket, schedule);
-        return;
-      }
-      link->m_Crypto.verify.Complete(
-          key,
-          ticket,
-          VerifiedMessageBatchEvent{
-              .session = std::move(weak_session), .msgs = std::move(verified)},
-          schedule);
-    });
+    if (not linkWorker.Verify(
+            std::move(weak_link), std::move(weak_session), key, ticket, std::move(requests)))
+    {
+      m_Crypto.verify.Drop(key, ticket, [this]() { TriggerOrderedCryptoFlush(); });
+    }
   }
 
   void
@@ -702,45 +652,20 @@ namespace llarp::iwp
   {
     if (pkts.empty())
       return;
-    auto& worker = Worker();
-    if (not worker.running())
-      return;
+    auto& linkWorker = RequireLinkWorker(*this);
     const auto ticket = m_Crypto.encrypt.AllocateTicket(key);
     auto weak_link = weak_from_this();
     std::weak_ptr<Session> weak_session = std::move(session);
-    worker.dispatch([weak_link = std::move(weak_link),
-                     weak_session = std::move(weak_session),
-                     key,
-                     ticket,
-                     sessionKey,
-                     pkts = std::move(pkts)]() mutable {
-      auto link = weak_link.lock();
-      if (not link)
-        return;
-      auto schedule = [&link]() { link->TriggerOrderedCryptoFlush(); };
-      if (weak_session.expired())
-      {
-        link->m_Crypto.encrypt.Drop(key, ticket, schedule);
-        return;
-      }
-      auto* crypto = CryptoManager::instance();
-      for (auto& pkt : pkts)
-      {
-        if (pkt.size() < PacketOverhead)
-          continue;
-        TunnelNonce nonce{};
-        std::ranges::copy(std::span{pkt.data() + HMACSIZE, nonce.size()}, nonce.begin());
-        auto plain = std::span<byte_t>{pkt}.subspan(PacketOverhead);
-        crypto->xchacha20(plain, sessionKey, nonce);
-        auto macBuf = std::span<byte_t>{pkt.data() + HMACSIZE, pkt.size() - HMACSIZE};
-        crypto->hmac(pkt.data(), macBuf, sessionKey);
-      }
-      link->m_Crypto.encrypt.Complete(
-          key,
-          ticket,
-          EncryptedBatchEvent{.session = std::move(weak_session), .pkts = std::move(pkts)},
-          schedule);
-    });
+    if (not linkWorker.Encrypt(
+            std::move(weak_link),
+            std::move(weak_session),
+            key,
+            ticket,
+            sessionKey,
+            std::move(pkts)))
+    {
+      m_Crypto.encrypt.Drop(key, ticket, [this]() { TriggerOrderedCryptoFlush(); });
+    }
   }
 
   void
@@ -753,90 +678,21 @@ namespace llarp::iwp
   {
     if (pkts.empty())
       return;
-    auto& worker = Worker();
-    if (not worker.running())
-      return;
+    auto& linkWorker = RequireLinkWorker(*this);
     const auto ticket = m_Crypto.decrypt.AllocateTicket(key);
     auto weak_link = weak_from_this();
     std::weak_ptr<Session> weak_session = std::move(session);
-    worker.dispatch([weak_link = std::move(weak_link),
-                     weak_session = std::move(weak_session),
-                     key,
-                     ticket,
-                     sessionKey,
-                     pkts = std::move(pkts),
-                     now]() mutable {
-      auto link = weak_link.lock();
-      if (not link)
-        return;
-      auto schedule = [&link]() { link->TriggerOrderedCryptoFlush(); };
-      auto s = weak_session.lock();
-      if (not s)
-      {
-        link->m_Crypto.decrypt.Drop(key, ticket, schedule);
-        return;
-      }
-      static constexpr size_t XMITOverhead =
-          CommandOverhead + PacketOverhead + sizeof(uint16_t) + sizeof(uint64_t) + SHORTHASHSIZE;
-      std::vector<Session::PlaintextEvent_t> events;
-      events.reserve(pkts.size());
-      for (auto& pkt : pkts)
-      {
-        if (not s->DecryptMessageInPlace(pkt, sessionKey, now))
-        {
-          log::error(logcat, "failed to decrypt session data from {}", s->m_RemoteAddr);
-          continue;
-        }
-        if (pkt.size() < PacketOverhead + CommandOverhead)
-        {
-          log::error(logcat, "decrypted packet too short from {}", s->m_RemoteAddr);
-          continue;
-        }
-        if (pkt[PacketOverhead] != llarp::constants::proto_version)
-        {
-          log::error(
-              logcat,
-              "protocol version mismatch {} != {}",
-              static_cast<int>(pkt[PacketOverhead]),
-              llarp::constants::proto_version);
-          continue;
-        }
-        bool pre_verified = false;
-        if (pkt[PacketOverhead + 1] == Command::eXMIT and pkt.size() >= XMITOverhead)
-        {
-          const auto* pos = pkt.data() + CommandOverhead + PacketOverhead;
-          const auto sz = llarp::load_big_to_host<uint16_t>(pos);
-          if (sz > 0 and sz <= FragmentSize and (pkt.size() - XMITOverhead) == sz)
-          {
-            const std::span<const byte_t, SHORTHASHSIZE> expected(
-                pos + sizeof(uint16_t) + sizeof(uint64_t), SHORTHASHSIZE);
-            const std::span<const byte_t> payload(pkt.data() + XMITOverhead, sz);
-            ShortHash computed{};
-            CryptoManager::instance()->shorthash(computed, payload);
-            if (not llarp::ConstTimeEq(computed, expected))
-            {
-              log::warning(
-                  logcat, "hash mismatch for single-fragment XMIT from {}", s->m_RemoteAddr);
-              continue;
-            }
-            pre_verified = true;
-          }
-        }
-        events.emplace_back(
-            Session::PlaintextEvent_t{
-                .seq = 0, .pkt = std::move(pkt), .pre_verified = pre_verified});
-      }
-      if (events.empty())
-      {
-        link->m_Crypto.decrypt.Drop(key, ticket, schedule);
-        return;
-      }
-      link->m_Crypto.decrypt.Complete(
-          key,
-          ticket,
-          DecryptedBatchEvent{.session = std::move(weak_session), .events = std::move(events)},
-          schedule);
-    });
+    if (not linkWorker.Decrypt(
+            std::move(weak_link),
+            std::move(weak_session),
+            key,
+            ticket,
+            sessionKey,
+            std::move(pkts),
+            now))
+    {
+      m_Crypto.decrypt.Drop(key, ticket, [this]() { TriggerOrderedCryptoFlush(); });
+    }
   }
 
   void
@@ -850,13 +706,12 @@ namespace llarp::iwp
     {
       ownActor.dispatch([weak = weak_from_this()]() {
         if (auto self = weak.lock())
-          return self->FlushOrderedCrypto();
-        return runtime::make_ready_task();
+          self->FlushOrderedCrypto();
       });
     }
   }
 
-  runtime::Task<void>
+  void
   LinkLayer::FlushOrderedCrypto()
   {
     auto& ownActor = actor();
@@ -932,25 +787,17 @@ namespace llarp::iwp
       for (auto& ev : toSend)
       {
         auto s = ev.session.lock();
-        if (not s or ev.pkts.empty())
+        if (not s or s->m_State == Session::State::Closed or ev.pkts.empty())
           continue;
         if (not ownActor.running())
           break;
-        const bool ok = co_await s->SendMany_LL(ev.pkts);
-        if (not ok)
-        {
-          s->m_Stats.totalDroppedTX.fetch_add(1, std::memory_order_relaxed);
-          s->m_Stats.totalDroppedTXPackets.fetch_add(ev.pkts.size(), std::memory_order_relaxed);
-          s->MarkBackpressured();
-        }
-        if (not co_await TryScheduleOnActor(ownActor))
-          break;
+        EncryptWorker::SendEncryptedPackets(std::move(s), std::move(ev.pkts));
       }
 
       if (not ownActor.running())
       {
         m_Crypto.flushScheduled.store(false, std::memory_order_seq_cst);
-        co_return;
+        return;
       }
       if (not m_Crypto.dirty.load(std::memory_order_acquire))
       {

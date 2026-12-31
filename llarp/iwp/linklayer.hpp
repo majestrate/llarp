@@ -27,6 +27,8 @@ namespace llarp::iwp
   struct LinkLayer final : public ILinkLayer, public std::enable_shared_from_this<LinkLayer>
   {
     friend struct LinkLayerTestPeer;
+    friend class EncryptWorker;
+    friend class DecryptWorker;
 
     /// Default per-IP inbound intro rate limit (intros/minute, 0 = unlimited).
     /// Runs before IsIntroReplayed() and Ed25519 verify in Session::HandleGotIntro(), so a single
@@ -150,7 +152,7 @@ namespace llarp::iwp
     void
     TriggerOrderedCryptoFlush();
 
-    runtime::Task<void>
+    void
     FlushOrderedCrypto();
 
     runtime::Task<void>
