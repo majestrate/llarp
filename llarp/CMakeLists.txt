@@ -289,21 +289,6 @@ add_library(lokinet-layer-routing
 add_library(lokinet-layer-flow
   STATIC
   endpoint_base.cpp
-  exit/context.cpp
-  exit/endpoint.cpp
-  exit/exit_messages.cpp
-  exit/policy.cpp
-  exit/session.cpp
-  handlers/exit.cpp
-  handlers/null.cpp
-  handlers/tun.cpp
-  handlers/tun_addr_map.cpp
-  handlers/tun_dns.cpp
-  handlers/tun_exit.cpp
-  handlers/tun_netif.cpp
-  handlers/tun_rx.cpp
-  handlers/tun_service_adapter.cpp
-  handlers/tun_tx.cpp
   service/name.cpp
   service/address.cpp
   service/async_key_exchange.cpp
@@ -349,7 +334,21 @@ add_library(lokinet-layer-flow
 
 add_library(lokinet-layer-platform
   STATIC
-  layers/platform/stub.cpp # todo: remove me
+  exit/context.cpp
+  exit/endpoint.cpp
+  exit/exit_messages.cpp
+  exit/policy.cpp
+  exit/session.cpp
+  handlers/exit.cpp
+  handlers/null.cpp
+  handlers/tun.cpp
+  handlers/tun_addr_map.cpp
+  handlers/tun_dns.cpp
+  handlers/tun_exit.cpp
+  handlers/tun_netif.cpp
+  handlers/tun_rx.cpp
+  handlers/tun_service_adapter.cpp
+  handlers/tun_tx.cpp
 )
 
 
