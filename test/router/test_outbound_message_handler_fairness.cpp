@@ -1498,14 +1498,14 @@ TEST_CASE_METHOD(
   REQUIRE(relaySession->IsRelay());
   fx.link->RegisterSession(relayPeer.id(), relaySession);
 
-  // Enable whitelist mode without adding relayPeer.id().
+  // Restrict strict connect pubkeys to a different peer so relayPeer.id() is disallowed.
+  const auto allowedPeer = llarp::test::MakeKeyedRC();
   fx.router._rcLookupHandler.Init(
       fx.router.dht(),
       fx.router.nodedb(),
       &fx.router.hiddenServiceContext(),
+      {allowedPeer.id()},
       {},
-      {},
-      true,
       false);
   REQUIRE_FALSE(fx.router.rcLookupHandler().SessionIsAllowed(relayPeer.id()));
 
@@ -1520,7 +1520,13 @@ TEST_CASE_METHOD(
       llarp::test::run_on(omhActor, fx.omh.QueueMessage(relayPeer.id(), msg))
       == llarp::SendStatus::InvalidRouter);
 
-  fx.router.rcLookupHandler().AddValidRouter(relayPeer.id());
+  fx.router._rcLookupHandler.Init(
+      fx.router.dht(),
+      fx.router.nodedb(),
+      &fx.router.hiddenServiceContext(),
+      {relayPeer.id()},
+      {},
+      false);
   REQUIRE(llarp::test::run_on(omhActor, fx.omh.QueueMessageNoWait(relayPeer.id(), msg)));
 }
 
