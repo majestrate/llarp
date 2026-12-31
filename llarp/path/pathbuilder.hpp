@@ -67,7 +67,7 @@ namespace llarp::path
     RefreshTimedOutRouter(RouterID router);
 
    public:
-    AbstractRouter* const m_router;
+    AbstractRouter& m_router;
     SecretKey enckey;
     size_t numHops;
     llarp_time_t lastBuild = 0s;

@@ -556,7 +556,7 @@ namespace llarp::iwp
     static runtime::Task<void>
     HandleACKS(Session& s, const ILinkSession::Packet_t& pkt)
     {
-      s.HandleACKS(pkt, s.m_Parent->Now());
+      s.HandleACKS(pkt, s.m_Parent.Now());
       return runtime::make_ready_task();
     }
 
@@ -621,7 +621,7 @@ namespace llarp::iwp
     static void
     FillTXToBulkLimit(Session& s)
     {
-      const auto now = s.m_Parent->Now();
+      const auto now = s.m_Parent.Now();
       while (s.m_TXMsgs.size() < MaxSendQueueSize)
       {
         const auto id = s.m_TXID++;
@@ -673,7 +673,7 @@ namespace llarp::iwp
     static void
     SetStateReady(Session& s)
     {
-      s.m_LastRX = s.m_Parent->Now();
+      s.m_LastRX = s.m_Parent.Now();
       s.m_State.store(Session::State::Ready, std::memory_order_release);
     }
 

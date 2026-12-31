@@ -77,7 +77,7 @@ namespace llarp::exit
   {
     if (numHops == 1)
     {
-      if (auto maybe = co_await m_router->nodedb()->Get(m_ExitRouter))
+      if (auto maybe = co_await m_router.nodedb()->Get(m_ExitRouter))
         co_return std::vector<RouterContact>{*maybe};
       co_return std::nullopt;
     }
@@ -106,7 +106,7 @@ namespace llarp::exit
             co_return;
           }
           log::info(logcat, "asking {} for exit", self->m_ExitRouter);
-          auto backoff = co_await path->ObtainExit(std::move(req), self->m_router);
+          auto backoff = co_await path->ObtainExit(std::move(req), &self->m_router);
           if (not backoff)
           {
             log::error(logcat, "failed to send exit request");
@@ -174,7 +174,7 @@ namespace llarp::exit
             try
             {
               pathActor.dispatch(
-                  [path = p, msg = std::move(msg), router = m_router, clearRoles = roles]()
+                  [path = p, msg = std::move(msg), router = &m_router, clearRoles = roles]()
                       -> runtime::Task<void> {
                     if (co_await path->SendExitClose(msg, router))
                       path->ClearRoles(clearRoles);
@@ -213,7 +213,7 @@ namespace llarp::exit
             try
             {
               pathActor.dispatch(
-                  [path = p, msg = std::move(msg), router = m_router]() -> runtime::Task<void> {
+                  [path = p, msg = std::move(msg), router = &m_router]() -> runtime::Task<void> {
                     if (not co_await path->SendExitClose(msg, router))
                       log::warning(logcat, "{} failed to send exit close message", path->Name());
                   });
@@ -229,7 +229,7 @@ namespace llarp::exit
       }
     };
     ForEachPath(sendExitClose);
-    m_router->pathContext().RemovePathSet(shared_from_this());
+    m_router.pathContext().RemovePathSet(shared_from_this());
     return path::Builder::Stop();
   }
 
@@ -252,7 +252,7 @@ namespace llarp::exit
       llarp::net::IPPacket pkt{buf};
       if (pkt.empty())
         return false;
-      m_LastUse = m_router->Now();
+      m_LastUse = m_router.Now();
       m_Downstream.emplace(counter, pkt);
       return true;
     }
@@ -263,7 +263,7 @@ namespace llarp::exit
   BaseSession::HandlePathDataDrop(llarp::path::Path_ptr p, const PathID_t& path, uint64_t s)
   {
     log::error(logcat, "dropped traffic on exit {} S={} P={}", m_ExitRouter, s, path);
-    p->EnterState(path::ePathIgnore, m_router->Now());
+    p->EnterState(path::ePathIgnore, m_router.Now());
     return true;
   }
 
@@ -322,18 +322,18 @@ namespace llarp::exit
   BaseSession::LookupAndConnectExit()
   {
     auto self = shared_from_this();
-    auto results = co_await m_router->LookupRouter(m_ExitRouter);
-    auto& logicActor = m_router->logicActor();
+    auto results = co_await m_router.LookupRouter(m_ExitRouter);
+    auto& logicActor = m_router.logicActor();
     co_await logicActor.invoke([this, &results]() {
       if (not results.empty())
-        m_router->TryConnectAsync(results[0], 5);
+        m_router.TryConnectAsync(results[0], 5);
     });
   }
 
   bool
   BaseSession::FlushUpstream()
   {
-    auto now = m_router->Now();
+    auto now = m_router.Now();
     auto path = PickEstablishedPath(llarp::path::ePathRoleExit);
     if (path)
     {
@@ -352,7 +352,7 @@ namespace llarp::exit
         actor.dispatch(
             [p = std::move(path),
              msgs = std::move(batch),
-             router = m_router]() mutable -> runtime::Task<void> {
+             router = &m_router]() mutable -> runtime::Task<void> {
               for (auto& msg : msgs)
               {
                 msg.S = p->NextSeqNo();
@@ -371,9 +371,9 @@ namespace llarp::exit
       m_Upstream.clear();
       if (numHops == 1)
       {
-        auto& logicActor = m_router->logicActor();
+        auto& logicActor = m_router.logicActor();
         logicActor.dispatch(
-            [weak = weak_from_this(), r = m_router, &logicActor, exitRouter = m_ExitRouter]()
+            [weak = weak_from_this(), r = &m_router, &logicActor, exitRouter = m_ExitRouter]()
                 -> runtime::Task<void> {
               auto self = weak.lock();
               if (not self)

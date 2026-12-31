@@ -125,8 +125,8 @@ namespace llarp::service
           std::unordered_set<RouterID> exclude;
           ForEachPath([&exclude](const path::Path_ptr& path) { exclude.insert(path->Endpoint()); });
           auto blacklist = m_Hooks.snodeBlacklist();
-          const auto maybe = co_await m_router->nodedb()->GetRandom(
-              [exclude, r = m_router](const auto& rc) -> runtime::Task<bool> {
+          const auto maybe = co_await m_router.nodedb()->GetRandom(
+              [exclude, r = &m_router](const auto& rc) -> runtime::Task<bool> {
                 if (exclude.count(rc.pubkey) != 0)
                   co_return false;
                 if (co_await r->routerProfiling().IsBadForPath(rc.pubkey))

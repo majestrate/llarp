@@ -266,7 +266,7 @@ namespace llarp::iwp
     StateToString(State state);
 
     /// parent link layer
-    LinkLayer* const m_Parent;
+    LinkLayer& m_Parent;
     const uint64_t m_CompletionKey;
     const llarp_time_t m_CreatedAt;
     std::atomic<llarp_time_t::rep> m_LastTX{0};

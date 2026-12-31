@@ -240,7 +240,7 @@ namespace llarp::iwp
           const size_t chunk = std::min(pkts.size() - total_sent, detail::udp_sendmmsg_batch_size);
           for (size_t i = 0; i < chunk; ++i)
             stack_spans[i] = pkts[total_sent + i];
-          const auto maybe_res = session->m_Parent->TrySendUDPMMsg(
+          const auto maybe_res = session->m_Parent.TrySendUDPMMsg(
               session->m_RemoteAddr,
               std::span<const std::span<const byte_t>>{stack_spans.data(), chunk});
           if (not maybe_res)
@@ -293,7 +293,7 @@ namespace llarp::iwp
 
     if (not pkts.empty())
     {
-      auto loop = session->m_Parent->Loop();
+      auto loop = session->m_Parent.Loop();
       EnqueueDeferredTX(std::move(session), std::move(loop), std::move(pkts));
     }
   }
@@ -697,7 +697,7 @@ namespace llarp::iwp
               if (decrypted_any)
               {
                 session->m_PlaintextEmpty.clear(std::memory_order_release);
-                session->m_Parent->WakeupPlaintext(session);
+                session->m_Parent.WakeupPlaintext(session);
               }
             }
             else if constexpr (std::is_same_v<T, VerifyItem>)
