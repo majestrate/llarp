@@ -1,7 +1,6 @@
 #include <llarp/util/alloc.h>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/service/async_key_exchange.hpp>
-#include <llarp/service/hidden_service_address_lookup.hpp>
 #include <llarp/service/endpoint.hpp>
 #include <llarp/util/logging.hpp>
 #include <llarp/service/endpoint_util.hpp>
@@ -82,7 +81,6 @@ namespace llarp::service
             Now()}
 
   {
-    updatingIntroSet = false;
     Randomize(currentConvoTag);
     // add send and connect timeouts to the parent endpoints path alignment timeout
     // this will make it so that there is less of a chance for timing races
@@ -125,7 +123,7 @@ namespace llarp::service
   {
     if (markedBad)
       return true;
-    updatingIntroSet = false;
+    m_IntroLookup.OnComplete(foundIntro.has_value(), relayOrder, Name());
     if (foundIntro)
     {
       const auto outcome = m_Intros.ApplyIntroSetUpdate(
@@ -136,11 +134,6 @@ namespace llarp::service
         log::info(logcat, "introset is old, dropping");
       else if (outcome == OutboundIntroSelector::UpdateOutcome::IgnoredExpired)
         log::error(logcat, "got expired introset from lookup from {}", endpoint);
-    }
-    else if (relayOrder > 0)
-    {
-      ++m_LookupFails;
-      log::warning(logcat, "{} failed to look up introset, fails={}", Name(), m_LookupFails);
     }
     return true;
   }
@@ -343,50 +336,22 @@ namespace llarp::service
   void
   OutboundContext::UpdateIntroSet()
   {
-    constexpr auto IntrosetUpdateInterval = 10s;
-    const auto now = Now();
-    if (updatingIntroSet or markedBad or now < m_LastIntrosetUpdateAt + IntrosetUpdateInterval)
-      return;
-    log::info(logcat, "{} updating introset", Name());
-    m_LastIntrosetUpdateAt = now;
-    // we want to use the parent endpoint's paths because outbound context
-    // does not implement path::PathSet::HandleGotIntroMessage
-    const auto paths = GetManyPathsWithUniqueEndpoints(&m_Endpoint->Paths(), 2, location);
-    uint64_t relayOrder = 0;
-    auto& epActor = m_Endpoint->actor();
-    auto epRef = m_Endpoint->GetSelf();
-    for (const auto& path : paths)
-    {
-      auto* job = new HiddenServiceAddressLookup(
-          m_Endpoint,
-          location,
-          PubKey{addr.as_array()},
-          path->Endpoint(),
-          relayOrder,
-          m_Endpoint->GenTXID(),
-          (IntrosetUpdateInterval / 2) + (2 * path->intro.latency) + IntrosetLookupGraceInterval);
-      relayOrder++;
-      updatingIntroSet = true;
-      epActor.dispatch(
-          [self = shared_from_this(), ep = epRef, &epActor, lookup = job, p = path]() mutable
-              -> runtime::Task<void> {
-            (void)ep;
-            auto res = co_await lookup->Run(std::move(p), self->m_Endpoint->Router());
-            co_await epActor.invoke([&res, &self]() {
-              if (not res)
-              {
-                self->updatingIntroSet = false;
-                return;
-              }
-              self->OnIntroSetUpdate(
-                  res->remote,
-                  std::move(res->introset),
-                  res->endpoint,
-                  res->timeLeft,
-                  res->relayOrder);
-            });
-          });
-    }
+    m_IntroLookup.Update(
+        m_Endpoint,
+        location,
+        addr,
+        Now(),
+        markedBad,
+        Name(),
+        [this]() -> std::shared_ptr<void> { return shared_from_this(); },
+        [this](
+            const Address& a,
+            std::optional<IntroSet> introset,
+            const RouterID& ep,
+            llarp_time_t timeLeft,
+            uint64_t relayOrder) {
+          OnIntroSetUpdate(a, std::move(introset), ep, timeLeft, relayOrder);
+        });
   }
 
   void

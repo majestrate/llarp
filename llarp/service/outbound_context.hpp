@@ -1,6 +1,7 @@
 #pragma once
 
 #include <llarp/path/pathbuilder.hpp>
+#include <llarp/service/outbound_intro_lookup.hpp>
 #include <llarp/service/outbound_intro_selector.hpp>
 #include <llarp/service/sendcontext.hpp>
 
@@ -50,9 +51,6 @@ namespace llarp::service
 
     void
     HandlePathDied(path::Path_ptr p) override;
-
-    /// set to true if we are updating the remote introset right now
-    bool updatingIntroSet;
 
     /// update the current selected intro to be a new best introduction
     /// return true if we have changed intros
@@ -176,15 +174,13 @@ namespace llarp::service
 
     const dht::Key_t location;
     const Address addr;
-    uint64_t m_UpdateIntrosetTX = 0;
     OutboundIntroSelector m_Intros;
+    OutboundIntroLookup m_IntroLookup;
     llarp_time_t m_LastInboundTraffic = 0s;
-    llarp_time_t m_LastIntrosetUpdateAt = 0s;
     llarp_time_t m_LastKeepAliveAt = 0s;
     llarp_time_t m_LastDeadResetAt = 0s;
 
     std::unordered_map<ProtocolType, std::vector<std::vector<byte_t>>> m_WriteQueues;
-    uint16_t m_LookupFails = 0;
     uint16_t m_BuildFails = 0;
     bool m_GotInboundTraffic = false;
     bool generatedIntro = false;
