@@ -57,10 +57,11 @@ namespace llarp::service
     while (itr != m_Endpoints.end())
     {
       log::debug(logcat, "Stopping endpoint {}.", itr->first);
-      itr->second->Stop();
+      auto& [ep, owner] = itr->second;
+      ep->Stop();
       log::debug(logcat, "Endpoint {} stopped.", itr->first);
-      m_EndpointOwners.erase(itr->first);
-      m_Stopped.emplace_back(std::move(itr->second));
+      owner.reset();
+      m_Stopped.emplace_back(std::move(ep));
       itr = m_Endpoints.erase(itr);
     }
     return true;
@@ -73,7 +74,7 @@ namespace llarp::service
     auto itr = m_Endpoints.begin();
     while (itr != m_Endpoints.end())
     {
-      if (visit(itr->first, itr->second))
+      if (visit(itr->first, itr->second.first))
         ++itr;
       else
         return;
@@ -86,8 +87,8 @@ namespace llarp::service
     auto now = time_now_ms();
     std::vector<Endpoint_ptr> eps;
     eps.reserve(m_Endpoints.size());
-    for (auto& [name, endpoint] : m_Endpoints)
-      eps.push_back(endpoint);
+    for (auto& [name, entry] : m_Endpoints)
+      eps.push_back(entry.first);
     for (auto& endpoint : eps)
       co_await endpoint->Pump(now);
   }
@@ -95,10 +96,10 @@ namespace llarp::service
   void
   Context::TriggerPump()
   {
-    for (auto& [name, endpoint] : m_Endpoints)
+    for (auto& [name, entry] : m_Endpoints)
     {
-      if (endpoint)
-        endpoint->TriggerPump();
+      if (entry.first)
+        entry.first->TriggerPump();
     }
   }
 
@@ -108,10 +109,10 @@ namespace llarp::service
     auto itr = m_Endpoints.find(name);
     if (itr == m_Endpoints.end())
       return false;
-    std::shared_ptr<Endpoint> ep = std::move(itr->second);
+    auto [ep, owner] = std::move(itr->second);
     m_Endpoints.erase(itr);
     ep->Stop();
-    m_EndpointOwners.erase(name);
+    owner.reset();
     m_Stopped.emplace_back(std::move(ep));
     return true;
   }
@@ -134,7 +135,7 @@ namespace llarp::service
     std::vector<Endpoint_ptr> eps;
     eps.reserve(m_Endpoints.size());
     for (const auto& item : m_Endpoints)
-      eps.push_back(item.second);
+      eps.push_back(item.second.first);
     for (auto& ep : eps)
       co_await ep->Tick(now);
   }
@@ -161,7 +162,7 @@ namespace llarp::service
     auto itr = m_Endpoints.begin();
     while (itr != m_Endpoints.end())
     {
-      if (!itr->second->Start())
+      if (!itr->second.first->Start())
       {
         log::error(logcat, "{} failed to start", itr->first);
         return false;
@@ -177,7 +178,7 @@ namespace llarp::service
   {
     auto itr = m_Endpoints.find(name);
     if (itr != m_Endpoints.end())
-      return itr->second;
+      return itr->second.first;
     return nullptr;
   }
 
@@ -187,7 +188,7 @@ namespace llarp::service
     ep->LoadKeyFile();
     if (ep->Start())
     {
-      m_Endpoints.emplace(std::move(name), std::move(ep));
+      m_Endpoints.emplace(std::move(name), std::pair{std::move(ep), std::shared_ptr<void>{}});
     }
   }
 
@@ -226,9 +227,7 @@ namespace llarp::service
         throw std::runtime_error("failed to start hidden service endpoint");
     }
 
-    if (created.owner)
-      m_EndpointOwners.emplace(endpointName, std::move(created.owner));
-    m_Endpoints.emplace(endpointName, service);
+    m_Endpoints.emplace(endpointName, std::pair{std::move(service), std::move(created.owner)});
   }
 
   Endpoint_ptr
