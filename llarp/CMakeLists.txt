@@ -317,6 +317,7 @@ add_library(lokinet-flow-layer
   service/endpoint_intro_lookup.cpp
   service/endpoint_introset.cpp
   service/endpoint_lns.cpp
+  service/endpoint_path_builder.cpp
   service/endpoint_router_lookup.cpp
   service/endpoint_rx.cpp
   service/endpoint_sessions.cpp

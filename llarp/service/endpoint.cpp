@@ -55,8 +55,95 @@ namespace llarp::service
   static auto logcat = log::Cat("endpoint");
 
   Endpoint::Endpoint(AbstractRouter* r, Context* parent)
-      : path::Builder{r, 3, path::default_len, m_Actor}, context{parent}
+      : context{parent}
+      , m_router{r}
+      , m_Paths{
+            r,
+            m_Actor,
+            3,
+            path::default_len,
+            EndpointPathBuilder::Hooks{
+                .name = [this]() { return Name(); },
+                .shouldBundleRC = [this]() { return ShouldBundleRC(); },
+                .snodeBlacklist = [this]() { return SnodeBlacklist(); },
+                .onIntroPathDied =
+                    [this]() {
+                      m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
+                        if (auto k = weak.lock())
+                          co_await self->m_Paths.RebuildIntroPaths(1);
+                      });
+                      RegenAndPublishIntroSet();
+                    },
+                .shouldPublishDescriptors =
+                    [this](llarp_time_t now) { return ShouldPublishDescriptors(now); },
+                .publishIntroSet =
+                    [this](const EncryptedIntroSet& introset, AbstractRouter* router) {
+                      return PublishIntroSet(introset, router);
+                    },
+                .blacklistSNode = [this](const RouterID& snode) { BlacklistSNode(snode); },
+                .onGotIntro =
+                    [this](std::shared_ptr<const dht::GotIntroMessage> msg) {
+                      return HandleGotIntroMessage(std::move(msg));
+                    },
+                .onGotRouter =
+                    [this](std::shared_ptr<const dht::GotRouterMessage> msg) {
+                      return HandleGotRouterMessage(std::move(msg));
+                    },
+                .onGotName =
+                    [this](std::shared_ptr<const dht::GotNameMessage> msg) {
+                      return HandleGotNameMessage(std::move(msg));
+                    },
+                .onHSFrame =
+                    [this](path::Path_ptr p, ProtocolFrame&& frame) {
+                      return HandlePathHiddenServiceFrame(std::move(p), std::move(frame));
+                    },
+                .onHSFrameFast =
+                    [this](path::Path_ptr p, ProtocolFrame&& frame) {
+                      return HandlePathHiddenServiceFrameFast(std::move(p), std::move(frame));
+                    },
+                .onSendPacketToRemote = [this](
+                                            std::span<const byte_t> pkt,
+                                            ProtocolType t) { SendPacketToRemote(pkt, t); },
+                .getSelf = [this]() { return GetSelf(); },
+                .getWeak = [this]() { return GetWeak(); },
+            }}
   {}
+
+  EndpointPathBuilder&
+  Endpoint::Paths()
+  {
+    return m_Paths;
+  }
+
+  const EndpointPathBuilder&
+  Endpoint::Paths() const
+  {
+    return m_Paths;
+  }
+
+  path::PathSet_ptr
+  Endpoint::GetSelf()
+  {
+    return std::shared_ptr<path::PathSet>{GetOwnerSelf(), &m_Paths};
+  }
+
+  std::weak_ptr<path::PathSet>
+  Endpoint::GetWeak()
+  {
+    return std::weak_ptr<path::PathSet>{GetSelf()};
+  }
+
+  bool
+  Endpoint::ShouldRemove() const
+  {
+    return m_Paths.ShouldRemove();
+  }
+
+  llarp_time_t
+  Endpoint::Now() const
+  {
+    return m_Paths.Now();
+  }
 
   size_t
   Endpoint::NextIntroSelectionIndex(const Address& addr, size_t count) const noexcept
@@ -202,11 +289,7 @@ namespace llarp::service
   bool
   Endpoint::Configure(const NetworkConfig& conf, [[maybe_unused]] const DnsConfig& dnsConf)
   {
-    if (conf.m_Paths.has_value())
-      numDesiredPaths = *conf.m_Paths;
-
-    if (conf.m_Hops.has_value())
-      numHops = *conf.m_Hops;
+    m_Paths.Configure(conf);
 
     m_Exit.enabled = conf.m_AllowExit;
     m_Exit.snodeBlacklist = conf.m_snodeBlacklist;
@@ -241,8 +324,8 @@ namespace llarp::service
   {
     const auto now = llarp::time_now_ms();
     std::set<Introduction, CompareIntroTimestamp> intros;
-    if (const auto maybe =
-            GetCurrentIntroductionsWithFilter([now](const service::Introduction& intro) -> bool {
+    if (const auto maybe = m_Paths.GetCurrentIntroductionsWithFilter(
+            [now](const service::Introduction& intro) -> bool {
               return not intro.ExpiresSoon(now, path::intro_stale_threshold);
             }))
     {
@@ -257,7 +340,7 @@ namespace llarp::service
           Name());
       m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
         if (auto k = weak.lock())
-          co_await self->BuildOne(self->GetRoles());
+          co_await self->m_Paths.BuildOne(self->m_Paths.GetRoles());
       });
       return;
     }
@@ -288,7 +371,7 @@ namespace llarp::service
     introSet().intros.clear();
     for (auto& intro : intros)
     {
-      if (introSet().intros.size() < numDesiredPaths)
+      if (introSet().intros.size() < m_Paths.numDesiredPaths)
         introSet().intros.emplace_back(std::move(intro));
     }
     if (introSet().intros.empty())
@@ -298,7 +381,7 @@ namespace llarp::service
       {
         m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
           if (auto k = weak.lock())
-            co_await self->ManualRebuild(1, self->GetRoles());
+            co_await self->m_Paths.RebuildIntroPaths(1);
         });
       }
       return;
@@ -459,7 +542,7 @@ namespace llarp::service
     auto self = GetSelf();
     co_await m_Actor.invoke([this]() -> runtime::Task<void> {
       const auto now = Now();
-      co_await path::Builder::Tick(now);
+      co_await m_Paths.Tick(now);
       // publish descriptors
       if (ShouldPublishDescriptors(now))
       {
@@ -490,7 +573,7 @@ namespace llarp::service
         FlushOrderedSend();
       m_TX.LogDropStatsIfChanged(Name());
 
-      if (NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
+      if (m_Paths.NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
       {
         for (const auto& item : m_LNS.startupMappings)
         {
@@ -540,7 +623,7 @@ namespace llarp::service
     m_LNS.CancelAll();
     m_IntroLookups.Clear();
     log::debug(logcat, "Endpoint stopping its path builder.");
-    return path::Builder::Stop();
+    return m_Paths.Stop();
   }
 
   bool
@@ -736,7 +819,7 @@ namespace llarp::service
   Endpoint::PublishIntroSet(const EncryptedIntroSet& introset, AbstractRouter* r)
   {
     const auto paths = GetManyPathsWithUniqueEndpoints(
-        this,
+        &m_Paths,
         llarp::dht::IntroSetRelayRedundancy,
         dht::Key_t{introset.derivedSigningKey.as_array()});
 
@@ -813,13 +896,13 @@ namespace llarp::service
     {
       RegenAndPublishIntroSet();
     }
-    else if (NumInStatus(path::ePathEstablished, path::ePathRoleIntro) < 3)
+    else if (m_Paths.NumInStatus(path::ePathEstablished, path::ePathRoleIntro) < 3)
     {
       if (introSet().HasExpiredIntros(now))
       {
         m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
           if (auto k = weak.lock())
-            co_await self->ManualRebuild(1, self->GetRoles());
+            co_await self->m_Paths.RebuildIntroPaths(1);
         });
       }
     }
@@ -865,7 +948,7 @@ namespace llarp::service
   void
   Endpoint::ResetInternalState()
   {
-    path::Builder::ResetInternalState();
+    m_Paths.ResetInternalState();
     m_Sessions.ResetInternalState();
   }
 
@@ -873,47 +956,13 @@ namespace llarp::service
   Endpoint::ShouldPublishDescriptors(llarp_time_t now) const
   {
     return m_IntroSet.ShouldPublish(
-        now, NumInStatus(path::ePathBuilding, path::ePathRoleIntro) > 0);
+        now, m_Paths.NumInStatus(path::ePathBuilding, path::ePathRoleIntro) > 0);
   }
 
   void
   Endpoint::IntroSetPublished()
   {
     m_IntroSet.OnPublished(Now(), Name());
-  }
-
-  runtime::Task<std::optional<std::vector<RouterContact>>>
-  Endpoint::GetHopsForBuild()
-  {
-    co_return co_await m_Actor.invoke(
-        [this]() -> runtime::Task<std::optional<std::vector<RouterContact>>> {
-          std::unordered_set<RouterID> exclude;
-          ForEachPath([&exclude](auto path) { exclude.insert(path->Endpoint()); });
-          auto blacklist = SnodeBlacklist();
-          const auto maybe = co_await m_router->nodedb()->GetRandom(
-              [exclude, r = m_router](const auto& rc) -> runtime::Task<bool> {
-                if (exclude.count(rc.pubkey) != 0)
-                  co_return false;
-                if (co_await r->routerProfiling().IsBadForPath(rc.pubkey))
-                  co_return false;
-                co_return not co_await r->IsInvalidRelay(rc.pubkey);
-              });
-
-          if (maybe)
-          {
-            if (auto hops =
-                    co_await path::Builder::GetHopsAlignedToForBuild(maybe->pubkey, blacklist))
-              co_return hops;
-          }
-          // fallback for small number of nodes.
-          co_return co_await path::Builder::GetHopsForBuild();
-        });
-  }
-
-  void
-  Endpoint::PathBuildStarted(path::Path_ptr path)
-  {
-    path::Builder::PathBuildStarted(path);
   }
 
   constexpr auto MaxOutboundContextPerRemote = 1;
@@ -1025,17 +1074,6 @@ namespace llarp::service
     return m_Exit.HasMappedExits();
   }
 
-  path::Path::UniqueEndpointSet_t
-  Endpoint::GetUniqueEndpointsForLookup() const
-  {
-    path::Path::UniqueEndpointSet_t paths;
-    ForEachPath([&paths](auto path) {
-      if (path and path->IsReady() and path->SupportsAllRoles(path::ePathRoleIntro))
-        paths.insert(path);
-    });
-    return paths;
-  }
-
   bool
   Endpoint::ReadyToDoLookup(size_t num_paths) const
   {
@@ -1086,7 +1124,7 @@ namespace llarp::service
 
       log::info(logcat, "{} looking up LNS name: {}", ep->Name(), name);
       path::Path::UniqueEndpointSet_t paths;
-      ep->ForEachPath([&paths](const path::Path_ptr& path) {
+      ep->Paths().ForEachPath([&paths](const path::Path_ptr& path) {
         if (path and path->IsReady() and path->SupportsAllRoles(path::ePathRoleIntro))
           paths.insert(path);
       });
@@ -1162,7 +1200,7 @@ namespace llarp::service
     co_await m_Actor.invoke([this, &router, &path, &txid]() {
       if (m_RouterLookups.HasPending(router))
         return;
-      path = GetEstablishedPathClosestTo(router);
+      path = m_Paths.GetEstablishedPathClosestTo(router);
       if (path)
         txid = GenTXID();
     });
@@ -1222,12 +1260,6 @@ namespace llarp::service
 
           co_return co_await RouterLookupAwaiter{.ep = this, .router = router, .txid = txid};
         });
-  }
-
-  void
-  Endpoint::HandlePathBuilt(path::Path_ptr p)
-  {
-    path::Builder::HandlePathBuilt(p);
   }
 
   runtime::Task<bool>
@@ -1346,14 +1378,6 @@ namespace llarp::service
               log::warning(logcat, "failed to handle data message from {}", batch.fromPath->Name());
           }
         });
-  }
-
-  bool
-  Endpoint::HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t seq)
-  {
-    log::warning(
-        logcat, "{} message {} dropped by endpoint {} via {}", Name(), seq, p->Endpoint(), dst);
-    return true;
   }
 
   std::unordered_map<std::string, std::string>
@@ -1595,20 +1619,6 @@ namespace llarp::service
     });
   }
 
-  void
-  Endpoint::HandlePathDied(path::Path_ptr p)
-  {
-    path::Builder::HandlePathDied(p);
-    if (p and p->SupportsAllRoles(path::ePathRoleIntro))
-    {
-      m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
-        if (auto k = weak.lock())
-          co_await self->ManualRebuild(1, self->GetRoles());
-      });
-      RegenAndPublishIntroSet();
-    }
-  }
-
   bool
   Endpoint::OnLookup(
       const Address& addr,
@@ -1725,7 +1735,7 @@ namespace llarp::service
       static constexpr size_t NumParallelLookups = 2;
       static constexpr size_t RequestsPerLookup = 2;
 
-      const auto paths = GetManyPathsWithUniqueEndpoints(this, NumParallelLookups);
+      const auto paths = GetManyPathsWithUniqueEndpoints(&m_Paths, NumParallelLookups);
       if (paths.empty())
         return;
       if (not m_IntroLookups.InsertFilter(remote))
@@ -1910,7 +1920,7 @@ namespace llarp::service
                 std::make_shared<SNodePacketSink>(this, snode, src, dst),
                 Router(),
                 1,
-                numHops,
+                m_Paths.numHops,
                 false,
                 this);
             m_Sessions.snodeSessions[snode] = new_session;
@@ -2091,15 +2101,18 @@ namespace llarp::service
   std::optional<ConvoTag>
   Endpoint::GetBestConvoTagFor(std::variant<Address, RouterID> remote) const
   {
-    return m_Sessions.GetBestConvoTagFor(
-        remote, m_Identity.pub.Addr(), [this](const RouterID& id) { return GetPathByRouter(id); });
+    return m_Sessions.GetBestConvoTagFor(remote, m_Identity.pub.Addr(), [this](const RouterID& id) {
+      return m_Paths.GetPathByRouter(id);
+    });
   }
 
   std::optional<ConvoTag>
   Endpoint::GetBestInboundConvoTagFor(const Address& remote) const
   {
     return m_Sessions.GetBestInboundConvoTagFor(
-        remote, m_Identity.pub.Addr(), [this](const RouterID& id) { return GetPathByRouter(id); });
+        remote, m_Identity.pub.Addr(), [this](const RouterID& id) {
+          return m_Paths.GetPathByRouter(id);
+        });
   }
 
   runtime::Task<std::optional<ConvoTag>>
@@ -2201,7 +2214,7 @@ namespace llarp::service
         continue;
       }
       // spread return conversations across all ready paths ending at replyIntro.router
-      p = GetPathByRouterForKey(
+      p = m_Paths.GetPathByRouterForKey(
           replyIntro.router, static_cast<uint64_t>(std::hash<ConvoTag>{}(tag)));
 
       if (not p)
@@ -2660,20 +2673,7 @@ namespace llarp::service
   bool
   Endpoint::ShouldBuildMore(llarp_time_t now) const
   {
-    if (BuildCooldownHit(now))
-      return false;
-    const auto requiredPaths = std::max(numDesiredPaths, path::min_intro_paths);
-    if (NumInStatus(path::ePathBuilding, path::ePathRoleIntro) >= requiredPaths)
-      return false;
-    return NumPathsExistingAt(
-               now + (path::default_lifetime - path::intro_path_spread), path::ePathRoleIntro)
-        < requiredPaths;
-  }
-
-  path::PathRole
-  Endpoint::GetRoles() const
-  {
-    return path::ePathRoleIntro;
+    return m_Paths.ShouldBuildMore(now);
   }
 
   AbstractRouter*

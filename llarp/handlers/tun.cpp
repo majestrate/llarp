@@ -1746,14 +1746,14 @@ namespace llarp::handlers
     return "lokinet";
   }
 
-  path::PathSet_ptr
-  TunEndpoint::GetSelf()
+  std::shared_ptr<void>
+  TunEndpoint::GetOwnerSelf()
   {
     return shared_from_this();
   }
 
-  std::weak_ptr<path::PathSet>
-  TunEndpoint::GetWeak()
+  std::weak_ptr<void>
+  TunEndpoint::GetOwnerWeak()
   {
     return weak_from_this();
   }

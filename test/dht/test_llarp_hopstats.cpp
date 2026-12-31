@@ -304,12 +304,12 @@ TEST_CASE_METHOD(
 
     // Register a path ending at `other` to test spoofed path delivery
     auto ep = std::make_shared<llarp::handlers::NullEndpoint>(&client, &client.hiddenServiceContext());
-    auto& epActor = ep->BuilderActor();
+    auto& epActor = ep->actor();
     epActor.start("test-ep");
     const auto firstHop = llarp::test::MakeKeyedRC();
     auto wrongPath = std::make_shared<llarp::path::Path>(
         std::vector<llarp::RouterContact>{firstHop.rc, other.rc},
-        ep,
+        ep->GetWeak(),
         llarp::path::ePathRoleDHT,
         "wrong-path",
         epActor);
@@ -317,7 +317,7 @@ TEST_CASE_METHOD(
     wrongPath->intro.latency = 10ms;
     wrongPath->EnterState(llarp::path::ePathEstablished, client.Now());
     llarp::test::run_fn(
-        epActor, [&] { client.pathContext().AddOwnPath(ep, wrongPath); });
+        epActor, [&] { client.pathContext().AddOwnPath(ep->GetSelf(), wrongPath); });
 
     std::promise<uint64_t> txidPromise;
     auto txidFuture = txidPromise.get_future();
@@ -554,8 +554,8 @@ TEST_CASE_METHOD(
   // Inject two endpoints: first has no matching path, second (non-default) has an existing DHT path
   auto ep1 = std::make_shared<llarp::handlers::NullEndpoint>(&client, &client.hiddenServiceContext());
   auto ep2 = std::make_shared<llarp::handlers::NullEndpoint>(&client, &client.hiddenServiceContext());
-  auto& ep1Actor = ep1->BuilderActor();
-  auto& ep2Actor = ep2->BuilderActor();
+  auto& ep1Actor = ep1->actor();
+  auto& ep2Actor = ep2->actor();
   ep1Actor.start("test-ep1");
   ep2Actor.start("test-ep2");
   client.hiddenServiceContext().InjectEndpoint("default", ep1);
@@ -563,7 +563,7 @@ TEST_CASE_METHOD(
 
   auto existingPath = std::make_shared<llarp::path::Path>(
       std::vector<llarp::RouterContact>{firstHop.rc, target.rc},
-      ep2,
+      ep2->GetWeak(),
       llarp::path::ePathRoleDHT,
       "existing-dht",
       ep2Actor);
@@ -571,7 +571,7 @@ TEST_CASE_METHOD(
   existingPath->intro.latency = 10ms;
   existingPath->EnterState(llarp::path::ePathEstablished, client.Now());
   llarp::test::run_fn(
-      ep2Actor, [&] { client.pathContext().AddOwnPath(ep2, existingPath); });
+      ep2Actor, [&] { client.pathContext().AddOwnPath(ep2->GetSelf(), existingPath); });
 
   std::atomic<bool> sawPathSend{false};
   client.onQueue = [&](const llarp::RouterID& remote, const llarp::ILinkMessage& msg) {
@@ -630,8 +630,8 @@ TEST_CASE_METHOD(
   client.AddRC(target.rc);
 
   auto ep = std::make_shared<llarp::handlers::NullEndpoint>(&client, &client.hiddenServiceContext());
-  auto& epActor = ep->BuilderActor();
-  ep->numHops = 2;
+  auto& epActor = ep->actor();
+  ep->Paths().numHops = 2;
   epActor.start("test-ep");
   client.hiddenServiceContext().InjectEndpoint("default", ep);
 
@@ -644,7 +644,7 @@ TEST_CASE_METHOD(
     if (dynamic_cast<const llarp::LR_CommitMessage*>(&msg) != nullptr)
     {
       sawLRCM.store(true);
-      ep->ForEachPath([&](const llarp::path::Path_ptr& p) {
+      ep->Paths().ForEachPath([&](const llarp::path::Path_ptr& p) {
         if (p->Endpoint() == target.id() and p->Status() == llarp::path::ePathBuilding)
         {
           builtRXID = p->RXID();

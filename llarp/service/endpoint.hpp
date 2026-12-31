@@ -3,13 +3,13 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/ip_range_map.hpp>
 #include <llarp/path/path.hpp>
-#include <llarp/path/pathbuilder.hpp>
 #include <llarp/service/endpoint_auth.hpp>
 #include <llarp/service/endpoint_crypto.hpp>
 #include <llarp/service/endpoint_exit.hpp>
 #include <llarp/service/endpoint_intro_lookup.hpp>
 #include <llarp/service/endpoint_introset.hpp>
 #include <llarp/service/endpoint_lns.hpp>
+#include <llarp/service/endpoint_path_builder.hpp>
 #include <llarp/service/endpoint_router_lookup.hpp>
 #include <llarp/service/endpoint_rx.hpp>
 #include <llarp/service/endpoint_sessions.hpp>
@@ -74,10 +74,7 @@ namespace llarp::service
     uint64_t relayOrder = 0;
   };
 
-  struct Endpoint : public path::Builder,
-                    public ILookupHolder,
-                    public IDataHandler,
-                    public EndpointBase
+  struct Endpoint : public ILookupHolder, public IDataHandler, public EndpointBase
   {
     friend SendContext;
 
@@ -103,8 +100,8 @@ namespace llarp::service
     virtual bool
     Configure(const NetworkConfig& conf, const DnsConfig& dnsConf);
 
-    runtime::Task<void>
-    Tick(llarp_time_t now) override;
+    virtual runtime::Task<void>
+    Tick(llarp_time_t now);
 
     /// return true if we have a resolvable ip address
     virtual bool
@@ -136,8 +133,8 @@ namespace llarp::service
     virtual void
     Thaw();
 
-    void
-    ResetInternalState() override;
+    virtual void
+    ResetInternalState();
 
     /// loop (via router)
     /// use when sending any data on a path
@@ -153,8 +150,8 @@ namespace llarp::service
     virtual bool
     Start();
 
-    std::string
-    Name() const override;
+    virtual std::string
+    Name() const;
 
     AddressVariant_t
     LocalAddress() const override;
@@ -165,14 +162,11 @@ namespace llarp::service
     std::unordered_set<AddressVariant_t>
     AllRemoteEndpoints() const override;
 
-    bool
-    ShouldPublishDescriptors(llarp_time_t now) const override;
+    virtual bool
+    ShouldPublishDescriptors(llarp_time_t now) const;
 
     void
     SRVRecordsChanged() override;
-
-    void
-    HandlePathDied(path::Path_ptr p) override;
 
     virtual vpn::EgresPacketRouter*
     EgresPacketRouter();
@@ -180,30 +174,30 @@ namespace llarp::service
     virtual vpn::NetworkInterface*
     GetVPNInterface();
 
-    bool
-    PublishIntroSet(const EncryptedIntroSet& i, AbstractRouter* r) override;
+    virtual bool
+    PublishIntroSet(const EncryptedIntroSet& i, AbstractRouter* r);
 
     bool
     PublishIntroSetVia(
         const EncryptedIntroSet& i, AbstractRouter* r, path::Path_ptr p, uint64_t relayOrder);
 
-    bool
-    HandleGotIntroMessage(std::shared_ptr<const dht::GotIntroMessage> msg) override;
+    virtual bool
+    HandleGotIntroMessage(std::shared_ptr<const dht::GotIntroMessage> msg);
 
-    bool
-    HandleGotRouterMessage(std::shared_ptr<const dht::GotRouterMessage> msg) override;
+    virtual bool
+    HandleGotRouterMessage(std::shared_ptr<const dht::GotRouterMessage> msg);
 
-    bool
-    HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage> msg) override;
+    virtual bool
+    HandleGotNameMessage(std::shared_ptr<const dht::GotNameMessage> msg);
 
     runtime::Task<void>
     HandleHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame msg);
 
-    runtime::Task<bool>
-    HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& msg) override;
+    virtual runtime::Task<bool>
+    HandlePathHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame&& msg);
 
-    bool
-    HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& msg) override;
+    virtual bool
+    HandlePathHiddenServiceFrameFast(path::Path_ptr p, service::ProtocolFrame&& msg);
 
     bool
     TryFastHiddenServiceFrame(path::Path_ptr p, service::ProtocolFrame& frame);
@@ -260,8 +254,35 @@ namespace llarp::service
     Pump(llarp_time_t now);
 
     /// stop this endpoint
-    bool
-    Stop() override;
+    virtual bool
+    Stop();
+
+    virtual bool
+    ShouldRemove() const;
+
+    llarp_time_t
+    Now() const;
+
+    path::PathSet_ptr
+    GetSelf();
+
+    std::weak_ptr<path::PathSet>
+    GetWeak();
+
+    virtual std::shared_ptr<void>
+    GetOwnerSelf() = 0;
+
+    virtual std::weak_ptr<void>
+    GetOwnerWeak() = 0;
+
+    virtual void
+    SendPacketToRemote(std::span<const byte_t> pkt, ProtocolType t) = 0;
+
+    EndpointPathBuilder&
+    Paths();
+
+    const EndpointPathBuilder&
+    Paths() const;
 
     const Identity&
     GetIdentity() const;
@@ -275,23 +296,17 @@ namespace llarp::service
     void
     PutLookup(IServiceLookup* lookup, uint64_t txid) override;
 
-    void
-    HandlePathBuilt(path::Path_ptr path) override;
-
-    bool
-    HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s) override;
-
     bool
     WantsOutboundSession(const Address&) const override;
 
     /// this MUST be called if you want to call EnsurePathTo on the given address
     void MarkAddressOutbound(AddressVariant_t) override;
 
-    bool
-    ShouldBundleRC() const override;
+    virtual bool
+    ShouldBundleRC() const;
 
-    void
-    BlacklistSNode(const RouterID snode) override;
+    virtual void
+    BlacklistSNode(const RouterID snode);
 
     /// maybe get an endpoint variant given its convo tag
     std::optional<std::variant<Address, RouterID>>
@@ -301,10 +316,7 @@ namespace llarp::service
     HasConvoTag(const ConvoTag& t) const override;
 
     bool
-    ShouldBuildMore(llarp_time_t now) const override;
-
-    path::PathRole
-    GetRoles() const override;
+    ShouldBuildMore(llarp_time_t now) const;
 
     virtual llarp_time_t
     PathAlignmentTimeout() const;
@@ -394,12 +406,6 @@ namespace llarp::service
 
     bool
     HasExit() const;
-
-    runtime::Task<std::optional<std::vector<RouterContact>>>
-    GetHopsForBuild() override;
-
-    void
-    PathBuildStarted(path::Path_ptr path) override;
 
     virtual void
     IntroSetPublishFail();
@@ -506,10 +512,9 @@ namespace llarp::service
    protected:
     bool
     ReadyToDoLookup(size_t num_paths) const;
-    path::Path::UniqueEndpointSet_t
-    GetUniqueEndpointsForLookup() const;
 
    public:
+    AbstractRouter* const m_router;
     EndpointRX m_RX;
     EndpointTX m_TX;
 
@@ -600,6 +605,7 @@ namespace llarp::service
     std::atomic<bool> m_PumpFlushScheduled{false};
     std::atomic<bool> m_PumpFlushDirty{false};
     mutable runtime::Actor m_Actor;
+    EndpointPathBuilder m_Paths;
 
    public:
     thread::KeyedTicket

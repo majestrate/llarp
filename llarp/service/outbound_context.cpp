@@ -70,7 +70,8 @@ namespace llarp::service
 
   OutboundContext::OutboundContext(const IntroSet& introset, Endpoint* parent)
       : SendContext{introset.addressKeys, {}, this, parent}
-      , path::Builder{parent->Router(), OutboundContextNumPaths, parent->numHops, parent->actor()}
+      , path::
+            Builder{parent->Router(), OutboundContextNumPaths, parent->Paths().numHops, parent->actor()}
       , location{introset.addressKeys.Addr().ToKey()}
       , addr{introset.addressKeys.Addr()}
       , currentIntroSet{introset}
@@ -400,7 +401,7 @@ namespace llarp::service
     m_LastIntrosetUpdateAt = now;
     // we want to use the parent endpoint's paths because outbound context
     // does not implement path::PathSet::HandleGotIntroMessage
-    const auto paths = GetManyPathsWithUniqueEndpoints(m_Endpoint, 2, location);
+    const auto paths = GetManyPathsWithUniqueEndpoints(&m_Endpoint->Paths(), 2, location);
     uint64_t relayOrder = 0;
     auto& epActor = m_Endpoint->actor();
     auto epRef = m_Endpoint->GetSelf();

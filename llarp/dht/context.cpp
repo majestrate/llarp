@@ -754,11 +754,11 @@ namespace llarp::dht
                 });
             for (const auto& ep : endpoints)
             {
-              auto& epActor = ep->BuilderActor();
+              auto& epActor = ep->actor();
               path = co_await epActor.invoke(logicActor, [&ep, &target] {
-                auto found = ep->GetPathByRouter(target, path::ePathRoleDHT);
+                auto found = ep->Paths().GetPathByRouter(target, path::ePathRoleDHT);
                 if (not found)
-                  found = ep->GetPathByRouter(target);
+                  found = ep->Paths().GetPathByRouter(target);
                 return found;
               });
               if (not logicActor.running() or not logicActor.on_actor())
@@ -771,7 +771,7 @@ namespace llarp::dht
               for (const auto& ep : endpoints)
               {
                 path = co_await logicActor.invoke(
-                    [&ep, &target] { return ep->BuildAndWaitAlignedTo(target); });
+                    [&ep, &target] { return ep->Paths().BuildAndWaitAlignedTo(target); });
                 if (not logicActor.running() or not logicActor.on_actor())
                   co_return {};
                 if (path and path->IsReady())

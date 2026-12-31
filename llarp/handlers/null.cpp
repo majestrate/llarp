@@ -88,14 +88,14 @@ namespace llarp::handlers
     return "";
   }
 
-  path::PathSet_ptr
-  NullEndpoint::GetSelf()
+  std::shared_ptr<void>
+  NullEndpoint::GetOwnerSelf()
   {
     return shared_from_this();
   }
 
-  std::weak_ptr<path::PathSet>
-  NullEndpoint::GetWeak()
+  std::weak_ptr<void>
+  NullEndpoint::GetOwnerWeak()
   {
     return weak_from_this();
   }

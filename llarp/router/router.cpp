@@ -1205,7 +1205,7 @@ namespace llarp
             pathContext().CurrentOwnedPaths(),
             ep->UniqueEndpoints());
 
-        if (auto success_rate = ep->CurrentBuildStats().SuccessRatio(); success_rate < 0.5)
+        if (auto success_rate = ep->Paths().CurrentBuildStats().SuccessRatio(); success_rate < 0.5)
         {
           fmt::format_to(
               out, " [ !!! Low Build Success Rate ({:.1f}%) !!! ]", (100.0 * success_rate));

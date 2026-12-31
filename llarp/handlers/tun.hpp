@@ -41,11 +41,11 @@ namespace llarp::handlers
         const SockAddr& to,
         const SockAddr& from) override;
 
-    path::PathSet_ptr
-    GetSelf() override;
+    std::shared_ptr<void>
+    GetOwnerSelf() override;
 
-    std::weak_ptr<path::PathSet>
-    GetWeak() override;
+    std::weak_ptr<void>
+    GetOwnerWeak() override;
 
     void
     Thaw() override;
