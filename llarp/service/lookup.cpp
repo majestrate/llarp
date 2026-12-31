@@ -108,4 +108,56 @@ namespace llarp::service
     }
     co_return sent;
   }
+  IServiceLookup::ResponseState::ResponseState(runtime::Actor* a) : actor{a}
+  {}
+
+  void
+  IServiceLookup::ResponseState::Resolve(LookupResponse_t resp)
+  {
+    if (resolved)
+      return;
+    resolved = true;
+    response.emplace(std::move(resp));
+    if (auto h = std::exchange(handle, {}))
+      h.resume();
+  }
+
+  runtime::Actor&
+  IServiceLookup::actor() const noexcept
+  {
+    return m_Actor;
+  }
+
+  bool
+  IServiceLookup::IsTimedOut(llarp_time_t now) const
+  {
+    return TimeLeft(now) == 0ms;
+  }
+
+  llarp_time_t
+  IServiceLookup::TimeLeft(llarp_time_t now) const
+  {
+    return ComputeTimeLeft(m_created, m_timeout, now);
+  }
+
+  llarp_time_t
+  IServiceLookup::ComputeTimeLeft(llarp_time_t created, llarp_time_t timeout, llarp_time_t now)
+  {
+    if (now >= created + timeout)
+      return 0s;
+    return (created + timeout) - now;
+  }
+
+  bool
+  IServiceLookup::IsFor(EndpointBase::AddressVariant_t) const
+  {
+    return false;
+  }
+
+  LookupResponse_t
+  IServiceLookup::TimeoutResponse() const
+  {
+    return std::set<EncryptedIntroSet>{};
+  }
+
 }  // namespace llarp::service

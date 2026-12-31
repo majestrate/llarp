@@ -2836,6 +2836,12 @@ namespace llarp::service
     return m_Auth.MaybeGetAuthInfo(remote);
   }
 
+  bool
+  Endpoint::HasPendingOutboundFlush(const Address& remote) const
+  {
+    return m_TX.HasPendingOutboundFlush(remote);
+  }
+
   void
   Endpoint::Thaw()
   {}

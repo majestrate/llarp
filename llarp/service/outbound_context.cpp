@@ -682,4 +682,22 @@ namespace llarp::service
     return m_TX.estimatedRTT;
   }
 
+  OutboundPathBuilder&
+  OutboundContext::Paths() noexcept
+  {
+    return m_Paths;
+  }
+
+  const OutboundPathBuilder&
+  OutboundContext::Paths() const noexcept
+  {
+    return m_Paths;
+  }
+
+  const Introduction&
+  OutboundContext::NextIntro() const noexcept
+  {
+    return m_Intros.nextIntro;
+  }
+
 }  // namespace llarp::service

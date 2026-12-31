@@ -27,16 +27,10 @@ namespace llarp::service
     ~OutboundContext();
 
     OutboundPathBuilder&
-    Paths() noexcept
-    {
-      return m_Paths;
-    }
+    Paths() noexcept;
 
     const OutboundPathBuilder&
-    Paths() const noexcept
-    {
-      return m_Paths;
-    }
+    Paths() const noexcept;
 
     const llarp_time_t createdAt;
     ServiceInfo remoteIdent;
@@ -106,10 +100,7 @@ namespace llarp::service
 
     /// Currently staged next introduction (exposed for diagnostics and tests).
     const Introduction&
-    NextIntro() const noexcept
-    {
-      return m_Intros.nextIntro;
-    }
+    NextIntro() const noexcept;
 
     /// return true if we are ready to send
     bool

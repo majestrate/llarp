@@ -211,10 +211,7 @@ namespace llarp::service
     ObtainAddrForIP(net::ipv6addr_t ip) const = 0;
 
     bool
-    HasPendingOutboundFlush(const Address& remote) const
-    {
-      return m_TX.HasPendingOutboundFlush(remote);
-    }
+    HasPendingOutboundFlush(const Address& remote) const;
 
     bool
     HandleDataMessage(

@@ -26,47 +26,25 @@ namespace llarp::service
     uint64_t version = llarp::constants::proto_version;
 
     void
-    RandomizeVanity()
-    {
-      ::randombytes(vanity.data(), vanity.size());
-    }
+    RandomizeVanity();
 
     bool
     Verify(std::span<const byte_t> payload, const Signature& sig) const;
 
     const PubKey&
-    EncryptionPublicKey() const
-    {
-      if (m_CachedAddr.IsZero())
-      {
-        AlignedBuffer<32> cached{};
-        CalculateAddress(cached);
-        m_CachedAddr = cached.data();
-      }
-      return enckey;
-    }
+    EncryptionPublicKey() const;
 
     bool
     Update(const PubKey& sign, const PubKey& enc, const std::optional<VanityNonce>& nonce = {});
 
     bool
-    operator==(const ServiceInfo& other) const
-    {
-      return enckey == other.enckey && signkey == other.signkey && version == other.version
-          && vanity == other.vanity;
-    }
+    operator==(const ServiceInfo& other) const;
 
     bool
-    operator!=(const ServiceInfo& other) const
-    {
-      return !(*this == other);
-    }
+    operator!=(const ServiceInfo& other) const;
 
     bool
-    operator<(const ServiceInfo& other) const
-    {
-      return Addr() < other.Addr();
-    }
+    operator<(const ServiceInfo& other) const;
 
     std::string
     ToString() const;
@@ -79,16 +57,7 @@ namespace llarp::service
     UpdateAddr();
 
     const Address&
-    Addr() const
-    {
-      if (m_CachedAddr.IsZero())
-      {
-        AlignedBuffer<32> cached{};
-        CalculateAddress(cached);
-        m_CachedAddr = cached.data();
-      }
-      return m_CachedAddr;
-    }
+    Addr() const;
 
     /// calculate our address
     bool

@@ -66,6 +66,55 @@ namespace llarp::service
     return true;
   }
 
+  void
+  ServiceInfo::RandomizeVanity()
+  {
+    ::randombytes(vanity.data(), vanity.size());
+  }
+
+  const PubKey&
+  ServiceInfo::EncryptionPublicKey() const
+  {
+    if (m_CachedAddr.IsZero())
+    {
+      AlignedBuffer<32> cached{};
+      CalculateAddress(cached);
+      m_CachedAddr = cached.data();
+    }
+    return enckey;
+  }
+
+  bool
+  ServiceInfo::operator==(const ServiceInfo& other) const
+  {
+    return enckey == other.enckey && signkey == other.signkey && version == other.version
+        && vanity == other.vanity;
+  }
+
+  bool
+  ServiceInfo::operator!=(const ServiceInfo& other) const
+  {
+    return !(*this == other);
+  }
+
+  bool
+  ServiceInfo::operator<(const ServiceInfo& other) const
+  {
+    return Addr() < other.Addr();
+  }
+
+  const Address&
+  ServiceInfo::Addr() const
+  {
+    if (m_CachedAddr.IsZero())
+    {
+      AlignedBuffer<32> cached{};
+      CalculateAddress(cached);
+      m_CachedAddr = cached.data();
+    }
+    return m_CachedAddr;
+  }
+
   std::string
   ServiceInfo::ToString() const
   {
