@@ -13,6 +13,7 @@
 #include <llarp/router/abstractrouter.hpp>
 #include <llarp/router/route_poker.hpp>
 #include <llarp/service/context.hpp>
+#include <llarp/service/endpoint.hpp>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/service/name.hpp>
 #include <llarp/service/protocol_type.hpp>
@@ -198,8 +199,246 @@ namespace llarp::handlers
     }
   };
 
+  namespace
+  {
+    struct TunServiceEndpoint final : public service::Endpoint
+    {
+      std::weak_ptr<TunEndpoint> m_Tun;
+
+      TunServiceEndpoint(
+          AbstractRouter* r, service::Context* parent, std::weak_ptr<TunEndpoint> tun)
+          : service::Endpoint{r, parent}, m_Tun{std::move(tun)}
+      {}
+
+      std::shared_ptr<void>
+      GetOwnerSelf() override
+      {
+        return m_Tun.lock();
+      }
+
+      std::weak_ptr<void>
+      GetOwnerWeak() override
+      {
+        return m_Tun;
+      }
+
+      bool
+      Configure(const NetworkConfig& conf, const DnsConfig& dnsConf) override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->Configure(conf, dnsConf);
+        return false;
+      }
+
+      bool
+      Start() override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->Start();
+        return false;
+      }
+
+      bool
+      Stop() override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->Stop();
+        return service::Endpoint::Stop();
+      }
+
+      runtime::Task<void>
+      Tick(llarp_time_t now) override
+      {
+        if (auto tun = m_Tun.lock())
+          co_await tun->Tick(now);
+      }
+
+      runtime::Task<void>
+      Pump(llarp_time_t now) override
+      {
+        if (auto tun = m_Tun.lock())
+          co_await tun->Pump(now);
+      }
+
+      void
+      ResetInternalState() override
+      {
+        if (auto tun = m_Tun.lock())
+          tun->ResetInternalState();
+      }
+
+      void
+      Thaw() override
+      {
+        if (auto tun = m_Tun.lock())
+          tun->Thaw();
+      }
+
+      std::string
+      GetIfName() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->GetIfName();
+        return {};
+      }
+
+      std::unordered_map<std::string, std::string>
+      NotifyParams() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->NotifyParams();
+        return service::Endpoint::NotifyParams();
+      }
+
+      std::shared_ptr<dns::Server>
+      DNS() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->DNS();
+        return nullptr;
+      }
+
+      vpn::NetworkInterface*
+      GetVPNInterface() override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->GetVPNInterface();
+        return nullptr;
+      }
+
+      bool
+      SetupNetworking() override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->SetupNetworking();
+        return false;
+      }
+
+      void
+      SendPacketToRemote(std::span<const byte_t> pkt, service::ProtocolType t) override
+      {
+        if (auto tun = m_Tun.lock())
+          tun->SendPacketToRemote(pkt, t);
+      }
+
+      bool
+      HandleInboundPacket(
+          const service::ConvoTag tag,
+          std::span<const byte_t> pkt,
+          service::ProtocolType t,
+          uint64_t seqno) override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->HandleInboundPacket(tag, pkt, t, seqno);
+        return false;
+      }
+
+      bool
+      HandleInboundPacket(
+          const service::ConvoTag tag,
+          std::vector<byte_t>&& pkt,
+          service::ProtocolType t,
+          uint64_t seqno) override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->HandleInboundPacket(tag, std::move(pkt), t, seqno);
+        return false;
+      }
+
+      bool
+      HasIfAddr() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->HasIfAddr();
+        return false;
+      }
+
+      net::ipv6addr_t
+      GetIfAddr() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->GetIfAddr();
+        return {};
+      }
+
+      bool
+      SupportsV6() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->SupportsV6();
+        return false;
+      }
+
+      std::optional<net::TrafficPolicy>
+      GetExitPolicy() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->GetExitPolicy();
+        return std::nullopt;
+      }
+
+      std::set<IPRange>
+      GetOwnedRanges() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->GetOwnedRanges();
+        return {};
+      }
+
+      llarp_time_t
+      PathAlignmentTimeout() const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->PathAlignmentTimeout();
+        return service::Endpoint::PathAlignmentTimeout();
+      }
+
+      net::ipv6addr_t
+      ObtainIPForAddr(std::variant<service::Address, RouterID> addr) override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->ObtainIPForAddr(std::move(addr));
+        return {};
+      }
+
+      std::optional<std::variant<service::Address, RouterID>>
+      ObtainAddrForIP(net::ipv6addr_t ip) const override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->ObtainAddrForIP(ip);
+        return std::nullopt;
+      }
+
+      bool
+      SendToOrQueue(
+          service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType t) override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->SendToOrQueue(tag, payload, t);
+        return false;
+      }
+
+      bool
+      SendToOrQueue(
+          service::ConvoTag tag, std::vector<byte_t>& payload, service::ProtocolType t) override
+      {
+        if (auto tun = m_Tun.lock())
+          return tun->SendToOrQueue(tag, payload, t);
+        return false;
+      }
+    };
+  }  // namespace
+
+  std::shared_ptr<TunEndpoint>
+  TunEndpoint::Create(AbstractRouter* r, service::Context* parent)
+  {
+    auto tun = std::make_shared<TunEndpoint>(r, parent);
+    tun->AttachEndpoint();
+    return tun;
+  }
+
   TunEndpoint::TunEndpoint(AbstractRouter* r, service::Context* parent)
-      : service::Endpoint{r, parent}
+      : m_router{r}, m_Context{parent}
   {
     m_PacketRouter = std::make_shared<vpn::PacketRouter>([this](net::IPPacket pkt) {
       try
@@ -211,6 +450,81 @@ namespace llarp::handlers
         log::warning(logcat, "TunEndpoint::HandleGotUserPacket(): {}", e.what());
       }
     });
+  }
+
+  void
+  TunEndpoint::AttachEndpoint()
+  {
+    if (not m_Endpoint)
+      m_Endpoint = std::make_shared<TunServiceEndpoint>(m_router, m_Context, weak_from_this());
+  }
+
+  const std::shared_ptr<service::Endpoint>&
+  TunEndpoint::GetEndpoint() const
+  {
+    return m_Endpoint;
+  }
+
+  std::shared_ptr<EndpointBase>
+  TunEndpoint::GetEndpointBase() const
+  {
+    return m_Endpoint;
+  }
+
+  runtime::Actor&
+  TunEndpoint::actor()
+  {
+    return m_Endpoint->actor();
+  }
+
+  AbstractRouter*
+  TunEndpoint::Router()
+  {
+    return m_router;
+  }
+
+  const EventLoop_ptr&
+  TunEndpoint::Loop()
+  {
+    return m_Endpoint->Loop();
+  }
+
+  std::string
+  TunEndpoint::Name() const
+  {
+    return m_Endpoint->Name();
+  }
+
+  bool
+  TunEndpoint::SendToOrQueue(
+      service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType t)
+  {
+    return m_Endpoint->service::Endpoint::SendToOrQueue(tag, payload, t);
+  }
+
+  bool
+  TunEndpoint::SendToOrQueue(
+      service::ConvoTag tag, std::vector<byte_t>& payload, service::ProtocolType t)
+  {
+    return m_Endpoint->service::Endpoint::SendToOrQueue(tag, payload, t);
+  }
+
+  bool
+  TunEndpoint::HasInboundConvo(const service::Address& addr) const
+  {
+    return m_Endpoint->HasInboundConvo(addr);
+  }
+
+  void
+  TunEndpoint::MarkAddressOutbound(EndpointBase::AddressVariant_t addr)
+  {
+    m_Endpoint->MarkAddressOutbound(std::move(addr));
+  }
+
+  std::optional<service::ConvoTag>
+  TunEndpoint::GetBestConvoTagFor(EndpointBase::AddressVariant_t addr) const
+  {
+    return m_Endpoint->GetBestConvoTagFor(std::move(addr));
   }
 
   void
@@ -302,18 +616,18 @@ namespace llarp::handlers
   {
     if (conf.m_reachable)
     {
-      m_IntroSet.publishEnabled = true;
+      m_Endpoint->IntroSetState().publishEnabled = true;
       log::info(logcat, "{} setting to be reachable by default", Name());
     }
     else
     {
-      m_IntroSet.publishEnabled = false;
+      m_Endpoint->IntroSetState().publishEnabled = false;
       log::info(logcat, "{} setting to be not reachable by default", Name());
     }
 
     if (conf.m_AuthType == service::AuthType::eAuthTypeFile)
     {
-      m_Auth.SetPolicy(
+      m_Endpoint->Auth().SetPolicy(
           service::MakeFileAuthPolicy(m_router, conf.m_AuthFiles, conf.m_AuthFileType));
     }
 
@@ -328,7 +642,7 @@ namespace llarp::handlers
       m_PathAlignmentTimeout = *conf.m_PathAlignmentTimeout;
     }
     else
-      m_PathAlignmentTimeout = service::Endpoint::PathAlignmentTimeout();
+      m_PathAlignmentTimeout = m_Endpoint->BasePathAlignmentTimeout();
 
     for (const auto& item : conf.m_mapAddrs)
     {
@@ -467,7 +781,7 @@ namespace llarp::handlers
       }
     }
 
-    return Endpoint::Configure(conf, dnsConf);
+    return m_Endpoint->BaseConfigure(conf, dnsConf);
   }
 
   bool
@@ -503,7 +817,7 @@ namespace llarp::handlers
       // flush any packets queued prior to Pump
       FlushNetworkToUserPktQueue();
 
-      co_await Endpoint::Pump(now);
+      co_await m_Endpoint->BasePump(now);
 
       // flush any packets produced during Endpoint::Pump so we don't trigger a second Pump cycle
       if (ownActor.on_actor())
@@ -555,7 +869,7 @@ namespace llarp::handlers
           auto ReplyToSNodeDNSWhenReady = [this, &ownActor](
                                               RouterID snode, dns::Message replyMsg, bool isV6)
               -> runtime::Task<std::optional<dns::Message>> {
-            auto [s, tag] = co_await EnsurePathToSNode(snode);
+            auto [s, tag] = co_await m_Endpoint->EnsurePathToSNode(snode);
             co_return co_await ownActor.invoke(
                 [this, &snode, &s, &replyMsg, &isV6]() -> std::optional<dns::Message> {
                   PopulateDNSReply(snode, s, replyMsg, isV6);
@@ -577,7 +891,7 @@ namespace llarp::handlers
               co_return replyMsg;
             }
             MarkAddressOutbound(addr);
-            auto* ctx = co_await EnsurePathToService(addr, timeout);
+            auto* ctx = co_await m_Endpoint->EnsurePathToService(addr, timeout);
             co_return co_await ownActor.invoke(
                 [this, &addr, ctx, &replyMsg, &isV6]() -> std::optional<dns::Message> {
                   PopulateDNSReply(addr, ctx, replyMsg, isV6);
@@ -654,12 +968,13 @@ namespace llarp::handlers
               const auto subdomain = msg.questions[0].Subdomains();
               if (subdomain == "exit")
               {
-                if (HasExit())
+                if (m_Endpoint->HasExit())
                 {
                   std::string s;
-                  m_Exit.exitMap.ForEachEntry([&s](const auto& range, const auto& exit) {
-                    fmt::format_to(std::back_inserter(s), "{}={}; ", range, exit);
-                  });
+                  m_Endpoint->Exit().exitMap.ForEachEntry(
+                      [&s](const auto& range, const auto& exit) {
+                        fmt::format_to(std::back_inserter(s), "{}={}; ", range, exit);
+                      });
                   msg.AddTXTReply(std::move(s));
                 }
                 else
@@ -694,7 +1009,7 @@ namespace llarp::handlers
             }
             else if (service::NameIsValid(lnsName))
             {
-              auto maybe = co_await LookupNameAsync(lnsName);
+              auto maybe = co_await m_Endpoint->LookupNameAsync(lnsName);
               co_return co_await ownActor.invoke([&maybe, &msg]() -> std::optional<dns::Message> {
                 if (maybe.has_value())
                 {
@@ -725,9 +1040,9 @@ namespace llarp::handlers
             else if (msg.questions[0].IsLocalhost() and msg.questions[0].HasSubdomains())
             {
               const auto subdomain = msg.questions[0].Subdomains();
-              if (subdomain == "exit" and HasExit())
+              if (subdomain == "exit" and m_Endpoint->HasExit())
               {
-                m_Exit.exitMap.ForEachEntry([&msg](const auto&, const auto& exit) {
+                m_Endpoint->Exit().exitMap.ForEachEntry([&msg](const auto&, const auto& exit) {
                   msg.AddCNAMEReply(exit.ToString(), 1);
                 });
               }
@@ -739,7 +1054,7 @@ namespace llarp::handlers
             else if (is_localhost_loki(msg))
             {
               size_t counter = 0;
-              context->ForEachService(
+              m_Context->ForEachService(
                   [&](const std::string&,
                       const std::shared_ptr<service::Endpoint>& service) -> bool {
                     const service::Address addr = service->GetIdentity().pub.Addr();
@@ -783,9 +1098,9 @@ namespace llarp::handlers
               {
                 if (lookingForExit)
                 {
-                  if (HasExit())
+                  if (m_Endpoint->HasExit())
                   {
-                    m_Exit.exitMap.ForEachEntry([&msg](const auto&, const auto& exit) {
+                    m_Endpoint->Exit().exitMap.ForEachEntry([&msg](const auto&, const auto& exit) {
                       msg.AddCNAMEReply(exit.ToString());
                     });
                     msg.AddINReply(net::ToHost(ip), isV6);
@@ -797,7 +1112,7 @@ namespace llarp::handlers
                 }
                 else
                 {
-                  msg.AddCNAMEReply(m_Identity.pub.Name(), 1);
+                  msg.AddCNAMEReply(m_Endpoint->GetIdentity().pub.Name(), 1);
                   msg.AddINReply(net::ToHost(ip), isV6);
                 }
               }
@@ -831,7 +1146,7 @@ namespace llarp::handlers
             }
             else if (service::NameIsValid(lnsName))
             {
-              auto maybe = co_await LookupNameAsync(lnsName);
+              auto maybe = co_await m_Endpoint->LookupNameAsync(lnsName);
               co_return co_await ownActor.invoke(
                   [this,
                    &maybe,
@@ -879,10 +1194,10 @@ namespace llarp::handlers
             auto name = msg.questions[0].qname;
             if (is_localhost_loki(msg))
             {
-              msg.AddSRVReply(introSet().GetMatchingSRVRecords(srv_for));
+              msg.AddSRVReply(m_Endpoint->IntroSetState().introSet.GetMatchingSRVRecords(srv_for));
               co_return msg;
             }
-            auto records = co_await LookupServiceAsync(name, srv_for);
+            auto records = co_await m_Endpoint->LookupServiceAsync(name, srv_for);
             co_return co_await ownActor.invoke([&records, &msg]() -> std::optional<dns::Message> {
               if (records.empty())
               {
@@ -906,7 +1221,7 @@ namespace llarp::handlers
   void
   TunEndpoint::ResetInternalState()
   {
-    service::Endpoint::ResetInternalState();
+    m_Endpoint->BaseResetInternalState();
   }
 
   bool
@@ -977,7 +1292,7 @@ namespace llarp::handlers
   bool
   TunEndpoint::Start()
   {
-    if (not Endpoint::Start())
+    if (not m_Endpoint->BaseStart())
       return false;
     return SetupNetworking();
   }
@@ -1061,7 +1376,7 @@ namespace llarp::handlers
     log::info(logcat, "{} set {} to have address {}", Name(), m_IfName, m_OurIP);
     log::info(logcat, "{} allocated up to {} on range {}", Name(), m_MaxIP, m_OurRange);
 
-    const service::Address ourAddr = m_Identity.pub.Addr();
+    const service::Address ourAddr = m_Endpoint->GetIdentity().pub.Addr();
 
     if (not MapAddress(ourAddr, GetIfAddr(), false))
     {
@@ -1124,7 +1439,7 @@ namespace llarp::handlers
   std::unordered_map<std::string, std::string>
   TunEndpoint::NotifyParams() const
   {
-    auto env = Endpoint::NotifyParams();
+    auto env = m_Endpoint->BaseNotifyParams();
     env.emplace("IP_ADDR", m_OurIP.ToString());
     env.emplace("IF_ADDR", m_OurRange.ToString());
     env.emplace("IF_NAME", m_IfName);
@@ -1145,7 +1460,7 @@ namespace llarp::handlers
   runtime::Task<void>
   TunEndpoint::Tick(llarp_time_t now)
   {
-    return Endpoint::Tick(now);
+    return m_Endpoint->BaseTick(now);
   }
 
   bool
@@ -1179,7 +1494,7 @@ namespace llarp::handlers
     }
     if (m_DNS)
       m_DNS->Stop();
-    return llarp::service::Endpoint::Stop();
+    return m_Endpoint->BaseStop();
   }
 
   std::optional<service::Address>
@@ -1196,7 +1511,7 @@ namespace llarp::handlers
     // build up our candidates to choose
 
     std::unordered_set<service::Address> candidates;
-    for (const auto& entry : m_Exit.exitMap.FindAllEntries(ip))
+    for (const auto& entry : m_Endpoint->Exit().exitMap.FindAllEntries(ip))
     {
       // in the event the exit's range is a bogon range, make sure the ip is located in that range
       // to allow it
@@ -1236,7 +1551,7 @@ namespace llarp::handlers
       src = pkt.srcv6();
     }
 
-    if (m_Exit.enabled and pkt.IsV4())
+    if (m_Endpoint->Exit().enabled and pkt.IsV4())
     {
       dst = net::ExpandV4(net::TruncateV6(dst));
     }
@@ -1255,7 +1570,7 @@ namespace llarp::handlers
 
         return;
       }
-      const bool bringRoutePokerUp = not HasFlowToService(addr);
+      const bool bringRoutePokerUp = not m_Endpoint->HasFlowToService(addr);
       pkt.ZeroSourceAddress();
       MarkAddressOutbound(addr);
       auto [pending_itr, started] = m_PendingExitSends.try_emplace(addr);
@@ -1285,8 +1600,9 @@ namespace llarp::handlers
     else
     {
       to = service::Address{itr->second};
-      type = m_Exit.enabled and src != m_OurIP and src != m_OurIPv6 ? service::ProtocolType::Exit
-                                                                    : pkt.ServiceProtocol();
+      type = m_Endpoint->Exit().enabled and src != m_OurIP and src != m_OurIPv6
+          ? service::ProtocolType::Exit
+          : pkt.ServiceProtocol();
     }
 
     // prepare packet for insertion into network
@@ -1332,11 +1648,12 @@ namespace llarp::handlers
   TunEndpoint::SendPacketToExitAsync(service::Address addr)
   {
     auto self = shared_from_this();
-    const bool ensured = (co_await EnsurePathToService(addr, PathAlignmentTimeout())) != nullptr;
+    const bool ensured =
+        (co_await m_Endpoint->EnsurePathToService(addr, PathAlignmentTimeout())) != nullptr;
     auto& ownActor = actor();
 
     auto findReadySession = [this, &addr]() -> service::OutboundContext* {
-      auto [first, last] = m_Sessions.remoteSessions.equal_range(addr);
+      auto [first, last] = m_Endpoint->SessionState().remoteSessions.equal_range(addr);
       for (auto itr = first; itr != last; ++itr)
       {
         if (itr->second and itr->second->ReadyToSend())
@@ -1403,7 +1720,7 @@ namespace llarp::handlers
   TunEndpoint::EnsureAndSendPacketAsync(std::variant<service::Address, RouterID> to)
   {
     auto self = shared_from_this();
-    auto maybe = co_await EnsurePathTo(to, PathAlignmentTimeout());
+    auto maybe = co_await m_Endpoint->EnsurePathTo(to, PathAlignmentTimeout());
     auto& ownActor = actor();
     co_await ownActor.invoke([this, &to, &maybe]() {
       auto itr = m_PendingEnsureSends.find(to);
@@ -1500,7 +1817,7 @@ namespace llarp::handlers
       const service::ConvoTag tag, net::IPPacket pkt, service::ProtocolType t, uint64_t seqno)
   {
     std::variant<service::Address, RouterID> addr;
-    if (auto maybe = GetEndpointWithConvoTag(tag))
+    if (auto maybe = m_Endpoint->GetEndpointWithConvoTag(tag))
     {
       addr = *maybe;
     }
@@ -1508,7 +1825,7 @@ namespace llarp::handlers
       return false;
     net::ipv6addr_t src, dst;
 
-    if (m_Exit.enabled)
+    if (m_Endpoint->Exit().enabled)
     {
       // exit side from exit
 
@@ -1597,7 +1914,7 @@ namespace llarp::handlers
     write.pkt = std::move(pkt);
     m_NetworkToUserPktQueue.push_back(std::move(write));
     // wake up so we ensure that all packets are written to user
-    TriggerPumpFlush();
+    m_Endpoint->TriggerPump();
     return true;
   }
 
@@ -1622,7 +1939,7 @@ namespace llarp::handlers
   net::ipv6addr_t
   TunEndpoint::ObtainIPForAddr(std::variant<service::Address, RouterID> addr)
   {
-    llarp_time_t now = Now();
+    llarp_time_t now = m_Endpoint->Now();
     net::ipv6addr_t nextIP = {0};
     AlignedBuffer<32> ident{};
     bool snode = false;
@@ -1717,7 +2034,7 @@ namespace llarp::handlers
   TunEndpoint::MarkIPActive(net::ipv6addr_t ip)
   {
     log::debug(logcat, "{} address {} is active", Name(), ip);
-    m_IPActivity[ip] = std::max(Now(), m_IPActivity[ip]);
+    m_IPActivity[ip] = std::max(m_Endpoint->Now(), m_IPActivity[ip]);
   }
 
   void

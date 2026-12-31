@@ -61,6 +61,7 @@ namespace llarp::service
    private:
     AbstractRouter* const m_Router;
     std::unordered_map<std::string, std::shared_ptr<Endpoint>> m_Endpoints;
+    std::unordered_map<std::string, std::shared_ptr<void>> m_EndpointOwners;
     std::list<std::shared_ptr<Endpoint>> m_Stopped;
   };
 }  // namespace llarp::service

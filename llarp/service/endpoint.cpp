@@ -124,7 +124,94 @@ namespace llarp::service
   path::PathSet_ptr
   Endpoint::GetSelf()
   {
-    return std::shared_ptr<path::PathSet>{GetOwnerSelf(), &m_Paths};
+    auto owner = GetOwnerSelf();
+    if (not owner)
+      return nullptr;
+    return std::shared_ptr<path::PathSet>{std::move(owner), &m_Paths};
+  }
+
+  AuthManager&
+  Endpoint::Auth()
+  {
+    return m_Auth;
+  }
+
+  ExitMapper&
+  Endpoint::Exit()
+  {
+    return m_Exit;
+  }
+
+  const ExitMapper&
+  Endpoint::Exit() const
+  {
+    return m_Exit;
+  }
+
+  IntroSetManager&
+  Endpoint::IntroSetState()
+  {
+    return m_IntroSet;
+  }
+
+  SessionTable&
+  Endpoint::SessionState()
+  {
+    return m_Sessions;
+  }
+
+  const SessionTable&
+  Endpoint::SessionState() const
+  {
+    return m_Sessions;
+  }
+
+  bool
+  Endpoint::BaseConfigure(const NetworkConfig& conf, const DnsConfig& dnsConf)
+  {
+    return Endpoint::Configure(conf, dnsConf);
+  }
+
+  bool
+  Endpoint::BaseStart()
+  {
+    return Endpoint::Start();
+  }
+
+  bool
+  Endpoint::BaseStop()
+  {
+    return Endpoint::Stop();
+  }
+
+  runtime::Task<void>
+  Endpoint::BaseTick(llarp_time_t now)
+  {
+    return Endpoint::Tick(now);
+  }
+
+  runtime::Task<void>
+  Endpoint::BasePump(llarp_time_t now)
+  {
+    return Endpoint::Pump(now);
+  }
+
+  void
+  Endpoint::BaseResetInternalState()
+  {
+    Endpoint::ResetInternalState();
+  }
+
+  std::unordered_map<std::string, std::string>
+  Endpoint::BaseNotifyParams() const
+  {
+    return Endpoint::NotifyParams();
+  }
+
+  llarp_time_t
+  Endpoint::BasePathAlignmentTimeout() const
+  {
+    return Endpoint::PathAlignmentTimeout();
   }
 
   std::weak_ptr<path::PathSet>

@@ -419,13 +419,14 @@ namespace
     void
     init_identity()
     {
-      m_Identity.RegenerateKeys();
+      AttachEndpoint();
+      m_Endpoint->LoadKeyFile();
     }
 
-    ConvoMap&
+    llarp::service::ConvoMap&
     sessions_mut()
     {
-      return Sessions();
+      return m_Endpoint->SessionState().sessions;
     }
 
     bool

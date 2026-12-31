@@ -284,6 +284,48 @@ namespace llarp::service
     const EndpointPathBuilder&
     Paths() const;
 
+    AuthManager&
+    Auth();
+
+    ExitMapper&
+    Exit();
+
+    const ExitMapper&
+    Exit() const;
+
+    IntroSetManager&
+    IntroSetState();
+
+    SessionTable&
+    SessionState();
+
+    const SessionTable&
+    SessionState() const;
+
+    bool
+    BaseConfigure(const NetworkConfig& conf, const DnsConfig& dnsConf);
+
+    bool
+    BaseStart();
+
+    bool
+    BaseStop();
+
+    runtime::Task<void>
+    BaseTick(llarp_time_t now);
+
+    runtime::Task<void>
+    BasePump(llarp_time_t now);
+
+    void
+    BaseResetInternalState();
+
+    std::unordered_map<std::string, std::string>
+    BaseNotifyParams() const;
+
+    llarp_time_t
+    BasePathAlignmentTimeout() const;
+
     const Identity&
     GetIdentity() const;
 

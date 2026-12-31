@@ -1,32 +1,91 @@
 #pragma once
 
+#include <llarp/config/config.hpp>
 #include <llarp/dns/server.hpp>
+#include <llarp/endpoint_base.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/net/ip.hpp>
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/net/net.hpp>
-#include <llarp/service/endpoint.hpp>
+#include <llarp/net/ip_range.hpp>
+#include <llarp/net/traffic_policy.hpp>
+#include <llarp/service/address.hpp>
+#include <llarp/service/convotag.hpp>
 #include <llarp/service/protocol_type.hpp>
 #include <llarp/util/priority_queue.hpp>
 #include <llarp/util/thread/threading.hpp>
 #include <llarp/vpn/packet_router.hpp>
 #include <llarp/vpn/platform.hpp>
 
+#include <atomic>
+#include <deque>
+#include <functional>
 #include <future>
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <variant>
+#include <vector>
+
+namespace llarp::service
+{
+  struct Context;
+  struct Endpoint;
+}  // namespace llarp::service
 
 namespace llarp::handlers
 {
-  struct TunEndpoint : public service::Endpoint,
-                       public dns::Resolver_Base,
-                       public std::enable_shared_from_this<TunEndpoint>
+  struct TunEndpoint : public dns::Resolver_Base, public std::enable_shared_from_this<TunEndpoint>
   {
+    static std::shared_ptr<TunEndpoint>
+    Create(AbstractRouter* r, llarp::service::Context* parent);
+
     TunEndpoint(AbstractRouter* r, llarp::service::Context* parent);
     ~TunEndpoint() override;
 
+    void
+    AttachEndpoint();
+
+    const std::shared_ptr<service::Endpoint>&
+    GetEndpoint() const;
+
+    std::shared_ptr<EndpointBase>
+    GetEndpointBase() const;
+
+    runtime::Actor&
+    actor();
+
+    AbstractRouter*
+    Router();
+
+    const EventLoop_ptr&
+    Loop();
+
+    std::string
+    Name() const;
+
+    virtual bool
+    SendToOrQueue(service::ConvoTag tag, std::span<const byte_t> payload, service::ProtocolType t);
+
+    virtual bool
+    SendToOrQueue(service::ConvoTag tag, std::vector<byte_t>& payload, service::ProtocolType t);
+
+    bool
+    HasInboundConvo(const service::Address& addr) const;
+
+    void
+    MarkAddressOutbound(EndpointBase::AddressVariant_t addr);
+
+    std::optional<service::ConvoTag>
+    GetBestConvoTagFor(EndpointBase::AddressVariant_t addr) const;
+
     vpn::NetworkInterface*
-    GetVPNInterface() override;
+    GetVPNInterface();
 
     int
     Rank() const override;
@@ -42,34 +101,34 @@ namespace llarp::handlers
         const SockAddr& from) override;
 
     std::shared_ptr<void>
-    GetOwnerSelf() override;
+    GetOwnerSelf();
 
     std::weak_ptr<void>
-    GetOwnerWeak() override;
+    GetOwnerWeak();
 
     void
-    Thaw() override;
+    Thaw();
 
     // Reconfigures DNS servers and restarts the forwarder with the new servers.
     void
     ReconfigureDNS(std::vector<SockAddr> servers);
 
     bool
-    Configure(const NetworkConfig& conf, const DnsConfig& dnsConf) override;
+    Configure(const NetworkConfig& conf, const DnsConfig& dnsConf);
 
-    void SendPacketToRemote(std::span<const byte_t>, service::ProtocolType) override;
+    void SendPacketToRemote(std::span<const byte_t>, service::ProtocolType);
 
     std::string
-    GetIfName() const override;
+    GetIfName() const;
 
     runtime::Task<void>
-    Tick(llarp_time_t now) override;
+    Tick(llarp_time_t now);
 
     std::unordered_map<std::string, std::string>
-    NotifyParams() const override;
+    NotifyParams() const;
 
     bool
-    SupportsV6() const override;
+    SupportsV6() const;
 
     bool
     ShouldHookDNSMessage(const dns::Message& msg) const;
@@ -81,10 +140,10 @@ namespace llarp::handlers
     MapAddress(const service::Address& remote, net::ipv6addr_t ip, bool SNode);
 
     bool
-    Start() override;
+    Start();
 
     bool
-    Stop() override;
+    Stop();
 
     bool
     IsSNode() const;
@@ -96,28 +155,25 @@ namespace llarp::handlers
     void
     SetupDNS();
 
-    /// overrides Endpoint
     std::shared_ptr<dns::Server>
-    DNS() const override;
+    DNS() const;
 
-    /// overrides Endpoint
     bool
-    SetupNetworking() override;
+    SetupNetworking();
 
-    /// overrides Endpoint
     bool
     HandleInboundPacket(
         const service::ConvoTag tag,
         std::span<const byte_t> pkt,
         service::ProtocolType t,
-        uint64_t seqno) override;
+        uint64_t seqno);
 
     bool
     HandleInboundPacket(
         const service::ConvoTag tag,
         std::vector<byte_t>&& pkt,
         service::ProtocolType t,
-        uint64_t seqno) override;
+        uint64_t seqno);
 
     /// handle inbound traffic
     bool
@@ -134,23 +190,23 @@ namespace llarp::handlers
 
     /// get the local interface's address
     net::ipv6addr_t
-    GetIfAddr() const override;
+    GetIfAddr() const;
 
     /// we have an interface addr
     bool
-    HasIfAddr() const override;
+    HasIfAddr() const;
 
     bool
     HasLocalIP(const net::ipv6addr_t& ip) const;
 
     std::optional<net::TrafficPolicy>
-    GetExitPolicy() const override;
+    GetExitPolicy() const;
 
     std::set<IPRange>
-    GetOwnedRanges() const override;
+    GetOwnedRanges() const;
 
     llarp_time_t
-    PathAlignmentTimeout() const override;
+    PathAlignmentTimeout() const;
 
     /// ip packet against any exit policies we have
     /// returns false if this traffic is disallowed by any of those policies
@@ -160,17 +216,20 @@ namespace llarp::handlers
 
     /// get a key for ip address
     std::optional<std::variant<service::Address, RouterID>>
-    ObtainAddrForIP(net::ipv6addr_t ip) const override;
+    ObtainAddrForIP(net::ipv6addr_t ip) const;
 
     bool
     HasAddress(const AlignedBuffer<32>& addr) const;
 
     /// get ip address for key unconditionally
     net::ipv6addr_t
-    ObtainIPForAddr(std::variant<service::Address, RouterID> addr) override;
+    ObtainIPForAddr(std::variant<service::Address, RouterID> addr);
 
     void
-    ResetInternalState() override;
+    ResetInternalState();
+
+    runtime::Task<void>
+    Pump(llarp_time_t now);
 
    protected:
     struct WritePacket
@@ -186,9 +245,6 @@ namespace llarp::handlers
 
     void
     FlushNetworkToUserPktQueue();
-
-    runtime::Task<void>
-    Pump(llarp_time_t now) override;
 
     /// return true if we have a remote loki address for this ip address
     bool
@@ -333,6 +389,11 @@ namespace llarp::handlers
     /// use v6?
     bool m_UseV6;
     std::atomic<bool> m_UserPacketDrainScheduled{false};
+
+   protected:
+    std::shared_ptr<service::Endpoint> m_Endpoint;
+    AbstractRouter* const m_router;
+    service::Context* const m_Context;
   };
 
 }  // namespace llarp::handlers

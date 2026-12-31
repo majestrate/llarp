@@ -13,25 +13,34 @@ namespace llarp::service
   static auto logcat = log::Cat("service");
   namespace
   {
-    using EndpointConstructor =
-        std::function<service::Endpoint_ptr(AbstractRouter*, service::Context*)>;
+    struct CreatedEndpoint
+    {
+      service::Endpoint_ptr endpoint;
+      std::shared_ptr<void> owner;
+    };
+
+    using EndpointConstructor = std::function<CreatedEndpoint(AbstractRouter*, service::Context*)>;
     using EndpointConstructors = std::map<std::string, EndpointConstructor>;
 
     static EndpointConstructors endpointConstructors = {
         {"tun",
          [](AbstractRouter* r, service::Context* c) {
-           return std::make_shared<handlers::TunEndpoint>(r, c);
+           auto tun = handlers::TunEndpoint::Create(r, c);
+           return CreatedEndpoint{.endpoint = tun->GetEndpoint(), .owner = tun};
          }},
         {"android",
          [](AbstractRouter* r, service::Context* c) {
-           return std::make_shared<handlers::TunEndpoint>(r, c);
+           auto tun = handlers::TunEndpoint::Create(r, c);
+           return CreatedEndpoint{.endpoint = tun->GetEndpoint(), .owner = tun};
          }},
         {"ios",
          [](AbstractRouter* r, service::Context* c) {
-           return std::make_shared<handlers::TunEndpoint>(r, c);
+           auto tun = handlers::TunEndpoint::Create(r, c);
+           return CreatedEndpoint{.endpoint = tun->GetEndpoint(), .owner = tun};
          }},
         {"null", [](AbstractRouter* r, service::Context* c) {
-           return std::make_shared<handlers::NullEndpoint>(r, c);
+           return CreatedEndpoint{
+               .endpoint = std::make_shared<handlers::NullEndpoint>(r, c), .owner = nullptr};
          }}};
 
   }  // namespace
@@ -49,6 +58,7 @@ namespace llarp::service
       log::debug(logcat, "Stopping endpoint {}.", itr->first);
       itr->second->Stop();
       log::debug(logcat, "Endpoint {} stopped.", itr->first);
+      m_EndpointOwners.erase(itr->first);
       m_Stopped.emplace_back(std::move(itr->second));
       itr = m_Endpoints.erase(itr);
     }
@@ -100,6 +110,7 @@ namespace llarp::service
     std::shared_ptr<Endpoint> ep = std::move(itr->second);
     m_Endpoints.erase(itr);
     ep->Stop();
+    m_EndpointOwners.erase(name);
     m_Stopped.emplace_back(std::move(ep));
     return true;
   }
@@ -193,7 +204,8 @@ namespace llarp::service
     if (itr == endpointConstructors.end())
       throw std::invalid_argument{fmt::format("Endpoint type {} does not exist", endpointType)};
 
-    auto service = itr->second(m_Router, this);
+    auto created = itr->second(m_Router, this);
+    auto service = std::move(created.endpoint);
     if (not service)
       throw std::runtime_error{
           fmt::format("Failed to construct endpoint of type {}", endpointType)};
@@ -213,6 +225,8 @@ namespace llarp::service
         throw std::runtime_error("failed to start hidden service endpoint");
     }
 
+    if (created.owner)
+      m_EndpointOwners.emplace(endpointName, std::move(created.owner));
     m_Endpoints.emplace(endpointName, service);
   }
 
