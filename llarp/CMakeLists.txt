@@ -210,14 +210,6 @@ add_library(lokinet-dht
   dht/taglookup.cpp
 )
 
-# lokinet-layer-flow is the flow layer which sits atop the routing layer which manages
-# flows between lokinet snapp endpoints be they .loki or .snode
-add_library(lokinet-layer-flow
-  STATIC
-  layers/flow/stub.cpp # todo: remove me
-)
-
-
 # lokinet-layer-onion is the "dumb" onion routing layer with builds manages and does i/o
 # with onion paths. onion paths anonymize routing layer pdu.
 add_library(lokinet-layer-onion
@@ -294,7 +286,7 @@ add_library(lokinet-layer-routing
 )
 
 # flow layer (formerly lokinet-service-deprecated-kitchensink)
-add_library(lokinet-flow-layer
+add_library(lokinet-layer-flow
   STATIC
   endpoint_base.cpp
   exit/context.cpp
@@ -480,7 +472,7 @@ link_lokinet_layers(
 set(use_old_impl ON)
 if(use_old_impl)
   # flow layer (formerly lokinet-service-deprecated-kitchensink)
-  lokinet_link_lib(lokinet-flow-layer
+  lokinet_link_lib(lokinet-layer-flow
     lokinet-dns
     lokinet-nodedb
     lokinet-context
@@ -489,7 +481,7 @@ if(use_old_impl)
     lokinet-dht
     lokinet-platform
   )
-  target_link_libraries(lokinet-layers INTERFACE lokinet-flow-layer)
+  target_link_libraries(lokinet-layers INTERFACE lokinet-layer-flow)
 endif()
 
 target_link_libraries(lokinet-layers INTERFACE
