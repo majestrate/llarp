@@ -975,3 +975,82 @@ TEST_CASE("tun::ExitRouter caches exit selection and validates inbound exits", "
   CHECK(exitRouter.MatchesInboundExit(dst, addr1));
   CHECK_FALSE(exitRouter.MatchesInboundExit(dst, addr2));
 }
+
+TEST_CASE(
+    "exit::BaseSession ReadyWaiter unregisters when destroyed while suspended", "[exit][session]")
+{
+  llarp::test::TestRouter router{std::make_shared<llarp::test::FakeEventLoop>(), true};
+  const auto peer = llarp::test::MakeKeyedRC();
+  auto sess = std::make_shared<llarp::exit::SNodeSession>(
+      peer.id(), std::shared_ptr<llarp::vpn::IPacketSink>{}, &router, 1, 1, false, nullptr);
+  REQUIRE_FALSE(sess->IsReady());
+
+  bool resumed = false;
+  auto makeWaiter = [&sess, &resumed]() -> llarp::runtime::Task<void> {
+    (void)co_await sess->WaitReady();
+    resumed = true;
+  };
+  auto task = makeWaiter();
+  auto h = task.release();
+  h.resume();
+  REQUIRE_FALSE(resumed);
+
+  // Destroy the suspended coroutine frame before BaseSession::Stop() resolves pending waiters.
+  h.destroy();
+
+  REQUIRE_NOTHROW(sess->Stop());
+  CHECK_FALSE(resumed);
+}
+
+TEST_CASE("ExitEndpoint initializes m_PermitExit from NetworkConfig::m_AllowExit", "[handlers][exit]")
+{
+  const auto client = llarp::test::MakeKeyedRC();
+  const llarp::PubKey client_pk{client.rc.pubkey};
+  llarp::PathID_t rx_id{};
+  std::fill_n(rx_id.data(), rx_id.size(), byte_t{0x33});
+  llarp::PathID_t tx_id{};
+  std::fill_n(tx_id.data(), tx_id.size(), byte_t{0x44});
+
+  auto addHop = [&](llarp::test::TestRouter& router) {
+    auto hop = std::make_shared<CapturingTransitHop>(router.logicActor());
+    hop->info.upstream = router.PublicKey();
+    hop->info.rxID = rx_id;
+    hop->info.txID = tx_id;
+    hop->started = router.Now();
+    hop->lifetime = 10min;
+    router.pathContext().PutTransitHop(hop);
+  };
+
+  // Default config has m_AllowExit == false: internet exit requests must be denied.
+  {
+    llarp::test::TestRouter router{std::make_shared<llarp::test::FakeEventLoop>(), true};
+    router._vpnPlatform = std::make_shared<RecordingVPNPlatform>();
+    auto ep = std::make_shared<llarp::handlers::ExitEndpoint>("ut-exit-deny", &router);
+    llarp::NetworkConfig net_conf{};
+    net_conf.m_ifname = "llarp-ut-deny";
+    net_conf.m_ifaddr = llarp::IPRange::FromIPv4(10, 66, 0, 1, 24);
+    llarp::DnsConfig dns_conf{};
+    ep->Configure(net_conf, dns_conf);
+    REQUIRE(ep->Start());
+    addHop(router);
+    CHECK_FALSE(ep->AllocateNewExit(client_pk, rx_id, /*wantInternet=*/true));
+    ep->Stop();
+  }
+
+  // Explicit m_AllowExit == true permits internet exit allocation.
+  {
+    llarp::test::TestRouter router{std::make_shared<llarp::test::FakeEventLoop>(), true};
+    router._vpnPlatform = std::make_shared<RecordingVPNPlatform>();
+    auto ep = std::make_shared<llarp::handlers::ExitEndpoint>("ut-exit-allow", &router);
+    llarp::NetworkConfig net_conf{};
+    net_conf.m_ifname = "llarp-ut-allow";
+    net_conf.m_ifaddr = llarp::IPRange::FromIPv4(10, 67, 0, 1, 24);
+    net_conf.m_AllowExit = true;
+    llarp::DnsConfig dns_conf{};
+    ep->Configure(net_conf, dns_conf);
+    REQUIRE(ep->Start());
+    addHop(router);
+    CHECK(ep->AllocateNewExit(client_pk, rx_id, /*wantInternet=*/true));
+    ep->Stop();
+  }
+}

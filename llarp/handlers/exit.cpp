@@ -293,7 +293,8 @@ namespace llarp::handlers
         if (auto random = co_await GetRouter()->GetRandomGoodRouter())
         {
           msg.AddCNAMEReply(random->ToString(), 1);
-          auto ip = ObtainServiceNodeIP(*random);
+          auto ip = co_await GetRouter()->logicActor().invoke(
+              [this, key = *random]() { return ObtainServiceNodeIP(key); });
           msg.AddINReply(net::ToHost(ip), false);
         }
         else
@@ -845,6 +846,7 @@ namespace llarp::handlers
      */
 
     m_DNSConf = dnsConfig;
+    m_PermitExit = networkConfig.m_AllowExit;
 
     if (networkConfig.m_endpointType == "null")
     {

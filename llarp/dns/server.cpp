@@ -11,6 +11,7 @@
 #include <llarp/ev/tcp_handle.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/runtime/actor.hpp>
+#include <llarp/runtime/completion_promise.hpp>
 #include <atomic>
 #include <optional>
 #include <memory>
@@ -119,14 +120,15 @@ namespace llarp::dns
   /// sucks up udp packets from a bound socket and feeds it to a server
   class UDPReader : public PacketSource_Base, public std::enable_shared_from_this<UDPReader>
   {
-    Server& m_DNS;
+    std::weak_ptr<Server> m_DNS;
     EventLoop_ptr m_Loop;
     std::shared_ptr<llarp::UDPHandle> m_udp;
     SockAddr m_LocalAddr;
 
    public:
-    explicit UDPReader(Server& dns, const EventLoop_ptr& loop, llarp::SockAddr bindaddr)
-        : m_DNS{dns}, m_Loop{loop}
+    explicit UDPReader(
+        std::weak_ptr<Server> dns, const EventLoop_ptr& loop, llarp::SockAddr bindaddr)
+        : m_DNS{std::move(dns)}, m_Loop{loop}
     {
       m_udp = loop->make_udp();
       m_udp->listen(bindaddr);
@@ -152,7 +154,10 @@ namespace llarp::dns
         {
           if (src == m_LocalAddr)
             continue;
-          if (not co_await m_DNS.MaybeHandlePacket(self, m_LocalAddr, src, buf))
+          auto dns = m_DNS.lock();
+          if (not dns)
+            co_return;
+          if (not co_await dns->MaybeHandlePacket(self, m_LocalAddr, src, buf))
           {
             log::warning(logcat, "did not handle dns packet from {} to {}", src, m_LocalAddr);
           }
@@ -668,7 +673,7 @@ namespace llarp::dns::forwarder
     }
 
     void
-    Down() override
+    DownOnActor()
     {
       m_up = false;
       if (m_upstream_udp4)
@@ -693,11 +698,46 @@ namespace llarp::dns::forwarder
           {
             loop->spawn(CloseTCPConnection(loop, std::move(c)));
           }
-          m_Actor.dispatch([q = std::move(pending.query)]() mutable -> runtime::Task<void> {
-            co_await q->Cancel();
-          });
+          if (m_Actor.running())
+          {
+            try
+            {
+              m_Actor.dispatch([q = std::move(pending.query)]() mutable -> runtime::Task<void> {
+                co_await q->Cancel();
+              });
+            }
+            catch (const runtime::ActorNotRunning&)
+            {
+              break;
+            }
+          }
         }
       }
+    }
+
+    void
+    Down() override
+    {
+      if (m_Actor.on_actor() or not m_Actor.running())
+      {
+        DownOnActor();
+        return;
+      }
+      auto ftr = std::make_shared<runtime::CompletionFuture>();
+      try
+      {
+        m_Actor.dispatch([this, prom = runtime::CompletionPromise{ftr}]() mutable {
+          DownOnActor();
+          prom.finish(true);
+        });
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        DownOnActor();
+        return;
+      }
+      if (not ftr->wait())
+        DownOnActor();
     }
 
     int
@@ -949,7 +989,7 @@ namespace llarp::dns
   std::shared_ptr<PacketSource_Base>
   Server::MakePacketSourceOn(const llarp::SockAddr& addr, const llarp::DnsConfig&)
   {
-    auto reader = std::make_shared<UDPReader>(*this, m_Loop, addr);
+    auto reader = std::make_shared<UDPReader>(weak_from_this(), m_Loop, addr);
     m_Loop->spawn(reader->Start());
     return reader;
   }
@@ -1025,6 +1065,12 @@ namespace llarp::dns
   void
   Server::Stop()
   {
+    for (const auto& src : m_PacketSources)
+    {
+      if (auto ptr = src.lock())
+        ptr->Stop();
+    }
+    m_OwnedPacketSources.clear();
     for (const auto& resolver : m_Resolvers)
     {
       if (auto ptr = resolver.lock())

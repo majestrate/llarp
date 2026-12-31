@@ -465,7 +465,14 @@ namespace llarp::handlers::tun
                   std::string recs;
                   for (const auto& rc : found)
                     recs += rc.ToTXTRecord();
-                  msg.AddTXTReply(std::move(recs));
+                  try
+                  {
+                    msg.AddTXTReply(std::move(recs));
+                  }
+                  catch (const std::length_error&)
+                  {
+                    msg.AddServFail();
+                  }
                 }
                 return msg;
               });
@@ -481,7 +488,14 @@ namespace llarp::handlers::tun
                   endpoint.Exit().exitMap.ForEachEntry([&s](const auto& range, const auto& exit) {
                     fmt::format_to(std::back_inserter(s), "{}={}; ", range, exit);
                   });
-                  msg.AddTXTReply(std::move(s));
+                  try
+                  {
+                    msg.AddTXTReply(std::move(s));
+                  }
+                  catch (const std::length_error&)
+                  {
+                    msg.AddServFail();
+                  }
                 }
                 else
                 {
@@ -490,7 +504,14 @@ namespace llarp::handlers::tun
               }
               else if (subdomain == "netid")
               {
-                msg.AddTXTReply(fmt::format("netid={};", router->rc().netID));
+                try
+                {
+                  msg.AddTXTReply(fmt::format("netid={};", router->rc().netID));
+                }
+                catch (const std::length_error&)
+                {
+                  msg.AddServFail();
+                }
               }
               else
               {

@@ -400,30 +400,25 @@ namespace llarp::dns
   {
     if (questions.empty())
       return;
+    const size_t num_chunks = str.empty() ? 0 : ((str.size() + 254) / 255);
+    if (str.size() + num_chunks > 1024)
+      throw std::length_error("text record too big");
+    hdr_fields = reply_flags(hdr_fields);
     auto& rec = answers.emplace_back();
     rec.rr_name = questions[0].qname;
     rec.rr_class = qClassIN;
     rec.rr_type = qTypeTXT;
     rec.ttl = ttl;
-    std::array<byte_t, 1024> tmp{};
-    auto buf_storage = std::span<byte_t>(tmp);
-    auto buf = buf_storage;
-    while (not str.empty())
+    rec.rData.reserve(str.size() + num_chunks);
+    std::string_view rem{str};
+    while (not rem.empty())
     {
-      const auto left = std::min(str.size(), size_t{255});
-      if (buf.size() < 1 + left)
-        throw std::length_error("text record too big");
-      const auto sub = str.substr(0, left);
-      const uint8_t byte = static_cast<uint8_t>(left);
-      buf[0] = byte;
-      buf = buf.subspan(1);
-      if (not llarp::span_write(buf, sub.begin(), sub.end()))
-        throw std::length_error("text record too big");
-      str = str.substr(left);
+      const auto left = std::min(rem.size(), size_t{255});
+      rec.rData.push_back(static_cast<byte_t>(left));
+      const auto* ptr = reinterpret_cast<const byte_t*>(rem.data());
+      rec.rData.insert(rec.rData.end(), ptr, ptr + left);
+      rem.remove_prefix(left);
     }
-    buf = llarp::span_consumed(buf_storage, buf);
-    rec.rData.resize(buf.size());
-    std::ranges::copy(buf, rec.rData.data());
   }
 
   void

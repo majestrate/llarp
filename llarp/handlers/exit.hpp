@@ -237,8 +237,8 @@ namespace llarp::handlers
     /// internet to llarp packet queue
     PacketQueue_t m_InetToNetwork;
     DnsConfig m_DNSConf;
-    bool m_ShouldInitTun;
-    bool m_PermitExit;
-    bool m_UseV6;
+    bool m_ShouldInitTun = true;
+    bool m_PermitExit = false;
+    bool m_UseV6 = false;
   };
 }  // namespace llarp::handlers
