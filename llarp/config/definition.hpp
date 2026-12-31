@@ -229,10 +229,22 @@ namespace llarp
           not(has_default and has_required), "Default{...} and Required are mutually exclusive");
       static_assert(not(has_hidden and has_required), "Hidden and Required are mutually exclusive");
 
-      (extractDefault(std::forward<Options>(opts)), ...);
-      (extractAcceptor(std::forward<Options>(opts)), ...);
-      (extractComments(std::forward<Options>(opts)), ...);
-      (extractEnv(std::forward<Options>(opts)), ...);
+      (extractOption(std::forward<Options>(opts)), ...);
+    }
+
+    template <typename U>
+    void
+    extractOption(U&& opt)
+    {
+      using Opt = config::remove_cvref_t<U>;
+      if constexpr (config::is_default_array<Opt> || config::is_default<Opt>)
+        extractDefault(std::forward<U>(opt));
+      else if constexpr (std::is_invocable_v<Opt, T>)
+        extractAcceptor(std::forward<U>(opt));
+      else if constexpr (std::is_same_v<Opt, config::Comment>)
+        extractComments(std::forward<U>(opt));
+      else if constexpr (config::is_env_v<Opt>)
+        extractEnv(std::forward<U>(opt));
     }
 
     template <typename U>

@@ -741,6 +741,8 @@ namespace llarp::net
         case 33:  // DCCP
           deltaChecksumIPv4TCP(pld, psz, fragoff, 6, oSrcIP, oDstIP, nSrcIP, nDstIP);
           break;
+        default:
+          break;
       }
     }
 
@@ -849,6 +851,8 @@ namespace llarp::net
       case 33:  // DCCP
         deltaChecksumIPv6TCP(
             pld, psz, fragoff, 6, oSrcIP.data(), oDstIP.data(), nSrcIP.data(), nDstIP.data());
+        break;
+      default:
         break;
     }
   }

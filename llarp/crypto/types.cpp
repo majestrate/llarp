@@ -7,7 +7,7 @@
 #include <llarp/util/buffer.hpp>
 #include <llarp/util/file.hpp>
 #include <llarp/util/fs.hpp>
-#include "llarp/util/mem.hpp"
+#include <llarp/util/mem.hpp>
 
 #include <sodium/crypto_sign.h>
 #include <sodium/crypto_sign_ed25519.h>
