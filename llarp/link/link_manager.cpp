@@ -162,7 +162,7 @@ namespace llarp
     log::debug(logcat, "LinkManager::PumpLinks");
     for (const auto& link : inboundLinks)
     {
-      if (stopping or not link->actor().running())
+      if (stopping)
         continue;
       try
       {
@@ -175,7 +175,7 @@ namespace llarp
     }
     for (const auto& link : outboundLinks)
     {
-      if (stopping or not link->actor().running())
+      if (stopping)
         continue;
       try
       {
