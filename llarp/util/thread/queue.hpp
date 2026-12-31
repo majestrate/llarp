@@ -212,7 +212,7 @@ namespace llarp::thread
     QueuePushGuard<Type> pushGuard(*this, generation, index);
 
     // Construct in place.
-    ::new (&m_data[index]) Type(value);
+    ::new (static_cast<void*>(&m_data[index])) Type(value);
 
     pushGuard.release();
 
@@ -354,7 +354,8 @@ namespace llarp::thread
   {
     for (;;)
     {
-      QueueReturn retVal = tryPushBack(std::move(value));
+      // tryPushBack only moves from `value` after reserving a slot (returns Success).
+      QueueReturn retVal = tryPushBack(std::move(value));  // NOLINT(bugprone-use-after-move)
 
       switch (retVal)
       {
