@@ -27,7 +27,6 @@ namespace llarp::service
     AbstractRouter* m_Router;
     std::string m_Keyfile;
     std::string m_Name;
-    std::string m_NetNS;
     bool m_ExitEnabled = false;
 
     PendingTraffic m_PendingTraffic;
@@ -35,14 +34,7 @@ namespace llarp::service
     Sessions m_RemoteSessions;
     Sessions m_DeadSessions;
 
-    std::set<ConvoTag> m_InboundConvos;
-
     SNodeSessions m_SNodeSessions;
-
-    std::unordered_multimap<Address, ServiceLookupWaiter*> m_PendingServiceLookups;
-    std::unordered_map<Address, llarp_time_t> m_LastServiceLookupTimes;
-
-    std::unordered_map<RouterID, uint32_t> m_ServiceLookupFails;
 
     PendingRouters m_PendingRouters;
 

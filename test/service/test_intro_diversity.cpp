@@ -8,6 +8,7 @@
 #include <llarp/service/async_key_exchange.hpp>
 #include <llarp/service/auth.hpp>
 #include <llarp/service/endpoint.hpp>
+#include <llarp/service/endpoint_state.hpp>
 #include <llarp/service/outbound_context.hpp>
 #include <llarp/service/protocol.hpp>
 #include <llarp/util/fairness_metrics.hpp>
@@ -112,6 +113,13 @@ namespace
     FlushTrafficNow()
     {
       TriggerTrafficFlush();
+    }
+
+    void
+    AddRemoteSession(std::shared_ptr<llarp::service::OutboundContext> ctx)
+    {
+      const auto addr = ctx->Addr();
+      m_state->m_RemoteSessions.emplace(addr, std::move(ctx));
     }
   };
 
@@ -695,6 +703,7 @@ TEST_CASE_METHOD(
   llarp::test::run_on(
       ep->actor(),
       zeroFrame.AsyncDecryptAndVerify(router.loop(), path, ep->GetIdentity(), ep.get(), false));
+  llarp::test::wait_idle(router.workerActor());
   llarp::test::wait_idle(ep->actor());
   CHECK(policy->callCount.load(std::memory_order_relaxed) == 0);
 
@@ -705,10 +714,12 @@ TEST_CASE_METHOD(
   llarp::test::run_on(
       ep->actor(),
       frame.AsyncDecryptAndVerify(router.loop(), path, ep->GetIdentity(), ep.get(), false));
+  llarp::test::wait_idle(router.workerActor());
   llarp::test::wait_idle(ep->actor());
   llarp::test::run_on(
       ep->actor(),
       frame.AsyncDecryptAndVerify(router.loop(), path, ep->GetIdentity(), ep.get(), false));
+  llarp::test::wait_idle(router.workerActor());
   llarp::test::wait_idle(ep->actor());
   CHECK(policy->callCount.load(std::memory_order_relaxed) == 1);
   CHECK_FALSE(llarp::test::run_fn(ep->actor(), [&]() { return ep->BeginIntroAuth(tag); }));
@@ -842,7 +853,9 @@ TEST_CASE_METHOD(
   llarp::Randomize(intro.router);
   llarp::Randomize(intro.pathID);
   llarp::test::run_fn(ep->actor(), [&]() {
-    REQUIRE(ep->InsertSessionIfAbsent(ctx->currentConvoTag, remoteIdent.pub, false, intro, sessionKey));
+    ep->AddRemoteSession(ctx);
+    REQUIRE(
+        ep->InsertSessionIfAbsent(ctx->currentConvoTag, remoteIdent.pub, false, intro, sessionKey));
   });
 
   // Forged R=0 frame on fast path and slow path must not update inbound traffic state.

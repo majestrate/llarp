@@ -46,20 +46,11 @@ namespace llarp::exit
   struct BaseSession;
 }  // namespace llarp::exit
 
-// minimum time between introset shifts
-#ifndef MIN_SHIFT_INTERVAL
-#define MIN_SHIFT_INTERVAL 5s
-#endif
-
 namespace llarp::service
 {
-  struct AsyncKeyExchange;
   struct Context;
   struct EndpointState;
   struct OutboundContext;
-
-  /// minimum interval for publishing introsets
-  inline constexpr auto IntrosetPublishInterval = path::intro_path_spread / 2;
 
   /// how agressively should we retry publishing introset on failure
   inline constexpr auto IntrosetPublishRetryCooldown = 1s;
@@ -98,10 +89,6 @@ namespace llarp::service
 
     void
     QueueRecvData(RecvDataEvent ev) override;
-
-    /// return true if our introset has expired intros
-    bool
-    IntrosetIsStale() const;
 
     /// construct parameters for notify hooks
     virtual std::unordered_map<std::string, std::string>
@@ -225,14 +212,6 @@ namespace llarp::service
     virtual std::optional<std::variant<service::Address, RouterID>>
     ObtainAddrForIP(net::ipv6addr_t ip) const = 0;
 
-    // virtual bool
-    // HasServiceAddress(const AlignedBuffer< 32 >& addr) const = 0;
-
-    /// return true if we have a pending job to build to a hidden service but
-    /// it's not done yet
-    bool
-    HasPendingPathToService(const Address& remote) const;
-
     bool
     HasPendingOutboundFlush(const Address& remote) const
     {
@@ -252,10 +231,6 @@ namespace llarp::service
     virtual bool
     HandleInboundPacket(
         const ConvoTag tag, std::vector<byte_t>&& pkt, ProtocolType t, uint64_t seqno);
-
-    // virtual bool
-    // HandleWriteIPPacket(std::span<const byte_t> pkt,
-    //                    std::function< huint128_t(void) > getFromIP) = 0;
 
     bool
     ProcessDataMessage(std::shared_ptr<ProtocolMessage> msg);
@@ -288,12 +263,6 @@ namespace llarp::service
     void
     MapExitRange(IPRange range, service::Address exit);
 
-    void
-    UnmapExitRange(IPRange range);
-
-    void
-    UnmapRangeByExit(IPRange range, std::string exit);
-
     runtime::Task<std::pair<bool, std::string>>
     map_exit(std::string name, std::string token, std::vector<IPRange> ranges);
 
@@ -305,11 +274,6 @@ namespace llarp::service
 
     bool
     HandlePathDataDrop(path::Path_ptr p, const PathID_t& dst, uint64_t s) override;
-
-    using PendingBufferQueue = std::deque<PendingBuffer>;
-
-    size_t
-    RemoveAllConvoTagsFor(service::Address remote);
 
     bool
     WantsOutboundSession(const Address&) const override;
@@ -347,19 +311,9 @@ namespace llarp::service
     runtime::Task<OutboundContext*>
     EnsurePathToService(Address remote, llarp_time_t timeoutMS = DefaultPathEnsureTimeout);
 
-    void
-    InformPathToService(const Address remote, OutboundContext* ctx);
-
     /// ensure a path to a service node by public key
     runtime::Task<std::pair<std::shared_ptr<exit::BaseSession>, ConvoTag>>
     EnsurePathToSNode(RouterID remote);
-
-    /// return true if this endpoint is trying to lookup this router right now
-    bool
-    HasPendingRouterLookup(const RouterID remote) const;
-
-    bool
-    HasPathToSNode(const RouterID remote) const;
 
     bool
     HasFlowToService(const Address remote) const;
@@ -437,9 +391,6 @@ namespace llarp::service
 
     runtime::Task<std::optional<std::vector<RouterContact>>>
     GetHopsForBuild() override;
-
-    runtime::Task<std::optional<std::vector<RouterContact>>>
-    GetHopsForBuildWithEndpoint(RouterID endpoint);
 
     void
     PathBuildStarted(path::Path_ptr path) override;
@@ -546,13 +497,6 @@ namespace llarp::service
     virtual bool
     SetupNetworking();
 
-    virtual bool
-    IsolationFailed();
-
-    /// return true if we are ready to do outbound and inbound traffic
-    bool
-    ReadyForNetwork() const;
-
    protected:
     bool
     ReadyToDoLookup(size_t num_paths) const;
@@ -636,9 +580,6 @@ namespace llarp::service
     /// (lns name, optional exit range, optional auth info) for looking up on startup
     std::unordered_map<std::string, std::pair<std::optional<IPRange>, std::optional<AuthInfo>>>
         m_StartupLNSMappings;
-
-   private:
-    llarp_time_t m_LastIntrosetRegenAttempt = 0s;
 
    protected:
     /// for rate limiting introset lookups
@@ -727,6 +668,9 @@ namespace llarp::service
         path::Path_ptr fromPath,
         PathID_t pathid,
         std::vector<std::shared_ptr<ProtocolMessage>> msgs);
+
+    void
+    DropOrderedRecv(const ConvoTag& tag, thread::KeyedTicket ticket);
 
     void
     TriggerPump();

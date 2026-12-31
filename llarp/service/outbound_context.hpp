@@ -84,9 +84,6 @@ namespace llarp::service
     bool
     ReadyToSend() const;
 
-    runtime::Task<OutboundContext*>
-    WaitUntilReady(llarp_time_t timeout);
-
     /// for exits
     void
     SendPacketToRemote(std::span<const byte_t>, ProtocolType t) override;
@@ -199,17 +196,6 @@ namespace llarp::service
     std::unordered_map<Introduction, BadIntroEntry> m_BadIntros;
     llarp_time_t lastShift = 0s;
     llarp_time_t m_LastInboundTraffic = 0s;
-    struct ReadyWaiter
-    {
-      std::coroutine_handle<> handle{};
-      OutboundContext* result = nullptr;
-      bool resolved = false;
-    };
-
-    void
-    ResolveReadyWaiters(OutboundContext* result);
-
-    std::vector<ReadyWaiter*> m_ReadyWaiters;
     llarp_time_t m_LastIntrosetUpdateAt = 0s;
     llarp_time_t m_LastKeepAliveAt = 0s;
     llarp_time_t m_LastDeadResetAt = 0s;
@@ -221,14 +207,6 @@ namespace llarp::service
     bool generatedIntro = false;
     bool sentIntro = false;
     std::atomic<bool> m_SendScheduled{false};
-
-    static runtime::Task<void>
-    WaitReadyTimeout(
-        EventLoop_ptr loop,
-        std::shared_ptr<path::PathSet> epKeepAlive,
-        runtime::Actor& resumeOn,
-        std::weak_ptr<OutboundContext> weak,
-        llarp_time_t sleep_for);
   };
 
 }  // namespace llarp::service

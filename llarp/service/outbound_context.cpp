@@ -95,10 +95,7 @@ namespace llarp::service
     connectTimeout += parent->PathAlignmentTimeout();
   }
 
-  OutboundContext::~OutboundContext()
-  {
-    ResolveReadyWaiters(nullptr);
-  }
+  OutboundContext::~OutboundContext() = default;
 
   /// actually swap intros
   void
@@ -364,24 +361,23 @@ namespace llarp::service
          proto = t]() mutable -> runtime::Task<void> {
           (void)ep;
           auto encrypted = co_await keyex->EncryptAsync(self->m_Endpoint->Router(), std::move(f));
-          if (not epActor.on_actor())
-          {
-            if (not epActor.running() or not co_await epActor.schedule())
-              co_return;
-          }
-          if (not encrypted or not self->Send(std::move(encrypted), p))
-          {
-            self->generatedIntro = false;
-            if (proto == ProtocolType::Auth)
-              self->FailPendingAuth(
-                  AuthResult{
-                      .code = AuthResultCode::eAuthFailed, .reason = "failed to send auth intro"});
-            co_return;
-          }
-          co_await self->m_Endpoint->Loop()->sleep(self->remoteIntro.latency, epActor);
-          if (not epActor.on_actor())
-            co_return;
-          self->sentIntro = true;
+          co_await epActor.invoke(
+              [&encrypted, &self, &p, &proto, &epActor]() -> runtime::Task<void> {
+                if (not encrypted or not self->Send(std::move(encrypted), p))
+                {
+                  self->generatedIntro = false;
+                  if (proto == ProtocolType::Auth)
+                    self->FailPendingAuth(
+                        AuthResult{
+                            .code = AuthResultCode::eAuthFailed,
+                            .reason = "failed to send auth intro"});
+                  co_return;
+                }
+                co_await self->m_Endpoint->Loop()->sleep(self->remoteIntro.latency, epActor);
+                if (not epActor.on_actor())
+                  co_return;
+                self->sentIntro = true;
+              });
         });
 
     log::info(logcat, "{} send intro frame T={}", Name(), currentConvoTag);
@@ -425,22 +421,19 @@ namespace llarp::service
               -> runtime::Task<void> {
             (void)ep;
             auto res = co_await lookup->Run(std::move(p), self->m_Endpoint->Router());
-            if (not epActor.on_actor())
-            {
-              if (not epActor.running() or not co_await epActor.schedule())
-                co_return;
-            }
-            if (not res)
-            {
-              self->updatingIntroSet = false;
-              co_return;
-            }
-            self->OnIntroSetUpdate(
-                res->remote,
-                std::move(res->introset),
-                res->endpoint,
-                res->timeLeft,
-                res->relayOrder);
+            co_await epActor.invoke([&res, &self]() {
+              if (not res)
+              {
+                self->updatingIntroSet = false;
+                return;
+              }
+              self->OnIntroSetUpdate(
+                  res->remote,
+                  std::move(res->introset),
+                  res->endpoint,
+                  res->timeLeft,
+                  res->relayOrder);
+            });
           });
     }
   }
@@ -474,7 +467,6 @@ namespace llarp::service
             Name());
         return true;
       }
-      m_Endpoint->InformPathToService(Addr(), this);
     }
 
     if (m_GotInboundTraffic and m_LastInboundTraffic + sendTimeout <= now)
@@ -522,17 +514,6 @@ namespace llarp::service
     if (not m_NextIntro.router.IsZero())
       m_Endpoint->EnsureRouterIsKnown(m_NextIntro.router);
 
-    if (ReadyToSend() and not m_ReadyWaiters.empty())
-    {
-      const auto path = GetPathByRouter(remoteIntro.router);
-      if (not path)
-      {
-        log::warning(logcat, "{} ready but no path to {} ???", Name(), remoteIntro.router);
-        return true;
-      }
-      ResolveReadyWaiters(this);
-    }
-
     const auto timeout = std::max(lastGoodSend, m_LastInboundTraffic);
     if (lastGoodSend > 0s and now >= timeout + (sendTimeout / 2))
     {
@@ -560,90 +541,6 @@ namespace llarp::service
       return true;
     }
     return false;
-  }
-
-  void
-  OutboundContext::ResolveReadyWaiters(OutboundContext* result)
-  {
-    auto waiters = std::move(m_ReadyWaiters);
-    m_ReadyWaiters.clear();
-    for (auto* w : waiters)
-    {
-      if (w and not w->resolved)
-      {
-        w->resolved = true;
-        w->result = result;
-        if (w->handle)
-          w->handle.resume();
-      }
-    }
-  }
-
-  runtime::Task<void>
-  OutboundContext::WaitReadyTimeout(
-      EventLoop_ptr loop,
-      std::shared_ptr<path::PathSet> epKeepAlive,
-      runtime::Actor& resumeOn,
-      std::weak_ptr<OutboundContext> weak,
-      llarp_time_t sleep_for)
-  {
-    co_await loop->sleep(sleep_for, resumeOn);
-    if (not resumeOn.on_actor())
-      co_return;
-    auto ctx = weak.lock();
-    if (not ctx or ctx->m_ReadyWaiters.empty())
-      co_return;
-    if (ctx->ReadyToSend())
-    {
-      ctx->ResolveReadyWaiters(ctx.get());
-      co_return;
-    }
-    log::warning(logcat, "{} did not obtain session in time", ctx->Name());
-    ctx->ResolveReadyWaiters(nullptr);
-    (void)epKeepAlive;
-  }
-
-  runtime::Task<OutboundContext*>
-  OutboundContext::WaitUntilReady(llarp_time_t timeout)
-  {
-    if (ReadyToSend())
-      co_return this;
-
-    struct Awaiter
-    {
-      OutboundContext& self;
-      llarp_time_t delay;
-      ReadyWaiter waiter;
-
-      bool
-      await_ready() const noexcept
-      {
-        return false;
-      }
-
-      void
-      await_suspend(std::coroutine_handle<> h)
-      {
-        waiter.handle = h;
-        const bool first = self.m_ReadyWaiters.empty();
-        self.m_ReadyWaiters.push_back(&waiter);
-        if (first)
-        {
-          auto epRef = self.m_Endpoint ? self.m_Endpoint->GetSelf() : nullptr;
-          auto& builderActor = self.BuilderActor();
-          self.m_router->loop()->spawn(WaitReadyTimeout(
-              self.m_router->loop(), std::move(epRef), builderActor, self.weak_from_this(), delay));
-        }
-      }
-
-      OutboundContext*
-      await_resume() const noexcept
-      {
-        return waiter.result;
-      }
-    };
-
-    co_return co_await Awaiter{.self = *this, .delay = timeout, .waiter = {}};
   }
 
   runtime::Task<std::optional<std::vector<RouterContact>>>
@@ -913,88 +810,96 @@ namespace llarp::service
   {
     auto self = shared_from_this();
     auto& epActor = m_Endpoint->actor();
-    co_await epActor.schedule();
-    if (HandleStoppedHiddenServiceFrame(p, frame))
-      co_return;
-    const bool matchesCurrent = not currentConvoTag.IsZero() and frame.T == currentConvoTag;
-    if (frame.R)
-    {
-      // handle discard
-      ServiceInfo si;
-      if (!m_Endpoint->GetSenderFor(frame.T, si))
-      {
-        log::warning(logcat, "no sender for T={}", frame.T);
+    co_await epActor.invoke([this, &epActor, &p, &frame]() -> runtime::Task<void> {
+      if (HandleStoppedHiddenServiceFrame(p, frame))
         co_return;
-      }
-      // verify source
-      if (!frame.Verify(si))
+      const bool matchesCurrent = not currentConvoTag.IsZero() and frame.T == currentConvoTag;
+      if (frame.R)
       {
-        log::warning(logcat, "signature verification failed, T={}", frame.T);
-        co_return;
-      }
-      if (matchesCurrent)
-        MarkInboundTrafficVerified(m_Endpoint->Now());
-      // remove convotag it doesn't exist
-      log::warning(logcat, "remove convotag T={} R={}", frame.T, frame.R);
-
-      AuthResult result{AuthResultCode::eAuthFailed, "unknown reason"};
-      if (const auto maybe = AuthResultCodeFromInt(frame.R))
-        result.code = *maybe;
-      SharedSecret sessionKey{};
-      if (m_DataHandler->GetCachedSessionKeyFor(frame.T, sessionKey))
-      {
-        std::vector<ProtocolMessage> msgs{};
-        if (frame.DecryptPayloadInto(sessionKey, msgs))
+        // handle discard
+        ServiceInfo si;
+        if (!m_Endpoint->GetSenderFor(frame.T, si))
         {
-          for (const auto& msg : msgs)
-          {
-            if (msg.proto == ProtocolType::Auth and not msg.payload.empty())
-            {
-              result.reason = std::string{
-                  reinterpret_cast<const char*>(msg.payload.data()), msg.payload.size()};
-              break;
-            }
-          }
+          log::warning(logcat, "no sender for T={}", frame.T);
+          co_return;
         }
-      }
+        SharedSecret sessionKey{};
+        const bool haveSessionKey = m_DataHandler->GetCachedSessionKeyFor(frame.T, sessionKey);
+        auto& worker = m_router->workerActor();
+        auto verified = co_await worker.invoke(
+            epActor, [&frame, &si, &sessionKey, haveSessionKey]() -> std::optional<std::string> {
+              // verify source
+              if (not frame.Verify(si))
+                return std::nullopt;
+              if (not haveSessionKey)
+                return std::string{};
+              std::vector<ProtocolMessage> msgs{};
+              if (frame.DecryptPayloadInto(sessionKey, msgs))
+              {
+                for (const auto& msg : msgs)
+                {
+                  if (msg.proto == ProtocolType::Auth and not msg.payload.empty())
+                    return std::string{
+                        reinterpret_cast<const char*>(msg.payload.data()), msg.payload.size()};
+                }
+              }
+              return std::string{};
+            });
+        if (verified == std::nullopt)
+        {
+          log::warning(logcat, "signature verification failed, T={}", frame.T);
+          co_return;
+        }
+        if (matchesCurrent)
+          MarkInboundTrafficVerified(m_Endpoint->Now());
+        // remove convotag it doesn't exist
+        log::warning(logcat, "remove convotag T={} R={}", frame.T, frame.R);
 
-      m_Endpoint->RemoveConvoTag(frame.T);
-      if (matchesCurrent)
-        ResolveAuth(std::move(result));
-      co_return;
-    }
-    const auto& ident = m_Endpoint->GetIdentity();
-    const bool need_auth_result = matchesCurrent and AwaitingAuth();
-    auto msgs = co_await frame.AsyncDecryptAndVerify(
-        m_Endpoint->Loop(), p, ident, m_Endpoint, need_auth_result);
-    if (not msgs)
-    {
-      log::error(logcat, "failed to decrypt and verify frame");
-      if (not frame.T.IsZero() and not m_Endpoint->HasConvoTag(frame.T))
-      {
-        log::warning(logcat, "resetting unknown convotag T={}", frame.T);
-        m_Endpoint->SendResetConvoTag(frame.T, std::move(p), frame.F);
+        AuthResult result{.code = AuthResultCode::eAuthFailed, .reason = "unknown reason"};
+        if (const auto maybe = AuthResultCodeFromInt(frame.R))
+          result.code = *maybe;
+        if (not verified->empty())
+          result.reason = std::move(*verified);
+
+        m_Endpoint->RemoveConvoTag(frame.T);
+        if (matchesCurrent)
+          ResolveAuth(std::move(result));
+        co_return;
       }
-      co_return;
-    }
-    if (matchesCurrent)
+      const auto& ident = m_Endpoint->GetIdentity();
+      const bool need_auth_result = matchesCurrent and AwaitingAuth();
+      auto msgs = co_await frame.AsyncDecryptAndVerify(
+          m_Endpoint->Loop(), p, ident, m_Endpoint, need_auth_result);
+      if (not msgs)
+      {
+        log::error(logcat, "failed to decrypt and verify frame");
+        if (not frame.T.IsZero() and not m_Endpoint->HasConvoTag(frame.T))
+        {
+          log::warning(logcat, "resetting unknown convotag T={}", frame.T);
+          m_Endpoint->SendResetConvoTag(frame.T, std::move(p), frame.F);
+        }
+        co_return;
+      }
+      if (not need_auth_result)
+        co_return;
       MarkInboundTrafficVerified(m_Endpoint->Now());
-    if (need_auth_result and AwaitingAuth())
-    {
-      for (const auto& msg : *msgs)
+      if (AwaitingAuth())
       {
-        if (msg->proto != ProtocolType::Auth)
-          continue;
-        AuthResult result{.code = AuthResultCode::eAuthAccepted, .reason = "OK"};
-        if (not msg->payload.empty())
+        for (const auto& msg : *msgs)
         {
-          result.reason =
-              std::string{reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()};
+          if (msg->proto != ProtocolType::Auth)
+            continue;
+          AuthResult result{.code = AuthResultCode::eAuthAccepted, .reason = "OK"};
+          if (not msg->payload.empty())
+          {
+            result.reason = std::string{
+                reinterpret_cast<const char*>(msg->payload.data()), msg->payload.size()};
+          }
+          ResolveAuth(std::move(result));
+          break;
         }
-        ResolveAuth(std::move(result));
-        break;
       }
-    }
+    });
   }
 
   void
