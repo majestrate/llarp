@@ -241,8 +241,10 @@ namespace llarp::dht
     PendingIntrosetLookups _pendingIntrosetLookups;
     PendingRouterLookups _pendingRouterLookups;
     PendingExploreLookups _pendingExploreLookups;
-    PendingHopStatsLookups _pendingHopStatsLookups;
+    // Must outlive _pendingHopStatsLookups: ~TXHolder() cancels and synchronously
+    // resumes LookupHopStats(), whose InFlight guard erases from this set.
     std::unordered_set<RouterID> _hopStatsLookupsInFlight;
+    PendingHopStatsLookups _pendingHopStatsLookups;
 
     PendingIntrosetLookups&
     pendingIntrosetLookups() override
@@ -326,14 +328,15 @@ namespace llarp::dht
       repeater->start(1s);
       while (co_await repeater->Wait())
       {
-        if (alive.expired())
+        if (alive.expired() or not logic.running())
           co_return;
-        if (not co_await logic.schedule())
-          co_return;
-        if (alive.expired())
-          co_return;
-        self.handle_cleaner_timer();
-        if (not loop->running())
+        const bool ran = co_await logic.invoke([&alive, &self] {
+          if (alive.expired())
+            return false;
+          self.handle_cleaner_timer();
+          return true;
+        });
+        if (not ran or not loop->running())
           co_return;
         co_await loop->schedule();
       }
@@ -447,10 +450,8 @@ namespace llarp::dht
     }
     const auto rc = co_await GetRouter()->nodedb()->FindClosestTo(target);
     auto& logicActor = GetRouter()->logicActor();
-    if (not co_await logicActor.schedule())
-      co_return;
-    const Key_t next(rc.pubkey);
-    {
+    co_await logicActor.invoke([&, this] {
+      const Key_t next(rc.pubkey);
       if (next == target)
       {
         // we know the target
@@ -485,7 +486,7 @@ namespace llarp::dht
         // iterative lookup and we don't have it tell them who is closer
         replies.emplace_back(new GotRouterMessage(requester, next, txid, false));
       }
-    }
+    });
   }
 
   std::optional<llarp::service::EncryptedIntroSet>
@@ -550,16 +551,16 @@ namespace llarp::dht
     if (not co_await msg.HandleMessage(router->dht(), reply.M))
       co_return false;
     auto& logicActor = router->logicActor();
-    if (not co_await logicActor.schedule())
-      co_return false;
-    if (not reply.M.empty())
-    {
-      auto path = router->pathContext().GetByUpstream(RouterID{router->pubkey()}, id);
-      if (not path)
-        co_return false;
-      co_return co_await path->SendRoutingMessage(reply, router);
-    }
-    co_return true;
+    co_return co_await logicActor.invoke([this, &reply, &id]() -> runtime::Task<bool> {
+      if (not reply.M.empty())
+      {
+        auto path = router->pathContext().GetByUpstream(RouterID{router->pubkey()}, id);
+        if (not path)
+          co_return false;
+        co_return co_await path->SendRoutingMessage(reply, router);
+      }
+      co_return true;
+    });
   }
 
   void
@@ -695,11 +696,11 @@ namespace llarp::dht
       closer.emplace_back(id);
     }
     auto& logicActor = router->logicActor();
-    if (not co_await logicActor.schedule())
-      co_return false;
-    log::debug(logcat, "Gave {} routers for exploration", closer.size());
-    reply.emplace_back(new GotRouterMessage(txid, closer, false));
-    co_return true;
+    co_return co_await logicActor.invoke([&closer, &reply, &txid] {
+      log::debug(logcat, "Gave {} routers for exploration", closer.size());
+      reply.emplace_back(new GotRouterMessage(txid, std::move(closer), false));
+      return true;
+    });
   }
 
   runtime::Task<std::vector<HopStatsRecord>>
@@ -708,92 +709,96 @@ namespace llarp::dht
     if (router->IsServiceNode())
       co_return {};
     auto& logicActor = router->logicActor();
-    if (not co_await logicActor.schedule())
-      co_return {};
-    if (HasHopStatsLookup(target))
-      co_return {};
-
-    const auto rc = co_await router->nodedb()->Get(target);
-    if (not co_await logicActor.schedule())
-      co_return {};
-    if (not rc or not rc->SupportsHopStats())
-      co_return {};
-    if (not co_await router->routerProfiling().ShouldQueryHopStats(target, peer))
-      co_return {};
-    if (not co_await logicActor.schedule())
-      co_return {};
-    if (HasHopStatsLookup(target))
-      co_return {};
-
-    _hopStatsLookupsInFlight.insert(target);
-    struct InFlight
-    {
-      std::unordered_set<RouterID>& lookups;
-      RouterID target;
-      ~InFlight()
-      {
-        lookups.erase(target);
-      }
-    } inFlight{.lookups = _hopStatsLookupsInFlight, .target = target};
-
-    const auto txid = ++ids;
-    const bool direct = co_await router->HasSessionTo(target);
-    if (not co_await logicActor.schedule())
-      co_return {};
-
-    path::Path_ptr path;
-    if (not direct)
-    {
-      std::vector<service::Endpoint_ptr> endpoints;
-      router->hiddenServiceContext().ForEachService(
-          [&endpoints](const auto&, const service::Endpoint_ptr& ep) {
-            endpoints.push_back(ep);
-            return true;
-          });
-      for (const auto& ep : endpoints)
-      {
-        auto& epActor = ep->BuilderActor();
-        if (not co_await epActor.schedule())
-          continue;
-        path = ep->GetPathByRouter(target);
-        if (not path)
-          path = ep->GetPathByRouter(target, path::ePathRoleDHT);
-        if (path)
-          break;
-      }
-      if (not co_await logicActor.schedule())
-        co_return {};
-      if (not path)
-      {
-        for (const auto& ep : endpoints)
-        {
-          path = co_await ep->BuildAndWaitAlignedTo(target);
-          if (not co_await logicActor.schedule())
+    co_return co_await logicActor.invoke(
+        [this, &logicActor, &target, &peer]() -> runtime::Task<std::vector<HopStatsRecord>> {
+          if (HasHopStatsLookup(target))
             co_return {};
-          if (path and path->IsReady())
-            break;
-        }
-      }
-      if (not path or not path->IsReady())
-        co_return {};
-    }
 
-    const TXOwner asker(OurKey(), txid);
-    const TXOwner dest(Key_t{target}, txid);
-    if (direct)
-    {
-      co_return co_await _pendingHopStatsLookups.NewTX(
-          dest,
-          asker,
-          target,
-          std::make_shared<HopStatsLookup>(asker, target, std::move(peer), this));
-    }
-    co_return co_await _pendingHopStatsLookups.NewTX(
-        dest,
-        asker,
-        target,
-        std::make_shared<RemoteHopStatsLookup>(
-            std::move(path), txid, target, std::move(peer), this));
+          const auto rc =
+              co_await logicActor.invoke([this, &target] { return router->nodedb()->Get(target); });
+          if (not logicActor.running() or not logicActor.on_actor() or not rc
+              or not rc->SupportsHopStats())
+            co_return {};
+          if (not co_await logicActor.invoke([this, &target, &peer] {
+                return router->routerProfiling().ShouldQueryHopStats(target, peer);
+              }))
+            co_return {};
+          if (not logicActor.running() or not logicActor.on_actor() or HasHopStatsLookup(target))
+            co_return {};
+
+          _hopStatsLookupsInFlight.insert(target);
+          struct InFlight
+          {
+            std::unordered_set<RouterID>& lookups;
+            RouterID target;
+            ~InFlight()
+            {
+              lookups.erase(target);
+            }
+          } inFlight{.lookups = _hopStatsLookupsInFlight, .target = target};
+
+          const auto txid = ++ids;
+          const bool direct =
+              co_await logicActor.invoke([this, &target] { return router->HasSessionTo(target); });
+          if (not logicActor.running() or not logicActor.on_actor())
+            co_return {};
+
+          path::Path_ptr path;
+          if (not direct)
+          {
+            std::vector<service::Endpoint_ptr> endpoints;
+            router->hiddenServiceContext().ForEachService(
+                [&endpoints](const auto&, const service::Endpoint_ptr& ep) {
+                  endpoints.push_back(ep);
+                  return true;
+                });
+            for (const auto& ep : endpoints)
+            {
+              auto& epActor = ep->BuilderActor();
+              path = co_await epActor.invoke(logicActor, [&ep, &target] {
+                auto found = ep->GetPathByRouter(target, path::ePathRoleDHT);
+                if (not found)
+                  found = ep->GetPathByRouter(target);
+                return found;
+              });
+              if (not logicActor.running() or not logicActor.on_actor())
+                co_return {};
+              if (path)
+                break;
+            }
+            if (not path)
+            {
+              for (const auto& ep : endpoints)
+              {
+                path = co_await logicActor.invoke(
+                    [&ep, &target] { return ep->BuildAndWaitAlignedTo(target); });
+                if (not logicActor.running() or not logicActor.on_actor())
+                  co_return {};
+                if (path and path->IsReady())
+                  break;
+              }
+            }
+            if (not path or not path->IsReady())
+              co_return {};
+          }
+
+          const TXOwner asker(OurKey(), txid);
+          const TXOwner dest(Key_t{target}, txid);
+          if (direct)
+          {
+            co_return co_await _pendingHopStatsLookups.NewTX(
+                dest,
+                asker,
+                target,
+                std::make_shared<HopStatsLookup>(asker, target, std::move(peer), this));
+          }
+          co_return co_await _pendingHopStatsLookups.NewTX(
+              dest,
+              asker,
+              target,
+              std::make_shared<RemoteHopStatsLookup>(
+                  std::move(path), txid, target, std::move(peer), this));
+        });
   }
 
   void

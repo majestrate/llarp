@@ -91,6 +91,7 @@ namespace llarp::dht
       co_return true;
     }
 
+    auto& logicActor = router->logicActor();
     RouterID deliveredBy;
     if (not pathID.IsZero())
     {
@@ -102,45 +103,51 @@ namespace llarp::dht
         co_return true;
       }
       auto& builderActor = builder->BuilderActor();
-      if (not co_await builderActor.schedule())
+      bool found = false;
+      const auto endpoint =
+          co_await builderActor.invoke(logicActor, [this, &builder, &found]() -> RouterID {
+            auto path = builder->GetPathByID(pathID);
+            if (not path)
+              return {};
+            found = true;
+            return path->Endpoint();
+          });
+      if (not logicActor.running() or not logicActor.on_actor())
         co_return true;
-      auto path = builder->GetPathByID(pathID);
-      if (not path)
+      if (not found)
       {
         log::debug(logcat, "ignored hop stats reply from {} txid={}: unknown path", answerer, txid);
         co_return true;
       }
-      deliveredBy = path->Endpoint();
+      deliveredBy = endpoint;
     }
     else
       deliveredBy = From.Router();
 
-    auto& logicActor = router->logicActor();
-    if (not co_await logicActor.schedule())
-      co_return true;
+    co_await logicActor.invoke([this, &deliveredBy, &dht] {
+      if (deliveredBy != answerer)
+      {
+        log::debug(
+            logcat,
+            "ignored hop stats reply claiming {} delivered by {} txid={}",
+            answerer,
+            deliveredBy,
+            txid);
+        return;
+      }
 
-    if (deliveredBy != answerer)
-    {
-      log::debug(
-          logcat,
-          "ignored hop stats reply claiming {} delivered by {} txid={}",
-          answerer,
-          deliveredBy,
-          txid);
-      co_return true;
-    }
+      const TXOwner owner(Key_t{answerer}, txid);
+      if (not dht.pendingHopStatsLookups().HasPendingLookupFrom(owner))
+      {
+        log::debug(logcat, "ignored hop stats reply from {} txid={}", answerer, txid);
+        return;
+      }
 
-    const TXOwner owner(Key_t{answerer}, txid);
-    if (not dht.pendingHopStatsLookups().HasPendingLookupFrom(owner))
-    {
-      log::debug(logcat, "ignored hop stats reply from {} txid={}", answerer, txid);
-      co_return true;
-    }
-
-    if (records.empty())
-      dht.pendingHopStatsLookups().NotFound(owner, nullptr);
-    else
-      dht.pendingHopStatsLookups().Found(owner, answerer, records);
+      if (records.empty())
+        dht.pendingHopStatsLookups().NotFound(owner, nullptr);
+      else
+        dht.pendingHopStatsLookups().Found(owner, answerer, records);
+    });
     co_return true;
   }
 }  // namespace llarp::dht

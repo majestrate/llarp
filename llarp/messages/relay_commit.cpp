@@ -197,18 +197,24 @@ namespace llarp
           self->hop->info.upstream, self->hop->ExpireTime() + 10s);
       // PersistSessionUntil hops onto the link actor; return to the logic actor
       // before mutating PathContext::m_TransitPaths (guarded by NullMutex).
-      if (not owner.running())
-        co_return;
+      bool duplicate = false;
       try
       {
-        if (not co_await owner.schedule())
+        duplicate = co_await owner.invoke([&self]() -> bool {
+          if (self->context->HasTransitHop(self->hop->info))
+            return true;
+          // put hop
+          self->context->PutTransitHop(self->hop);
+          return false;
+        });
+        if (not owner.on_actor())
           co_return;
       }
       catch (const runtime::ActorNotRunning&)
       {
         co_return;
       }
-      if (self->context->HasTransitHop(self->hop->info))
+      if (duplicate)
       {
         log::error(logcat, "duplicate transit hop {}", self->hop->info);
         co_await LR_StatusMessage::CreateAndSend(
@@ -221,8 +227,6 @@ namespace llarp
         self->hop = nullptr;
         co_return;
       }
-      // put hop
-      self->context->PutTransitHop(self->hop);
       // forward to next hop
       const auto status =
           co_await self->context->ForwardLRCM(self->hop->info.upstream, self->frames);
@@ -254,25 +258,21 @@ namespace llarp
             self->hop->info.downstream, self->hop->ExpireTime() + 10s);
         // PersistSessionUntil hops onto the link actor; return to the logic actor
         // before mutating PathContext::m_TransitPaths (guarded by NullMutex).
-        if (not owner.running())
-          co_return;
         try
         {
-          if (not co_await owner.schedule())
+          status = co_await owner.invoke([&self]() -> uint64_t {
+            if (self->context->HasTransitHop(self->hop->info))
+              return LR_StatusRecord::FAIL_DUPLICATE_HOP;
+            // put hop
+            self->context->PutTransitHop(self->hop);
+            return LR_StatusRecord::SUCCESS;
+          });
+          if (not owner.on_actor())
             co_return;
         }
         catch (const runtime::ActorNotRunning&)
         {
           co_return;
-        }
-        if (self->context->HasTransitHop(self->hop->info))
-        {
-          status = LR_StatusRecord::FAIL_DUPLICATE_HOP;
-        }
-        else
-        {
-          // put hop
-          self->context->PutTransitHop(self->hop);
         }
       }
 
@@ -330,22 +330,21 @@ namespace llarp
 
       info.upstream = self->record.nextHop;
 
-      // generate path key and nonceXOR on worker actor
-      {
-        if (not co_await workerActor.schedule())
-          co_return;
+      // generate path key and nonceXOR on worker actor, then resume on owner
+      const bool dh_ok = co_await workerActor.invoke(owner, [&self, &info]() -> bool {
         auto crypto = CryptoManager::instance();
         const KeyExchangeNonce n{self->record.tunnelNonce.data()};
         if (!crypto->dh_server(
                 self->hop->pathKey, self->record.commkey, self->context->EncryptionSecretKey(), n))
         {
           log::error(logcat, "LRCM DH Failed {}", info);
-          co_return;
+          return false;
         }
         // generate hash of hop key for nonce mutation
         crypto->shorthash(self->hop->nonceXOR, std::span<byte_t>(self->hop->pathKey));
-      }
-      if (not co_await owner.schedule())
+        return true;
+      });
+      if (not dh_ok or not owner.on_actor())
         co_return;
       if (self->record.lifetime < path::default_lifetime && self->record.lifetime > 10s)
       {
@@ -358,39 +357,36 @@ namespace llarp
       self->hop->started = now;
       co_await self->context->Router()->routerProfiling().MarkPairSuccess(
           info.downstream, RouterID{self->context->Router()->pubkey()});
-      if (not owner.running())
-        co_return;
       try
       {
-        if (not co_await owner.schedule())
-          co_return;
+        co_await owner.invoke([&self, &info, &owner]() -> runtime::Task<void> {
+          const size_t sz = self->frames[0].size();
+          // shift frames left in place
+          std::ranges::move(std::span{self->frames}.subspan(1), self->frames.begin());
+          // put our response on the end
+          self->frames.back() = EncryptedFrame(sz - EncryptedFrameOverheadSize);
+          // random junk for now
+          self->frames.back().Randomize();
+          if (self->context->HopIsUs(info.upstream))
+          {
+            // we are the farthest hop
+            log::debug(logcat, "We are the farthest hop for {}", info);
+            // send a LRSM down the path
+            co_await SendPathConfirm(self, owner);
+          }
+          else
+          {
+            // forward upstream
+            co_await SendLRCM(self, owner);
+          }
+          // trigger idempotent pump to ensure that the build messages propagate
+          self->context->Router()->TriggerPump();
+        });
       }
       catch (const runtime::ActorNotRunning&)
       {
         co_return;
       }
-
-      const size_t sz = self->frames[0].size();
-      // shift frames left in place
-      std::ranges::move(std::span{self->frames}.subspan(1), self->frames.begin());
-      // put our response on the end
-      self->frames.back() = EncryptedFrame(sz - EncryptedFrameOverheadSize);
-      // random junk for now
-      self->frames.back().Randomize();
-      if (self->context->HopIsUs(info.upstream))
-      {
-        // we are the farthest hop
-        log::debug(logcat, "We are the farthest hop for {}", info);
-        // send a LRSM down the path
-        co_await SendPathConfirm(self, owner);
-      }
-      else
-      {
-        // forward upstream
-        co_await SendLRCM(self, owner);
-      }
-      // trigger idempotent pump to ensure that the build messages propagate
-      self->context->Router()->TriggerPump();
     }
   };
 

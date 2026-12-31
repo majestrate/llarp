@@ -139,9 +139,11 @@ namespace llarp
       std::shared_ptr<path::TransitHop> hop)
   {
     auto& hopActor = hop->owningActor();
-    if (not co_await hopActor.schedule())
-      co_return;
-    co_await SendMessage(router, nextHop, std::move(msg), std::move(hop));
+    co_await hopActor.invoke(
+        [router, nextHop, msg = std::move(msg), hop = std::move(hop)]() mutable
+            -> runtime::Task<void> {
+          co_await SendMessage(router, nextHop, std::move(msg), std::move(hop));
+        });
   }
 
   runtime::Task<void>

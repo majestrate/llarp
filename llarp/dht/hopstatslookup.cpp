@@ -71,18 +71,14 @@ namespace llarp::dht
           routing::DHTMessage msg;
           msg.M.emplace_back(new FindHopStatsMessage(peer.txid, queryTarget, queryFilter));
           auto& pathActor = queryPath->owningActor();
-          if (not co_await pathActor.schedule())
+          const bool sent = co_await pathActor.invoke(logicActor, [&]() -> runtime::Task<bool> {
+            msg.S = queryPath->NextSeqNo();
+            co_return co_await queryPath->SendRoutingMessage(msg, router);
+          });
+          if (not sent and logicActor.running())
           {
-            if (co_await logicActor.schedule())
-              parentCtx->pendingHopStatsLookups().NotFound(peer, nullptr);
-            co_return;
-          }
-          msg.S = queryPath->NextSeqNo();
-          if (not co_await queryPath->SendRoutingMessage(msg, router))
-          {
-            if (not co_await logicActor.schedule())
-              co_return;
-            parentCtx->pendingHopStatsLookups().NotFound(peer, nullptr);
+            co_await logicActor.invoke(
+                [&] { parentCtx->pendingHopStatsLookups().NotFound(peer, nullptr); });
           }
         });
   }

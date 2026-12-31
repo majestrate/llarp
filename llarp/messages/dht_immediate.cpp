@@ -26,9 +26,12 @@ namespace llarp
     auto& logicActor = router->logicActor();
     for (auto& msg : msgs)
     {
-      result &= co_await msg->HandleMessage(router->dht(), reply.msgs);
-      if (not co_await logicActor.schedule())
+      const bool ok = co_await logicActor.invoke([&msg, router, &reply]() -> runtime::Task<bool> {
+        co_return co_await msg->HandleMessage(router->dht(), reply.msgs);
+      });
+      if (not logicActor.on_actor())
         co_return false;
+      result &= ok;
     }
     if (reply.msgs.size())
     {

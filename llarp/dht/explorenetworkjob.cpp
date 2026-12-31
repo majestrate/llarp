@@ -34,18 +34,21 @@ namespace llarp::dht
       if (co_await router->nodedb()->Has(pk))
         continue;
       auto& logicActor = router->logicActor();
-      if (not co_await logicActor.schedule())
+      const bool ran = co_await logicActor.invoke([this, router, &logicActor, &pk] {
+        auto task = parent->LookupRouter(pk);
+        logicActor.dispatch(
+            [r = router, &logicActor, task = std::move(task), id = pk]() mutable
+                -> runtime::Task<void> {
+              if (auto res = co_await std::move(task))
+              {
+                co_await logicActor.invoke(
+                    [r, &id, &res] { r->HandleDHTLookupForExplore(id, *res); });
+              }
+            });
+        return true;
+      });
+      if (not ran)
         co_return;
-      auto task = parent->LookupRouter(pk);
-      logicActor.dispatch(
-          [r = router, &logicActor, task = std::move(task), id = pk]() mutable
-              -> runtime::Task<void> {
-            if (auto res = co_await std::move(task))
-            {
-              co_await logicActor.schedule();
-              r->HandleDHTLookupForExplore(id, *res);
-            }
-          });
     }
     co_return;
   }
