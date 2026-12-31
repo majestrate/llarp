@@ -6,6 +6,7 @@
 #include <llarp/util/fs.hpp>
 #include <llarp/util/str.hpp>
 
+#include <llarp/runtime/completion_promise.hpp>
 #include <llarp/util/atomic_shared_ptr.hpp>
 #include <llarp/util/service_manager.hpp>
 
@@ -56,26 +57,29 @@ namespace
   static auto logcat = llarp::log::Cat("main");
   static auto deadlock_cat = llarp::log::Cat("deadlock");
   std::promise<int> exit_code;
-  constexpr uint32_t CTX_CLOSING_BIT = 1u << 31u;
-  std::atomic<uint32_t> ctx_state{CTX_CLOSING_BIT};
+  std::atomic<bool> ctx_open{false};
   llarp::util::AtomicSharedPtr<llarp::EventLoop> active_loop;
+  llarp::util::AtomicSharedPtr<llarp::runtime::CompletionFuture> ctx_reader_done;
 
   struct CtxReadGuard
   {
+    llarp::runtime::CompletionPromise promise{nullptr};
     bool acquired{false};
 
-    CtxReadGuard() noexcept
+    CtxReadGuard()
     {
-      uint32_t cur = ctx_state.load(std::memory_order_acquire);
-      while ((cur & CTX_CLOSING_BIT) == 0)
+      if (not ctx_open.load(std::memory_order_acquire))
+        return;
+      auto ftr = std::make_shared<llarp::runtime::CompletionFuture>();
+      promise = llarp::runtime::CompletionPromise{ftr};
+      ctx_reader_done.store(std::move(ftr), std::memory_order_seq_cst);
+      if (not ctx_open.load(std::memory_order_seq_cst))
       {
-        if (ctx_state.compare_exchange_weak(
-                cur, cur + 1, std::memory_order_acq_rel, std::memory_order_acquire))
-        {
-          acquired = true;
-          return;
-        }
+        promise.finish();
+        ctx_reader_done.store(nullptr, std::memory_order_release);
+        return;
       }
+      acquired = true;
     }
 
     CtxReadGuard(const CtxReadGuard&) = delete;
@@ -84,11 +88,10 @@ namespace
 
     ~CtxReadGuard() noexcept
     {
-      if (acquired)
-      {
-        if (ctx_state.fetch_sub(1, std::memory_order_acq_rel) == (CTX_CLOSING_BIT | 1u))
-          ctx_state.notify_all();
-      }
+      if (not acquired)
+        return;
+      promise.finish();
+      ctx_reader_done.store(nullptr, std::memory_order_release);
     }
 
     explicit
@@ -101,13 +104,9 @@ namespace
   void
   close_ctx_gate() noexcept
   {
-    ctx_state.fetch_or(CTX_CLOSING_BIT, std::memory_order_acq_rel);
-    uint32_t cur = ctx_state.load(std::memory_order_acquire);
-    while ((cur & ~CTX_CLOSING_BIT) != 0)
-    {
-      ctx_state.wait(cur, std::memory_order_acquire);
-      cur = ctx_state.load(std::memory_order_acquire);
-    }
+    ctx_open.store(false, std::memory_order_seq_cst);
+    if (auto ftr = ctx_reader_done.exchange(nullptr, std::memory_order_seq_cst))
+      (void)ftr->wait();
     active_loop.store(nullptr, std::memory_order_release);
   }
 
@@ -416,7 +415,7 @@ namespace
         return;
       }
       active_loop.store(context->loop, std::memory_order_release);
-      ctx_state.store(0, std::memory_order_release);
+      ctx_open.store(true, std::memory_order_release);
       auto result = context->Run(opts);
       close_ctx_gate();
       exit_code.set_value(result);
@@ -440,6 +439,19 @@ namespace
 int
 main(int argc, char* argv[])
 {
-  llarp::log::set_log_level(llarp::log::Level::lvl_info);
-  return llarp_main(argc, argv);
+  try
+  {
+    llarp::log::set_log_level(llarp::log::Level::lvl_info);
+    return llarp_main(argc, argv);
+  }
+  catch (const std::exception& e)
+  {
+    llarp::log::error(logcat, "Fatal: unhandled exception in main: {}", e.what());
+    return 1;
+  }
+  catch (...)
+  {
+    llarp::log::error(logcat, "Fatal: unhandled non-standard exception in main");
+    return 1;
+  }
 }
