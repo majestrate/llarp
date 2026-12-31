@@ -3,7 +3,6 @@
 #include <llarp/crypto/types.hpp>
 #include <llarp/util/types.hpp>
 #include <llarp/crypto/encrypted_frame.hpp>
-#include <llarp/util/decaying_hashset.hpp>
 #include <llarp/messages/relay.hpp>
 #include <vector>
 

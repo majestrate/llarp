@@ -11,6 +11,7 @@
 #include <llarp/routing/handler.hpp>
 #include <llarp/runtime/waiter.hpp>
 #include <llarp/service/intro.hpp>
+#include <llarp/util/decaying_hashset.hpp>
 #include <llarp/util/thread/queue.hpp>
 
 #include <algorithm>

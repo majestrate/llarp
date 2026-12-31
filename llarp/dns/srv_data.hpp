@@ -1,7 +1,6 @@
 #pragma once
 
 #include <llarp/dns/name.hpp>
-#include <llarp/dns/serialize.hpp>
 
 #include <tuple>
 #include <string_view>

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <llarp/crypto/encrypted.hpp>
 #include <llarp/crypto/types.hpp>
 #include <llarp/routing/message.hpp>
 #include <llarp/service/protocol.hpp>

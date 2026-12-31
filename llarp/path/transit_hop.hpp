@@ -7,7 +7,6 @@
 #include <llarp/path/path_types.hpp>
 #include <llarp/routing/handler.hpp>
 #include <llarp/router_id.hpp>
-#include <llarp/util/compare_ptr.hpp>
 #include <llarp/util/rotating_bloom_filter.hpp>
 #include <llarp/util/thread/queue.hpp>
 
