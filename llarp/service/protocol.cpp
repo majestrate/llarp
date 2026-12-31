@@ -635,82 +635,90 @@ namespace llarp::service
         return;
       auto* handler = self->handler;
       auto& handlerActor = handler->actor();
-      handlerActor.dispatch(
-          [ctx = std::move(self), key = sharedKey]() mutable -> runtime::Task<void> {
-            auto alive = ctx->handlerAlive.lock();
-            if (not alive or ctx->msgs.empty())
-              co_return;
-            std::vector<std::shared_ptr<IntroAuthGuard>> guards;
-            guards.reserve(ctx->msgs.size());
-            for (const auto& intro_msg : ctx->msgs)
-            {
-              if (intro_msg.tag.IsZero())
-              {
-                log::error(logcat, "dropping intro frame with zero convo tag");
+      try
+      {
+        handlerActor.dispatch(
+            [ctx = std::move(self), key = sharedKey]() mutable -> runtime::Task<void> {
+              auto alive = ctx->handlerAlive.lock();
+              if (not alive or ctx->msgs.empty())
                 co_return;
-              }
-              if (not ctx->handler->BeginIntroAuth(intro_msg.tag))
+              std::vector<std::shared_ptr<IntroAuthGuard>> guards;
+              guards.reserve(ctx->msgs.size());
+              for (const auto& intro_msg : ctx->msgs)
               {
-                log::error(logcat, "dropping duplicate or in-flight convo tag T={}", intro_msg.tag);
-                co_return;
+                if (intro_msg.tag.IsZero())
+                {
+                  log::error(logcat, "dropping intro frame with zero convo tag");
+                  co_return;
+                }
+                if (not ctx->handler->BeginIntroAuth(intro_msg.tag))
+                {
+                  log::error(
+                      logcat, "dropping duplicate or in-flight convo tag T={}", intro_msg.tag);
+                  co_return;
+                }
+                guards.push_back(
+                    std::make_shared<IntroAuthGuard>(
+                        ctx->handler, ctx->epRef, ctx->handlerAlive, intro_msg.tag));
               }
-              guards.push_back(
-                  std::make_shared<IntroAuthGuard>(
-                      ctx->handler, ctx->epRef, ctx->handlerAlive, intro_msg.tag));
-            }
 
-            const PathID_t from = ctx->frame.F;
-            for (size_t i = 0; i < ctx->msgs.size(); ++i)
-            {
-              auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(ctx->msgs[i]));
-              msg_ptr->handler = ctx->handler;
-              msg_ptr->tunnel_flags = ctx->frame.tunnel_flags;
-              auto& ctxHandlerActor = ctx->handler->actor();
-              ctxHandlerActor.dispatch(
-                  [frame_ctx = ctx,
-                   &ctxHandlerActor,
-                   m = std::move(msg_ptr),
-                   reply_from = from,
-                   sharedKey = key,
-                   auth_guard = std::move(guards[i])]() mutable -> runtime::Task<void> {
-                    auto alive_before = frame_ctx->handlerAlive.lock();
-                    if (not alive_before)
-                      co_return;
-                    auto maybe_result = co_await frame_ctx->handler->AsyncProcessAuthMessage(m);
-                    if (not maybe_result)
-                      co_return;
-                    co_await ctxHandlerActor.invoke(
-                        [&frame_ctx, &maybe_result, &m, &sharedKey, &auth_guard, &reply_from]() {
-                          auto still_alive = frame_ctx->handlerAlive.lock();
-                          if (not still_alive)
-                            return;
-                          auto& result = *maybe_result;
-                          auto* h = frame_ctx->handler;
-                          if (result.code == AuthResultCode::eAuthAccepted)
-                          {
-                            if (h->HasConvoTag(m->tag)
-                                or not h->InsertSessionIfAbsent(
-                                    m->tag, m->sender, true, m->introReply, sharedKey))
-                            {
-                              log::error(
-                                  logcat, "dropping duplicate convo tag after auth T={}", m->tag);
+              const PathID_t from = ctx->frame.F;
+              for (size_t i = 0; i < ctx->msgs.size(); ++i)
+              {
+                auto msg_ptr = std::make_shared<ProtocolMessage>(std::move(ctx->msgs[i]));
+                msg_ptr->handler = ctx->handler;
+                msg_ptr->tunnel_flags = ctx->frame.tunnel_flags;
+                auto& ctxHandlerActor = ctx->handler->actor();
+                ctxHandlerActor.dispatch(
+                    [frame_ctx = ctx,
+                     &ctxHandlerActor,
+                     m = std::move(msg_ptr),
+                     reply_from = from,
+                     sharedKey = key,
+                     auth_guard = std::move(guards[i])]() mutable -> runtime::Task<void> {
+                      auto alive_before = frame_ctx->handlerAlive.lock();
+                      if (not alive_before)
+                        co_return;
+                      auto maybe_result = co_await frame_ctx->handler->AsyncProcessAuthMessage(m);
+                      if (not maybe_result)
+                        co_return;
+                      co_await ctxHandlerActor.invoke(
+                          [&frame_ctx, &maybe_result, &m, &sharedKey, &auth_guard, &reply_from]() {
+                            auto still_alive = frame_ctx->handlerAlive.lock();
+                            if (not still_alive)
                               return;
+                            auto& result = *maybe_result;
+                            auto* h = frame_ctx->handler;
+                            if (result.code == AuthResultCode::eAuthAccepted)
+                            {
+                              if (h->HasConvoTag(m->tag)
+                                  or not h->InsertSessionIfAbsent(
+                                      m->tag, m->sender, true, m->introReply, sharedKey))
+                              {
+                                log::error(
+                                    logcat, "dropping duplicate convo tag after auth T={}", m->tag);
+                                return;
+                              }
+                              auth_guard.reset();
+                              h->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);
+                              log::info(
+                                  logcat, "auth okay for T={} from {}", m->tag, m->sender.Addr());
+                              ProtocolMessage::ProcessAsync(frame_ctx->path, reply_from, m);
                             }
-                            auth_guard.reset();
-                            h->SendAuthResult(frame_ctx->path, reply_from, m->tag, result);
-                            log::info(
-                                logcat, "auth okay for T={} from {}", m->tag, m->sender.Addr());
-                            ProtocolMessage::ProcessAsync(frame_ctx->path, reply_from, m);
-                          }
-                          else
-                          {
-                            log::warning(
-                                logcat, "auth not okay for T={}: {}", m->tag, result.reason);
-                          }
-                        });
-                  });
-            }
-          });
+                            else
+                            {
+                              log::warning(
+                                  logcat, "auth not okay for T={}: {}", m->tag, result.reason);
+                            }
+                          });
+                    });
+              }
+            });
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        return;
+      }
     }
   };
 

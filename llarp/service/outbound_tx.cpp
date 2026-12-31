@@ -230,13 +230,23 @@ namespace llarp::service
       m_OrderedSend.CancelScheduledFlush();
       return;
     }
-    epActor.dispatch(
-        [this, self_ref = std::move(selfRef), ep = m_Endpoint.GetSelf()]() -> runtime::Task<void> {
-          (void)self_ref;
-          (void)ep;
-          FlushOrderedSend();
-          co_return;
-        });
+    try
+    {
+      epActor.dispatch(
+          [this,
+           self_ref = std::move(selfRef),
+           ep = m_Endpoint.GetSelf()]() -> runtime::Task<void> {
+            (void)self_ref;
+            (void)ep;
+            FlushOrderedSend();
+            co_return;
+          });
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      m_OrderedAckSend.CancelScheduledFlush();
+      m_OrderedSend.CancelScheduledFlush();
+    }
   }
 
   void
@@ -365,6 +375,7 @@ namespace llarp::service
       uint16_t priority,
       bool isAck)
   {
+    const auto pathSetName = m_PathSet.Name();
     co_await m_Endpoint.Router()->ScheduleWork();
     std::vector<EncodedSendEvent> events;
     bool used_first_seq = false;
@@ -388,7 +399,7 @@ namespace llarp::service
       f.F = introReply.pathID;
       if (not f.EncryptAndSign(msgs, shared, ident))
       {
-        log::error(logcat, "{} failed to sign message", m_PathSet.Name());
+        log::error(logcat, "{} failed to sign message", pathSetName);
         break;
       }
       ptm.S = path->NextSeqNo();

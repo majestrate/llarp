@@ -98,13 +98,15 @@ namespace llarp::service
         runtime::Actor& actor,
         uint64_t tx,
         std::string name,
-        llarp_time_t timeout = 10s);
+        llarp_time_t timeout = 10s,
+        LookupResponse_t timeoutResponse = std::set<EncryptedIntroSet>{});
 
-    virtual LookupResponse_t
+    LookupResponse_t
     TimeoutResponse() const;
 
     runtime::Actor& m_Actor;
     const llarp_time_t m_created, m_timeout;
+    LookupResponse_t m_TimeoutResponse;
     std::shared_ptr<ResponseState> m_State;
   };
 

@@ -568,7 +568,12 @@ namespace llarp::service
     {
       auto& builderActor = m_Paths.BuilderActor();
       builderActor.dispatch(
-          [weak = weak_from_this(), r = m_Intros.nextIntro.router]() -> runtime::Task<void> {
+          [weak = weak_from_this(),
+           epWeak = m_Endpoint.GetWeak(),
+           r = m_Intros.nextIntro.router]() -> runtime::Task<void> {
+            auto epKeepalive = epWeak.lock();
+            if (not epKeepalive)
+              co_return;
             if (auto self = weak.lock())
               co_await self->m_Paths.BuildOneAlignedTo(r);
           });
@@ -602,7 +607,12 @@ namespace llarp::service
         {
           auto& builderActor = m_Paths.BuilderActor();
           builderActor.dispatch(
-              [weak = weak_from_this(), r = m_Intros.nextIntro.router]() -> runtime::Task<void> {
+              [weak = weak_from_this(),
+               epWeak = m_Endpoint.GetWeak(),
+               r = m_Intros.nextIntro.router]() -> runtime::Task<void> {
+                auto epKeepalive = epWeak.lock();
+                if (not epKeepalive)
+                  co_return;
                 if (auto self = weak.lock())
                   co_await self->m_Paths.BuildOneAlignedTo(r);
               });
