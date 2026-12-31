@@ -803,7 +803,7 @@ TEST_CASE_METHOD(
   CHECK(llarp::test::run_fn(ep->actor(), [&]() {
     return ctx->HandlePathHiddenServiceFrameFast(path, std::move(wrongFrame));
   }));
-  CHECK(ep->m_SendQueue.empty());
+  CHECK(ep->m_TX.sendQueue.empty());
   CHECK(ep->HasConvoTag(unrelatedTag));
   CHECK(ep->HasConvoTag(ctx->currentConvoTag));
 
@@ -816,7 +816,7 @@ TEST_CASE_METHOD(
   CHECK(llarp::test::run_fn(ep->actor(), [&]() {
     return ctx->HandlePathHiddenServiceFrameFast(path, std::move(matchFrame));
   }));
-  auto sent = ep->m_SendQueue.drain();
+  auto sent = ep->m_TX.sendQueue.drain();
   REQUIRE(sent.size() == 1);
   CHECK(sent[0].first->T.R == 1);
   CHECK(sent[0].first->T.T == ctx->currentConvoTag);
@@ -932,7 +932,7 @@ TEST_CASE_METHOD(
   llarp::test::run_on(ep->actor(), ep->HandleHiddenServiceFrame(path, forged));
   llarp::test::run_on(ep->actor(), ctx->HandleHiddenServiceFrame(path, forged));
   CHECK(ep->HasConvoTag(ctx->currentConvoTag));
-  CHECK(ep->m_SendQueue.empty());
+  CHECK(ep->m_TX.sendQueue.empty());
 
   // Genuinely unknown non-zero tag still emits an R=1 reset frame.
   llarp::service::ProtocolFrame unknown{};
@@ -940,7 +940,7 @@ TEST_CASE_METHOD(
   llarp::Randomize(unknown.T);
   llarp::Randomize(unknown.F);
   llarp::test::run_on(ep->actor(), ep->HandleHiddenServiceFrame(path, unknown));
-  auto resets = ep->m_SendQueue.drain();
+  auto resets = ep->m_TX.sendQueue.drain();
   REQUIRE(resets.size() == 1);
   CHECK(resets[0].first->T.R == 1);
   CHECK(resets[0].first->T.T == unknown.T);
@@ -957,7 +957,7 @@ TEST_CASE_METHOD(
     CHECK(ep->TryFastHiddenServiceFrame(path, pendingFrame));
   });
   CHECK(ep->HasConvoTag(incompleteTag));
-  CHECK(ep->m_SendQueue.empty());
+  CHECK(ep->m_TX.sendQueue.empty());
 
   ep->actor().stop();
 }

@@ -26,8 +26,6 @@ namespace llarp::service
     std::string m_Keyfile;
     std::string m_Name;
 
-    PendingTraffic m_PendingTraffic;
-
     bool
     Configure(const NetworkConfig& conf);
   };

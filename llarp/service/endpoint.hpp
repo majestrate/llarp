@@ -11,7 +11,9 @@
 #include <llarp/service/endpoint_introset.hpp>
 #include <llarp/service/endpoint_lns.hpp>
 #include <llarp/service/endpoint_router_lookup.hpp>
+#include <llarp/service/endpoint_rx.hpp>
 #include <llarp/service/endpoint_sessions.hpp>
+#include <llarp/service/endpoint_tx.hpp>
 
 // --- begin kitchen sink headers ----
 #include <llarp/service/address.hpp>
@@ -220,7 +222,7 @@ namespace llarp::service
     bool
     HasPendingOutboundFlush(const Address& remote) const
     {
-      return m_PendingOutboundFlushes.contains(remote);
+      return m_TX.HasPendingOutboundFlush(remote);
     }
 
     bool
@@ -508,10 +510,9 @@ namespace llarp::service
     path::Path::UniqueEndpointSet_t
     GetUniqueEndpointsForLookup() const;
 
-    RecvPacketQueue_t m_InboundTrafficQueue;
-
    public:
-    SendMessageQueue_t m_SendQueue;
+    EndpointRX m_RX;
+    EndpointTX m_TX;
 
    protected:
     void
@@ -527,19 +528,9 @@ namespace llarp::service
     const ConvoMap& Sessions() const;
     ConvoMap&       Sessions();
     // clang-format on
-    thread::Queue<RecvDataEvent> m_RecvQueue;
 
    private:
-    static constexpr size_t MaxPendingDataPacketsPerRemote = 512;
-    static constexpr size_t MaxPendingAckPacketsPerRemote = 256;
-
     CryptoPipeline m_Crypto;
-    std::unordered_set<Address> m_PendingOutboundFlushes;
-    size_t m_InboundDrainCursor{0};
-    size_t m_SendDrainCursor{0};
-    size_t m_PendingFlushCursor{0};
-    uint64_t m_PendingTrafficDrops{0};
-    uint64_t m_LastLoggedPendingTrafficDrops{0};
 
    protected:
     IDataHandler* m_DataHandler = nullptr;
@@ -606,8 +597,6 @@ namespace llarp::service
     TriggerPumpFlush();
 
     OverheadStats m_Overhead{};
-    std::atomic<bool> m_RecvFlushScheduled{false};
-    std::atomic<bool> m_TrafficFlushScheduled{false};
     std::atomic<bool> m_PumpFlushScheduled{false};
     std::atomic<bool> m_PumpFlushDirty{false};
     mutable runtime::Actor m_Actor;

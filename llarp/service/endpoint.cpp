@@ -56,16 +56,11 @@ namespace llarp::service
   static auto logcat = log::Cat("endpoint");
 
   Endpoint::Endpoint(AbstractRouter* r, Context* parent)
-      : path::Builder{r, 3, path::default_len, m_Actor}
-      , context{parent}
-      , m_InboundTrafficQueue{2048}
-      , m_SendQueue{2048}
-      , m_RecvQueue{2048}
+      : path::Builder{r, 3, path::default_len, m_Actor}, context{parent}
   {
     m_state = std::make_unique<EndpointState>();
     m_state->m_Router = r;
     m_state->m_Name = "endpoint";
-    m_RecvQueue.enable();
   }
 
   size_t
@@ -157,35 +152,13 @@ namespace llarp::service
   void
   Endpoint::TriggerRecvFlush()
   {
-    if (not m_RecvFlushScheduled.exchange(true, std::memory_order_acq_rel))
-    {
-      m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
-        auto keepalive = weak.lock();
-        if (not keepalive)
-          co_return;
-        if (not co_await self->m_Actor.defer())
-          co_return;
-        self->m_RecvFlushScheduled.store(false, std::memory_order_release);
-        self->FlushRecvData();
-      });
-    }
+    m_RX.TriggerRecvFlush(m_Actor, GetWeak(), [this]() { FlushRecvData(); });
   }
 
   void
   Endpoint::TriggerTrafficFlush()
   {
-    if (not m_TrafficFlushScheduled.exchange(true, std::memory_order_acq_rel))
-    {
-      m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
-        auto keepalive = weak.lock();
-        if (not keepalive)
-          co_return;
-        if (not co_await self->m_Actor.defer())
-          co_return;
-        self->m_TrafficFlushScheduled.store(false, std::memory_order_release);
-        self->FlushPendingTraffic();
-      });
-    }
+    m_TX.TriggerTrafficFlush(m_Actor, GetWeak(), [this]() { FlushPendingTraffic(); });
   }
 
   void
@@ -517,11 +490,7 @@ namespace llarp::service
         FlushOrderedRecv();
       if (m_Crypto.HasStalledSendGap())
         FlushOrderedSend();
-      if (m_PendingTrafficDrops != m_LastLoggedPendingTrafficDrops)
-      {
-        m_LastLoggedPendingTrafficDrops = m_PendingTrafficDrops;
-        log::info(logcat, "[EP_STATS] name={} pending_drops={}", Name(), m_PendingTrafficDrops);
-      }
+      m_TX.LogDropStatsIfChanged(Name());
 
       if (NumInStatus(path::ePathEstablished, path::ePathRoleIntro) > 1)
       {
@@ -1404,22 +1373,13 @@ namespace llarp::service
   void
   Endpoint::FlushRecvData()
   {
-    while (auto maybe = m_RecvQueue.tryPopFront())
-    {
-      auto& ev = *maybe;
-      if (not ev.msg)
-        continue;
-      if (not ev.fromPath)
-        continue;
-      ProtocolMessage::ProcessAsync(ev.fromPath, ev.pathid, ev.msg);
-    }
+    m_RX.FlushRecvData();
   }
 
   void
   Endpoint::QueueRecvData(RecvDataEvent ev)
   {
-    m_RecvQueue.tryPushBack(std::move(ev));
-    TriggerRecvFlush();
+    m_RX.QueueRecvData(std::move(ev), m_Actor, GetWeak(), [this]() { FlushRecvData(); });
   }
 
   bool
@@ -1505,7 +1465,7 @@ namespace llarp::service
         msg->payload = ip.steal();
         msg->tunnel_flags = 0;
       }
-      if (m_Actor.on_actor() and m_InboundTrafficQueue.empty())
+      if (m_Actor.on_actor() and m_RX.inboundTrafficQueue.empty())
       {
         if (HandleInboundPacket(msg->tag, std::move(msg->payload), msg->proto, msg->seqno))
           ConvoTagRX(msg->tag);
@@ -1513,7 +1473,7 @@ namespace llarp::service
           log::warning(logcat, "Failed to handle inbound message");
         return true;
       }
-      m_InboundTrafficQueue.tryPushBack(std::move(msg));
+      m_RX.inboundTrafficQueue.tryPushBack(std::move(msg));
       TriggerPumpFlush();
       return true;
     }
@@ -1579,7 +1539,7 @@ namespace llarp::service
         return;
       }
     }
-    m_SendQueue.tryPushBack(
+    m_TX.sendQueue.tryPushBack(
         SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, replyPath), std::move(path)});
   }
 
@@ -1604,7 +1564,7 @@ namespace llarp::service
       log::error(logcat, "failed to sign reset convotag T={}", tag);
       return;
     }
-    m_SendQueue.tryPushBack(
+    m_TX.sendQueue.tryPushBack(
         SendEvent_t{std::make_shared<routing::PathTransferMessage>(f, from), std::move(p)});
   }
 
@@ -2118,8 +2078,8 @@ namespace llarp::service
       // Handle inbound traffic sorted by seqno within each conversation and interleaved
       // round-robin across conversations so lower-seqno clients cannot starve higher-seqno ones.
       for (const auto& msg_ptr : util::OrderRoundRobinByFlow(
-               m_InboundTrafficQueue.drain(),
-               m_InboundDrainCursor,
+               m_RX.inboundTrafficQueue.drain(),
+               m_RX.inboundDrainCursor,
                [](const ProtocolMessagePtr& m) { return m->tag; },
                [](const ProtocolMessagePtr& a, const ProtocolMessagePtr& b) {
                  return a->seqno < b->seqno;
@@ -2189,13 +2149,13 @@ namespace llarp::service
 
       // Send queue flush: preserve sequence ordering within each conversation while
       // interleaving round-robin across conversations.
-      auto pendingSends = m_SendQueue.drain();
+      auto pendingSends = m_TX.sendQueue.drain();
       for (const auto& item : pendingSends)
         m_Overhead.RecordOverhead(*item.first);
       std::vector<ConvoTag> sentTags;
       auto orderedSends = util::OrderRoundRobinByFlow(
           std::move(pendingSends),
-          m_SendDrainCursor,
+          m_TX.sendDrainCursor,
           [](const SendEvent_t& e) { return e.first->T.T; },
           [](const SendEvent_t& a, const SendEvent_t& b) { return a.first->S < b.first->S; });
       if (not orderedSends.empty())
@@ -2305,9 +2265,9 @@ namespace llarp::service
 
     std::unordered_set<Address> sent{};
     std::vector<PendingRemote> ready;
-    ready.reserve(m_state->m_PendingTraffic.size());
+    ready.reserve(m_TX.pendingTraffic.size());
 
-    for (auto& [remote, pkts] : m_state->m_PendingTraffic)
+    for (auto& [remote, pkts] : m_TX.pendingTraffic)
     {
       // sanity check.
       if (not HasInboundConvo(remote))
@@ -2378,7 +2338,7 @@ namespace llarp::service
     }
 
     for (const auto& addr : sent)
-      m_state->m_PendingTraffic.erase(addr);
+      m_TX.pendingTraffic.erase(addr);
 
     static constexpr size_t MaxChunkPayloadBytes = constants::service_proto_message_max_size - 256;
     static constexpr size_t MaxAckRawBytes = 192;
@@ -2442,7 +2402,7 @@ namespace llarp::service
 
     util::DrainRoundRobinBuckets(
         ready,
-        m_PendingFlushCursor,
+        m_TX.pendingFlushCursor,
         [](const PendingRemote& a, const PendingRemote& b) { return a.tag < b.tag; },
         dispatchNextChunk);
 
@@ -2452,7 +2412,7 @@ namespace llarp::service
     {
       if (item.ackPending.empty() and item.dataPending.empty())
         continue;
-      auto& dst = m_state->m_PendingTraffic[item.remote];
+      auto& dst = m_TX.pendingTraffic[item.remote];
       for (auto& pkt : item.ackPending)
         dst.emplace_back(std::move(pkt));
       for (auto& pkt : item.dataPending)
@@ -2506,7 +2466,7 @@ namespace llarp::service
           }
         },
         [this]() {
-          if (not m_state->m_PendingTraffic.empty())
+          if (not m_TX.pendingTraffic.empty())
             TriggerTrafficFlush();
         });
   }
@@ -2557,7 +2517,7 @@ namespace llarp::service
           }
         },
         [this]() {
-          if (not m_state->m_PendingTraffic.empty())
+          if (not m_TX.pendingTraffic.empty())
             TriggerTrafficFlush();
         });
   }
@@ -2632,8 +2592,7 @@ namespace llarp::service
     co_await m_Actor.invoke([this, ctx, &remote]() {
       if (ctx)
       {
-        if (auto itr = m_state->m_PendingTraffic.find(remote);
-            itr != m_state->m_PendingTraffic.end())
+        if (auto itr = m_TX.pendingTraffic.find(remote); itr != m_TX.pendingTraffic.end())
         {
           for (auto& pending : itr->second)
             ctx->SendPacketToRemote(std::move(pending.payload), pending.protocol);
@@ -2643,7 +2602,7 @@ namespace llarp::service
       {
         log::warning(logcat, "no path made to {}", remote);
       }
-      m_state->m_PendingTraffic.erase(remote);
+      m_TX.pendingTraffic.erase(remote);
     });
   }
 
@@ -2671,13 +2630,14 @@ namespace llarp::service
     {
       // inbound conversation: bound per-remote bulk buffering while preserving ACK headroom
       log::trace(logcat, "Have inbound convo");
-      auto& pending = m_state->m_PendingTraffic[remote];
+      auto& pending = m_TX.pendingTraffic[remote];
       const bool isAck = net::IsSmallTCPControlPacket(data);
-      const size_t limit = isAck ? (MaxPendingDataPacketsPerRemote + MaxPendingAckPacketsPerRemote)
-                                 : MaxPendingDataPacketsPerRemote;
+      const size_t limit = isAck
+          ? (EndpointTX::MaxPendingDataPacketsPerRemote + EndpointTX::MaxPendingAckPacketsPerRemote)
+          : EndpointTX::MaxPendingDataPacketsPerRemote;
       if (pending.size() >= limit)
       {
-        ++m_PendingTrafficDrops;
+        ++m_TX.pendingTrafficDrops;
         TriggerTrafficFlush();
         return false;
       }
@@ -2711,18 +2671,19 @@ namespace llarp::service
     }
     log::trace(logcat, "Making an outbound session and queuing the data");
     // add pending traffic (bounded so slow session establishment cannot grow unbounded)
-    auto& pending = m_state->m_PendingTraffic[remote];
+    auto& pending = m_TX.pendingTraffic[remote];
     const bool isAck = net::IsSmallTCPControlPacket(data);
-    const size_t limit = isAck ? (MaxPendingDataPacketsPerRemote + MaxPendingAckPacketsPerRemote)
-                               : MaxPendingDataPacketsPerRemote;
+    const size_t limit = isAck
+        ? (EndpointTX::MaxPendingDataPacketsPerRemote + EndpointTX::MaxPendingAckPacketsPerRemote)
+        : EndpointTX::MaxPendingDataPacketsPerRemote;
     if (pending.size() >= limit)
     {
-      ++m_PendingTrafficDrops;
+      ++m_TX.pendingTrafficDrops;
       return false;
     }
     pending.emplace_back(std::move(data), t);
     if ((m_Actor.on_actor() or m_Actor.running())
-        and m_PendingOutboundFlushes.insert(remote).second)
+        and m_TX.pendingOutboundFlushes.insert(remote).second)
     {
       struct OutboundFlushGuard
       {
@@ -2744,12 +2705,12 @@ namespace llarp::service
           if (not keepalive)
             return;
           if (ep->m_Actor.on_actor())
-            ep->m_PendingOutboundFlushes.erase(addr);
+            ep->m_TX.pendingOutboundFlushes.erase(addr);
           else if (ep->m_Actor.running())
           {
             ep->m_Actor.dispatch([w = weak, e = ep, a = addr]() {
               if (auto k = w.lock())
-                e->m_PendingOutboundFlushes.erase(a);
+                e->m_TX.pendingOutboundFlushes.erase(a);
             });
           }
         }
