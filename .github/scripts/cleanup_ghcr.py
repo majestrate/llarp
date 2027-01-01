@@ -39,16 +39,24 @@ def github_request(url: str, token: str, method: str = "GET") -> tuple[bytes, di
         return resp.read(), dict(resp.headers.items())
 
 
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
 def list_package_versions(base_url: str, token: str) -> list[dict]:
     versions: list[dict] = []
     url: str | None = f"{base_url}?per_page=100"
+    page_num = 1
     while url:
+        log(f"Fetching package versions (page {page_num})...")
         body, headers = github_request(url, token)
         page = json.loads(body.decode("utf-8"))
         versions.extend(page)
+        log(f"  page {page_num}: {len(page)} version(s) (total so far: {len(versions)})")
         link = headers.get("Link") or headers.get("link") or ""
         match = NEXT_LINK_RE.search(link)
         url = match.group(1) if match else None
+        page_num += 1
     return versions
 
 
@@ -81,6 +89,7 @@ def collect_referenced_digests(
     queue = list(root_digests)
     visited: set[str] = set()
 
+    log(f"Inspecting OCI manifests for {len(root_digests)} kept tagged version(s)...")
     while queue:
         digest = queue.pop()
         if digest in visited:
@@ -99,12 +108,13 @@ def collect_referenced_digests(
         with urllib.request.urlopen(req, timeout=30) as resp:
             manifest = json.loads(resp.read().decode("utf-8"))
 
-        for child in manifest.get("manifests") or []:
-            child_digest = child.get("digest")
-            if child_digest:
-                referenced.add(child_digest)
-                if child_digest not in visited:
-                    queue.append(child_digest)
+        children = [c["digest"] for c in (manifest.get("manifests") or []) if c.get("digest")]
+        if children:
+            log(f"  index {digest}: protects {len(children)} child manifest(s)")
+        for child_digest in children:
+            referenced.add(child_digest)
+            if child_digest not in visited:
+                queue.append(child_digest)
 
     return referenced
 
@@ -152,12 +162,17 @@ def main() -> int:
     scope = "orgs" if args.owner_type == "Organization" else "users"
     base_url = f"https://api.github.com/{scope}/{owner_enc}/packages/container/{pkg_enc}/versions"
 
+    log(
+        f"Starting GHCR cleanup for {args.owner}/{args.package} "
+        f"(owner_type={args.owner_type}, max_age_days={args.max_age_days}, dry_run={args.dry_run})"
+    )
     versions = list_package_versions(base_url, token)
-    print(f"Found {len(versions)} total package version(s) for {args.owner}/{args.package}")
+    log(f"Found {len(versions)} total package version(s) for {args.owner}/{args.package}")
 
     kept_tagged_digests: list[str] = []
     referrer_candidates: list[dict] = []
     untagged_candidates: list[dict] = []
+    untagged_recent = 0
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.max_age_days)
 
     for v in versions:
@@ -168,16 +183,26 @@ def main() -> int:
             ts_str = v.get("updated_at") or v.get("created_at")
             if ts_str and parse_timestamp(ts_str) < cutoff:
                 untagged_candidates.append(v)
+            else:
+                untagged_recent += 1
         else:
             kept_tagged_digests.append(v["name"])
 
+    log(
+        f"Classification: kept_tagged={len(kept_tagged_digests)}, "
+        f"referrer_only={len(referrer_candidates)}, "
+        f"untagged_old={len(untagged_candidates)}, "
+        f"untagged_recent={untagged_recent}"
+    )
+
     referenced_digests: set[str] = set()
     if kept_tagged_digests and (referrer_candidates or untagged_candidates):
+        log("Requesting GHCR pull token...")
         ghcr_token = get_ghcr_pull_token(args.owner, args.package, token)
         referenced_digests = collect_referenced_digests(
             args.owner, args.package, kept_tagged_digests, ghcr_token
         )
-        print(
+        log(
             f"Protected {len(kept_tagged_digests)} tagged version(s) "
             f"and {len(referenced_digests)} referenced child manifest(s)"
         )
@@ -190,34 +215,35 @@ def main() -> int:
         if v["name"] not in referenced_digests:
             to_delete.append(("untagged", v))
 
-    print(f"Selected {len(to_delete)} version(s) for deletion (dry_run={args.dry_run})")
+    log(f"Selected {len(to_delete)} version(s) for deletion (dry_run={args.dry_run})")
 
     deleted = 0
     skipped = 0
-    for reason, v in to_delete:
+    total = len(to_delete)
+    for idx, (reason, v) in enumerate(to_delete, start=1):
         vid = v["id"]
         digest = v["name"]
         tags = v.get("metadata", {}).get("container", {}).get("tags") or []
         updated = v.get("updated_at") or v.get("created_at") or ""
         if args.dry_run:
-            print(f"[dry-run] Would delete id={vid} reason={reason} updated={updated} digest={digest} tags={tags}")
+            log(f"[dry-run {idx}/{total}] Would delete id={vid} reason={reason} updated={updated} digest={digest} tags={tags}")
             continue
 
         try:
             github_request(f"{base_url}/{vid}", token, method="DELETE")
-            print(f"Deleted id={vid} reason={reason} updated={updated} digest={digest} tags={tags}")
+            log(f"[{idx}/{total}] Deleted id={vid} reason={reason} updated={updated} digest={digest} tags={tags}")
             deleted += 1
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace").strip()
             if exc.code in (400, 404):
-                print(f"Skipping id={vid} ({exc.code}): {err_body}", file=sys.stderr)
+                print(f"[{idx}/{total}] Skipping id={vid} ({exc.code}): {err_body}", file=sys.stderr, flush=True)
                 skipped += 1
             else:
-                print(f"Failed to delete id={vid} ({exc.code}): {err_body}", file=sys.stderr)
+                print(f"[{idx}/{total}] Failed to delete id={vid} ({exc.code}): {err_body}", file=sys.stderr, flush=True)
                 return 1
 
     if not args.dry_run:
-        print(f"Cleanup complete: deleted={deleted}, skipped={skipped}")
+        log(f"Cleanup complete: deleted={deleted}, skipped={skipped}")
     return 0
 
 
