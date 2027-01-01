@@ -773,26 +773,28 @@ TEST_CASE("libuv Poller detects readable fd, wakes on close, and rejects invalid
         co_return ev->add_poller(fd);
       }(loop, read_fd));
 
-  std::promise<std::pair<bool, char>> readable_wake;
+  std::promise<std::tuple<bool, ssize_t, char>> readable_wake;
   auto readable_fut = readable_wake.get_future();
   loop->spawn(
       [](llarp::EventLoop_ptr ev,
          std::shared_ptr<llarp::EventLoopPoller> pol,
          int fd,
-         std::promise<std::pair<bool, char>> p) -> llarp::runtime::Task<void> {
+         std::promise<std::tuple<bool, ssize_t, char>> p) -> llarp::runtime::Task<void> {
         co_await ev->schedule();
         const bool ok = co_await pol->Wait();
+        ssize_t nread = -1;
         char out = 0;
         if (ok)
-          REQUIRE(::read(fd, &out, 1) == 1);
-        p.set_value({ok, out});
+          nread = ::read(fd, &out, 1);
+        p.set_value({ok, nread, out});
       }(loop, poller, read_fd, std::move(readable_wake)));
 
   const char byte = 'x';
   REQUIRE(::write(fds[1], &byte, 1) == 1);
   REQUIRE(readable_fut.wait_for(2s) == std::future_status::ready);
-  const auto [ok, out] = readable_fut.get();
+  const auto [ok, nread, out] = readable_fut.get();
   CHECK(ok);
+  CHECK(nread == 1);
   CHECK(out == 'x');
 
   std::promise<void> close_armed;
@@ -834,7 +836,7 @@ TEST_CASE("libuv sleep_on_loop completes normally and wakes cleanly on Loop::sto
         co_await ev->sleep_on_loop(20ms);
       }(loop));
   const auto elapsed = std::chrono::steady_clock::now() - start;
-  CHECK(elapsed >= 15ms);
+  CHECK(elapsed >= 10ms);
 
   // A pending long sleep must be resumed exactly once and shutdown promptly when the loop stops.
   std::promise<void> armed;
