@@ -90,6 +90,9 @@ namespace llarp::uv
     ::uv_loop_t*
     raw() const noexcept;
 
+    size_t
+    tracked_handle_count() const noexcept;
+
     bool
     inEventLoop() const override;
 

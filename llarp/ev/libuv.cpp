@@ -560,6 +560,11 @@ namespace llarp::uv
         return;
       }
       auto conn = std::static_pointer_cast<TCPConnectionImpl>(self->MakeConn());
+      if (not conn)
+      {
+        self->PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
+        return;
+      }
       if (auto err = ::uv_accept(handle, reinterpret_cast<uv_stream_t*>(conn->m_Handle)); err != 0)
       {
         log::error(logcat, "TCPAcceptor: uv_accept(): {}", uv_strerror(err));
@@ -591,7 +596,7 @@ namespace llarp::uv
    public:
     TCPAcceptorImpl(Loop& loop, TCPConnectionPool& pool) : TCPAcceptor{pool}
     {
-      if (not loop.raw())
+      if (not loop.running() or not loop.raw())
         throw std::runtime_error{"TCPAcceptor() libuv loop is closed"};
       auto handle = std::make_unique<uv_tcp_t>();
       if (auto err = ::uv_tcp_init(loop.raw(), handle.get()); err != 0)
@@ -631,7 +636,12 @@ namespace llarp::uv
         return false;
       }
 
-      m_LocalAddr = addr;
+      sockaddr_storage ss{};
+      int len = sizeof(ss);
+      if (::uv_tcp_getsockname(m_Handle, reinterpret_cast<sockaddr*>(&ss), &len) == 0)
+        m_LocalAddr = SockAddr{reinterpret_cast<const sockaddr&>(ss)};
+      else
+        m_LocalAddr = addr;
       return true;
     }
 
@@ -691,6 +701,8 @@ namespace llarp::uv
   class TCPConnectionPoolImpl : public TCPConnectionPool
   {
     Loop& m_Loop;
+    std::vector<std::weak_ptr<TCPConnectionImpl>> m_TrackedConnections;
+    std::vector<std::weak_ptr<TCPAcceptorImpl>> m_TrackedAcceptors;
 
     struct ConnectContext
     {
@@ -718,12 +730,13 @@ namespace llarp::uv
     MakeConnectionImpl(std::optional<SockAddr> local, int& out_err)
     {
       out_err = 0;
-      if (not m_Loop.raw())
+      if (not m_Loop.running() or not m_Loop.raw())
       {
         out_err = UV_EINVAL;
         return nullptr;
       }
       auto conn = std::make_shared<TCPConnectionImpl>(m_Loop.raw(), *this);
+      m_TrackedConnections.emplace_back(conn);
       if (local)
       {
         if (auto err = conn->Bind(*local); err < 0)
@@ -744,6 +757,19 @@ namespace llarp::uv
     {}
 
     ~TCPConnectionPoolImpl() override = default;
+
+    void
+    PruneExpired()
+    {
+      std::erase_if(m_TrackedConnections, [](const auto& w) { return w.expired(); });
+      std::erase_if(m_TrackedAcceptors, [](const auto& w) { return w.expired(); });
+    }
+
+    size_t
+    TrackedCount() const noexcept
+    {
+      return m_TrackedConnections.size() + m_TrackedAcceptors.size();
+    }
 
     runtime::Task<ConnectResult>
     Connect(SockAddr remote_addr, std::optional<SockAddr> local_addr) override
@@ -807,6 +833,7 @@ namespace llarp::uv
     CreateAcceptor() override
     {
       auto acceptor = std::make_shared<TCPAcceptorImpl>(m_Loop, *this);
+      m_TrackedAcceptors.emplace_back(acceptor);
       return std::static_pointer_cast<TCPAcceptor>(acceptor);
     }
 
@@ -822,6 +849,20 @@ namespace llarp::uv
       for (const auto& conn : conns)
       {
         std::static_pointer_cast<TCPConnectionImpl>(conn)->BeginClose();
+      }
+      auto tracked_conns = std::move(m_TrackedConnections);
+      m_TrackedConnections.clear();
+      for (auto& weak : tracked_conns)
+      {
+        if (auto conn = weak.lock())
+          conn->BeginClose();
+      }
+      auto tracked_acceptors = std::move(m_TrackedAcceptors);
+      m_TrackedAcceptors.clear();
+      for (auto& weak : tracked_acceptors)
+      {
+        if (auto acceptor = weak.lock())
+          acceptor->Close();
       }
     }
   };
@@ -922,7 +963,7 @@ namespace llarp::uv
    public:
     explicit UVWakeup(Loop& loop) : m_Loop{loop}
     {
-      if (not loop.raw())
+      if (not loop.running() or not loop.raw())
         throw std::runtime_error{"uv_async_init failed: libuv loop is closed"};
       auto box = std::make_shared<AsyncBox>();
       if (auto err = ::uv_async_init(loop.raw(), &box->handle, &OnAsyncCb); err != 0)
@@ -1131,7 +1172,7 @@ namespace llarp::uv
    public:
     explicit UVRepeater(Loop& loop) : m_Loop{loop}
     {
-      if (not loop.raw())
+      if (not loop.running() or not loop.raw())
         throw std::runtime_error{"uv_timer_init failed: libuv loop is closed"};
       auto box = std::make_shared<TimerBox>();
       if (auto err = ::uv_timer_init(loop.raw(), &box->handle); err != 0)
@@ -2217,9 +2258,21 @@ namespace llarp::uv
     m_UDPHandles.emplace_back(std::move(udp));
   }
 
+  size_t
+  Loop::tracked_handle_count() const noexcept
+  {
+    size_t count = m_UDPHandles.size() + m_Wakers.size() + m_Repeaters.size() + m_Pollers.size()
+        + m_tickers.size();
+    if (m_ConnectionPool)
+      count += std::static_pointer_cast<TCPConnectionPoolImpl>(m_ConnectionPool)->TrackedCount();
+    return count;
+  }
+
   void
   Loop::prune_expired_handles()
   {
+    if (m_ConnectionPool)
+      std::static_pointer_cast<TCPConnectionPoolImpl>(m_ConnectionPool)->PruneExpired();
     std::erase_if(m_UDPHandles, [](const auto& w) { return w.expired(); });
     std::erase_if(m_Wakers, [](const auto& w) { return w.expired(); });
     std::erase_if(m_Repeaters, [](const auto& w) { return w.expired(); });
@@ -2302,7 +2355,6 @@ namespace llarp::uv
   {
     if (not m_Impl)
       return;
-    close_loop_handles();
     auto has_closing_handles = [](::uv_loop_t* loop) {
       bool closing = false;
       ::uv_walk(
@@ -2314,10 +2366,26 @@ namespace llarp::uv
           &closing);
       return closing;
     };
+    close_tracked_handles();
+    close_loop_handles();
     while (has_closing_handles(m_Impl.get()))
+    {
       ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
+      close_tracked_handles();
+      close_loop_handles();
+    }
     if (auto err = ::uv_loop_close(m_Impl.get()); err != 0)
-      log::warning(logcat, "uv_loop_close() returned: {}", ::uv_strerror(err));
+    {
+      auto* leaked = m_Impl.release();
+      log::error(
+          logcat,
+          "uv_loop_close() failed ({}); keeping loop {} allocated to avoid UAF",
+          ::uv_strerror(err),
+          fmt::ptr(leaked));
+      m_Check.reset();
+      m_WakeUp.reset();
+      return;
+    }
     m_Check.reset();
     m_WakeUp.reset();
     m_Impl.reset();
@@ -2835,7 +2903,7 @@ namespace llarp::uv
    public:
     Poller(Loop& loop, int fd) : m_Loop{loop}
     {
-      if (not loop.raw())
+      if (not loop.running() or not loop.raw())
         throw std::runtime_error{"uv_poll_init failed: libuv loop is closed"};
       auto box = std::make_shared<PollBox>();
       if (auto err = ::uv_poll_init(loop.raw(), &box->handle, fd); err != 0)
