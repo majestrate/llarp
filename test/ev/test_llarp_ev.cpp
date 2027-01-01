@@ -1,5 +1,8 @@
 #include <catch2/catch.hpp>
 
+#include <actor_test_util.hpp>
+#include <deque>
+
 #include <llarp.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/tcp_handle.hpp>
@@ -451,8 +454,8 @@ TEST_CASE("H4: libuv off-loop handle close and Loop::stop wakeup drain", "[ev]")
   auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
   LoopRunner runner{loop};
 
-  int fds[2]{-1, -1};
-  REQUIRE(::pipe(fds) == 0);
+  std::array<int, 2> fds{-1, -1};
+  REQUIRE(::pipe(fds.data()) == 0);
 
   const int read_fd = fds[0];
   auto [waker, repeater, poller] = run_on_loop(
@@ -1647,4 +1650,720 @@ TEST_CASE("libuv WaiterGuard prevents UAF when suspended Accept or UVTicker::Wai
   REQUIRE(tick_fut.wait_for(2s) == std::future_status::ready);
   CHECK(tick_fut.get());
 }
+
+#ifdef __linux__
+namespace
+{
+  struct ScopedSendMMsgMock
+  {
+    llarp::detail::SendMMsgSyscallFn prev{nullptr};
+
+    explicit ScopedSendMMsgMock(llarp::detail::SendMMsgSyscallFn fn) noexcept
+        : prev{llarp::detail::inject_sendmmsg_mock(fn)}
+    {}
+
+    ~ScopedSendMMsgMock()
+    {
+      llarp::detail::inject_sendmmsg_mock(prev);
+    }
+  };
+
+  struct ScopedRecvMMsgMock
+  {
+    llarp::detail::RecvMMsgSyscallFn prev{nullptr};
+
+    explicit ScopedRecvMMsgMock(llarp::detail::RecvMMsgSyscallFn fn) noexcept
+        : prev{llarp::detail::inject_recvmmsg_mock(fn)}
+    {}
+
+    ~ScopedRecvMMsgMock()
+    {
+      llarp::detail::inject_recvmmsg_mock(prev);
+    }
+  };
+}  // namespace
+
+TEST_CASE("libuv UDP TrySendMMsg batches datagrams and handles concurrent close", "[ev]")
+{
+  struct MockUDPPipe
+  {
+    std::mutex mtx;
+    std::condition_variable cv;
+    std::deque<std::vector<byte_t>> queue;
+    bool closed{false};
+    int receiver_fd{-1};
+    sockaddr_in src_addr{};
+  };
+
+  static MockUDPPipe* active_pipe = nullptr;
+  MockUDPPipe pipe_state;
+  pipe_state.src_addr.sin_family = AF_INET;
+  pipe_state.src_addr.sin_port = htons(1090);
+  pipe_state.src_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  active_pipe = &pipe_state;
+
+  ScopedSendMMsgMock send_guard{+[](int, struct mmsghdr* msgvec, unsigned int vlen, int) -> int {
+    auto* p = active_pipe;
+    if (not p)
+    {
+      errno = EBADF;
+      return -1;
+    }
+    {
+      std::scoped_lock lock{p->mtx};
+      if (not p->closed)
+      {
+        for (unsigned int i = 0; i < vlen; ++i)
+        {
+          const auto& iov = msgvec[i].msg_hdr.msg_iov[0];
+          const auto* base = static_cast<const byte_t*>(iov.iov_base);
+          p->queue.emplace_back(base, base + iov.iov_len);
+        }
+      }
+    }
+    p->cv.notify_all();
+    return static_cast<int>(vlen);
+  }};
+
+  ScopedRecvMMsgMock recv_guard{
+      +[](int fd, struct mmsghdr* msgvec, unsigned int vlen, int, struct timespec*) -> int {
+        auto* p = active_pipe;
+        if (not p)
+        {
+          errno = EBADF;
+          return -1;
+        }
+        std::unique_lock lock{p->mtx};
+        p->cv.wait_for(lock, 20ms, [p, fd]() {
+          return p->closed or (fd == p->receiver_fd and not p->queue.empty());
+        });
+        if (p->closed)
+        {
+          errno = EBADF;
+          return -1;
+        }
+        if (fd != p->receiver_fd or p->queue.empty())
+        {
+          errno = EAGAIN;
+          return -1;
+        }
+        unsigned int count = 0;
+        while (count < vlen and not p->queue.empty())
+        {
+          auto pkt = std::move(p->queue.front());
+          p->queue.pop_front();
+          auto& hdr = msgvec[count].msg_hdr;
+          const size_t copy_len = std::min(pkt.size(), hdr.msg_iov[0].iov_len);
+          std::memcpy(hdr.msg_iov[0].iov_base, pkt.data(), copy_len);
+          std::memcpy(hdr.msg_name, &p->src_addr, sizeof(p->src_addr));
+          hdr.msg_namelen = sizeof(p->src_addr);
+          msgvec[count].msg_len = static_cast<unsigned int>(copy_len);
+          ++count;
+        }
+        return static_cast<int>(count);
+      }};
+
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  auto [sender, receiver, dst] = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<std::tuple<
+              std::shared_ptr<llarp::UDPHandle>,
+              std::shared_ptr<llarp::UDPHandle>,
+              llarp::SockAddr>> {
+        auto s = ev->make_udp();
+        auto r = ev->make_udp();
+        if (not s->listen(llarp::SockAddr{"127.0.0.1:0"})
+            or not r->listen(llarp::SockAddr{"127.0.0.1:0"}))
+          co_return {nullptr, nullptr, {}};
+        const auto addr = r->LocalAddr();
+        if (not addr)
+          co_return {nullptr, nullptr, {}};
+        co_return {std::move(s), std::move(r), *addr};
+      }(loop));
+  REQUIRE(sender != nullptr);
+  REQUIRE(receiver != nullptr);
+  {
+    std::scoped_lock lock{pipe_state.mtx};
+    pipe_state.receiver_fd = receiver->file_descriptor().value_or(-1);
+  }
+  REQUIRE(pipe_state.receiver_fd >= 0);
+
+  constexpr size_t batch_count = 8;
+  std::vector<std::vector<byte_t>> payloads(batch_count);
+  std::vector<std::span<const byte_t>> spans;
+  spans.reserve(batch_count);
+  for (size_t i = 0; i < batch_count; ++i)
+  {
+    payloads[i].resize(64 + i * 16, static_cast<byte_t>(0x30u + i));
+    spans.emplace_back(payloads[i]);
+  }
+
+  const auto res = sender->TrySendMMsg(dst, spans);
+  REQUIRE(res.has_value());
+  CHECK(res->sent == batch_count);
+  CHECK(res->error == 0);
+
+  // Collect all 8 datagrams via mocked recvmmsg -> receiver->recv().
+  auto received = run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::UDPHandle> r,
+         size_t expected) -> llarp::runtime::Task<std::vector<std::vector<byte_t>>> {
+        std::vector<std::vector<byte_t>> got;
+        while (got.size() < expected)
+        {
+          auto batch = co_await r->recv();
+          if (batch.empty())
+            break;
+          for (auto& pkt : batch)
+            got.emplace_back(pkt.buf.buf.get(), pkt.buf.buf.get() + pkt.buf.sz);
+        }
+        co_return got;
+      }(receiver, batch_count));
+  REQUIRE(received.size() == batch_count);
+  for (size_t i = 0; i < batch_count; ++i)
+    CHECK(received[i] == payloads[i]);
+
+  // Stress concurrent TrySendMMsg from an off-loop thread while closing the sender.
+  std::atomic<bool> stop_sending{false};
+  std::thread flooder([&stop_sending, sender, dst, &spans]() {
+    while (not stop_sending.load(std::memory_order_relaxed))
+    {
+      const auto r = sender->TrySendMMsg(dst, spans);
+      if (not r.has_value())
+        break;
+    }
+  });
+  std::this_thread::sleep_for(5ms);
+  run_on_loop(loop, [](std::shared_ptr<llarp::UDPHandle> s) -> llarp::runtime::Task<void> {
+    s->close();
+    co_return;
+  }(sender));
+  stop_sending.store(true, std::memory_order_relaxed);
+  flooder.join();
+
+  // After close, TrySendMMsg must return nullopt.
+  CHECK_FALSE(sender->TrySendMMsg(dst, spans).has_value());
+
+  {
+    std::scoped_lock lock{pipe_state.mtx};
+    pipe_state.closed = true;
+  }
+  pipe_state.cv.notify_all();
+
+  run_on_loop(loop, [](std::shared_ptr<llarp::UDPHandle> r) -> llarp::runtime::Task<void> {
+    r->close();
+    co_return;
+  }(receiver));
+  runner.stop();
+  active_pipe = nullptr;
+}
+#endif
+
+TEST_CASE("libuv UDP IPv6 loopback sends and receives datagrams", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  auto [sender, receiver, dst] = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<std::tuple<
+              std::shared_ptr<llarp::UDPHandle>,
+              std::shared_ptr<llarp::UDPHandle>,
+              llarp::SockAddr>> {
+        auto s = ev->make_udp();
+        auto r = ev->make_udp();
+        if (not s->listen(llarp::SockAddr{"::1", llarp::huint16_t{0}})
+            or not r->listen(llarp::SockAddr{"::1", llarp::huint16_t{0}}))
+          co_return {nullptr, nullptr, {}};
+        const auto addr = r->LocalAddr();
+        if (not addr)
+          co_return {nullptr, nullptr, {}};
+        co_return {std::move(s), std::move(r), *addr};
+      }(loop));
+  if (not sender or not receiver)
+  {
+    WARN("IPv6 loopback unavailable in test environment; skipping IPv6 UDP check");
+    return;
+  }
+
+  std::vector<byte_t> payload(256, byte_t{0xA5});
+  const bool sent = run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::UDPHandle> s,
+         llarp::SockAddr to,
+         std::vector<byte_t> data) -> llarp::runtime::Task<bool> {
+        co_return co_await s->send(to, data);
+      }(sender, dst, payload));
+  REQUIRE(sent);
+
+  auto received = run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::UDPHandle> r) -> llarp::runtime::Task<std::vector<byte_t>> {
+        auto batch = co_await r->recv();
+        if (batch.empty())
+          co_return {};
+        const auto& pkt = batch.front();
+        co_return std::vector<byte_t>{pkt.buf.buf.get(), pkt.buf.buf.get() + pkt.buf.sz};
+      }(receiver));
+  CHECK(received == payload);
+
+  run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::UDPHandle> s,
+         std::shared_ptr<llarp::UDPHandle> r) -> llarp::runtime::Task<void> {
+        s->close();
+        r->close();
+        co_return;
+      }(sender, receiver));
+}
+
+TEST_CASE("libuv TCP Bind conflict, Connect refusal, and Send after close return errors", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  const auto [bind_conflict_rejected, connect_refused_ec, send_after_close_ec] = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<std::tuple<bool, std::error_code, std::error_code>> {
+        auto& pool = ev->connection_pool();
+        auto a1 = pool.CreateAcceptor();
+        if (not a1->Bind(llarp::SockAddr{"127.0.0.1:0"}))
+          co_return {false, {}, {}};
+        const auto bound_addr = a1->LocalAddr();
+        if (not bound_addr)
+          co_return {false, {}, {}};
+
+        // Binding a second acceptor to the exact same address:port must fail.
+        auto a2 = pool.CreateAcceptor();
+        const bool conflict_rejected = not a2->Bind(*bound_addr);
+        a2->Close();
+
+        // Connect + accept a live pair, then close client and verify Send() returns error.
+        auto [client, connect_ec] = co_await pool.Connect(*bound_addr);
+        auto [server, accept_ec] = co_await a1->Accept();
+        std::error_code post_close_ec{};
+        if (not connect_ec and client and not accept_ec and server)
+        {
+          co_await client->Close();
+          const std::array<byte_t, 4> bytes{byte_t{1}, byte_t{2}, byte_t{3}, byte_t{4}};
+          post_close_ec = co_await client->Send(bytes);
+          co_await server->Close();
+        }
+
+        // Close acceptor so port is no longer listening, then Connect must fail.
+        a1->Close();
+        auto [refused_conn, refused_ec] = co_await pool.Connect(*bound_addr);
+        if (refused_conn)
+          co_await refused_conn->Close();
+
+        co_return {conflict_rejected, refused_ec, post_close_ec};
+      }(loop));
+
+  CHECK(bind_conflict_rejected);
+  CHECK(static_cast<bool>(connect_refused_ec));
+  CHECK(static_cast<bool>(send_after_close_ec));
+}
+
+TEST_CASE("libuv Poller wakes on pipe write-end close (EOF)", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  std::array<int, 2> fds{-1, -1};
+  REQUIRE(::pipe(fds.data()) == 0);
+
+  auto poller = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev,
+         int read_fd) -> llarp::runtime::Task<std::shared_ptr<llarp::EventLoopPoller>> {
+        co_return ev->add_poller(read_fd);
+      }(loop, fds[0]));
+  REQUIRE(poller != nullptr);
+
+  std::promise<void> armed;
+  auto armed_fut = armed.get_future();
+  std::promise<bool> wake_res;
+  auto wake_fut = wake_res.get_future();
+  loop->spawn(
+      [](llarp::EventLoop_ptr ev,
+         std::shared_ptr<llarp::EventLoopPoller> p,
+         std::promise<void> ready,
+         std::promise<bool> done) -> llarp::runtime::Task<void> {
+        co_await ev->schedule();
+        ready.set_value();
+        done.set_value(co_await p->Wait());
+      }(loop, poller, std::move(armed), std::move(wake_res)));
+
+  REQUIRE(armed_fut.wait_for(2s) == std::future_status::ready);
+  ::close(fds[1]);
+  fds[1] = -1;
+
+  REQUIRE(wake_fut.wait_for(2s) == std::future_status::ready);
+  CHECK(wake_fut.get());
+
+  run_on_loop(loop, [](std::shared_ptr<llarp::EventLoopPoller> p) -> llarp::runtime::Task<void> {
+    p->close();
+    co_return;
+  }(poller));
+  ::close(fds[0]);
+}
+
+#ifdef __linux__
+TEST_CASE(
+    "mocked sendmmsg and recvmmsg exercise partial writes, EINTR, backpressure, errors, and direct "
+    "recv",
+    "[ev]")
+{
+  const llarp::SockAddr dst{"127.0.0.1:1090"};
+
+  SECTION("Multi-chunk batch (>512) with partial writes and EINTR retry")
+  {
+    static size_t calls = 0;
+    static size_t total_delivered = 0;
+    static std::vector<unsigned int> seen_vlens;
+    calls = 0;
+    total_delivered = 0;
+    seen_vlens.clear();
+
+    ScopedSendMMsgMock guard{+[](int, struct mmsghdr*, unsigned int vlen, int) -> int {
+      ++calls;
+      seen_vlens.push_back(vlen);
+      if (calls == 2)
+      {
+        errno = EINTR;
+        return -1;
+      }
+      const unsigned int take = std::min<unsigned int>(vlen, 200);
+      total_delivered += take;
+      return static_cast<int>(take);
+    }};
+
+    constexpr size_t total = llarp::detail::udp_sendmmsg_batch_size + 88;
+    std::vector<std::array<byte_t, 8>> storage(total);
+    std::vector<std::span<const byte_t>> spans;
+    spans.reserve(total);
+    for (auto& buf : storage)
+      spans.emplace_back(buf);
+
+    const auto res = llarp::detail::udp_sendmmsg(42, dst, spans);
+    CHECK(res.sent == total);
+    CHECK_FALSE(res.would_block);
+    CHECK_FALSE(res.error);
+    CHECK(total_delivered == total);
+    // Chunk 1 (512): 200, EINTR (312), 200, 112; Chunk 2 (88): 88.
+    REQUIRE(seen_vlens == std::vector<unsigned int>{512, 312, 312, 112, 88});
+  }
+
+  SECTION("EAGAIN and ENOBUFS return partial sent count with would_block=true")
+  {
+    for (const int err : {EAGAIN, ENOBUFS})
+    {
+      static int target_err = 0;
+      static int step = 0;
+      target_err = err;
+      step = 0;
+
+      ScopedSendMMsgMock guard{+[](int, struct mmsghdr*, unsigned int, int) -> int {
+        if (step++ == 0)
+          return 3;
+        errno = target_err;
+        return -1;
+      }};
+
+      std::vector<std::array<byte_t, 8>> storage(8);
+      std::vector<std::span<const byte_t>> spans;
+      for (auto& buf : storage)
+        spans.emplace_back(buf);
+
+      const auto res = llarp::detail::udp_sendmmsg(42, dst, spans);
+      CHECK(res.sent == 3);
+      CHECK(res.would_block);
+      CHECK_FALSE(res.error);
+    }
+  }
+
+  SECTION("Hard error (EMSGSIZE) and zero return set error=true with partial sent count")
+  {
+    static int step = 0;
+    step = 0;
+    {
+      ScopedSendMMsgMock guard{+[](int, struct mmsghdr*, unsigned int, int) -> int {
+        if (step++ == 0)
+          return 2;
+        errno = EMSGSIZE;
+        return -1;
+      }};
+
+      std::vector<std::array<byte_t, 8>> storage(5);
+      std::vector<std::span<const byte_t>> spans;
+      for (auto& buf : storage)
+        spans.emplace_back(buf);
+
+      const auto res = llarp::detail::udp_sendmmsg(42, dst, spans);
+      CHECK(res.sent == 2);
+      CHECK_FALSE(res.would_block);
+      CHECK(res.error);
+    }
+
+    {
+      ScopedSendMMsgMock guard{
+          +[](int, struct mmsghdr*, unsigned int, int) -> int { return 0; }};
+      std::array<byte_t, 8> pkt{};
+      std::array<std::span<const byte_t>, 1> spans{pkt};
+      const auto res = llarp::detail::udp_sendmmsg(42, dst, spans);
+      CHECK(res.sent == 0);
+      CHECK_FALSE(res.would_block);
+      CHECK(res.error);
+    }
+  }
+
+  SECTION("libuv UDPHandle flush defers on ENOBUFS backpressure and skips failing packet on EPERM")
+  {
+    auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+    LoopRunner runner{loop};
+
+    auto sender = run_on_loop(
+        loop, [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::UDPHandle>> {
+          auto s = ev->make_udp();
+          if (not s->listen(llarp::SockAddr{"127.0.0.1:0"}))
+            co_return nullptr;
+          co_return s;
+        }(loop));
+    REQUIRE(sender != nullptr);
+
+    static std::atomic<int> mock_calls{0};
+    static std::atomic<size_t> mock_accepted{0};
+    mock_calls.store(0);
+    mock_accepted.store(0);
+
+    ScopedSendMMsgMock guard{+[](int, struct mmsghdr*, unsigned int vlen, int) -> int {
+      const int c = mock_calls.fetch_add(1);
+      if (c == 0)
+      {
+        // First flush hits transient ENOBUFS -> defers batch.
+        errno = ENOBUFS;
+        return -1;
+      }
+      if (c == 1)
+      {
+        // Second flush hits hard error on first packet -> skips only that packet.
+        errno = EPERM;
+        return -1;
+      }
+      mock_accepted.fetch_add(vlen);
+      return static_cast<int>(vlen);
+    }};
+
+    const std::array<byte_t, 16> p1{};
+    const std::array<byte_t, 16> p2{};
+    const bool ok = run_on_loop(
+        loop,
+        [](std::shared_ptr<llarp::UDPHandle> s,
+           llarp::SockAddr to,
+           std::array<byte_t, 16> a,
+           std::array<byte_t, 16> b) -> llarp::runtime::Task<bool> {
+          const bool r1 = co_await s->send(to, a);
+          const bool r2 = co_await s->send(to, b);
+          co_return r1 and r2;
+        }(sender, dst, p1, p2));
+    CHECK(ok);
+
+    // Wait briefly for the event loop flush + retry to drain.
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (mock_calls.load() < 3 and std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(5ms);
+
+    CHECK(mock_calls.load() >= 2);
+    CHECK(mock_accepted.load() >= 1);
+
+    run_on_loop(loop, [](std::shared_ptr<llarp::UDPHandle> s) -> llarp::runtime::Task<void> {
+      s->close();
+      co_return;
+    }(sender));
+    runner.stop();
+  }
+
+  SECTION("UDPHandle::SendMMsg falls back to send() on would_block and fails fast on error")
+  {
+    struct StubUDPHandle final : public llarp::UDPHandle
+    {
+      bool send_result{true};
+      std::vector<std::vector<byte_t>> fallback_sent;
+
+      bool
+      listen(const llarp::SockAddr&) override
+      {
+        return true;
+      }
+
+      llarp::runtime::Task<bool>
+      send(const llarp::SockAddr&, std::span<const byte_t> buf) override
+      {
+        fallback_sent.emplace_back(buf.begin(), buf.end());
+        co_return send_result;
+      }
+
+      llarp::runtime::Task<std::vector<llarp::UDPPacket>>
+      recv() override
+      {
+        co_return {};
+      }
+
+      void
+      close() override
+      {}
+
+      std::optional<int>
+      file_descriptor() const override
+      {
+        return 42;
+      }
+
+      std::optional<llarp::SockAddr>
+      LocalAddr() const override
+      {
+        return llarp::SockAddr{"127.0.0.1:1090"};
+      }
+    };
+
+    llarp::runtime::Actor actor;
+    StubUDPHandle udp;
+
+    // Empty batch returns true without invoking sendmmsg or send().
+    CHECK(llarp::test::run_on(
+        actor, udp.SendMMsg(dst, std::span<const std::span<const byte_t>>{})));
+    CHECK(udp.fallback_sent.empty());
+
+    // Partial send (2 of 5) followed by EAGAIN falls back to send() for the remaining 3 packets.
+    std::vector<std::vector<byte_t>> payloads(5);
+    std::vector<std::span<const byte_t>> spans;
+    for (size_t i = 0; i < payloads.size(); ++i)
+    {
+      payloads[i] = {static_cast<byte_t>(0x10u + i), static_cast<byte_t>(0x20u + i)};
+      spans.emplace_back(payloads[i]);
+    }
+
+    static int step = 0;
+    step = 0;
+    {
+      ScopedSendMMsgMock guard{+[](int, struct mmsghdr*, unsigned int, int) -> int {
+        if (step++ == 0)
+          return 2;
+        errno = EAGAIN;
+        return -1;
+      }};
+
+      CHECK(llarp::test::run_on(actor, udp.SendMMsg(dst, spans)));
+      REQUIRE(udp.fallback_sent.size() == 3);
+      CHECK(udp.fallback_sent[0] == payloads[2]);
+      CHECK(udp.fallback_sent[1] == payloads[3]);
+      CHECK(udp.fallback_sent[2] == payloads[4]);
+    }
+
+    // Hard error (EMSGSIZE) fails fast without invoking fallback send().
+    udp.fallback_sent.clear();
+    {
+      ScopedSendMMsgMock guard{+[](int, struct mmsghdr*, unsigned int, int) -> int {
+        errno = EMSGSIZE;
+        return -1;
+      }};
+      CHECK_FALSE(llarp::test::run_on(actor, udp.SendMMsg(dst, spans)));
+      CHECK(udp.fallback_sent.empty());
+    }
+  }
+
+  SECTION("mocked recvmmsg retries EINTR/EAGAIN, skips zero-length packets, and feeds direct recv")
+  {
+    static std::atomic<int> recv_step{0};
+    static std::atomic<bool> recv_stop{false};
+    static sockaddr_in peer_addr{};
+    recv_step.store(0);
+    recv_stop.store(false);
+    peer_addr.sin_family = AF_INET;
+    peer_addr.sin_port = htons(2090);
+    peer_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    ScopedRecvMMsgMock recv_guard{
+        +[](int, struct mmsghdr* msgvec, unsigned int vlen, int, struct timespec*) -> int {
+          if (recv_stop.load(std::memory_order_acquire))
+          {
+            errno = EBADF;
+            return -1;
+          }
+          const int s = recv_step.fetch_add(1);
+          if (s == 0)
+          {
+            errno = EINTR;
+            return -1;
+          }
+          if (s == 1)
+          {
+            errno = EAGAIN;
+            return -1;
+          }
+          if (s == 2 and vlen >= 2)
+          {
+            // Slot 0: zero-length datagram (must be skipped).
+            std::memcpy(msgvec[0].msg_hdr.msg_name, &peer_addr, sizeof(peer_addr));
+            msgvec[0].msg_hdr.msg_namelen = sizeof(peer_addr);
+            msgvec[0].msg_len = 0;
+
+            // Slot 1: valid 4-byte datagram.
+            const std::array<byte_t, 4> body{byte_t{0xDE}, byte_t{0xAD}, byte_t{0xBE}, byte_t{0xEF}};
+            std::memcpy(msgvec[1].msg_hdr.msg_iov[0].iov_base, body.data(), body.size());
+            std::memcpy(msgvec[1].msg_hdr.msg_name, &peer_addr, sizeof(peer_addr));
+            msgvec[1].msg_hdr.msg_namelen = sizeof(peer_addr);
+            msgvec[1].msg_len = static_cast<unsigned int>(body.size());
+            return 2;
+          }
+          std::this_thread::sleep_for(5ms);
+          errno = EAGAIN;
+          return -1;
+        }};
+
+    auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+    LoopRunner runner{loop};
+
+    std::promise<llarp::UDPHandle::DirectRecvBatch_t> got_batch_prom;
+    auto got_batch_fut = got_batch_prom.get_future();
+    std::atomic<bool> delivered{false};
+
+    auto udp = run_on_loop(
+        loop,
+        [&got_batch_prom, &delivered](llarp::EventLoop_ptr ev)
+            -> llarp::runtime::Task<std::shared_ptr<llarp::UDPHandle>> {
+          auto u = ev->make_udp();
+          if (not u->set_direct_recv_callback(
+                  [&got_batch_prom, &delivered](llarp::UDPHandle::DirectRecvBatch_t batch) {
+                    if (not delivered.exchange(true))
+                      got_batch_prom.set_value(std::move(batch));
+                  }))
+            co_return nullptr;
+          if (not u->listen(llarp::SockAddr{"127.0.0.1:0"}))
+            co_return nullptr;
+          co_return u;
+        }(loop));
+    REQUIRE(udp != nullptr);
+
+    REQUIRE(got_batch_fut.wait_for(2s) == std::future_status::ready);
+    const auto batch = got_batch_fut.get();
+    REQUIRE(batch.size() == 1);
+    const auto& [from_addr, pkt] = batch[0];
+    CHECK(from_addr.getPort() == 2090);
+    CHECK(pkt == std::vector<byte_t>{byte_t{0xDE}, byte_t{0xAD}, byte_t{0xBE}, byte_t{0xEF}});
+
+    recv_stop.store(true, std::memory_order_release);
+    run_on_loop(loop, [](std::shared_ptr<llarp::UDPHandle> u) -> llarp::runtime::Task<void> {
+      u->close();
+      co_return;
+    }(udp));
+    runner.stop();
+  }
+}
+#endif
 #endif

@@ -9,11 +9,12 @@
 #include <llarp/util/str.hpp>
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstring>
 #include <string_view>
+#include <utility>
 #ifdef __linux__
-#include <cerrno>
 #include <sys/socket.h>
 #endif
 
@@ -91,6 +92,60 @@ namespace llarp
 
 namespace llarp::detail
 {
+  namespace
+  {
+    SendMMsgSyscallFn g_sendmmsg_override{nullptr};
+    RecvMMsgSyscallFn g_recvmmsg_override{nullptr};
+  }  // namespace
+
+  int
+  call_sendmmsg(int fd, struct mmsghdr* msgvec, unsigned int vlen, int flags)
+  {
+    if (g_sendmmsg_override)
+      return g_sendmmsg_override(fd, msgvec, vlen, flags);
+#ifdef __linux__
+    return ::sendmmsg(fd, msgvec, vlen, flags);
+#else
+    (void)fd;
+    (void)msgvec;
+    (void)vlen;
+    (void)flags;
+    errno = ENOSYS;
+    return -1;
+#endif
+  }
+
+  int
+  call_recvmmsg(
+      int fd, struct mmsghdr* msgvec, unsigned int vlen, int flags, struct timespec* timeout)
+  {
+    if (g_recvmmsg_override)
+      return g_recvmmsg_override(fd, msgvec, vlen, flags, timeout);
+#ifdef __linux__
+    return ::recvmmsg(fd, msgvec, vlen, flags, timeout);
+#else
+    (void)fd;
+    (void)msgvec;
+    (void)vlen;
+    (void)flags;
+    (void)timeout;
+    errno = ENOSYS;
+    return -1;
+#endif
+  }
+
+  SendMMsgSyscallFn
+  inject_sendmmsg_mock(SendMMsgSyscallFn fn) noexcept
+  {
+    return std::exchange(g_sendmmsg_override, fn);
+  }
+
+  RecvMMsgSyscallFn
+  inject_recvmmsg_mock(RecvMMsgSyscallFn fn) noexcept
+  {
+    return std::exchange(g_recvmmsg_override, fn);
+  }
+
   SendMMsgResult
   udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs)
   {
@@ -124,7 +179,7 @@ namespace llarp::detail
       size_t offset = 0;
       while (offset < chunk)
       {
-        const int ret = ::sendmmsg(
+        const int ret = call_sendmmsg(
             fd, msgs.data() + offset, static_cast<unsigned int>(chunk - offset), send_flags);
         if (ret < 0)
         {
