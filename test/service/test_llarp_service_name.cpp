@@ -42,3 +42,28 @@ TEST_CASE("Test LNS validity", "[lns]")
   CHECK(llarp::service::NameIsValid("the.goog.loki"));
   CHECK(llarp::service::NameIsValid("420.loki"));
 }
+
+TEST_CASE("LNS name decryption rejects wrong name, wrong nonce, and truncated ciphertext", "[lns]")
+{
+  llarp::sodium::CryptoLibSodium crypto;
+  constexpr auto recordhex =
+      "0ba76cbfdb6dc8f950da57ae781912f31c8ad0c55dbf86b88cb0391f563261a9656571a817be4092969f8a78ee0fcee260424acb4a1f4bbdd27348b71de006b6152dd04ed11bf3c4"sv;
+  const auto recordbin = llarp::from_hex(llarp::to_const_span(recordhex));
+  llarp::SymmNonce nonce{};
+  REQUIRE(recordbin.size() > nonce.size());
+  const auto ct_len = recordbin.size() - nonce.size();
+  std::ranges::copy(std::span{recordbin.data() + ct_len, nonce.size()}, nonce.data());
+  const std::string_view ct{reinterpret_cast<const char*>(recordbin.data()), ct_len};
+
+  // Wrong name fails decryption.
+  CHECK_FALSE(crypto.maybe_decrypt_name(ct, nonce, "other.loki").has_value());
+
+  // Wrong nonce fails decryption.
+  auto bad_nonce = nonce;
+  bad_nonce.data()[0] ^= byte_t{0x01};
+  CHECK_FALSE(crypto.maybe_decrypt_name(ct, bad_nonce, "jason.loki").has_value());
+
+  // Empty and truncated ciphertext fail safely.
+  CHECK_FALSE(crypto.maybe_decrypt_name("", nonce, "jason.loki").has_value());
+  CHECK_FALSE(crypto.maybe_decrypt_name(ct.substr(0, 8), nonce, "jason.loki").has_value());
+}

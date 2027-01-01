@@ -1735,8 +1735,16 @@ namespace llarp::uv
         {
           while (offset < msgs.size())
           {
+#ifdef __linux__
+            const int ret = detail::call_sendmmsg(
+                *maybe_fd,
+                msgs.data() + offset,
+                static_cast<unsigned int>(msgs.size() - offset),
+                send_flags);
+#else
             const int ret =
                 ::sendmmsg(*maybe_fd, msgs.data() + offset, msgs.size() - offset, send_flags);
+#endif
             if (ret < 0)
             {
               const int err = errno;
@@ -1884,8 +1892,13 @@ namespace llarp::uv
               reset_slot(i);
             dirty_slots = 0;
 
+#ifdef __linux__
+            const int ret = detail::call_recvmmsg(
+                *maybe_fd, msgs.data(), RecvBatchSize, MSG_WAITFORONE, nullptr);
+#else
             const int ret =
                 ::recvmmsg(*maybe_fd, msgs.data(), RecvBatchSize, MSG_WAITFORONE, nullptr);
+#endif
             if (ret < 0)
             {
               const int err = errno;

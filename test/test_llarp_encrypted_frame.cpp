@@ -53,3 +53,46 @@ TEST_CASE_METHOD(FrameTest, "Frame crypto")
   REQUIRE_NOTHROW(serialize::Decode(read, otherRecord));
   REQUIRE(otherRecord == record);
 }
+
+TEST_CASE_METHOD(FrameTest, "EncryptedFrame rejects wrong key, tampering, and undersized buffers")
+{
+  SecretKey eve;
+  CryptoManager::instance()->encryption_keygen(eve);
+
+  EncryptedFrame f{256};
+  f.Fill(0x33);
+  REQUIRE(f.EncryptInPlace(alice, bob.toPublic()));
+
+  // Wrong recipient secret key must fail decryption.
+  {
+    EncryptedFrame wrong_key = f;
+    CHECK_FALSE(wrong_key.DecryptInPlace(eve));
+  }
+
+  // Tampered MAC byte must fail decryption.
+  {
+    EncryptedFrame bad_mac = f;
+    bad_mac.Buffer()[0] ^= byte_t{0x01};
+    CHECK_FALSE(bad_mac.DecryptInPlace(bob));
+  }
+
+  // Tampered ephemeral pubkey byte must fail decryption.
+  {
+    EncryptedFrame bad_pk = f;
+    bad_pk.Buffer()[SHORTHASHSIZE] ^= byte_t{0x01};
+    CHECK_FALSE(bad_pk.DecryptInPlace(bob));
+  }
+
+  // Tampered ciphertext byte must fail decryption.
+  {
+    EncryptedFrame bad_ct = f;
+    bad_ct.Buffer()[EncryptedFrameOverheadSize + 4] ^= byte_t{0x80};
+    CHECK_FALSE(bad_ct.DecryptInPlace(bob));
+  }
+
+  // Undersized frame (resized below overhead) must fail encrypt and decrypt safely.
+  EncryptedFrame tiny{16};
+  tiny.Resize(16);
+  CHECK_FALSE(tiny.EncryptInPlace(alice, bob.toPublic()));
+  CHECK_FALSE(tiny.DecryptInPlace(bob));
+}

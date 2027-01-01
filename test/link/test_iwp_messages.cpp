@@ -2959,3 +2959,91 @@ TEST_CASE("IWP EncryptWorker DrainDeferredTXAsync exits cleanly if LinkLayer is 
 
   workerActor.stop();
 }
+
+TEST_CASE("IWP InboundMessage reassembles out-of-order, duplicate, and max-size fragments", "[iwp]")
+{
+  llarp::sodium::CryptoLibSodium crypto;
+  const auto t0 = time_now_ms();
+  constexpr size_t total_size = MAX_LINK_MSG_SIZE;
+  constexpr size_t frag_count = total_size / FragmentSize;
+  REQUIRE(frag_count == 8);
+
+  std::vector<byte_t> expected(total_size);
+  for (size_t i = 0; i < total_size; ++i)
+    expected[i] = static_cast<byte_t>((i * 17u + 3u) & 0xffu);
+
+  ShortHash digest;
+  REQUIRE(crypto.shorthash(digest, expected));
+
+  InboundMessage rx{42, static_cast<uint16_t>(total_size), digest, t0};
+  REQUIRE_FALSE(rx.IsCompleted());
+  REQUIRE_FALSE(rx.HasFragmentGap());
+
+  const std::array<size_t, 8> order{7, 3, 0, 5, 1, 6, 2, 4};
+  for (size_t step = 0; step < order.size(); ++step)
+  {
+    const size_t idx = order[step];
+    const auto offset = static_cast<uint16_t>(idx * FragmentSize);
+    const std::span<const byte_t> frag{expected.data() + offset, FragmentSize};
+    rx.HandleData(offset, frag, t0 + std::chrono::milliseconds{static_cast<int64_t>(step + 1)});
+    if (step == 0)
+    {
+      CHECK(rx.HasFragmentGap());
+      CHECK_FALSE(rx.IsCompleted());
+    }
+    if (step + 1 < order.size())
+      CHECK_FALSE(rx.IsCompleted());
+  }
+
+  // Delivering a duplicate fragment after completion must keep message valid and complete.
+  rx.HandleData(0, std::span<const byte_t>{expected.data(), FragmentSize}, t0 + 100ms);
+  CHECK(rx.IsCompleted());
+  CHECK_FALSE(rx.HasFragmentGap());
+  CHECK(rx.AcksBitmask() == byte_t{0xff});
+  CHECK(rx.m_Data == expected);
+  CHECK(rx.Verify());
+
+  // Flipping one byte must fail digest verification.
+  rx.m_Data[total_size / 2] ^= byte_t{0x01};
+  CHECK_FALSE(rx.Verify());
+}
+
+TEST_CASE("IWP InboundMessage rejects oversized tail fragment and detects timeout", "[iwp]")
+{
+  llarp::sodium::CryptoLibSodium crypto;
+  const auto t0 = time_now_ms();
+  constexpr size_t tail_len = 300;
+  constexpr size_t total_size = FragmentSize + tail_len;
+
+  std::vector<byte_t> expected(total_size);
+  for (size_t i = 0; i < total_size; ++i)
+    expected[i] = static_cast<byte_t>((i * 29u + 11u) & 0xffu);
+
+  ShortHash digest;
+  REQUIRE(crypto.shorthash(digest, expected));
+
+  InboundMessage rx{43, static_cast<uint16_t>(total_size), digest, t0};
+
+  // Oversized tail fragment (full FragmentSize at offset FragmentSize exceeds total_size).
+  std::vector<byte_t> oversized_tail(FragmentSize, byte_t{0xEE});
+  rx.HandleData(static_cast<uint16_t>(FragmentSize), oversized_tail, t0 + 5ms);
+  CHECK_FALSE(rx.m_Acks.test(1));
+  CHECK_FALSE(rx.IsCompleted());
+
+  // Out-of-bounds offset past total_size must be ignored.
+  rx.HandleData(static_cast<uint16_t>(FragmentSize * 2), oversized_tail, t0 + 6ms);
+  CHECK(rx.m_Acks.none());
+
+  // Deliver valid fragment 0 and exact tail fragment 1.
+  rx.HandleData(0, std::span<const byte_t>{expected.data(), FragmentSize}, t0 + 10ms);
+  rx.HandleData(
+      static_cast<uint16_t>(FragmentSize),
+      std::span<const byte_t>{expected.data() + FragmentSize, tail_len},
+      t0 + 20ms);
+  CHECK(rx.IsCompleted());
+  CHECK(rx.Verify());
+
+  // Timeout check relative to last activity.
+  CHECK_FALSE(rx.IsTimedOut(t0 + 20ms));
+  CHECK(rx.IsTimedOut(t0 + 20ms + 60s));
+}

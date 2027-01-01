@@ -10,6 +10,9 @@
 #include <type_traits>
 #include <vector>
 
+struct mmsghdr;
+struct timespec;
+
 namespace llarp::detail
 {
   struct SendMMsgResult
@@ -20,6 +23,27 @@ namespace llarp::detail
   };
 
   inline constexpr size_t udp_sendmmsg_batch_size = 512;
+
+  using SendMMsgSyscallFn = int (*)(int fd, struct mmsghdr* msgvec, unsigned int vlen, int flags);
+  using RecvMMsgSyscallFn = int (*)(
+      int fd, struct mmsghdr* msgvec, unsigned int vlen, int flags, struct timespec* timeout);
+
+  int
+  call_sendmmsg(int fd, struct mmsghdr* msgvec, unsigned int vlen, int flags);
+
+  int
+  call_recvmmsg(
+      int fd, struct mmsghdr* msgvec, unsigned int vlen, int flags, struct timespec* timeout);
+
+  /// Override sendmmsg syscall for unit tests; pass nullptr to restore default.
+  /// Returns the previous override (or nullptr if default was active).
+  SendMMsgSyscallFn
+  inject_sendmmsg_mock(SendMMsgSyscallFn fn) noexcept;
+
+  /// Override recvmmsg syscall for unit tests; pass nullptr to restore default.
+  /// Returns the previous override (or nullptr if default was active).
+  RecvMMsgSyscallFn
+  inject_recvmmsg_mock(RecvMMsgSyscallFn fn) noexcept;
 
   SendMMsgResult
   udp_sendmmsg(int fd, const SockAddr& dest, std::span<const std::span<const byte_t>> bufs);
