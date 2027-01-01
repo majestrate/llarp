@@ -1244,7 +1244,6 @@ TEST_CASE_METHOD(
   llarp::log::set_log_level(llarp::log::Level::lvl_error);
 
   auto evLoop = llarp::EventLoop::create(1, 128);
-  std::thread loopThread([evLoop] { evLoop->run(); });
   llarp::test::TestRouter router{std::make_shared<llarp::test::FakeEventLoop>(), true};
   router._loop = evLoop;
 
@@ -1257,6 +1256,7 @@ TEST_CASE_METHOD(
   link->RegisterSession(peer.id(), sess);
 
   REQUIRE(link->Start());
+  std::thread loopThread([evLoop] { evLoop->run(); });
   // Wait for at least one link tick (100ms) on the link actor thread so NullMutex ownership
   // is established on the actor thread before Stop() runs.
   std::this_thread::sleep_for(120ms);

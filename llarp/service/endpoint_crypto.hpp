@@ -151,16 +151,18 @@ namespace llarp::service
     RetryRecvAfter(
         llarp_time_t delay,
         runtime::Actor& actor,
+        EventLoop_ptr loop,
         std::shared_ptr<void> keepalive,
-        const LoopFn& getLoop,
+        LoopFn getLoop,
         RecvCallback deliver);
 
     runtime::Task<void>
     RetrySendAfter(
         llarp_time_t delay,
         runtime::Actor& actor,
+        EventLoop_ptr loop,
         std::shared_ptr<void> keepalive,
-        const LoopFn& getLoop,
+        LoopFn getLoop,
         SendCallback deliver,
         VoidCallback onFreedInFlight);
   };

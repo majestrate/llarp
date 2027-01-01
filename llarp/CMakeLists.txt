@@ -113,7 +113,7 @@ if(WITH_IOURING)
   target_link_libraries(llarp-platform PUBLIC uring)
 else()
   target_sources(llarp-platform PRIVATE ev/libuv.cpp)
-  target_link_libraries(llarp-platform PUBLIC uvw)
+  target_link_libraries(llarp-platform PUBLIC libuv)
 endif()
 
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")

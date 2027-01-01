@@ -54,7 +54,9 @@ namespace llarp
     m_transportKeyPath = deriveFile(our_transport_key_filename, config.router.m_transportKeyFile);
 
     RouterContact rc;
-    bool exists = rc.Read(m_rcPath);
+    std::error_code ec;
+    const bool rcFileExists = fs::exists(m_rcPath, ec);
+    bool exists = rcFileExists and rc.Read(m_rcPath);
     if (not exists and not genIfAbsent)
     {
       log::error(logcat, "Could not read RouterContact at path {}", m_rcPath);

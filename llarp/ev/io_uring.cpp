@@ -1676,12 +1676,6 @@ namespace llarp::io_uring
     return &m_Ring;
   }
 
-  std::shared_ptr<uvw::Loop>
-  Loop::MaybeGetUVWLoop()
-  {
-    return nullptr;
-  }
-
   bool
   Loop::inEventLoop() const
   {

@@ -24,7 +24,6 @@ if(SUBMODULE_CHECK)
     endfunction ()
 
     message(STATUS "Checking submodules")
-    check_submodule(uvw)
     check_submodule(CLI11)
     check_submodule(fmt)
     check_submodule(spdlog)
@@ -57,13 +56,6 @@ system_or_submodule(FMT fmt libfmt>=12.1.0 fmt)
 system_or_submodule(SPDLOG spdlog libspdlog>=1.17.0 spdlog)
 
 system_or_submodule(CLI11 CLI11 CLI11>=2.6.2 CLI11)
-
-if(WITH_LIBUV)
-  set(USE_LIBCPP OFF CACHE INTERNAL "")
-  add_library(uvw INTERFACE)
-  target_include_directories(uvw SYSTEM INTERFACE uvw/src)
-  target_link_libraries(uvw INTERFACE libuv)
-endif()
 
 # libcrypt defaults, only on with macos and non static linux
 set(default_libcrypt OFF)

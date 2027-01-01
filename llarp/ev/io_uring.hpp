@@ -98,9 +98,6 @@ namespace llarp::io_uring
     std::shared_ptr<llarp::UDPHandle>
     make_udp() override;
 
-    std::shared_ptr<uvw::Loop>
-    MaybeGetUVWLoop() override;
-
     void
     wakeup() override;
 

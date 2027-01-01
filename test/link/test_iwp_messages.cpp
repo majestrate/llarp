@@ -572,7 +572,7 @@ namespace llarp::iwp
       s.m_TXMsgs.at(txid).m_StartedAt = started;
     }
 
-    static bool
+    static Session::DecryptResult
     Decrypt(Session& s, ILinkSession::Packet_t& pkt)
     {
       return s.DecryptMessageInPlace(pkt);
@@ -1093,7 +1093,7 @@ TEST_CASE("IWP decrypt rejects short packets", "[iwp]")
 {
   IWPSessionTestFixture f;
   ILinkSession::Packet_t pkt(PacketOverhead + CommandOverhead - 1, byte_t{0});
-  REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, pkt));
+  REQUIRE(SessionTestPeer::Decrypt(*f.session, pkt) == iwp::Session::DecryptResult::Failed);
 }
 
 TEST_CASE(
@@ -2090,11 +2090,15 @@ TEST_CASE("IWP rejects replayed session packets and replayed intro packets", "[i
         EncryptSessionPacket(f.crypto, SessionTestPeer::SessionKey(*f.session), raw, false);
     auto copy1 = enc;
     auto copy2 = enc;
-    REQUIRE(SessionTestPeer::Decrypt(*f.session, copy1));
-    REQUIRE_FALSE(SessionTestPeer::Decrypt(*f.session, copy2));
+    REQUIRE(SessionTestPeer::Decrypt(*f.session, copy1) == iwp::Session::DecryptResult::Ok);
+    REQUIRE(SessionTestPeer::Decrypt(*f.session, copy2) == iwp::Session::DecryptResult::Replay);
+
+    auto corrupted = enc;
+    corrupted[0] ^= byte_t{0x01};
+    REQUIRE(SessionTestPeer::Decrypt(*f.session, corrupted) == iwp::Session::DecryptResult::Failed);
 
     auto fresh = EncryptSessionPacket(f.crypto, SessionTestPeer::SessionKey(*f.session), raw, true);
-    REQUIRE(SessionTestPeer::Decrypt(*f.session, fresh));
+    REQUIRE(SessionTestPeer::Decrypt(*f.session, fresh) == iwp::Session::DecryptResult::Ok);
   }
 
   SECTION(

@@ -38,7 +38,7 @@ Optional:
 * libgeoip
 * ninja, ccache
 
-Vendored submodules provide CLI11, fmt, spdlog, uvw, and Catch2 when suitable system packages are not used.
+Vendored submodules provide CLI11, fmt, spdlog, and Catch2 when suitable system packages are not used.
 
 `-DBUILD_STATIC_DEPS=ON` downloads libuv and libsodium, enables `STATIC_LINK`, and turns off systemd, GeoIP, jemalloc, and the libcrypt default.
 

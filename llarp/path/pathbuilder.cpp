@@ -493,7 +493,7 @@ namespace llarp::path
         if (coolingDown)
           log::debug(log_path, "{} first hop edges are cooling down", Name());
         else
-          log::warning(log_path, "{} has no first hop candidate", Name());
+          log::debug(log_path, "{} has no first hop candidate", Name());
         co_return std::nullopt;
       }
       hops.emplace_back(*maybe);

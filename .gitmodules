@@ -2,10 +2,6 @@
 	path = test/Catch2
 	url = https://github.com/catchorg/Catch2
 	branch = v2.13.10
-[submodule "external/uvw"]
-	path = external/uvw
-	url = https://github.com/jagerman/uvw.git
-	branch = libuv-backwards-compat
 [submodule "external/CLI11"]
 	path = external/CLI11
 	url = https://github.com/CLIUtils/CLI11.git
