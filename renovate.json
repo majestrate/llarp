@@ -48,12 +48,12 @@
     },
     {
       "customType": "regex",
-      "description": "Track doxybook2 version in docs/CMakeLists.txt",
+      "description": "Track doxybook2 version in cmake/static-deps.json",
       "managerFilePatterns": [
-        "/^docs/CMakeLists\\.txt$/"
+        "/^cmake/static-deps\\.json$/"
       ],
       "matchStrings": [
-        "set\\(DOXYBOOK2_VERSION\\s+(?<currentValue>\\S+)\\s+CACHE"
+        "\"doxybook2\"\\s*:\\s*\\{[^}]*\"version\"\\s*:\\s*\"(?<currentValue>[^\"]+)\""
       ],
       "depNameTemplate": "matusnovak/doxybook2",
       "datasourceTemplate": "github-releases"

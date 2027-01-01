@@ -17,5 +17,14 @@
     ],
     "hash_type": "SHA512",
     "hash_digest": "751837a07bc92e7938c3ebd94535461e65eec918e6ef9591481063107fc3b103dc0ea63e1192178b5107765492a0feb8012afcd984d98b2514afb7cdb0e4014e"
+  },
+  "doxybook2": {
+    "version": "v1.4.0",
+    "source": "doxybook2-linux-amd64-${version}.zip",
+    "mirrors": [
+      "https://github.com/matusnovak/doxybook2/releases/download/${version}"
+    ],
+    "hash_type": "SHA256",
+    "hash_digest": "bab9356f5daa550cbf21d8d9b554ea59c8be039716a2caf6e96dee52713fccb0"
   }
 }
