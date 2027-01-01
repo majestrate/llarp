@@ -8,10 +8,6 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
 jobs:
   build-docker-image:
     runs-on: ubuntu-latest
@@ -174,6 +170,9 @@ jobs:
 
   build-and-deploy-docs:
     if: github.ref == 'refs/heads/dev'
+    concurrency:
+      group: "pages"
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
