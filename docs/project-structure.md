@@ -81,7 +81,6 @@ Current submodules:
 * `CLI11`
 * `fmt`
 * `spdlog`
-* `uvw`
 
 `test/Catch2` is a separate test submodule.
 
