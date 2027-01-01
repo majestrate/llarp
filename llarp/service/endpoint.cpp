@@ -466,11 +466,17 @@ namespace llarp::service
     }
     else
     {
-      log::warning(
-          logcat,
-          "could not publish descriptors for endpoint {} because we couldn't get enough valid "
-          "introductions",
-          Name());
+      if (m_Impl->m_IntroSet.lastPublish != 0s)
+        log::warning(
+            logcat,
+            "could not publish descriptors for endpoint {} because we couldn't get enough valid "
+            "introductions",
+            Name());
+      else
+        log::debug(
+            logcat,
+            "skipping initial descriptor publish for endpoint {} (no valid introductions yet)",
+            Name());
       m_Impl->m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
         if (auto k = weak.lock())
           co_await self->m_Impl->m_Paths.BuildOne(self->m_Impl->m_Paths.GetRoles());
@@ -509,7 +515,10 @@ namespace llarp::service
     }
     if (introSet().intros.empty())
     {
-      log::warning(logcat, "not enough intros to publish introset for {}", Name());
+      if (m_Impl->m_IntroSet.lastPublish != 0s)
+        log::warning(logcat, "not enough intros to publish introset for {}", Name());
+      else
+        log::debug(logcat, "not enough intros yet for initial introset publish on {}", Name());
       if (ShouldBuildMore(now))
       {
         m_Impl->m_Actor.dispatch([weak = GetWeak(), self = this]() -> runtime::Task<void> {
@@ -531,7 +540,7 @@ namespace llarp::service
     }
     else
     {
-      log::warning(logcat, "failed to publish intro set for endpoint {}", Name());
+      log::debug(logcat, "failed to publish intro set for endpoint {}", Name());
     }
   }
 
@@ -960,11 +969,18 @@ namespace llarp::service
 
     if (paths.size() != llarp::dht::IntroSetRelayRedundancy)
     {
-      log::warning(
-          logcat,
-          "Cannot publish intro set because we only have {} paths, but need {}",
-          paths.size(),
-          llarp::dht::IntroSetRelayRedundancy);
+      if (m_Impl->m_IntroSet.lastPublish != 0s)
+        log::warning(
+            logcat,
+            "Cannot publish intro set because we only have {} paths, but need {}",
+            paths.size(),
+            llarp::dht::IntroSetRelayRedundancy);
+      else
+        log::debug(
+            logcat,
+            "Deferring initial intro set publish: have {} paths, need {}",
+            paths.size(),
+            llarp::dht::IntroSetRelayRedundancy);
       return false;
     }
 
