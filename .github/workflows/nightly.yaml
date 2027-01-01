@@ -21,6 +21,31 @@ concurrency:
 
 jobs:
   build-docker-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: dev
+            ref: dev
+            tags: |
+              type=raw,value=nightly
+              type=raw,value=nightly-dev
+              type=raw,value=debian-nightly
+              type=raw,value=debian-nightly-dev
+          - channel: stable
+            ref: stable
+            tags: |
+              type=raw,value=nightly-stable
+              type=raw,value=debian-nightly-stable
+          - channel: release
+            ref: release
+            tags: |
+              type=raw,value=nightly-release
+              type=raw,value=debian-nightly-release
+              type=raw,value=latest
+              type=raw,value=latest-debian
+              type=raw,value=latest-release
+              type=raw,value=latest-debian-release
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -31,21 +56,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || 'dev' }}
+          ref: ${{ matrix.ref }}
           submodules: recursive
       - name: Resolve checked-out commit
         id: git
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if grep -q "AS ccache-export" Dockerfile; then
+            echo "has_ccache=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ccache=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Restore ccache
+        if: ${{ steps.git.outputs.has_ccache == 'true' }}
         id: ccache-restore
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-docker-debian-${{ inputs.ref || 'dev' }}-${{ steps.git.outputs.sha }}
+          key: ccache-docker-debian-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
           restore-keys: |
-            ccache-docker-debian-${{ inputs.ref || 'dev' }}-
+            ccache-docker-debian-${{ matrix.ref }}-
             ccache-docker-debian-
       - name: Ensure ccache directory exists
         run: mkdir -p .ccache
@@ -60,8 +92,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=nightly
+          tags: ${{ matrix.tags }}
           labels: |
             org.opencontainers.image.revision=${{ steps.git.outputs.sha }}
       - name: Assemble docker image
@@ -76,7 +107,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       - name: Export updated ccache
-        if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -85,14 +116,14 @@ jobs:
             ccache=.ccache
           outputs: type=local,dest=.ccache-out
       - name: Prepare ccache for save
-        if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         run: rm -rf .ccache && mv .ccache-out .ccache
       - name: Save ccache
-        if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .ccache
-          key: ccache-docker-debian-${{ inputs.ref || 'dev' }}-${{ steps.git.outputs.sha }}
+          key: ccache-docker-debian-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
       - name: Generate artifact attestation
         uses: actions/attest-build-provenance@v2
         with:
@@ -101,6 +132,25 @@ jobs:
           push-to-registry: true
 
   build-alpine-docker-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: dev
+            ref: dev
+            tags: |
+              type=raw,value=alpine-nightly
+              type=raw,value=alpine-nightly-dev
+          - channel: stable
+            ref: stable
+            tags: |
+              type=raw,value=alpine-nightly-stable
+          - channel: release
+            ref: release
+            tags: |
+              type=raw,value=alpine-nightly-release
+              type=raw,value=latest-alpine
+              type=raw,value=latest-alpine-release
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -111,21 +161,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || 'dev' }}
+          ref: ${{ matrix.ref }}
           submodules: recursive
       - name: Resolve checked-out commit
         id: git
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if grep -q "AS ccache-export" Dockerfile.alpine; then
+            echo "has_ccache=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ccache=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: Restore ccache
+        if: ${{ steps.git.outputs.has_ccache == 'true' }}
         id: ccache-restore
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-docker-alpine-${{ inputs.ref || 'dev' }}-${{ steps.git.outputs.sha }}
+          key: ccache-docker-alpine-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
           restore-keys: |
-            ccache-docker-alpine-${{ inputs.ref || 'dev' }}-
+            ccache-docker-alpine-${{ matrix.ref }}-
             ccache-docker-alpine-
       - name: Ensure ccache directory exists
         run: mkdir -p .ccache
@@ -142,9 +199,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: |
             latest=false
-            prefix=alpine-
-          tags: |
-            type=raw,value=nightly
+          tags: ${{ matrix.tags }}
           labels: |
             org.opencontainers.image.revision=${{ steps.git.outputs.sha }}
       - name: Assemble docker image
@@ -160,7 +215,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       - name: Export updated ccache
-        if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: docker/build-push-action@v5
         with:
           context: .
@@ -170,14 +225,14 @@ jobs:
             ccache=.ccache
           outputs: type=local,dest=.ccache-out
       - name: Prepare ccache for save
-        if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         run: rm -rf .ccache && mv .ccache-out .ccache
       - name: Save ccache
-        if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .ccache
-          key: ccache-docker-alpine-${{ inputs.ref || 'dev' }}-${{ steps.git.outputs.sha }}
+          key: ccache-docker-alpine-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
       - name: Generate artifact attestation
         uses: actions/attest-build-provenance@v2
         with:

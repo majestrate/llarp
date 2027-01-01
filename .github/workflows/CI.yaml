@@ -49,6 +49,16 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=false
+      - name: Extract debian-prefixed tags for Docker
+        id: meta-debian
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=false
+            prefix=debian-
       - name: Assemble docker image
         id: assemble
         uses: docker/build-push-action@v5
@@ -57,7 +67,9 @@ jobs:
           build-contexts: |
             ccache=.ccache
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            ${{ steps.meta-debian.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       - name: Export updated ccache
         if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
