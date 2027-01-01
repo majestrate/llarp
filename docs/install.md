@@ -23,7 +23,7 @@ Apple VPN platform code still exists in-tree, but macOS is not an officially sup
 Build requirements:
 
 * Git
-* CMake >= 3.13
+* CMake >= 3.21
 * A C++20 capable compiler
 * pkg-config
 * libuv

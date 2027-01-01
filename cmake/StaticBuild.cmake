@@ -2,10 +2,6 @@
 # Dependency versions, mirrors, filenames, and hashes live in cmake/static-deps.json.
 # Most values are exposed as CACHE STRINGs so they can still be overridden with -DWHATEVER.
 
-if(CMAKE_VERSION VERSION_LESS 3.19)
-  message(FATAL_ERROR "BUILD_STATIC_DEPS requires CMake >= 3.19 (for string(JSON))")
-endif()
-
 set(LOCAL_MIRROR "" CACHE STRING "local mirror path/URL for lib downloads")
 
 set(_static_deps_json_path "${CMAKE_CURRENT_LIST_DIR}/static-deps.json")

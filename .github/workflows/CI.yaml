@@ -195,10 +195,23 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Restore static deps mirror
+        id: deps-mirror
+        uses: actions/cache/restore@v6
+        with:
+          path: .static-deps-mirror
+          key: static-deps-tarballs-${{ hashFiles('cmake/static-deps.json') }}
+          restore-keys: |
+            static-deps-tarballs-
       - name: Install deps
         run: sudo apt update && sudo apt install mkdocs doxygen build-essential cmake git pkg-config automake libtool libuv1-dev libsodium-dev libcrypt-dev libsystemd-dev libgeoip-dev libjemalloc-dev
       - name: Build docs
-        run: mkdir -p build && cmake -B build && make -C build doc
+        run: |
+          LOCAL_MIRROR_ARG=""
+          if [ -d "$GITHUB_WORKSPACE/.static-deps-mirror" ]; then
+            LOCAL_MIRROR_ARG="-DLOCAL_MIRROR=${GITHUB_WORKSPACE}/.static-deps-mirror"
+          fi
+          mkdir -p build && cmake -B build ${LOCAL_MIRROR_ARG:+"$LOCAL_MIRROR_ARG"} && make -C build doc
       - name: Setup Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - name: Upload artifact

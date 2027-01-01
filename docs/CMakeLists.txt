@@ -28,21 +28,7 @@ add_custom_command(
 # find doxybook2
 find_program(DOXYBOOK2 doxybook2)
 if(NOT DOXYBOOK2)
-  if(NOT DOXYBOOK2_ZIP_URL)
-    set(DOXYBOOK2_VERSION v1.4.0 CACHE STRING "doxybook2 version")
-    set(DOXYBOOK2_ZIP_URL "https://github.com/matusnovak/doxybook2/releases/download/${DOXYBOOK2_VERSION}/doxybook2-linux-amd64-${DOXYBOOK2_VERSION}.zip")
-    set(DOXYBOOK2_ZIP_HASH_OPTS EXPECTED_HASH SHA256=bab9356f5daa550cbf21d8d9b554ea59c8be039716a2caf6e96dee52713fccb0)
-  endif()
-
-  file(DOWNLOAD
-    ${DOXYBOOK2_ZIP_URL}
-    ${CMAKE_CURRENT_BINARY_DIR}/doxybook2.zip
-    ${DOXYBOOK2_ZIP_HASH_OPTS})
-
-  execute_process(COMMAND ${CMAKE_COMMAND} -E tar xf ${CMAKE_CURRENT_BINARY_DIR}/doxybook2.zip
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-  set(DOXYBOOK2 ${CMAKE_CURRENT_BINARY_DIR}/bin/doxybook2)
-  set(doxybook_localbin ${DOXYBOOK2})
+  include(DownloadDoxybook2)
 endif()
 
 
