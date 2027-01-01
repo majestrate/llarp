@@ -223,7 +223,7 @@ if(NATIVE_BUILD)
 elseif(NOT NON_PC_TARGET)
   if (USE_AVX2)
     add_compile_options(-march=haswell -mtune=haswell -mfpmath=sse)
-  elseif(USE_X86_64_V3)
+  elseif(WITH_X86_64_V3)
     add_compile_options(-march=x86-64-v3 -mfpmath=sse)
   else ()
     # Public binary releases
