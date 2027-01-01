@@ -152,7 +152,7 @@ namespace llarp::service
         llarp_time_t delay,
         runtime::Actor& actor,
         std::shared_ptr<void> keepalive,
-        const LoopFn& getLoop,
+        LoopFn getLoop,
         RecvCallback deliver);
 
     runtime::Task<void>
@@ -160,7 +160,7 @@ namespace llarp::service
         llarp_time_t delay,
         runtime::Actor& actor,
         std::shared_ptr<void> keepalive,
-        const LoopFn& getLoop,
+        LoopFn getLoop,
         SendCallback deliver,
         VoidCallback onFreedInFlight);
   };

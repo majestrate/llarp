@@ -37,6 +37,7 @@ add_executable(testAll
   router/test_llarp_rc_caps.cpp
   routing/test_llarp_routing_transfer_traffic.cpp
   routing/test_llarp_routing_obtainexitmessage.cpp
+  service/test_endpoint_crypto.cpp
   service/test_intro_diversity.cpp
   service/test_llarp_service_address.cpp
   service/test_llarp_service_identity.cpp

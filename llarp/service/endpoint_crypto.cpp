@@ -164,17 +164,24 @@ namespace llarp::service
       llarp_time_t delay,
       runtime::Actor& actor,
       std::shared_ptr<void> keepalive,
-      const LoopFn& getLoop,
+      LoopFn getLoop,
       RecvCallback deliver)
   {
     if (auto loop = getLoop())
       co_await loop->sleep(delay, actor);
     if (not actor.running())
       co_return;
-    co_await actor.invoke([this, &actor, &keepalive, &getLoop, &deliver]() {
-      recvRetryArmed = false;
-      FlushRecv(actor, [&keepalive]() { return keepalive; }, getLoop, deliver);
-    });
+    try
+    {
+      co_await actor.invoke([this, &actor, &keepalive, &getLoop, &deliver]() {
+        recvRetryArmed = false;
+        FlushRecv(actor, [&keepalive]() { return keepalive; }, getLoop, deliver);
+      });
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      co_return;
+    }
   }
 
   void
@@ -264,7 +271,7 @@ namespace llarp::service
       llarp_time_t delay,
       runtime::Actor& actor,
       std::shared_ptr<void> keepalive,
-      const LoopFn& getLoop,
+      LoopFn getLoop,
       SendCallback deliver,
       VoidCallback onFreedInFlight)
   {
@@ -272,10 +279,17 @@ namespace llarp::service
       co_await loop->sleep(delay, actor);
     if (not actor.running())
       co_return;
-    co_await actor.invoke([this, &actor, &keepalive, &getLoop, &deliver, &onFreedInFlight]() {
-      sendRetryArmed = false;
-      FlushSend(actor, [&keepalive]() { return keepalive; }, getLoop, deliver, onFreedInFlight);
-    });
+    try
+    {
+      co_await actor.invoke([this, &actor, &keepalive, &getLoop, &deliver, &onFreedInFlight]() {
+        sendRetryArmed = false;
+        FlushSend(actor, [&keepalive]() { return keepalive; }, getLoop, deliver, onFreedInFlight);
+      });
+    }
+    catch (const runtime::ActorNotRunning&)
+    {
+      co_return;
+    }
   }
 
 }  // namespace llarp::service
