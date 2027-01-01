@@ -10,7 +10,7 @@ ENV CCACHE_DIR=/ccache \
     CCACHE_COMPILERCHECK=content \
     CCACHE_COMPRESS=true \
     CCACHE_COMPRESSLEVEL=6 \
-    CCACHE_MAXSIZE=1G
+    CCACHE_MAXSIZE=500M
 WORKDIR /usr/local/src
 COPY . ./llarp
 RUN --mount=type=bind,from=ccache,target=/ccache-in \
