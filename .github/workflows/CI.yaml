@@ -4,6 +4,7 @@ on:
   push:
     branches: ['release', 'stable', 'dev']
     tags: "v*"
+  workflow_dispatch:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
