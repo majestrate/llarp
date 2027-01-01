@@ -164,12 +164,6 @@ namespace llarp
     co_await schedule_soon();
   }
 
-  std::shared_ptr<uvw::Loop>
-  EventLoop::MaybeGetUVWLoop()
-  {
-    return nullptr;
-  }
-
   void
   EventLoop::spawn(runtime::Task<void> task)
   {

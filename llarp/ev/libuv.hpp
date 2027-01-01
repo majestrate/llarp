@@ -3,16 +3,12 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/util/thread/queue.hpp>
-#include <uvw/loop.h>
-#include <uvw/async.h>
-#include <uvw/check.h>
-#include <uvw/poll.h>
+#include <uv.h>
 
 #include <coroutine>
 #include <functional>
 #include <map>
 #include <vector>
-#include <unordered_map>
 
 namespace llarp::uv
 {
@@ -82,8 +78,8 @@ namespace llarp::uv
     void
     FlushLogic();
 
-    std::shared_ptr<uvw::Loop>
-    MaybeGetUVWLoop() override;
+    ::uv_loop_t*
+    raw() const noexcept;
 
     bool
     inEventLoop() const override;
@@ -107,23 +103,33 @@ namespace llarp::uv
     mark_io_cycle() noexcept;
 
    protected:
-    std::shared_ptr<uvw::Loop> m_Impl;
+    std::unique_ptr<::uv_loop_t> m_Impl;
     std::atomic<std::thread::id> m_EventLoopThreadID{};
 
     void
     io_cycle_complete();
 
    private:
+    static void
+    OnWakeUp(::uv_async_t* handle);
+
+    static void
+    OnCheck(::uv_check_t* handle);
+
     void
     close_tracked_handles();
 
+    void
+    close_loop_handles();
+
     static constexpr uint32_t WakeupClosingBit = 1u << 31u;
     std::atomic<uint32_t> m_WakeupState{0};
-    std::shared_ptr<uvw::AsyncHandle> m_WakeUp;
-    std::shared_ptr<uvw::CheckHandle> m_Check;
+    ::uv_async_t* m_WakeUp{nullptr};
+    ::uv_check_t* m_Check{nullptr};
     std::shared_ptr<TCPConnectionPool> m_ConnectionPool;
     std::vector<std::weak_ptr<llarp::UDPHandle>> m_UDPHandles;
     std::vector<std::weak_ptr<UVWakeup>> m_Wakers;
+    std::vector<std::weak_ptr<UVRepeater>> m_Repeaters;
     using CoroQueue_t = llarp::thread::Queue<std::coroutine_handle<>>;
 
     CoroQueue_t m_LogicCalls;
@@ -138,7 +144,6 @@ namespace llarp::uv
     uint64_t last_time;
     uint64_t loop_run_count;
 #endif
-    std::unordered_map<int, std::shared_ptr<uvw::PollHandle>> m_Polls;
     std::atomic<uint32_t> m_nextID;
     bool m_IOCycleDirty{false};
     std::atomic<bool> m_Run;
