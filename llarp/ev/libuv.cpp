@@ -110,20 +110,34 @@ namespace llarp::uv
   template <typename UVHandle, typename Owner>
   struct HandleBox : CloseableUVHandle
   {
+    static_assert(
+        std::is_same_v<UVHandle, ::uv_async_t> or std::is_same_v<UVHandle, ::uv_timer_t>
+        or std::is_same_v<UVHandle, ::uv_poll_t>);
+
     UVHandle handle{};
     std::weak_ptr<Owner> owner;
     std::shared_ptr<HandleBox> self;
     bool closing{false};
 
     HandleBox() : CloseableUVHandle{&CloseFromWalk}
+    {}
+
+    void
+    attach_data() noexcept
     {
-      handle.data = this;
+      handle.data = static_cast<CloseableUVHandle*>(this);
+    }
+
+    static HandleBox*
+    from_handle(::uv_handle_t* h) noexcept
+    {
+      return h->data ? static_cast<HandleBox*>(static_cast<CloseableUVHandle*>(h->data)) : nullptr;
     }
 
     static void
     OnClose(::uv_handle_t* h) noexcept
     {
-      auto* box = static_cast<HandleBox*>(h->data);
+      auto* box = from_handle(h);
       if (not box)
         return;
       h->data = nullptr;
@@ -154,7 +168,7 @@ namespace llarp::uv
     static void
     CloseFromWalk(::uv_handle_t* h) noexcept
     {
-      CloseHandle(static_cast<HandleBox*>(h->data), true);
+      CloseHandle(from_handle(h), true);
     }
   };
 
@@ -838,7 +852,7 @@ namespace llarp::uv
     static void
     OnAsyncCb(::uv_async_t* h)
     {
-      auto* box = static_cast<AsyncBox*>(h->data);
+      auto* box = AsyncBox::from_handle(reinterpret_cast<::uv_handle_t*>(h));
       if (not box)
         return;
       if (auto self = box->owner.lock())
@@ -913,6 +927,7 @@ namespace llarp::uv
       auto box = std::make_shared<AsyncBox>();
       if (auto err = ::uv_async_init(loop.raw(), &box->handle, &OnAsyncCb); err != 0)
         throw std::runtime_error{fmt::format("uv_async_init failed: {}", ::uv_strerror(err))};
+      box->attach_data();
       box->self = box;
       async.store(std::move(box), std::memory_order_release);
     }
@@ -1053,7 +1068,7 @@ namespace llarp::uv
     static void
     OnTimerCb(::uv_timer_t* h)
     {
-      auto* box = static_cast<TimerBox*>(h->data);
+      auto* box = TimerBox::from_handle(reinterpret_cast<::uv_handle_t*>(h));
       if (not box)
         return;
       auto self = box->owner.lock();
@@ -1121,6 +1136,7 @@ namespace llarp::uv
       auto box = std::make_shared<TimerBox>();
       if (auto err = ::uv_timer_init(loop.raw(), &box->handle); err != 0)
         throw std::runtime_error{fmt::format("uv_timer_init failed: {}", ::uv_strerror(err))};
+      box->attach_data();
       box->self = box;
       timer.store(std::move(box), std::memory_order_release);
     }
@@ -1888,22 +1904,22 @@ namespace llarp::uv
     m_nextID.store(0);
 
     auto wakeup_handle = std::make_unique<::uv_async_t>();
-    wakeup_handle->data = this;
     if (auto err = ::uv_async_init(m_Impl.get(), wakeup_handle.get(), &Loop::OnWakeUp); err != 0)
     {
       ::uv_loop_close(m_Impl.get());
       m_Impl.reset();
       throw std::runtime_error{fmt::format("Failed to create libuv async: {}", ::uv_strerror(err))};
     }
+    wakeup_handle->data = this;
     m_WakeUp = std::move(wakeup_handle);
 
     auto check_handle = std::make_unique<::uv_check_t>();
-    check_handle->data = this;
     if (auto err = ::uv_check_init(m_Impl.get(), check_handle.get()); err != 0)
     {
       shutdown_loop_impl();
       throw std::runtime_error{fmt::format("Failed to create libuv check: {}", ::uv_strerror(err))};
     }
+    check_handle->data = this;
     m_Check = std::move(check_handle);
     if (auto err = ::uv_check_start(m_Check.get(), &Loop::OnCheck); err != 0)
     {
@@ -1911,13 +1927,33 @@ namespace llarp::uv
       throw std::runtime_error{fmt::format("Failed to start libuv check: {}", ::uv_strerror(err))};
     }
 
-    m_DiskThread =
-        std::make_unique<std::thread>([queue = &m_DiskCalls]() { run_disk_thread(queue); });
-
-    while (worker_threads > 0)
+    try
     {
-      m_WorkThreads.emplace_back([queue = &m_WorkCalls]() { run_worker_thread(queue); });
-      worker_threads--;
+      m_DiskThread =
+          std::make_unique<std::thread>([queue = &m_DiskCalls]() { run_disk_thread(queue); });
+
+      while (worker_threads > 0)
+      {
+        m_WorkThreads.emplace_back([queue = &m_WorkCalls]() { run_worker_thread(queue); });
+        worker_threads--;
+      }
+    }
+    catch (...)
+    {
+      m_Run.store(false, std::memory_order_release);
+      m_WorkCalls.disable();
+      for (auto& t : m_WorkThreads)
+      {
+        if (t.joinable())
+          t.join();
+      }
+      m_WorkThreads.clear();
+      m_DiskCalls.disable();
+      if (m_DiskThread and m_DiskThread->joinable())
+        m_DiskThread->join();
+      m_DiskThread.reset();
+      shutdown_loop_impl();
+      throw;
     }
   }
 
@@ -1953,6 +1989,7 @@ namespace llarp::uv
     m_WorkThreads.clear();
 
     FlushLogic();
+    close_tracked_handles();
 
     m_WakeupState.fetch_or(WakeupClosingBit, std::memory_order_acq_rel);
     while ((m_WakeupState.load(std::memory_order_acquire) & ~WakeupClosingBit) != 0)
@@ -2026,7 +2063,7 @@ namespace llarp::uv
         co_return;
     }
 
-    if (not m_Run.load() || not m_Impl)
+    if (not m_Run.load(std::memory_order_acquire) || not m_Impl)
       co_return;
 
     struct SleepTimer : CloseableUVHandle
@@ -2037,14 +2074,25 @@ namespace llarp::uv
 
       SleepTimer(Loop& l, std::coroutine_handle<> h)
           : CloseableUVHandle{&CloseAndDelete}, loop{l}, coro{h}
+      {}
+
+      void
+      attach_data() noexcept
       {
-        handle.data = this;
+        handle.data = static_cast<CloseableUVHandle*>(this);
+      }
+
+      static SleepTimer*
+      from_handle(::uv_handle_t* h) noexcept
+      {
+        return h->data ? static_cast<SleepTimer*>(static_cast<CloseableUVHandle*>(h->data))
+                       : nullptr;
       }
 
       static void
       OnClose(::uv_handle_t* h) noexcept
       {
-        auto* self = static_cast<SleepTimer*>(h->data);
+        auto* self = from_handle(h);
         if (not self)
           return;
         h->data = nullptr;
@@ -2067,7 +2115,7 @@ namespace llarp::uv
       static void
       OnTimer(::uv_timer_t* t)
       {
-        auto* self = static_cast<SleepTimer*>(t->data);
+        auto* self = from_handle(reinterpret_cast<::uv_handle_t*>(t));
         if (not self)
           return;
         self->loop.mark_io_cycle();
@@ -2098,6 +2146,7 @@ namespace llarp::uv
         auto timer = std::make_unique<SleepTimer>(self, h);
         if (::uv_timer_init(loop, &timer->handle) != 0)
           return false;
+        timer->attach_data();
         const auto ms = static_cast<uint64_t>(std::max<llarp_time_t::rep>(0, delay.count()));
         if (::uv_timer_start(&timer->handle, &SleepTimer::OnTimer, ms, 0) != 0)
         {
@@ -2107,7 +2156,7 @@ namespace llarp::uv
           return false;
         }
         auto* raw_timer = timer.release();
-        raw_timer->handle.data = raw_timer;
+        raw_timer->attach_data();
         return true;
       }
 
@@ -2375,21 +2424,24 @@ namespace llarp::uv
       bool
       await_suspend(std::coroutine_handle<> h) const
       {
-        if (self.m_EventLoopThreadID.load(std::memory_order_acquire) == std::thread::id{})
+        // Copy reference to the stack before publishing `h`; the event loop may
+        // resume and destroy the coroutine frame (and this awaiter) immediately.
+        auto& loop = self;
+        if (loop.m_EventLoopThreadID.load(std::memory_order_acquire) == std::thread::id{})
         {
-          if (self.m_LogicCalls.tryPushBack(std::move(h)) != thread::QueueReturn::Success)
+          if (loop.m_LogicCalls.tryPushBack(std::move(h)) != thread::QueueReturn::Success)
             return false;
-          self.wakeup();
+          loop.wakeup();
           return true;
         }
 
-        if (self.inEventLoop() and self.m_LogicCalls.full())
+        if (loop.inEventLoop() and loop.m_LogicCalls.full())
         {
-          self.FlushLogic();
+          loop.FlushLogic();
         }
-        if (self.m_LogicCalls.tryPushBack(std::move(h)) != thread::QueueReturn::Success)
+        if (loop.m_LogicCalls.tryPushBack(std::move(h)) != thread::QueueReturn::Success)
           return false;
-        self.wakeup();
+        loop.wakeup();
         return true;
       }
 
@@ -2717,7 +2769,7 @@ namespace llarp::uv
     static void
     OnPollCb(::uv_poll_t* h, int status, int /*events*/)
     {
-      auto* box = static_cast<PollBox*>(h->data);
+      auto* box = PollBox::from_handle(reinterpret_cast<::uv_handle_t*>(h));
       if (not box)
         return;
       auto self = box->owner.lock();
@@ -2788,6 +2840,7 @@ namespace llarp::uv
       auto box = std::make_shared<PollBox>();
       if (auto err = ::uv_poll_init(loop.raw(), &box->handle, fd); err != 0)
         throw std::runtime_error{fmt::format("uv_poll_init failed: {}", ::uv_strerror(err))};
+      box->attach_data();
       box->self = box;
       m_Poll.store(std::move(box), std::memory_order_release);
     }
