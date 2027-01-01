@@ -69,7 +69,7 @@ namespace llarp::dht
       }
       else
       {
-        log::warning(logcat, "Got FIM with relayed == false and we don't have entry");
+        log::debug(logcat, "Got FIM with relayed == false and we don't have entry");
         replies.emplace_back(GotIntroMessage({}, msg.txID));
       }
     }
