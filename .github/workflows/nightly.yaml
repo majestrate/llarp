@@ -78,7 +78,6 @@ jobs:
           key: ccache-docker-debian-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
           restore-keys: |
             ccache-docker-debian-${{ matrix.ref }}-
-            ccache-docker-debian-
       - name: Ensure ccache directory exists
         run: mkdir -p .ccache
       - name: Log in to the Container registry
@@ -183,7 +182,6 @@ jobs:
           key: ccache-docker-alpine-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
           restore-keys: |
             ccache-docker-alpine-${{ matrix.ref }}-
-            ccache-docker-alpine-
       - name: Ensure ccache directory exists
         run: mkdir -p .ccache
       - name: Log in to the Container registry
