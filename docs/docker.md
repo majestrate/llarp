@@ -60,11 +60,12 @@ Rebuilt daily at `00:00 UTC` from the latest base images (`.github/workflows/nig
 
 ### Per-commit and version tags
 
-Built by CI (`.github/workflows/CI.yaml`) whenever code is pushed to `release`, `dev`, or a `v*` git tag:
+Built by CI (`.github/workflows/CI.yaml`) whenever code is pushed to `release`, `stable`, `dev`, or a `v*` git tag:
 
 | Trigger | Debian tags | Alpine tags |
 | --- | --- | --- |
 | Push to `release` | `release`, `debian-release` | `alpine-release` |
+| Push to `stable` | `stable`, `debian-stable` | `alpine-stable` |
 | Push to `dev` | `dev`, `debian-dev` | `alpine-dev` |
 | Git tag `v*` (e.g. `v1.2.3`) | `v1.2.3`, `debian-v1.2.3` | `alpine-v1.2.3` |
 
