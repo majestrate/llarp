@@ -48,7 +48,7 @@ def main() -> int:
                 with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
                     out.write(resp.read())
                 actual = verify_hash(dest, algo, expected)
-                print(f"Verified {source} ({algo}={actual[:16]}...)")
+                print(f"Verified {source} ({algo}={actual})")
                 downloaded = True
                 break
             except Exception as exc:
