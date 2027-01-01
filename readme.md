@@ -15,33 +15,6 @@ In-tree docs live in [`docs/`](docs/readme.md):
 * [Exit setup](docs/exit-setup.md)
 * [Project structure](docs/project-structure.md)
 
-## Quick start
-
-Linux is the supported build platform. See [docs/install.md](docs/install.md) for dependencies and other platforms.
-
-```bash
-git clone --recursive https://github.com/majestrate/llarp
-cmake -B llarp/build -S llarp -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
-cmake --build llarp/build -j"$(nproc)"
-```
-
-Generate a default config and run the daemon:
-
-```bash
-./llarp/build/daemon/llarpd -g
-./llarp/build/daemon/llarpd
-```
-
-As a non-root user the default config path is `~/.llarpd/llarpd.ini`. As root it is `/var/lib/llarpd/llarpd.ini`.
-
-Point the system DNS resolver at LLARP, then map `.loki` and `.snode` names through that resolver. See [docs/ideal-ux.md](docs/ideal-ux.md).
-
-## Nightly builds
-
-Nightly GitHub Actions builds publish Docker images and Linux musl static `llarpd` artifacts (`x86-64` and `x86-64-v3`):
-
-[https://github.com/majestrate/llarp/actions/workflows/nightly.yaml](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
-
 # License
 
 This program is free software: you can redistribute it and/or modify
