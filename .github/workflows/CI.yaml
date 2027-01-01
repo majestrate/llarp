@@ -31,7 +31,6 @@ jobs:
           key: ccache-docker-debian-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             ccache-docker-debian-${{ github.ref_name }}-
-            ccache-docker-debian-
       - name: Ensure ccache directory exists
         run: mkdir -p .ccache
       - name: Log in to the Container registry
@@ -114,7 +113,6 @@ jobs:
           key: ccache-docker-alpine-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             ccache-docker-alpine-${{ github.ref_name }}-
-            ccache-docker-alpine-
       - name: Ensure ccache directory exists
         run: mkdir -p .ccache
       - name: Log in to the Container registry
@@ -236,7 +234,6 @@ jobs:
           key: ccache-static-musl-${{ matrix.arch }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             ccache-static-musl-${{ matrix.arch }}-${{ github.ref_name }}-
-            ccache-static-musl-${{ matrix.arch }}-
       - name: Install build dependencies
         run: |
           apk add --no-cache \
