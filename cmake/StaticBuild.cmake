@@ -42,7 +42,7 @@ set(SCTPLIB_HASH SHA512=80c521ee4bed0f3442af9a62beec89f3fc15531ba6d46e4b244a49bf
   CACHE STRING "sctplib source hash")
 
 include(ExternalProject)
-include(build_module.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/build_module.cmake)
 
 
 build_external(libuv
