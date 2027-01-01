@@ -552,10 +552,6 @@ target_link_libraries(llarp-coroutines PUBLIC
   Threads::Threads
 )
 
-target_link_libraries(llarp-types PUBLIC
-  sodium
-)
-
 target_link_libraries(llarp-context PUBLIC
   CLI11
 )
@@ -567,6 +563,7 @@ target_link_libraries(llarp-platform PUBLIC
 
 target_link_libraries(llarp-util PUBLIC
   filesystem
+  sodium
 )
 
 file(GLOB_RECURSE docs_SRC */*.hpp *.hpp)
