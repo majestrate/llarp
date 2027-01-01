@@ -20,6 +20,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cerrno>
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <functional>
 #include <future>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string_view>
@@ -1395,5 +1397,254 @@ TEST_CASE("libuv Loop::stop before run() cleans up without hanging", "[ev]")
   loop2->stop();
   loop2.reset();
   SUCCEED();
+}
+
+TEST_CASE("libuv TCP loopback Send, RecvAll, ReadAlloc, and UV_EOF lifecycle", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  constexpr size_t payload_size = 128 * 1024;
+  std::vector<byte_t> expected(payload_size);
+  for (size_t i = 0; i < payload_size; ++i)
+    expected[i] = static_cast<byte_t>((i * 31u + 7u) & 0xffu);
+
+  auto [acceptor, client, server] = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<std::tuple<
+              std::shared_ptr<llarp::TCPAcceptor>,
+              std::shared_ptr<llarp::TCPConnection>,
+              std::shared_ptr<llarp::TCPConnection>>> {
+        auto& pool = ev->connection_pool();
+        auto a = pool.CreateAcceptor();
+        if (not a->Bind(llarp::SockAddr{"127.0.0.1:0"}))
+          co_return {nullptr, nullptr, nullptr};
+        const auto addr = a->LocalAddr();
+        if (not addr)
+          co_return {nullptr, nullptr, nullptr};
+        auto [c, connect_ec] = co_await pool.Connect(*addr);
+        auto [s, accept_ec] = co_await a->Accept();
+        if (connect_ec or not c or accept_ec or not s or not s->Start())
+          co_return {nullptr, nullptr, nullptr};
+        co_return {std::move(a), std::move(c), std::move(s)};
+      }(loop));
+  REQUIRE(acceptor != nullptr);
+  REQUIRE(client != nullptr);
+  REQUIRE(server != nullptr);
+
+  std::promise<void> recv_armed;
+  auto recv_armed_fut = recv_armed.get_future();
+  std::promise<std::pair<std::vector<byte_t>, size_t>> recv_done;
+  auto recv_fut = recv_done.get_future();
+  loop->spawn(
+      [](llarp::EventLoop_ptr ev,
+         std::shared_ptr<llarp::TCPConnection> conn,
+         std::promise<void> ready,
+         std::promise<std::pair<std::vector<byte_t>, size_t>> p) -> llarp::runtime::Task<void> {
+        co_await ev->schedule();
+        std::vector<byte_t> out;
+        size_t max_chunk = 0;
+        auto stream = conn->RecvAll();
+        ready.set_value();
+        while (auto chunk = co_await stream.next())
+        {
+          auto& [buf, ec] = *chunk;
+          if (ec)
+            break;
+          if (buf)
+          {
+            max_chunk = std::max(max_chunk, buf->sz);
+            out.insert(out.end(), buf->buf.get(), buf->buf.get() + buf->sz);
+          }
+        }
+        p.set_value({std::move(out), max_chunk});
+      }(loop, server, std::move(recv_armed), std::move(recv_done)));
+
+  REQUIRE(recv_armed_fut.wait_for(2s) == std::future_status::ready);
+  const auto send_ec = run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::TCPConnection> c,
+         std::vector<byte_t> payload) -> llarp::runtime::Task<std::error_code> {
+        const auto ec = co_await c->Send(payload);
+        co_await c->Close();
+        co_return ec;
+      }(client, expected));
+  CHECK_FALSE(send_ec);
+
+  REQUIRE(recv_fut.wait_for(5s) == std::future_status::ready);
+  const auto [received, max_chunk] = recv_fut.get();
+  CHECK(max_chunk > 0);
+  CHECK(max_chunk <= std::numeric_limits<uint16_t>::max());
+  REQUIRE(received.size() == expected.size());
+  CHECK(received == expected);
+
+  run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::TCPConnection> s,
+         std::shared_ptr<llarp::TCPAcceptor> a) -> llarp::runtime::Task<void> {
+        co_await s->Close();
+        a->Close();
+      }(server, acceptor));
+}
+
+TEST_CASE(
+    "libuv TCPAcceptor::Close wakes pending Accept cleanly and concurrent stop is safe", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  auto acceptor = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::TCPAcceptor>> {
+        auto a = ev->connection_pool().CreateAcceptor();
+        if (not a->Bind(llarp::SockAddr{"127.0.0.1:0"}))
+          co_return nullptr;
+        co_return a;
+      }(loop));
+  REQUIRE(acceptor != nullptr);
+
+  std::promise<void> armed;
+  auto armed_fut = armed.get_future();
+  std::promise<std::pair<bool, std::error_code>> pending_res;
+  auto pending_fut = pending_res.get_future();
+  loop->spawn(
+      [](llarp::EventLoop_ptr ev,
+         std::shared_ptr<llarp::TCPAcceptor> a,
+         std::promise<void> ready,
+         std::promise<std::pair<bool, std::error_code>> p) -> llarp::runtime::Task<void> {
+        co_await ev->schedule();
+        ready.set_value();
+        auto [conn, ec] = co_await a->Accept();
+        p.set_value({conn != nullptr, ec});
+      }(loop, acceptor, std::move(armed), std::move(pending_res)));
+
+  REQUIRE(armed_fut.wait_for(2s) == std::future_status::ready);
+  run_on_loop(
+      loop, [](std::shared_ptr<llarp::TCPAcceptor> a) -> llarp::runtime::Task<void> {
+        a->Close();
+        co_return;
+      }(acceptor));
+
+  REQUIRE(pending_fut.wait_for(2s) == std::future_status::ready);
+  const auto [got_conn, pending_ec] = pending_fut.get();
+  CHECK_FALSE(got_conn);
+  CHECK(pending_ec == std::error_code{ESHUTDOWN, std::generic_category()});
+
+  // A subsequent Accept() on the already-closed acceptor must immediately return ESHUTDOWN.
+  auto [after_conn, after_ec] = run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::TCPAcceptor> a)
+          -> llarp::runtime::Task<llarp::TCPAcceptor::AcceptResult> {
+        co_return co_await a->Accept();
+      }(acceptor));
+  CHECK(after_conn == nullptr);
+  CHECK(after_ec == std::error_code{ESHUTDOWN, std::generic_category()});
+
+  // Concurrent incoming connects while Loop::stop() tears down the acceptor must not crash or leak.
+  auto acceptor2 = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::TCPAcceptor>> {
+        auto a = ev->connection_pool().CreateAcceptor();
+        if (not a->Bind(llarp::SockAddr{"127.0.0.1:0"}))
+          co_return nullptr;
+        co_return a;
+      }(loop));
+  REQUIRE(acceptor2 != nullptr);
+  const auto addr2 = acceptor2->LocalAddr();
+  REQUIRE(addr2.has_value());
+
+  for (int i = 0; i < 4; ++i)
+  {
+    loop->spawn([](llarp::EventLoop_ptr ev, llarp::SockAddr dst) -> llarp::runtime::Task<void> {
+      co_await ev->schedule();
+      if (not ev->inEventLoop() or not ev->running())
+        co_return;
+      auto [c, ec] = co_await ev->connection_pool().Connect(dst);
+      (void)ec;
+      if (c)
+        co_await c->Close();
+    }(loop, *addr2));
+  }
+  runner.stop();
+  CHECK(loop->raw() == nullptr);
+  CHECK(loop->tracked_handle_count() == 0);
+}
+
+TEST_CASE("libuv WaiterGuard prevents UAF when suspended Accept or UVTicker::Wait is destroyed",
+          "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  const bool accept_ok = run_on_loop(
+      loop, [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<bool> {
+        auto& pool = ev->connection_pool();
+        auto acceptor = pool.CreateAcceptor();
+        if (not acceptor->Bind(llarp::SockAddr{"127.0.0.1:0"}))
+          co_return false;
+        const auto addr = acceptor->LocalAddr();
+        if (not addr)
+          co_return false;
+
+        // Start Accept(), suspend inside AcceptAwaiter, then destroy the coroutine frame.
+        {
+          auto abandoned = acceptor->Accept();
+          auto h = abandoned.release();
+          h.resume();
+          h.destroy();
+        }
+
+        // Subsequent connect + Accept() must not resume the destroyed coroutine frame.
+        auto [client, connect_ec] = co_await pool.Connect(*addr);
+        auto [server, accept_ec] = co_await acceptor->Accept();
+        const bool ok = (not connect_ec and client != nullptr and not accept_ec and server != nullptr);
+        if (client)
+          co_await client->Close();
+        if (server)
+          co_await server->Close();
+        acceptor->Close();
+        co_return ok;
+      }(loop));
+  CHECK(accept_ok);
+
+  auto [ticker, waker] = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<std::pair<
+              std::shared_ptr<llarp::EventLoopTicker>,
+              std::shared_ptr<llarp::EventLoopWakeup>>> {
+        co_return {ev->make_ticker(), ev->make_waker()};
+      }(loop));
+
+  // Suspend UVTicker::Wait() and destroy the coroutine frame before triggering an IO cycle.
+  run_on_loop(
+      loop, [](std::shared_ptr<llarp::EventLoopTicker> t) -> llarp::runtime::Task<void> {
+        auto abandoned = t->Wait();
+        auto h = abandoned.release();
+        h.resume();
+        h.destroy();
+        co_return;
+      }(ticker));
+
+  // Trigger an IO cycle so uv_check_t calls UVTicker::Tick() with the cleared m_Waiter.
+  waker->Trigger();
+  std::promise<void> armed;
+  auto armed_fut = armed.get_future();
+  std::promise<bool> tick_res;
+  auto tick_fut = tick_res.get_future();
+  loop->spawn(
+      [](llarp::EventLoop_ptr ev,
+         std::shared_ptr<llarp::EventLoopTicker> t,
+         std::promise<void> ready,
+         std::promise<bool> p) -> llarp::runtime::Task<void> {
+        co_await ev->schedule();
+        ready.set_value();
+        p.set_value(co_await t->Wait());
+      }(loop, ticker, std::move(armed), std::move(tick_res)));
+  REQUIRE(armed_fut.wait_for(2s) == std::future_status::ready);
+  waker->Trigger();
+  REQUIRE(tick_fut.wait_for(2s) == std::future_status::ready);
+  CHECK(tick_fut.get());
 }
 #endif
