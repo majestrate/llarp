@@ -151,6 +151,7 @@ namespace llarp::service
     RetryRecvAfter(
         llarp_time_t delay,
         runtime::Actor& actor,
+        EventLoop_ptr loop,
         std::shared_ptr<void> keepalive,
         LoopFn getLoop,
         RecvCallback deliver);
@@ -159,6 +160,7 @@ namespace llarp::service
     RetrySendAfter(
         llarp_time_t delay,
         runtime::Actor& actor,
+        EventLoop_ptr loop,
         std::shared_ptr<void> keepalive,
         LoopFn getLoop,
         SendCallback deliver,

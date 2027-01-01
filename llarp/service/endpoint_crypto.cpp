@@ -6,6 +6,33 @@
 
 namespace llarp::service
 {
+  namespace
+  {
+    template <typename Fn>
+    bool
+    TryDispatchWithKeepalive(
+        runtime::Actor& actor, const std::weak_ptr<void>& weakKeepalive, Fn&& fn)
+    {
+      if (not actor.running())
+        return false;
+      try
+      {
+        actor.dispatch(
+            [weak = weakKeepalive, func = std::forward<Fn>(fn)]() -> runtime::Task<void> {
+              auto keepalive = weak.lock();
+              if (not keepalive)
+                co_return;
+              func([keepalive]() { return keepalive; });
+            });
+        return true;
+      }
+      catch (const runtime::ActorNotRunning&)
+      {
+        return false;
+      }
+    }
+  }  // namespace
+
   void
   CryptoPipeline::PruneKeys(const std::function<bool(const ConvoTag&)>& keep)
   {
@@ -117,25 +144,12 @@ namespace llarp::service
       const LoopFn& getLoop,
       const RecvCallback& deliver)
   {
-    if (not actor.running())
-    {
+    const bool dispatched = TryDispatchWithKeepalive(
+        actor, weakKeepalive, [this, &actor, getLoop, deliver](const KeepAliveFn& getKeepalive) {
+          FlushRecv(actor, getKeepalive, getLoop, deliver);
+        });
+    if (not dispatched)
       recv.CancelScheduledFlush();
-      return;
-    }
-    try
-    {
-      actor.dispatch(
-          [this, &actor, weak = weakKeepalive, getLoop, deliver]() -> runtime::Task<void> {
-            auto keepalive = weak.lock();
-            if (not keepalive)
-              co_return;
-            FlushRecv(actor, [keepalive]() { return keepalive; }, getLoop, deliver);
-          });
-    }
-    catch (const runtime::ActorNotRunning&)
-    {
-      recv.CancelScheduledFlush();
-    }
   }
 
   void
@@ -154,7 +168,28 @@ namespace llarp::service
         const auto delay =
             *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
         recvRetryArmed = true;
-        loop->spawn(RetryRecvAfter(delay, actor, getKeepalive(), getLoop, deliver));
+        try
+        {
+          actor.dispatch([this,
+                          delay,
+                          &actor,
+                          loop = std::move(loop),
+                          keepalive = getKeepalive(),
+                          getLoop,
+                          deliver]() mutable {
+            return RetryRecvAfter(
+                delay,
+                actor,
+                std::move(loop),
+                std::move(keepalive),
+                std::move(getLoop),
+                std::move(deliver));
+          });
+        }
+        catch (const runtime::ActorNotRunning&)
+        {
+          recvRetryArmed = false;
+        }
       }
     }
   }
@@ -163,12 +198,12 @@ namespace llarp::service
   CryptoPipeline::RetryRecvAfter(
       llarp_time_t delay,
       runtime::Actor& actor,
+      EventLoop_ptr loop,
       std::shared_ptr<void> keepalive,
       LoopFn getLoop,
       RecvCallback deliver)
   {
-    if (auto loop = getLoop())
-      co_await loop->sleep(delay, actor);
+    co_await loop->sleep(delay, actor);
     if (not actor.running())
       co_return;
     try
@@ -192,25 +227,13 @@ namespace llarp::service
       const SendCallback& deliver,
       const VoidCallback& onFreedInFlight)
   {
-    if (not actor.running())
-    {
-      ackSend.CancelScheduledFlush();
-      send.CancelScheduledFlush();
-      return;
-    }
-    try
-    {
-      actor.dispatch(
-          [this, &actor, weak = weakKeepalive, getLoop, deliver, onFreedInFlight]()
-              -> runtime::Task<void> {
-            auto keepalive = weak.lock();
-            if (not keepalive)
-              co_return;
-            FlushSend(
-                actor, [keepalive]() { return keepalive; }, getLoop, deliver, onFreedInFlight);
-          });
-    }
-    catch (const runtime::ActorNotRunning&)
+    const bool dispatched = TryDispatchWithKeepalive(
+        actor,
+        weakKeepalive,
+        [this, &actor, getLoop, deliver, onFreedInFlight](const KeepAliveFn& getKeepalive) {
+          FlushSend(actor, getKeepalive, getLoop, deliver, onFreedInFlight);
+        });
+    if (not dispatched)
     {
       ackSend.CancelScheduledFlush();
       send.CancelScheduledFlush();
@@ -260,8 +283,30 @@ namespace llarp::service
         const auto delay =
             *deadline > now ? std::chrono::duration_cast<llarp_time_t>(*deadline - now) + 1ms : 1ms;
         sendRetryArmed = true;
-        loop->spawn(
-            RetrySendAfter(delay, actor, getKeepalive(), getLoop, deliver, onFreedInFlight));
+        try
+        {
+          actor.dispatch([this,
+                          delay,
+                          &actor,
+                          loop = std::move(loop),
+                          keepalive = getKeepalive(),
+                          getLoop,
+                          deliver,
+                          onFreedInFlight]() mutable {
+            return RetrySendAfter(
+                delay,
+                actor,
+                std::move(loop),
+                std::move(keepalive),
+                std::move(getLoop),
+                std::move(deliver),
+                std::move(onFreedInFlight));
+          });
+        }
+        catch (const runtime::ActorNotRunning&)
+        {
+          sendRetryArmed = false;
+        }
       }
     }
   }
@@ -270,13 +315,13 @@ namespace llarp::service
   CryptoPipeline::RetrySendAfter(
       llarp_time_t delay,
       runtime::Actor& actor,
+      EventLoop_ptr loop,
       std::shared_ptr<void> keepalive,
       LoopFn getLoop,
       SendCallback deliver,
       VoidCallback onFreedInFlight)
   {
-    if (auto loop = getLoop())
-      co_await loop->sleep(delay, actor);
+    co_await loop->sleep(delay, actor);
     if (not actor.running())
       co_return;
     try
