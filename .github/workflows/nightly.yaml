@@ -275,6 +275,14 @@ jobs:
           key: ccache-static-musl-${{ matrix.arch }}-${{ inputs.ref || 'dev' }}-${{ github.sha }}
           restore-keys: |
             ccache-static-musl-${{ matrix.arch }}-${{ inputs.ref || 'dev' }}-
+      - name: Restore static deps mirror
+        id: deps-mirror
+        uses: actions/cache/restore@v6
+        with:
+          path: .static-deps-mirror
+          key: static-deps-tarballs-${{ hashFiles('cmake/StaticBuild.cmake') }}
+          restore-keys: |
+            static-deps-tarballs-
       - name: Install build dependencies
         run: |
           apk add --no-cache \
@@ -304,11 +312,16 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule foreach --recursive 'git config --global --add safe.directory "$toplevel/$sm_path"'
           ccache --zero-stats
+          LOCAL_MIRROR_ARG=""
+          if [ -d "$GITHUB_WORKSPACE/.static-deps-mirror" ]; then
+            LOCAL_MIRROR_ARG="-DLOCAL_MIRROR=file://${GITHUB_WORKSPACE}/.static-deps-mirror"
+          fi
           cmake -B build -S . \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
             -DBUILD_STATIC_DEPS=ON \
+            ${LOCAL_MIRROR_ARG:+"$LOCAL_MIRROR_ARG"} \
             -DSTATIC_LINK=ON \
             -DNATIVE_BUILD=OFF \
             -DWITH_X86_64_V3=${{ matrix.x86_64_v3 }} \
