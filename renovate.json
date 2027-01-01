@@ -62,6 +62,12 @@
   "packageRules": [
     {
       "matchManagers": [
+        "git-submodules"
+      ],
+      "versioning": "semver"
+    },
+    {
+      "matchManagers": [
         "github-actions"
       ],
       "groupName": "github-actions",
