@@ -12,6 +12,7 @@ In-tree docs live in [`docs/`](docs/readme.md):
 * [How to use LLARP](docs/ideal-ux.md)
 * [DNS](docs/dns-overview.md)
 * [Exit setup](docs/exit-setup.md)
+* [Project structure](docs/project-structure.md)
 
 ## Quick start
 
