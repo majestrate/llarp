@@ -1,21 +1,90 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
   ],
   "baseBranchPatterns": [
     "dev"
   ],
+  "labels": [
+    "dependencies"
+  ],
+  "minimumReleaseAge": "7 days",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null
+  },
+  "prConcurrentLimit": 5,
   "git-submodules": {
     "enabled": true
   },
-  "prConcurrentLimit": 5,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track libsodium version in cmake/StaticBuild.cmake",
+      "managerFilePatterns": [
+        "/^cmake/StaticBuild\\.cmake$/"
+      ],
+      "matchStrings": [
+        "set\\(SODIUM_VERSION\\s+(?<currentValue>\\S+)\\s+CACHE"
+      ],
+      "depNameTemplate": "jedisct1/libsodium",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^(?<version>\\d+\\.\\d+\\.\\d+)-RELEASE$"
+    },
+    {
+      "customType": "regex",
+      "description": "Track libuv version in cmake/StaticBuild.cmake",
+      "managerFilePatterns": [
+        "/^cmake/StaticBuild\\.cmake$/"
+      ],
+      "matchStrings": [
+        "set\\(LIBUV_VERSION\\s+(?<currentValue>\\S+)\\s+CACHE"
+      ],
+      "depNameTemplate": "libuv/libuv",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Track doxybook2 version in docs/CMakeLists.txt",
+      "managerFilePatterns": [
+        "/^docs/CMakeLists\\.txt$/"
+      ],
+      "matchStrings": [
+        "set\\(DOXYBOOK2_VERSION\\s+(?<currentValue>\\S+)\\s+CACHE"
+      ],
+      "depNameTemplate": "matusnovak/doxybook2",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
   "packageRules": [
     {
       "matchManagers": [
         "github-actions"
       ],
-      "groupName": "github-actions"
+      "groupName": "github-actions",
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "groupName": "docker",
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "prBodyNotes": [
+        "Remember to update the corresponding `SHA512`/`SHA256` checksum in the CMake file before merging."
+      ]
     }
   ]
 }
