@@ -1,4 +1,4 @@
-name: PR build checks (Renovate)
+name: PR build checks
 
 on:
   pull_request:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build-docker-image:
-    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'renovate/')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || (github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -39,7 +39,7 @@ jobs:
           push: false
 
   build-alpine-docker-image:
-    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'renovate/')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || (github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -70,7 +70,7 @@ jobs:
           push: false
 
   build-static-binary:
-    if: github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'renovate/')
+    if: github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'renovate/') || (github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner))
     strategy:
       fail-fast: false
       matrix:
