@@ -553,9 +553,11 @@ namespace llarp::iwp
     events.reserve(pkts.size());
     for (auto& pkt : pkts)
     {
-      if (not s->DecryptMessageInPlace(pkt, sessionKey, now))
+      if (const auto res = s->DecryptMessageInPlace(pkt, sessionKey, now);
+          res != Session::DecryptResult::Ok)
       {
-        log::error(logcat, "failed to decrypt session data from {}", s->m_RemoteAddr);
+        if (res != Session::DecryptResult::Replay)
+          log::error(logcat, "failed to decrypt session data from {}", s->m_RemoteAddr);
         continue;
       }
       if (pkt.size() < PacketOverhead + CommandOverhead)
@@ -632,10 +634,12 @@ namespace llarp::iwp
               for (auto& pkt : item.pkts)
               {
                 const auto cur_seq = seq++;
-                if (not session->DecryptMessageInPlace(pkt, now))
+                if (const auto res = session->DecryptMessageInPlace(pkt, now);
+                    res != Session::DecryptResult::Ok)
                 {
-                  log::error(
-                      logcat, "failed to decrypt session data from {}", session->m_RemoteAddr);
+                  if (res != Session::DecryptResult::Replay)
+                    log::error(
+                        logcat, "failed to decrypt session data from {}", session->m_RemoteAddr);
                   continue;
                 }
                 if (pkt.size() < PacketOverhead + CommandOverhead)

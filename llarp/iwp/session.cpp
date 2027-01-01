@@ -1117,18 +1117,19 @@ namespace llarp::iwp
     auto& worker = m_Parent.Worker();
     const auto key = m_SessionKey;
     const auto now = m_Parent.Now();
-    const bool ok = co_await worker.invoke(linkActor, [self, &pkt, &key, now]() {
+    const auto res = co_await worker.invoke(linkActor, [self, &pkt, &key, now]() {
       return self->DecryptMessageInPlace(pkt, key, now);
     });
     if (not linkActor.on_actor() or m_State == State::Closed)
       co_return false;
-    if (not ok)
+    if (res != DecryptResult::Ok)
     {
-      log::error(
-          logcat,
-          "{} failed to decrypt session request from {}",
-          m_Parent.PrintableName(),
-          m_RemoteAddr);
+      if (res != DecryptResult::Replay)
+        log::error(
+            logcat,
+            "{} failed to decrypt session request from {}",
+            m_Parent.PrintableName(),
+            m_RemoteAddr);
       co_return false;
     }
     if (pkt.size() < token.size() + PacketOverhead)
@@ -1275,15 +1276,16 @@ namespace llarp::iwp
     auto& worker = m_Parent.Worker();
     const auto key = m_SessionKey;
     const auto now = m_Parent.Now();
-    const bool ok = co_await worker.invoke(linkActor, [self, &pkt, &key, now]() {
+    const auto res = co_await worker.invoke(linkActor, [self, &pkt, &key, now]() {
       return self->DecryptMessageInPlace(pkt, key, now);
     });
     if (not linkActor.on_actor() or m_State == State::Closed)
       co_return false;
-    if (not ok)
+    if (res != DecryptResult::Ok)
     {
-      log::error(
-          logcat, "{} intro ack decrypt failed from {}", m_Parent.PrintableName(), m_RemoteAddr);
+      if (res != DecryptResult::Replay)
+        log::error(
+            logcat, "{} intro ack decrypt failed from {}", m_Parent.PrintableName(), m_RemoteAddr);
       co_return false;
     }
     m_LastRX = m_Parent.Now();
@@ -1299,19 +1301,19 @@ namespace llarp::iwp
     co_return true;
   }
 
-  bool
+  Session::DecryptResult
   Session::DecryptMessageInPlace(Packet_t& pkt)
   {
     return DecryptMessageInPlace(pkt, m_SessionKey, time_now_ms());
   }
 
-  bool
+  Session::DecryptResult
   Session::DecryptMessageInPlace(Packet_t& pkt, llarp_time_t now)
   {
     return DecryptMessageInPlace(pkt, m_SessionKey, now);
   }
 
-  bool
+  Session::DecryptResult
   Session::DecryptMessageInPlace(Packet_t& pkt, const SharedSecret& key, llarp_time_t now)
   {
     // Command packets need version+command after the 64-byte envelope.
@@ -1319,7 +1321,7 @@ namespace llarp::iwp
     if (pkt.size() < PacketOverhead + CommandOverhead)
     {
       log::error(logcat, "packet too small from {}", m_RemoteAddr);
-      return false;
+      return DecryptResult::Failed;
     }
     const std::span<byte_t> buf(pkt);
     ShortHash H;
@@ -1327,7 +1329,7 @@ namespace llarp::iwp
     if (not CryptoManager::instance()->hmac(H.data(), curbuf, key))
     {
       log::error(logcat, "failed to caclulate keyed hash for {}", m_RemoteAddr);
-      return false;
+      return DecryptResult::Failed;
     }
     ShortHash expected{};
     std::ranges::copy(buf.first(expected.size()), expected.begin());
@@ -1342,7 +1344,7 @@ namespace llarp::iwp
           m_RemoteAddr,
           static_cast<int>(m_State.load(std::memory_order_relaxed)),
           buf.size());
-      return false;
+      return DecryptResult::Failed;
     }
     uint64_t h1 = 0;
     uint64_t h2 = 0;
@@ -1359,13 +1361,14 @@ namespace llarp::iwp
             m_Parent.PrintableName(),
             m_RemoteAddr,
             n);
-      return false;
+      return DecryptResult::Replay;
     }
     TunnelNonce N{};
     std::ranges::copy(curbuf.first(N.size()), N.begin());
     curbuf = curbuf.subspan(32);
     log::trace(logcat, "decrypt: {} bytes from {}", curbuf.size(), m_RemoteAddr);
-    return CryptoManager::instance()->xchacha20(curbuf, key, N);
+    return CryptoManager::instance()->xchacha20(curbuf, key, N) ? DecryptResult::Ok
+                                                                : DecryptResult::Failed;
   }
 
   runtime::Task<void>
@@ -1903,12 +1906,12 @@ namespace llarp::iwp
           auto& worker = m_Parent.Worker();
           const auto key = m_SessionKey;
           const auto now = m_Parent.Now();
-          const bool ok = co_await worker.invoke(linkActor, [self, &data, &key, now]() {
+          const auto res = co_await worker.invoke(linkActor, [self, &data, &key, now]() {
             return self->DecryptMessageInPlace(data, key, now);
           });
           if (not linkActor.on_actor())
             co_return false;
-          if (ok)
+          if (res == DecryptResult::Ok)
           {
             if (not co_await HandleGotIntro(std::move(data)))
               co_return false;

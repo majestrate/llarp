@@ -235,6 +235,13 @@ namespace llarp::iwp
     void
     OnMessagesVerified(std::vector<VerifiedMessage> msgs);
 
+    enum class DecryptResult : uint8_t
+    {
+      Ok,
+      Replay,
+      Failed,
+    };
+
     struct PlaintextEvent_t
     {
       uint64_t seq = 0;
@@ -399,13 +406,13 @@ namespace llarp::iwp
     void
     HandleSessionData(Packet_t pkt);
 
-    bool
+    DecryptResult
     DecryptMessageInPlace(Packet_t& pkt);
 
-    bool
+    DecryptResult
     DecryptMessageInPlace(Packet_t& pkt, const SharedSecret& key, llarp_time_t now);
 
-    bool
+    DecryptResult
     DecryptMessageInPlace(Packet_t& pkt, llarp_time_t now);
 
     runtime::Task<void>
