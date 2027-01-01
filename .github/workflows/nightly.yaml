@@ -58,7 +58,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ matrix.ref }}
           submodules: recursive
@@ -73,11 +73,11 @@ jobs:
             echo "has_ccache=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Restore ccache
         if: ${{ steps.git.outputs.has_ccache == 'true' }}
         id: ccache-restore
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: ccache-docker-debian-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
@@ -86,14 +86,14 @@ jobs:
       - name: Ensure ccache directory exists
         run: mkdir -p .ccache
       - name: Log in to the Container registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: ${{ matrix.tags }}
@@ -101,7 +101,7 @@ jobs:
             org.opencontainers.image.revision=${{ steps.git.outputs.sha }}
       - name: Assemble docker image
         id: assemble
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           build-contexts: |
@@ -112,7 +112,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
       - name: Export updated ccache
         if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           target: ccache-export
@@ -124,12 +124,12 @@ jobs:
         run: rm -rf .ccache && mv .ccache-out .ccache
       - name: Save ccache
         if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: ccache-docker-debian-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
       - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.assemble.outputs.digest }}
@@ -164,7 +164,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ matrix.ref }}
           submodules: recursive
@@ -179,11 +179,11 @@ jobs:
             echo "has_ccache=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Restore ccache
         if: ${{ steps.git.outputs.has_ccache == 'true' }}
         id: ccache-restore
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: ccache-docker-alpine-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
@@ -192,14 +192,14 @@ jobs:
       - name: Ensure ccache directory exists
         run: mkdir -p .ccache
       - name: Log in to the Container registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: |
@@ -209,7 +209,7 @@ jobs:
             org.opencontainers.image.revision=${{ steps.git.outputs.sha }}
       - name: Assemble docker image
         id: assemble
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: Dockerfile.alpine
@@ -221,7 +221,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
       - name: Export updated ccache
         if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: Dockerfile.alpine
@@ -234,12 +234,12 @@ jobs:
         run: rm -rf .ccache && mv .ccache-out .ccache
       - name: Save ccache
         if: ${{ steps.git.outputs.has_ccache == 'true' && steps.ccache-restore.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: ccache-docker-alpine-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
       - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.assemble.outputs.digest }}
@@ -271,7 +271,7 @@ jobs:
       - name: Prepare Alpine for GitHub Actions
         run: apk add --no-cache gcompat libc++ bash git tar zstd
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: dev
           submodules: recursive
@@ -283,7 +283,7 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Restore ccache
         id: ccache-restore
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: ccache-static-musl-${{ matrix.arch }}-dev-${{ steps.git.outputs.sha }}
@@ -291,7 +291,7 @@ jobs:
             ccache-static-musl-${{ matrix.arch }}-dev-
       - name: Restore static deps mirror
         id: deps-mirror
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .static-deps-mirror
           key: static-deps-tarballs-${{ hashFiles('cmake/static-deps.json') }}
@@ -363,12 +363,12 @@ jobs:
           (cd dist && sha256sum llarpd debug-symbols.tar.xz > SHA256SUMS)
       - name: Save ccache
         if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .ccache
           key: ccache-static-musl-${{ matrix.arch }}-dev-${{ steps.git.outputs.sha }}
       - name: Upload static binary artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: llarpd-linux-${{ matrix.arch }}-musl-static
           path: dist/
