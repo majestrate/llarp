@@ -122,6 +122,14 @@ jobs:
         uses: actions/deploy-pages@v4
 
   build-static-binary:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            x86_64_v3: "OFF"
+          - arch: x86_64-v3
+            x86_64_v3: "ON"
     runs-on: ubuntu-latest
     container:
       image: alpine:latest
@@ -146,10 +154,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-static-musl-${{ github.ref_name }}-${{ github.sha }}
+          key: ccache-static-musl-${{ matrix.arch }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            ccache-static-musl-${{ github.ref_name }}-
-            ccache-static-musl-
+            ccache-static-musl-${{ matrix.arch }}-${{ github.ref_name }}-
+            ccache-static-musl-${{ matrix.arch }}-
       - name: Install build dependencies
         run: |
           apk add --no-cache \
@@ -186,6 +194,7 @@ jobs:
             -DBUILD_STATIC_DEPS=ON \
             -DSTATIC_LINK=ON \
             -DNATIVE_BUILD=OFF \
+            -DWITH_X86_64_V3=${{ matrix.x86_64_v3 }} \
             -DWITH_LTO=ON \
             -DWITH_SETCAP=OFF \
             -DWITH_SYSTEMD=OFF \
@@ -213,10 +222,10 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .ccache
-          key: ccache-static-musl-${{ github.ref_name }}-${{ github.sha }}
+          key: ccache-static-musl-${{ matrix.arch }}-${{ github.ref_name }}-${{ github.sha }}
       - name: Upload static binary artifact
         uses: actions/upload-artifact@v4
         with:
-          name: llarpd-linux-x86_64-musl-static
+          name: llarpd-linux-${{ matrix.arch }}-musl-static
           path: dist/
           retention-days: 7
