@@ -1,11 +1,31 @@
+FROM scratch AS ccache
+
 FROM alpine:3.25 AS build
 
 RUN apk update && apk upgrade
 RUN apk add --no-cache libuv-dev libsodium-dev jemalloc-dev
-RUN apk add --no-cache build-base cmake git pkgconf automake libtool ninja linux-headers
+RUN apk add --no-cache build-base ccache cmake git pkgconf automake libtool ninja linux-headers
+ENV CCACHE_DIR=/ccache \
+    CCACHE_BASEDIR=/usr/local/src/llarp \
+    CCACHE_COMPILERCHECK=content \
+    CCACHE_COMPRESS=true \
+    CCACHE_COMPRESSLEVEL=6 \
+    CCACHE_MAXSIZE=1G
 WORKDIR /usr/local/src
 COPY . ./llarp
-RUN mkdir -p llarp/build && cd llarp && cmake -B build -S . -DNATIVE_BUILD=OFF -DWITH_SETCAP=OFF -DWITH_LIBCRYPT=OFF -G Ninja && ninja -C build && ninja -C build install
+RUN --mount=type=bind,from=ccache,target=/ccache-in \
+    mkdir -p /ccache \
+    && if [ -n "$(ls -A /ccache-in 2>/dev/null)" ]; then cp -a /ccache-in/. /ccache/; fi \
+    && mkdir -p llarp/build \
+    && cd llarp \
+    && ccache --zero-stats \
+    && cmake -B build -S . -DNATIVE_BUILD=OFF -DWITH_SETCAP=OFF -DWITH_LIBCRYPT=OFF -G Ninja \
+    && ninja -C build \
+    && ccache --show-stats \
+    && ninja -C build install
+
+FROM scratch AS ccache-export
+COPY --from=build /ccache /
 
 
 FROM alpine:3.25
