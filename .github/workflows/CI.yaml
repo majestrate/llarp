@@ -5,6 +5,10 @@ on:
     branches: ['release', 'stable', 'dev']
     tags: "v*"
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
@@ -12,6 +16,7 @@ env:
 jobs:
   build-docker-image:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -20,8 +25,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Update submodules
-        run: git submodule update --init --recursive
+        with:
+          submodules: recursive
+          persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
       - name: Restore ccache
@@ -94,6 +100,7 @@ jobs:
 
   build-alpine-docker-image:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -102,8 +109,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Update submodules
-        run: git submodule update --init --recursive
+        with:
+          submodules: recursive
+          persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
       - name: Restore ccache
@@ -176,14 +184,17 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
+      contents: read
       pages: write
       id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Update submodules
-        run: git submodule update --init --recursive
+        with:
+          submodules: recursive
+          persist-credentials: false
       - name: Install deps
         run: sudo apt update && sudo apt install mkdocs doxygen build-essential cmake git pkg-config automake libtool libuv1-dev libsodium-dev libcrypt-dev libsystemd-dev libgeoip-dev libjemalloc-dev
       - name: Build docs
@@ -210,6 +221,7 @@ jobs:
           - arch: x86-64-v3
             x86_64_v3: "ON"
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container:
       image: alpine:latest
     permissions:
@@ -228,6 +240,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: recursive
+          persist-credentials: false
       - name: Restore ccache
         id: ccache-restore
         uses: actions/cache/restore@v6

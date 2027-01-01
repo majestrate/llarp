@@ -15,6 +15,9 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+permissions:
+  contents: read
+
 concurrency:
   group: "nightly"
   cancel-in-progress: false
@@ -47,6 +50,7 @@ jobs:
               type=raw,value=latest-release
               type=raw,value=latest-debian-release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -58,6 +62,7 @@ jobs:
         with:
           ref: ${{ matrix.ref }}
           submodules: recursive
+          persist-credentials: false
       - name: Resolve checked-out commit
         id: git
         run: |
@@ -151,6 +156,7 @@ jobs:
               type=raw,value=latest-alpine
               type=raw,value=latest-alpine-release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -162,6 +168,7 @@ jobs:
         with:
           ref: ${{ matrix.ref }}
           submodules: recursive
+          persist-credentials: false
       - name: Resolve checked-out commit
         id: git
         run: |
@@ -248,6 +255,7 @@ jobs:
           - arch: x86-64-v3
             x86_64_v3: "ON"
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container:
       image: alpine:latest
     permissions:
@@ -267,14 +275,20 @@ jobs:
         with:
           ref: dev
           submodules: recursive
+          persist-credentials: false
+      - name: Resolve checked-out commit
+        id: git
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Restore ccache
         id: ccache-restore
         uses: actions/cache/restore@v6
         with:
           path: .ccache
-          key: ccache-static-musl-${{ matrix.arch }}-${{ inputs.ref || 'dev' }}-${{ github.sha }}
+          key: ccache-static-musl-${{ matrix.arch }}-dev-${{ steps.git.outputs.sha }}
           restore-keys: |
-            ccache-static-musl-${{ matrix.arch }}-${{ inputs.ref || 'dev' }}-
+            ccache-static-musl-${{ matrix.arch }}-dev-
       - name: Restore static deps mirror
         id: deps-mirror
         uses: actions/cache/restore@v6
@@ -352,7 +366,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: .ccache
-          key: ccache-static-musl-${{ matrix.arch }}-${{ inputs.ref || 'dev' }}-${{ github.sha }}
+          key: ccache-static-musl-${{ matrix.arch }}-dev-${{ steps.git.outputs.sha }}
       - name: Upload static binary artifact
         uses: actions/upload-artifact@v7
         with:

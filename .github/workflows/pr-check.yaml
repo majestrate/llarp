@@ -1,0 +1,176 @@
+name: PR build checks (Renovate)
+
+on:
+  pull_request:
+    branches: ['release', 'stable', 'dev']
+
+permissions:
+  contents: read
+
+jobs:
+  build-docker-image:
+    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'renovate/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-docker-debian-${{ github.base_ref }}-${{ github.sha }}
+          restore-keys: |
+            ccache-docker-debian-${{ github.base_ref }}-
+      - name: Ensure ccache directory exists
+        run: mkdir -p .ccache
+      - name: Build docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          build-contexts: |
+            ccache=.ccache
+          push: false
+
+  build-alpine-docker-image:
+    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'renovate/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-docker-alpine-${{ github.base_ref }}-${{ github.sha }}
+          restore-keys: |
+            ccache-docker-alpine-${{ github.base_ref }}-
+      - name: Ensure ccache directory exists
+        run: mkdir -p .ccache
+      - name: Build alpine docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.alpine
+          build-contexts: |
+            ccache=.ccache
+          push: false
+
+  build-static-binary:
+    if: github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'renovate/')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            x86_64_v3: "OFF"
+          - arch: x86-64-v3
+            x86_64_v3: "ON"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: alpine:latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_COMPRESS: "true"
+      CCACHE_COMPRESSLEVEL: "6"
+      CCACHE_MAXSIZE: "500M"
+    steps:
+      - name: Prepare Alpine for GitHub Actions
+        run: apk add --no-cache gcompat libc++ bash git tar zstd
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-static-musl-${{ matrix.arch }}-${{ github.base_ref }}-${{ github.sha }}
+          restore-keys: |
+            ccache-static-musl-${{ matrix.arch }}-${{ github.base_ref }}-
+      - name: Restore static deps mirror
+        id: deps-mirror
+        uses: actions/cache/restore@v6
+        with:
+          path: .static-deps-mirror
+          key: static-deps-tarballs-${{ hashFiles('cmake/static-deps.json') }}
+          restore-keys: |
+            static-deps-tarballs-
+      - name: Install build dependencies
+        run: |
+          apk add --no-cache \
+            autoconf \
+            automake \
+            binutils \
+            ccache \
+            clang \
+            cmake \
+            compiler-rt \
+            coreutils \
+            file \
+            libc++-dev \
+            libc++-static \
+            libtool \
+            linux-headers \
+            lld \
+            llvm \
+            llvm-libunwind-static \
+            make \
+            musl-dev \
+            perl \
+            pkgconf \
+            xz
+      - name: Build static musl binary
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive 'git config --global --add safe.directory "$toplevel/$sm_path"'
+          ccache --zero-stats
+          LOCAL_MIRROR_ARG=""
+          if [ -d "$GITHUB_WORKSPACE/.static-deps-mirror" ]; then
+            LOCAL_MIRROR_ARG="-DLOCAL_MIRROR=file://${GITHUB_WORKSPACE}/.static-deps-mirror"
+          fi
+          cmake -B build -S . \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DBUILD_STATIC_DEPS=ON \
+            ${LOCAL_MIRROR_ARG:+"$LOCAL_MIRROR_ARG"} \
+            -DSTATIC_LINK=ON \
+            -DNATIVE_BUILD=OFF \
+            -DWITH_X86_64_V3=${{ matrix.x86_64_v3 }} \
+            -DWITH_LTO=ON \
+            -DWITH_SETCAP=OFF \
+            -DWITH_SYSTEMD=OFF \
+            -DWITH_TESTS=OFF \
+            -DSTRIP_SYMBOLS=ON
+          cmake --build build --parallel "$(nproc)"
+          ccache --show-stats
+          file build/daemon/llarpd
+          if readelf -d build/daemon/llarpd | grep -q "NEEDED"; then
+            echo "Error: llarpd has dynamic library dependencies" >&2
+            readelf -d build/daemon/llarpd >&2
+            exit 1
+          fi
+          if ! strings build/daemon/llarpd | grep -q "MUSL_LOCPATH"; then
+            echo "Error: llarpd is not linked against musl libc" >&2
+            exit 1
+          fi
+          ./build/daemon/llarpd --help >/dev/null
