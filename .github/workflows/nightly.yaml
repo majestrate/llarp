@@ -123,9 +123,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - arch: x86-64
             x86_64_v3: "OFF"
-          - arch: x86_64-v3
+          - arch: x86-64-v3
             x86_64_v3: "ON"
     runs-on: ubuntu-latest
     container:
