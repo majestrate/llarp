@@ -129,7 +129,13 @@ namespace llarp::uv
     close_tracked_handles();
 
     void
+    prune_expired_handles();
+
+    void
     close_loop_handles();
+
+    void
+    shutdown_loop_impl();
 
     static constexpr uint32_t WakeupClosingBit = 1u << 31u;
     std::atomic<uint32_t> m_WakeupState{0};

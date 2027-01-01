@@ -577,6 +577,8 @@ namespace llarp::uv
    public:
     TCPAcceptorImpl(Loop& loop, TCPConnectionPool& pool) : TCPAcceptor{pool}
     {
+      if (not loop.raw())
+        throw std::runtime_error{"TCPAcceptor() libuv loop is closed"};
       auto handle = std::make_unique<uv_tcp_t>();
       if (auto err = ::uv_tcp_init(loop.raw(), handle.get()); err != 0)
         throw std::runtime_error{fmt::format("TCPAcceptor() uv_tcp_init(): {}", uv_strerror(err))};
@@ -702,6 +704,11 @@ namespace llarp::uv
     MakeConnectionImpl(std::optional<SockAddr> local, int& out_err)
     {
       out_err = 0;
+      if (not m_Loop.raw())
+      {
+        out_err = UV_EINVAL;
+        return nullptr;
+      }
       auto conn = std::make_shared<TCPConnectionImpl>(m_Loop.raw(), *this);
       if (local)
       {
@@ -901,6 +908,8 @@ namespace llarp::uv
    public:
     explicit UVWakeup(Loop& loop) : m_Loop{loop}
     {
+      if (not loop.raw())
+        throw std::runtime_error{"uv_async_init failed: libuv loop is closed"};
       auto box = std::make_shared<AsyncBox>();
       if (auto err = ::uv_async_init(loop.raw(), &box->handle, &OnAsyncCb); err != 0)
         throw std::runtime_error{fmt::format("uv_async_init failed: {}", ::uv_strerror(err))};
@@ -919,6 +928,7 @@ namespace llarp::uv
     OnHandleClosed()
     {
       m_Stopped.store(true, std::memory_order_seq_cst);
+      m_SendState.fetch_or(ClosingBit, std::memory_order_acq_rel);
       async.store(nullptr, std::memory_order_release);
       (void)try_resume_waiter(false);
     }
@@ -1106,6 +1116,8 @@ namespace llarp::uv
    public:
     explicit UVRepeater(Loop& loop) : m_Loop{loop}
     {
+      if (not loop.raw())
+        throw std::runtime_error{"uv_timer_init failed: libuv loop is closed"};
       auto box = std::make_shared<TimerBox>();
       if (auto err = ::uv_timer_init(loop.raw(), &box->handle); err != 0)
         throw std::runtime_error{fmt::format("uv_timer_init failed: {}", ::uv_strerror(err))};
@@ -1136,7 +1148,7 @@ namespace llarp::uv
       const auto ms = static_cast<uint64_t>(std::max<llarp_time_t::rep>(0, every.count()));
       if (m_Loop.inEventLoop())
       {
-        if (auto h = timer.load(std::memory_order_acquire))
+        if (auto h = timer.load(std::memory_order_acquire); h and not h->closing)
           ::uv_timer_start(&h->handle, &OnTimerCb, ms, ms);
         return;
       }
@@ -1152,7 +1164,7 @@ namespace llarp::uv
             {
               if (self->m_Stopped.load(std::memory_order_seq_cst))
                 co_return;
-              if (auto h = self->timer.load(std::memory_order_acquire))
+              if (auto h = self->timer.load(std::memory_order_acquire); h and not h->closing)
                 ::uv_timer_start(&h->handle, &OnTimerCb, interval_ms, interval_ms);
             }
           }(m_Loop, std::move(weak), ms));
@@ -1819,7 +1831,7 @@ namespace llarp::uv
   void
   Loop::io_cycle_complete()
   {
-    std::erase_if(m_tickers, [](const auto& w) { return w.expired(); });
+    prune_expired_handles();
     for (auto& weak : m_tickers)
     {
       if (auto t = weak.lock())
@@ -1889,24 +1901,13 @@ namespace llarp::uv
     check_handle->data = this;
     if (auto err = ::uv_check_init(m_Impl.get(), check_handle.get()); err != 0)
     {
-      close_loop_handles();
-      while (::uv_loop_alive(m_Impl.get()))
-        ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
-      ::uv_loop_close(m_Impl.get());
-      m_WakeUp.reset();
-      m_Impl.reset();
+      shutdown_loop_impl();
       throw std::runtime_error{fmt::format("Failed to create libuv check: {}", ::uv_strerror(err))};
     }
     m_Check = std::move(check_handle);
     if (auto err = ::uv_check_start(m_Check.get(), &Loop::OnCheck); err != 0)
     {
-      close_loop_handles();
-      while (::uv_loop_alive(m_Impl.get()))
-        ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
-      ::uv_loop_close(m_Impl.get());
-      m_Check.reset();
-      m_WakeUp.reset();
-      m_Impl.reset();
+      shutdown_loop_impl();
       throw std::runtime_error{fmt::format("Failed to start libuv check: {}", ::uv_strerror(err))};
     }
 
@@ -1957,16 +1958,7 @@ namespace llarp::uv
     while ((m_WakeupState.load(std::memory_order_acquire) & ~WakeupClosingBit) != 0)
       std::this_thread::yield();
 
-    if (m_Impl)
-    {
-      close_loop_handles();
-      while (::uv_loop_alive(m_Impl.get()))
-        ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
-      ::uv_loop_close(m_Impl.get());
-      m_Check.reset();
-      m_WakeUp.reset();
-      m_Impl.reset();
-    }
+    shutdown_loop_impl();
     log::info(logcat, "we have stopped");
   }
 
@@ -2166,13 +2158,7 @@ namespace llarp::uv
     if (m_Impl)
     {
       close_tracked_handles();
-      close_loop_handles();
-      while (::uv_loop_alive(m_Impl.get()))
-        ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
-      ::uv_loop_close(m_Impl.get());
-      m_Check.reset();
-      m_WakeUp.reset();
-      m_Impl.reset();
+      shutdown_loop_impl();
     }
   }
 
@@ -2183,8 +2169,20 @@ namespace llarp::uv
   }
 
   void
+  Loop::prune_expired_handles()
+  {
+    std::erase_if(m_UDPHandles, [](const auto& w) { return w.expired(); });
+    std::erase_if(m_Wakers, [](const auto& w) { return w.expired(); });
+    std::erase_if(m_Repeaters, [](const auto& w) { return w.expired(); });
+    std::erase_if(m_Pollers, [](const auto& w) { return w.expired(); });
+    std::erase_if(m_tickers, [](const auto& w) { return w.expired(); });
+  }
+
+  void
   Loop::close_tracked_handles()
   {
+    if (m_ConnectionPool)
+      m_ConnectionPool->CloseAll();
     for (auto& weak : m_UDPHandles)
     {
       if (auto udp = weak.lock())
@@ -2248,6 +2246,32 @@ namespace llarp::uv
           },
           nullptr);
     }
+  }
+
+  void
+  Loop::shutdown_loop_impl()
+  {
+    if (not m_Impl)
+      return;
+    close_loop_handles();
+    auto has_closing_handles = [](::uv_loop_t* loop) {
+      bool closing = false;
+      ::uv_walk(
+          loop,
+          [](::uv_handle_t* h, void* arg) {
+            if (::uv_is_closing(h))
+              *static_cast<bool*>(arg) = true;
+          },
+          &closing);
+      return closing;
+    };
+    while (has_closing_handles(m_Impl.get()))
+      ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
+    if (auto err = ::uv_loop_close(m_Impl.get()); err != 0)
+      log::warning(logcat, "uv_loop_close() returned: {}", ::uv_strerror(err));
+    m_Check.reset();
+    m_WakeUp.reset();
+    m_Impl.reset();
   }
 
   void
@@ -2759,6 +2783,8 @@ namespace llarp::uv
    public:
     Poller(Loop& loop, int fd) : m_Loop{loop}
     {
+      if (not loop.raw())
+        throw std::runtime_error{"uv_poll_init failed: libuv loop is closed"};
       auto box = std::make_shared<PollBox>();
       if (auto err = ::uv_poll_init(loop.raw(), &box->handle, fd); err != 0)
         throw std::runtime_error{fmt::format("uv_poll_init failed: {}", ::uv_strerror(err))};
