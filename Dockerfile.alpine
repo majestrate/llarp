@@ -1,6 +1,6 @@
 FROM scratch AS ccache
 
-FROM alpine:3.25 AS build
+FROM alpine:latest AS build
 
 RUN apk update && apk upgrade
 RUN apk add --no-cache libuv-dev libsodium-dev jemalloc-dev
@@ -28,7 +28,7 @@ FROM scratch AS ccache-export
 COPY --from=build /ccache /
 
 
-FROM alpine:3.25
+FROM alpine:latest
 
 RUN apk update && apk upgrade
 RUN apk add --no-cache bash libuv libsodium jemalloc libstdc++
