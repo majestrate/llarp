@@ -1,5 +1,10 @@
 # LLARP
 
+[![CI (dev)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml/badge.svg?branch=dev)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Adev)
+[![CI (stable)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml/badge.svg?branch=stable)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Astable)
+[![CI (release)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml/badge.svg?branch=release)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Arelease)
+[![Nightly builds](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml/badge.svg)](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
+
 The stakeless open-net implementation of LLARP (low latency anonymous routing protocol), a layer 3 onion routing protocol.
 
 ![nist-free-cryptography](./contrib/llarp-cryptography-branding.svg)
