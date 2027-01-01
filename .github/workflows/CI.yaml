@@ -2,7 +2,7 @@ name: Run CI pipeline.
 
 on:
   push:
-    branches: ['release', 'dev']
+    branches: ['release', 'stable', 'dev']
     tags: "v*"
 env:
   REGISTRY: ghcr.io
