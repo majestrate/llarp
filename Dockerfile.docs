@@ -1,0 +1,19 @@
+FROM debian:stable-slim
+
+RUN apt-get update -q \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -q -y --no-install-recommends \
+        ca-certificates \
+        cmake \
+        doxygen \
+        fonts-font-awesome \
+        fonts-lato \
+        git \
+        make \
+        mkdocs \
+    && mkdir -p /usr/lib/python3/dist-packages/mkdocs/themes/readthedocs/fonts \
+    && cp -L /usr/share/sphinx_rtd_theme/static/fonts/* \
+        /usr/lib/python3/dist-packages/mkdocs/themes/readthedocs/fonts/ \
+    && git config --system --add safe.directory '*' \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work

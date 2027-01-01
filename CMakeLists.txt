@@ -6,34 +6,39 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_OSX_DEPLOYMENT_TARGET 10.15 CACHE STRING "macOS deployment target (Apple clang only)")
 
 option(BUILD_DAEMON "build daemon and associated utils" ON)
+option(DOCS_ONLY "configure documentation targets only (no compiler or C++ deps)" OFF)
 
 
-set(LANGS C CXX)
+if(DOCS_ONLY)
+  set(LANGS NONE)
+else()
+  set(LANGS C CXX)
 
-find_program(CCACHE_PROGRAM ccache)
-if(CCACHE_PROGRAM)
-  foreach(lang ${LANGS})
-    if(NOT DEFINED CMAKE_${lang}_COMPILER_LAUNCHER AND NOT CMAKE_${lang}_COMPILER MATCHES ".*/ccache")
-      message(STATUS "Enabling ccache for ${lang}")
-      set(CMAKE_${lang}_COMPILER_LAUNCHER ${CCACHE_PROGRAM} CACHE STRING "")
+  find_program(CCACHE_PROGRAM ccache)
+  if(CCACHE_PROGRAM)
+    foreach(lang ${LANGS})
+      if(NOT DEFINED CMAKE_${lang}_COMPILER_LAUNCHER AND NOT CMAKE_${lang}_COMPILER MATCHES ".*/ccache")
+        message(STATUS "Enabling ccache for ${lang}")
+        set(CMAKE_${lang}_COMPILER_LAUNCHER ${CCACHE_PROGRAM} CACHE STRING "")
+      endif()
+    endforeach()
+  endif()
+
+  # Applied before project() so compiler and LTO checks do not link libgcc.
+  # check_ipo_supported only forwards CMAKE_<LANG>_FLAGS, not linker flag variables,
+  # so we temporarily include the linker flags in CMAKE_<LANG>_FLAGS until after
+  # enable_lto.cmake runs to avoid -Wunused-command-line-argument during builds.
+  if(STATIC_LINK AND NOT ANDROID AND NOT CMAKE_HOST_APPLE)
+    if(CMAKE_C_COMPILER MATCHES "[Cc]lang" OR CMAKE_CXX_COMPILER MATCHES "[Cc]lang")
+      set(_llarp_clang_rt_flags "-fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind")
+      set(_llarp_restore_clang_flags ON)
+      set(_llarp_saved_c_flags "${CMAKE_C_FLAGS}")
+      set(_llarp_saved_cxx_flags "${CMAKE_CXX_FLAGS} -stdlib=libc++")
+      string(APPEND CMAKE_C_FLAGS " ${_llarp_clang_rt_flags}")
+      string(APPEND CMAKE_CXX_FLAGS " -stdlib=libc++ ${_llarp_clang_rt_flags} -lc++abi")
+      string(APPEND CMAKE_EXE_LINKER_FLAGS " ${_llarp_clang_rt_flags} -lc++abi")
+      unset(_llarp_clang_rt_flags)
     endif()
-  endforeach()
-endif()
-
-# Applied before project() so compiler and LTO checks do not link libgcc.
-# check_ipo_supported only forwards CMAKE_<LANG>_FLAGS, not linker flag variables,
-# so we temporarily include the linker flags in CMAKE_<LANG>_FLAGS until after
-# enable_lto.cmake runs to avoid -Wunused-command-line-argument during builds.
-if(STATIC_LINK AND NOT ANDROID AND NOT CMAKE_HOST_APPLE)
-  if(CMAKE_C_COMPILER MATCHES "[Cc]lang" OR CMAKE_CXX_COMPILER MATCHES "[Cc]lang")
-    set(_llarp_clang_rt_flags "-fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind")
-    set(_llarp_restore_clang_flags ON)
-    set(_llarp_saved_c_flags "${CMAKE_C_FLAGS}")
-    set(_llarp_saved_cxx_flags "${CMAKE_CXX_FLAGS} -stdlib=libc++")
-    string(APPEND CMAKE_C_FLAGS " ${_llarp_clang_rt_flags}")
-    string(APPEND CMAKE_CXX_FLAGS " -stdlib=libc++ ${_llarp_clang_rt_flags} -lc++abi")
-    string(APPEND CMAKE_EXE_LINKER_FLAGS " ${_llarp_clang_rt_flags} -lc++abi")
-    unset(_llarp_clang_rt_flags)
   endif()
 endif()
 
@@ -46,6 +51,27 @@ project(llarp
 set(RELEASE_MOTTO "Stored in the balls" CACHE STRING "Release motto")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
+
+if(DOCS_ONLY)
+  set(LLARP_VERSION "${llarp_VERSION}")
+  set(GIT_VERSION "nogit")
+  find_package(Git QUIET)
+  if(Git_FOUND)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      OUTPUT_VARIABLE _git_rev
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE _git_rc
+      ERROR_QUIET)
+    if(_git_rc EQUAL 0 AND _git_rev)
+      set(GIT_VERSION "${_git_rev}")
+    endif()
+  endif()
+  file(GLOB_RECURSE DOCS_SRC "${CMAKE_CURRENT_SOURCE_DIR}/llarp/*.hpp")
+  add_subdirectory(docs)
+  return()
+endif()
 
 set(DEFAULT_IOURING OFF)
 
