@@ -39,8 +39,8 @@ namespace llarp::net
     {
       return *port == *maybe;
     }
-    // we can't tell what the port is but the protocol matches and that's good enough
-    return true;
+    // A port rule cannot match a truncated or non-port L4 header.
+    return false;
   }
 
   bool

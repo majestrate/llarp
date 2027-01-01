@@ -3,6 +3,7 @@
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/net/ip_range.hpp>
 #include <llarp/net/net.hpp>
+#include <llarp/net/traffic_policy.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/encoding/hex.hpp>
@@ -364,6 +365,32 @@ TEST_CASE("IPPacket bounds and memory safety", "[net][ip_packet]")
     badVer[1] = 0x03;
     CHECK(llarp::net::ExtractPacketECN(badVer) == 0);
   }
+}
+
+TEST_CASE("TrafficPolicy matches IPv6 protocol and rejects truncated ports", "[net][policy]")
+{
+  llarp::net::TrafficPolicy policy;
+  policy.protocols.emplace("udp/53");
+
+  std::array<byte_t, 48> v6{};
+  v6[0] = 0x60;
+  v6[6] = static_cast<byte_t>(llarp::net::IPProtocol::UDP);
+  v6[9] = 0xff;  // would be IPv4 protocol offset; must not be used for IPv6
+  v6[40] = 0x12;
+  v6[41] = 0x34;
+  v6[42] = 0x00;
+  v6[43] = 0x35;  // dst port 53
+  llarp::net::IPPacket v6pkt{std::span<const byte_t>{v6}};
+  REQUIRE(v6pkt.IsV6());
+  CHECK(policy.AllowsTraffic(v6pkt));
+
+  std::array<byte_t, 42> truncated{};
+  truncated[0] = 0x60;
+  truncated[6] = static_cast<byte_t>(llarp::net::IPProtocol::UDP);
+  llarp::net::IPPacket shortpkt{std::span<const byte_t>{truncated}};
+  REQUIRE(shortpkt.IsV6());
+  CHECK_FALSE(shortpkt.DstPort().has_value());
+  CHECK_FALSE(policy.AllowsTraffic(shortpkt));
 }
 
 TEST_CASE("EventLoop UDPHandle lifecycle does not throw or deadlock", "[ev]")
