@@ -34,22 +34,12 @@ namespace llarp::net
     }
   }  // namespace detail
 
-  inline ipv6addr_t
-  ExpandV4(ipv4addr_t x)
-  {
-    return ToNet(detail::ExpandV4(ToHost(x)));
-  }
+  ipv6addr_t
+  ExpandV4(ipv4addr_t x);
 
-  inline ipv6addr_t
-  ExpandV4Lan(ipv4addr_t x)
-  {
-    return ToNet(detail::ExpandV4Lan(ToHost(x)));
-  }
+  ipv6addr_t
+  ExpandV4Lan(ipv4addr_t x);
 
-  inline ipv4addr_t
-  TruncateV6(ipv6addr_t x)
-  {
-    return ToNet(detail::TruncateV6(ToHost(x)));
-  }
-
+  ipv4addr_t
+  TruncateV6(ipv6addr_t x);
 }  // namespace llarp::net
