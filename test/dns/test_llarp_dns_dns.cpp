@@ -970,3 +970,66 @@ TEST_CASE("DNS DecodePTR preserves nibble order for asymmetric IPv6 PTR addresse
   CHECK_FALSE(llarp::dns::DecodePTR(
       "z.2.1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa."));
 }
+
+TEST_CASE("DNS SRVData fromString, IsValid, and tuple round-trip", "[dns][srv]")
+{
+  llarp::dns::SRVData srv{};
+
+  // Valid SRV with .loki target
+  REQUIRE(srv.fromString("_http._tcp 10 20 8080 example.loki"));
+  CHECK(srv.service_proto == "_http._tcp");
+  CHECK(srv.priority == 10);
+  CHECK(srv.weight == 20);
+  CHECK(srv.port == 8080);
+  CHECK(srv.target == "example.loki");
+  CHECK(srv.IsValid());
+
+  const auto roundtrip = llarp::dns::SRVData::fromTuple(srv.toTuple());
+  CHECK(roundtrip == srv);
+  CHECK(std::hash<llarp::dns::SRVData>{}(roundtrip) == std::hash<llarp::dns::SRVData>{}(srv));
+
+  // Valid SRV with empty target (refers to query name)
+  llarp::dns::SRVData empty_target{};
+  REQUIRE(empty_target.fromString("_xmpp._tcp 5 0 5222"));
+  CHECK(empty_target.target.empty());
+  CHECK(empty_target.IsValid());
+
+  // Valid SRV with "." target (authoritative no-service)
+  llarp::dns::SRVData dot_target{};
+  REQUIRE(dot_target.fromString("_xmpp._tcp 0 0 0 ."));
+  CHECK(dot_target.target == ".");
+  CHECK(dot_target.IsValid());
+
+  // Invalid targets: non-.loki/.snode domain, trailing dot, oversized target, missing fields
+  llarp::dns::SRVData bad{};
+  CHECK_FALSE(bad.fromString("_http._tcp 10 20 80 example.com"));
+  CHECK_FALSE(bad.fromString("_http._tcp 10 20 80 example.loki."));
+  CHECK_FALSE(bad.fromString("_http._tcp 10 20"));
+  CHECK_FALSE(bad.fromString("_http._tcp notanumber 20 80"));
+
+  llarp::dns::SRVData huge{};
+  huge.service_proto = "_http._tcp";
+  huge.target = std::string(llarp::dns::SRVData::TARGET_MAX_SIZE + 5, 'a') + ".loki";
+  CHECK_FALSE(huge.IsValid());
+}
+
+TEST_CASE("DNS MaybeParseDNSMessage rejects compression pointer loops and OOB pointers", "[dns]")
+{
+  // 12-byte DNS header with QDCOUNT=1 followed by a self-referencing pointer 0xC0 0x0C.
+  std::array<byte_t, 18> self_loop{};
+  self_loop[0] = 0x12;
+  self_loop[1] = 0x34;
+  self_loop[5] = 0x01;  // qd_count = 1
+  self_loop[12] = 0xC0;
+  self_loop[13] = 0x0C;  // points to offset 12 (itself!)
+  self_loop[14] = 0x00;
+  self_loop[15] = 0x01;  // QTYPE A
+  self_loop[16] = 0x00;
+  self_loop[17] = 0x01;  // QCLASS IN
+  CHECK_FALSE(llarp::dns::MaybeParseDNSMessage(self_loop).has_value());
+
+  // Out-of-bounds compression pointer 0xC0 0xFF.
+  std::array<byte_t, 18> oob_ptr = self_loop;
+  oob_ptr[13] = 0xFF;
+  CHECK_FALSE(llarp::dns::MaybeParseDNSMessage(oob_ptr).has_value());
+}

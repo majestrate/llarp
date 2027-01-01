@@ -5,9 +5,12 @@
 #include <llarp/bootstrap.hpp>
 #include <llarp/router_contact.hpp>
 #include <llarp/serialize.hpp>
+#include <llarp/net/ip.hpp>
 #include <llarp/net/net_int.hpp>
 #include <llarp/net/sock_addr.hpp>
 #include <llarp/util/time.hpp>
+
+#include <fstream>
 
 namespace
 {
@@ -199,6 +202,115 @@ namespace llarp
     rc.Clear();
     REQUIRE(rc.signed_bt_dict.empty());
     REQUIRE(rc.FromOurNetwork());
+  }
+
+  TEST_CASE("BootstrapList AddFromFile loads valid files and rejects missing or corrupt files",
+            "[RC][Bootstrap]")
+  {
+    const auto tmp_dir = fs::temp_directory_path()
+        / ("llarp-bootstrap-test-" + std::to_string(time_now_ms().count()));
+    fs::create_directories(tmp_dir);
+    struct Cleanup
+    {
+      fs::path p;
+      ~Cleanup()
+      {
+        std::error_code ec;
+        fs::remove_all(p, ec);
+      }
+    } cleanup{tmp_dir};
+
+    RouterContact rc;
+    SecretKey sign;
+    SecretKey encr;
+    cmanager.instance()->identity_keygen(sign);
+    cmanager.instance()->encryption_keygen(encr);
+    rc.enckey = encr.toPublic();
+    rc.pubkey = sign.toPublic();
+    REQUIRE(rc.Sign(sign));
+
+    BootstrapList orig;
+    orig.insert(rc);
+
+    std::array<byte_t, 4096> raw{};
+    auto buf = std::span<byte_t>{raw};
+    serialize::Encode(buf, orig);
+    const auto encoded = span_consumed(std::span<byte_t>{raw}, buf);
+
+    const auto valid_path = tmp_dir / "bootstrap.signed";
+    {
+      std::ofstream out{valid_path, std::ios::binary};
+      out.write(
+          reinterpret_cast<const char*>(encoded.data()),
+          static_cast<std::streamsize>(encoded.size()));
+    }
+
+    BootstrapList loaded;
+    REQUIRE_NOTHROW(loaded.AddFromFile(valid_path));
+    CHECK(loaded.size() == 1);
+    CHECK(loaded.count(rc) == 1);
+
+    const auto corrupt_path = tmp_dir / "corrupt.signed";
+    {
+      std::ofstream out{corrupt_path, std::ios::binary};
+      out << "d1:k3:bad";
+    }
+    BootstrapList bad_loaded;
+    CHECK_THROWS(bad_loaded.AddFromFile(corrupt_path));
+    CHECK_THROWS(bad_loaded.AddFromFile(tmp_dir / "does-not-exist.signed"));
+
+    const auto fallbacks = load_bootstrap_fallbacks();
+    CHECK(fallbacks.count("lokinet") == 1);
+    CHECK(fallbacks.count("testnet") == 1);
+  }
+
+  TEST_CASE("RouterContact expiry, OtherIsNewer, IsPublicRouter, and Verify tamper checks",
+            "[RC][RouterContact]")
+  {
+    RouterContact rc;
+    SecretKey sign;
+    SecretKey encr;
+    cmanager.instance()->identity_keygen(sign);
+    cmanager.instance()->encryption_keygen(encr);
+    rc.enckey = encr.toPublic();
+    rc.pubkey = sign.toPublic();
+    REQUIRE(rc.Sign(sign));
+
+    // Without public AddressInfo, IsPublicRouter is false.
+    CHECK_FALSE(rc.IsPublicRouter());
+
+    AddressInfo ai;
+    ai.pubkey = encr.toPublic();
+    ai.ip = SockAddr{1, 2, 3, 4, huint16_t{1090}}.getIPv6();
+    ai.port = 1090;
+    ai.dialect = "iwp";
+    rc.addrs.push_back(ai);
+    rc.routerVersion = RouterVersion{VERSION, constants::proto_version};
+    REQUIRE(rc.Sign(sign));
+    CHECK(rc.IsPublicRouter());
+
+    const auto now = rc.last_updated;
+    CHECK(rc.Verify(now));
+    CHECK_FALSE(rc.IsExpired(now));
+    CHECK(rc.IsExpired(now + RouterContact::Lifetime * 10));
+    CHECK(rc.TimeUntilExpires(now) > 0s);
+    CHECK(rc.TimeUntilExpires(now + RouterContact::Lifetime + 1s) == 0s);
+
+    // OtherIsNewer compares last_updated timestamps.
+    RouterContact newer = rc;
+    newer.last_updated = rc.last_updated + 10s;
+    CHECK(rc.OtherIsNewer(newer));
+    CHECK_FALSE(newer.OtherIsNewer(rc));
+
+    // Wrong NetID fails Verify.
+    RouterContact wrong_net = rc;
+    wrong_net.netID = NetID(reinterpret_cast<const byte_t*>("wrongnet"));
+    CHECK_FALSE(wrong_net.Verify(now));
+
+    // Tampering with signed AddressInfo port invalidates signature.
+    RouterContact tampered = rc;
+    tampered.addrs[0].port = 1091;
+    CHECK_FALSE(tampered.Verify(now));
   }
 
 }  // namespace llarp

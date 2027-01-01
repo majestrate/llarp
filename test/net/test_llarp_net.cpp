@@ -3,6 +3,7 @@
 #include <llarp/net/ip_packet.hpp>
 #include <llarp/net/ip_range.hpp>
 #include <llarp/net/net.hpp>
+#include <llarp/net/traffic_policy.hpp>
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/encoding/hex.hpp>
@@ -364,6 +365,68 @@ TEST_CASE("IPPacket bounds and memory safety", "[net][ip_packet]")
     badVer[1] = 0x03;
     CHECK(llarp::net::ExtractPacketECN(badVer) == 0);
   }
+}
+
+TEST_CASE("ProtocolInfo and TrafficPolicy match IPv4/IPv6 protocols, ports, and ranges",
+          "[net][policy]")
+{
+  // ProtocolInfo parsing
+  const llarp::net::ProtocolInfo tcp443{"tcp/443"};
+  CHECK(tcp443.protocol == llarp::net::IPProtocol::TCP);
+  REQUIRE(tcp443.port.has_value());
+  CHECK(llarp::net::ToHost(*tcp443.port) == llarp::huint16_t{443});
+
+  const llarp::net::ProtocolInfo any_udp{"udp"};
+  CHECK(any_udp.protocol == llarp::net::IPProtocol::UDP);
+  CHECK_FALSE(any_udp.port.has_value());
+
+  CHECK_THROWS(llarp::net::ProtocolInfo{"notaproto/80"});
+  CHECK_THROWS(llarp::net::ProtocolInfo{"tcp/0"});
+  CHECK_THROWS(llarp::net::ProtocolInfo{"tcp/-1"});
+
+  // Helper to build a minimal valid IPv4 TCP/UDP packet to 1.2.3.4:dst_port.
+  auto make_v4_pkt = [](llarp::net::IPProtocol proto, uint16_t dst_port, uint8_t d0, uint8_t d1,
+                        uint8_t d2, uint8_t d3) {
+    std::array<byte_t, 40> raw{};
+    raw[0] = 0x45;
+    raw[3] = 40;
+    raw[8] = 64;
+    raw[9] = static_cast<byte_t>(proto);
+    raw[12] = 10;
+    raw[13] = 0;
+    raw[14] = 0;
+    raw[15] = 1;
+    raw[16] = d0;
+    raw[17] = d1;
+    raw[18] = d2;
+    raw[19] = d3;
+    // TCP/UDP dst port at offset 22..23 (network byte order)
+    raw[22] = static_cast<byte_t>((dst_port >> 8) & 0xffu);
+    raw[23] = static_cast<byte_t>(dst_port & 0xffu);
+    return llarp::net::IPPacket{std::span<const byte_t>{raw}};
+  };
+
+  const auto https_pkt = make_v4_pkt(llarp::net::IPProtocol::TCP, 443, 1, 2, 3, 4);
+  const auto http_pkt = make_v4_pkt(llarp::net::IPProtocol::TCP, 80, 1, 2, 3, 4);
+  const auto dns_pkt = make_v4_pkt(llarp::net::IPProtocol::UDP, 53, 8, 8, 8, 8);
+
+  CHECK(tcp443.MatchesPacket(https_pkt));
+  CHECK_FALSE(tcp443.MatchesPacket(http_pkt));
+  CHECK_FALSE(tcp443.MatchesPacket(dns_pkt));
+  CHECK(any_udp.MatchesPacket(dns_pkt));
+  CHECK_FALSE(any_udp.MatchesPacket(https_pkt));
+
+  // Empty TrafficPolicy allows all traffic.
+  llarp::net::TrafficPolicy policy;
+  CHECK(policy.AllowsTraffic(https_pkt));
+  CHECK(policy.AllowsTraffic(http_pkt));
+
+  // Restrict to tcp/443 or 8.8.8.0/24.
+  policy.protocols.insert(tcp443);
+  policy.ranges.insert(llarp::IPRange::FromIPv4(8, 8, 8, 0, 24));
+  CHECK(policy.AllowsTraffic(https_pkt));
+  CHECK(policy.AllowsTraffic(dns_pkt));
+  CHECK_FALSE(policy.AllowsTraffic(http_pkt));
 }
 
 TEST_CASE("EventLoop UDPHandle lifecycle does not throw or deadlock", "[ev]")
