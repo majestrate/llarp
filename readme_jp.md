@@ -29,7 +29,7 @@
 本プログラムはフリーソフトウェアです。Free Software Foundation が公開する GNU General Public License の第 3 版、または（あなたの選択による）それ以降の任意のバージョンの条件の下で、再配布および／または改変することができます。
 
 ```
-Copyright © 2018-2026 Jeff Becker
+Copyright © 2018-2027 Jeff Becker
 Copyright © 2018-2023 The Oxen Project
 Copyright © 2018-2020 Rick V. (Historical Windows NT port and portions)
 ```

@@ -29,7 +29,7 @@ La documentación del repositorio está en [`docs/es/`](docs/es/readme.md):
 Este programa es software libre: usted puede redistribuirlo y/o modificarlo bajo los términos de la Licencia Pública General de GNU publicada por la Free Software Foundation, ya sea la versión 3 de la Licencia o (a su elección) cualquier versión posterior.
 
 ```
-Copyright © 2018-2026 Jeff Becker
+Copyright © 2018-2027 Jeff Becker
 Copyright © 2018-2023 The Oxen Project
 Copyright © 2018-2020 Rick V. (Historical Windows NT port and portions)
 ```
