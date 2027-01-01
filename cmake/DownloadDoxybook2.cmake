@@ -21,9 +21,7 @@ string(JSON _doxybook2_hash_digest GET "${_doxybook2_deps_json}" "doxybook2" "ha
 if(NOT DOXYBOOK2_ZIP_URL)
   set(DOXYBOOK2_ZIP_URL "${_doxybook2_mirror}/${_doxybook2_src}")
 endif()
-if(NOT DOXYBOOK2_ZIP_HASH_OPTS)
-  set(DOXYBOOK2_ZIP_HASH_OPTS EXPECTED_HASH "${_doxybook2_hash_type}=${_doxybook2_hash_digest}")
-endif()
+set(DOXYBOOK2_ZIP_HASH_OPTS EXPECTED_HASH "${_doxybook2_hash_type}=${_doxybook2_hash_digest}")
 
 set(_doxybook2_local_path "")
 if(LOCAL_MIRROR)
