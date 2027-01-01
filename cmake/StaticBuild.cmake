@@ -32,8 +32,9 @@ function(load_static_dep dep_key)
   endforeach()
   set(${prefix}_MIRROR "${_mirrors}" CACHE STRING "${dep_key} mirror(s)")
 
-  string(JSON _hash GET "${_static_deps_json}" "${dep_key}" "hash")
-  set(${prefix}_HASH "${_hash}" CACHE STRING "${dep_key} source hash")
+  string(JSON _hash_type GET "${_static_deps_json}" "${dep_key}" "hash_type")
+  string(JSON _hash_digest GET "${_static_deps_json}" "${dep_key}" "hash_digest")
+  set(${prefix}_HASH "${_hash_type}=${_hash_digest}" CACHE STRING "${dep_key} source hash")
 endfunction()
 
 load_static_dep(sodium)

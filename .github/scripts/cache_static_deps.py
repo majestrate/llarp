@@ -9,7 +9,12 @@ import sys
 import urllib.request
 
 
+ALLOWED_HASH_ALGOS = {"sha256", "sha512"}
+
+
 def verify_hash(path: str, algo: str, expected: str) -> str:
+    if algo not in ALLOWED_HASH_ALGOS:
+        raise ValueError(f"unsupported hash algorithm {algo!r}; expected one of {sorted(ALLOWED_HASH_ALGOS)}")
     h = hashlib.new(algo)
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(65536), b""):
@@ -34,14 +39,20 @@ def main() -> int:
     for _name, spec in sorted(deps.items()):
         version = spec["version"]
         source = spec["source"].replace("${version}", version)
+        if not source or source in {".", ".."} or os.path.basename(source) != source:
+            raise ValueError(f"invalid source filename: {source!r}")
         mirrors = [m.replace("${version}", version) for m in spec["mirrors"]]
-        algo, expected = spec["hash"].split("=", 1)
-        algo = algo.lower()
+        algo = spec["hash_type"].lower()
+        expected = spec["hash_digest"]
+        if algo not in ALLOWED_HASH_ALGOS:
+            raise ValueError(f"unsupported hash algorithm {algo!r} for {source}")
         dest = os.path.join(args.out_dir, source)
 
         downloaded = False
         for mirror in mirrors:
             url = f"{mirror.rstrip('/')}/{source}"
+            if not url.startswith("https://"):
+                raise ValueError(f"refusing non-HTTPS mirror URL: {url!r}")
             print(f"Downloading {url} -> {dest}")
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "llarp-ci/1.0"})
