@@ -5,7 +5,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_doxybook2_dep
 file(READ "${_doxybook2_deps_json_path}" _doxybook2_deps_json)
 
 string(JSON _doxybook2_ver GET "${_doxybook2_deps_json}" "doxybook2" "version")
-set(DOXYBOOK2_VERSION "${_doxybook2_ver}" CACHE STRING "doxybook2 version")
+if(NOT DEFINED DOXYBOOK2_VERSION OR "${DOXYBOOK2_VERSION}" STREQUAL "")
+  set(DOXYBOOK2_VERSION "${_doxybook2_ver}")
+endif()
 
 string(JSON _doxybook2_src GET "${_doxybook2_deps_json}" "doxybook2" "source")
 string(REPLACE "\${version}" "${DOXYBOOK2_VERSION}" _doxybook2_src "${_doxybook2_src}")
@@ -36,7 +38,7 @@ if(_doxybook2_local_path)
   if(NOT _doxybook2_actual_hash STREQUAL _doxybook2_expected_hash)
     message(FATAL_ERROR "doxybook2 ${_doxybook2_hash_type} mismatch for ${_doxybook2_local_path}")
   endif()
-  file(COPY_FILE "${_doxybook2_local_path}" "${CMAKE_CURRENT_BINARY_DIR}/doxybook2.zip")
+  configure_file("${_doxybook2_local_path}" "${CMAKE_CURRENT_BINARY_DIR}/doxybook2.zip" COPYONLY)
 else()
   file(DOWNLOAD
     ${DOXYBOOK2_ZIP_URL}
