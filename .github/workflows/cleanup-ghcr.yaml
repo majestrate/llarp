@@ -53,4 +53,4 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then
             ARGS+=(--dry-run)
           fi
-          python3 .github/scripts/cleanup_ghcr.py "${ARGS[@]}"
+          python3 -u .github/scripts/cleanup_ghcr.py "${ARGS[@]}"
