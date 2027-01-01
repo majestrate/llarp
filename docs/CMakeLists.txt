@@ -28,10 +28,6 @@ add_custom_command(
 # find doxybook2
 find_program(DOXYBOOK2 doxybook2)
 if(NOT DOXYBOOK2)
-  if(CMAKE_VERSION VERSION_LESS 3.19)
-    message(STATUS "Documentation generation disabled (downloading doxybook2 requires CMake >= 3.19)")
-    return()
-  endif()
   include(DownloadDoxybook2)
 endif()
 
