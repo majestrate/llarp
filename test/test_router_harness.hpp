@@ -129,7 +129,7 @@ namespace llarp::test
           llarp::RouterVersion{{0, 13, 0}, llarp::constants::proto_version},
       bool validEncKey = true);
 
-  struct TestRouter final : public llarp::Router
+  struct TestRouter : public llarp::Router
   {
     std::shared_ptr<FakeEventLoop> fakeLoop;
     llarp::runtime::Actor nodeDBActor;
