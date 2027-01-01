@@ -21,6 +21,11 @@ extern "C"
 
 namespace llarp::uv
 {
+  struct CloseableUVHandle;
+
+  template <typename UVHandle, typename Owner>
+  struct HandleBox;
+
   class UVWakeup;
   class UVRepeater;
   class UVTicker;
@@ -32,6 +37,8 @@ namespace llarp::uv
   class Loop : public llarp::EventLoop
   {
    public:
+    template <typename UVHandle, typename Owner>
+    friend struct HandleBox;
     friend UDPHandle;
     friend UVWakeup;
     friend UVRepeater;
@@ -129,6 +136,12 @@ namespace llarp::uv
     OnCheck(::uv_check_t* handle);
 
     void
+    retain_handle(std::shared_ptr<CloseableUVHandle> handle);
+
+    std::shared_ptr<CloseableUVHandle>
+    release_handle(CloseableUVHandle* handle) noexcept;
+
+    void
     close_tracked_handles();
 
     void
@@ -144,6 +157,7 @@ namespace llarp::uv
     std::atomic<uint32_t> m_WakeupState{0};
     std::unique_ptr<::uv_async_t> m_WakeUp;
     std::unique_ptr<::uv_check_t> m_Check;
+    std::vector<std::shared_ptr<CloseableUVHandle>> m_ActiveHandles;
     std::shared_ptr<TCPConnectionPool> m_ConnectionPool;
     std::vector<std::weak_ptr<llarp::UDPHandle>> m_UDPHandles;
     std::vector<std::weak_ptr<UVWakeup>> m_Wakers;
@@ -165,6 +179,7 @@ namespace llarp::uv
     std::atomic<uint32_t> m_nextID;
     bool m_IOCycleDirty{false};
     std::atomic<bool> m_Run;
+    std::atomic<bool> m_StopRequested{false};
 
     void
     wakeup() override;

@@ -3,7 +3,9 @@
 #include <llarp/ev/libuv.hpp>
 #include <algorithm>
 #include <deque>
+#include <limits>
 #include <llarp/ev/tcp_handle.hpp>
+#include <string_view>
 
 #include <system_error>
 #include <uv.h>
@@ -104,7 +106,9 @@ namespace llarp::uv
 
   struct CloseableUVHandle
   {
+    static constexpr size_t InvalidIndex = std::numeric_limits<size_t>::max();
     void (*close_cb)(::uv_handle_t*) noexcept;
+    size_t active_index{InvalidIndex};
   };
 
   template <typename UVHandle, typename Owner>
@@ -112,15 +116,36 @@ namespace llarp::uv
   {
     static_assert(
         std::is_same_v<UVHandle, ::uv_async_t> or std::is_same_v<UVHandle, ::uv_timer_t>
-        or std::is_same_v<UVHandle, ::uv_poll_t>);
+        or std::is_same_v<UVHandle, ::uv_poll_t> or std::is_same_v<UVHandle, ::uv_tcp_t>);
 
     UVHandle handle{};
     std::weak_ptr<Owner> owner;
-    std::shared_ptr<HandleBox> self;
     bool closing{false};
 
-    HandleBox() : CloseableUVHandle{&CloseFromWalk}
+    HandleBox() : CloseableUVHandle{.close_cb = &CloseFromWalk}
     {}
+
+    template <typename InitFn, typename... Args>
+    static std::shared_ptr<HandleBox>
+    Create(Loop& loop, std::string_view err_prefix, InitFn&& init_fn, Args&&... args)
+    {
+      if (not loop.running() or not loop.raw())
+        throw std::runtime_error{fmt::format("{} failed: libuv loop is closed", err_prefix)};
+      if (not loop.inEventLoop())
+        throw std::logic_error{
+            fmt::format("{} failed: must be called on event loop thread", err_prefix)};
+      auto box = std::make_shared<HandleBox>();
+      loop.retain_handle(box);
+      if (auto err = std::invoke(
+              std::forward<InitFn>(init_fn), loop.raw(), &box->handle, std::forward<Args>(args)...);
+          err != 0)
+      {
+        (void)loop.release_handle(box.get());
+        throw std::runtime_error{fmt::format("{} failed: {}", err_prefix, ::uv_strerror(err))};
+      }
+      box->attach_data();
+      return box;
+    }
 
     void
     attach_data() noexcept
@@ -141,7 +166,9 @@ namespace llarp::uv
       if (not box)
         return;
       h->data = nullptr;
-      auto keep = std::move(box->self);
+      std::shared_ptr<CloseableUVHandle> keep;
+      if (h->loop and h->loop->data)
+        keep = static_cast<Loop*>(h->loop->data)->release_handle(box);
       if (auto o = box->owner.lock())
         o->OnHandleClosed();
     }
@@ -161,6 +188,8 @@ namespace llarp::uv
           ::uv_timer_stop(&box->handle);
         else if constexpr (std::is_same_v<UVHandle, ::uv_poll_t>)
           ::uv_poll_stop(&box->handle);
+        else if constexpr (std::is_same_v<UVHandle, ::uv_tcp_t>)
+          ::uv_read_stop(reinterpret_cast<::uv_stream_t*>(&box->handle));
       }
       ::uv_close(h, &OnClose);
     }
@@ -201,7 +230,10 @@ namespace llarp::uv
 
   class TCPConnectionImpl : public TCPConnection
   {
-    ::uv_tcp_t* m_Handle{nullptr};
+    using TCPBox = HandleBox<::uv_tcp_t, TCPConnectionImpl>;
+
+    Loop& m_Loop;
+    util::AtomicSharedPtr<TCPBox> m_Box;
     std::shared_ptr<TCPConnectionImpl> m_Self;
     SockAddr m_LocalAddr{}, m_RemoteAddr{};
     std::deque<RecvResult> m_RecvQueue;
@@ -216,33 +248,6 @@ namespace llarp::uv
       m_RecvQueue.push_back(std::move(res));
       if (auto h = std::exchange(m_RecvWaiter, std::coroutine_handle<>{}))
         h.resume();
-    }
-
-    static void
-    OnClose(uv_handle_t* handle)
-    {
-      auto* raw = static_cast<TCPConnectionImpl*>(handle->data);
-      std::shared_ptr<TCPConnectionImpl> self;
-      if (raw)
-      {
-        self = std::move(raw->m_Self);
-        raw->m_Handle = nullptr;
-        raw->m_Closed = true;
-      }
-      delete reinterpret_cast<uv_tcp_t*>(handle);
-      if (self)
-      {
-        if (auto h = std::exchange(self->m_RecvWaiter, std::coroutine_handle<>{}))
-          h.resume();
-        self->Untrack();
-        auto waiters = std::move(self->m_CloseWaiters);
-        self->m_CloseWaiters.clear();
-        for (auto h : waiters)
-        {
-          if (h)
-            h.resume();
-        }
-      }
     }
 
     static void
@@ -266,10 +271,12 @@ namespace llarp::uv
     OnRead(uv_stream_t* handle, ssize_t nread, const uv_buf_t* buf)
     {
       const std::unique_ptr<char[]> ptr{buf->base};
-      auto* raw = static_cast<TCPConnectionImpl*>(handle->data);
-      if (!raw || raw->m_Closing)
+      auto* box = TCPBox::from_handle(reinterpret_cast<::uv_handle_t*>(handle));
+      if (not box)
         return;
-      auto self = std::static_pointer_cast<TCPConnectionImpl>(raw->shared_from_this());
+      auto self = box->owner.lock();
+      if (not self or self->m_Closing)
+        return;
 
       if (nread == UV_EOF)
       {
@@ -292,27 +299,41 @@ namespace llarp::uv
    public:
     friend TCPConnectionPoolImpl;
     friend TCPAcceptorImpl;
-    TCPConnectionImpl(uv_loop_t* loop, TCPConnectionPool& pool) : TCPConnection{pool}
+    TCPConnectionImpl(Loop& loop, TCPConnectionPool& pool) : TCPConnection{pool}, m_Loop{loop}
     {
-      auto handle = std::make_unique<uv_tcp_t>();
-      if (auto ret = ::uv_tcp_init(loop, handle.get()); ret < 0)
-        throw std::runtime_error{fmt::format("uv_tcp_init(): {}", uv_strerror(ret))};
-      m_Handle = handle.release();
-      m_Handle->data = this;
+      m_Box.store(TCPBox::Create(loop, "uv_tcp_init", &::uv_tcp_init), std::memory_order_release);
+    }
+
+    void
+    init()
+    {
+      if (auto box = m_Box.load(std::memory_order_acquire))
+        box->owner = std::static_pointer_cast<TCPConnectionImpl>(shared_from_this());
+    }
+
+    void
+    OnHandleClosed()
+    {
+      auto self = std::move(m_Self);
+      m_Box.store(nullptr, std::memory_order_release);
+      m_Closing = true;
+      m_Closed = true;
+      if (auto h = std::exchange(m_RecvWaiter, std::coroutine_handle<>{}))
+        h.resume();
+      Untrack();
+      auto waiters = std::move(m_CloseWaiters);
+      m_CloseWaiters.clear();
+      for (auto h : waiters)
+      {
+        if (h)
+          h.resume();
+      }
     }
 
     ~TCPConnectionImpl() override
     {
-      if (m_Handle && !m_Closing)
-      {
-        m_Closing = true;
-        m_Handle->data = nullptr;
-        auto* h = m_Handle;
-        m_Handle = nullptr;
-        ::uv_close(reinterpret_cast<uv_handle_t*>(h), [](uv_handle_t* handle) {
-          delete reinterpret_cast<uv_tcp_t*>(handle);
-        });
-      }
+      if (auto box = m_Box.exchange(nullptr, std::memory_order_acq_rel))
+        close_uv_box(m_Loop, std::move(box), false);
     }
 
     SockAddr
@@ -330,26 +351,33 @@ namespace llarp::uv
     void
     BeginClose()
     {
-      if (m_Closed || !m_Handle)
-      {
-        m_Closing = true;
-        m_Closed = true;
+      if (m_Closing)
         return;
-      }
-      if (not m_Closing)
+      m_Closing = true;
+      auto box = m_Box.exchange(nullptr, std::memory_order_acq_rel);
+      if (not box)
       {
-        m_Closing = true;
-        m_Self = std::static_pointer_cast<TCPConnectionImpl>(shared_from_this());
+        m_Closed = true;
         if (auto h = std::exchange(m_RecvWaiter, std::coroutine_handle<>{}))
           h.resume();
-        ::uv_close(reinterpret_cast<uv_handle_t*>(m_Handle), &OnClose);
+        return;
       }
+      m_Self = std::static_pointer_cast<TCPConnectionImpl>(weak_from_this().lock());
+      close_uv_box(m_Loop, std::move(box), false);
+      if (auto h = std::exchange(m_RecvWaiter, std::coroutine_handle<>{}))
+        h.resume();
     }
 
     runtime::Task<void>
     Close() override
     {
       auto self = shared_from_this();
+      if (not m_Loop.inEventLoop())
+      {
+        co_await m_Loop.schedule_soon();
+        if (not m_Loop.inEventLoop())
+          co_return;
+      }
       BeginClose();
       if (not m_Closed)
       {
@@ -381,9 +409,10 @@ namespace llarp::uv
     int
     Bind(SockAddr laddr) override
     {
-      if (m_Closing || !m_Handle)
+      auto box = m_Box.load(std::memory_order_acquire);
+      if (m_Closing || not box)
         return UV_EBADF;
-      if (auto err = ::uv_tcp_bind(m_Handle, laddr.operator const sockaddr*(), 0); err != 0)
+      if (auto err = ::uv_tcp_bind(&box->handle, laddr.operator const sockaddr*(), 0); err != 0)
         return err;
 
       m_LocalAddr = laddr;
@@ -393,9 +422,11 @@ namespace llarp::uv
     bool
     Start() override
     {
-      if (m_Closing || !m_Handle)
+      auto box = m_Box.load(std::memory_order_acquire);
+      if (m_Closing || not box)
         return false;
-      if (auto err = ::uv_read_start(reinterpret_cast<uv_stream_t*>(m_Handle), &ReadAlloc, &OnRead);
+      if (auto err =
+              ::uv_read_start(reinterpret_cast<uv_stream_t*>(&box->handle), &ReadAlloc, &OnRead);
           err != 0)
       {
         log::error(logcat, "TCPConnection::Start() uv_read_start(): {}", uv_strerror(err));
@@ -456,7 +487,7 @@ namespace llarp::uv
     Send(std::span<const byte_t> buffer) override
     {
       auto self = shared_from_this();
-      if (m_Closing || !m_Handle)
+      if (m_Closing || not m_Box.load(std::memory_order_acquire))
         co_return uv_error_code(UV_EBADF);
 
       struct SendAwaiter
@@ -473,11 +504,17 @@ namespace llarp::uv
         bool
         await_suspend(std::coroutine_handle<> h)
         {
+          auto box = conn->m_Box.load(std::memory_order_acquire);
+          if (conn->m_Closing || not box)
+          {
+            req.status = UV_EBADF;
+            return false;
+          }
           req.handle = h;
           req.req.data = &req;
           ::uv_buf_t buf = uv_buf_init(req.ptr(), req.size());
           if (auto ret = ::uv_write(
-                  &req.req, reinterpret_cast<uv_stream_t*>(conn->m_Handle), &buf, 1, &OnSent);
+                  &req.req, reinterpret_cast<uv_stream_t*>(&box->handle), &buf, 1, &OnSent);
               ret < 0)
           {
             req.status = ret;
@@ -532,7 +569,10 @@ namespace llarp::uv
 
   class TCPAcceptorImpl : public TCPAcceptor
   {
-    uv_tcp_t* m_Handle{nullptr};
+    using TCPBox = HandleBox<::uv_tcp_t, TCPAcceptorImpl>;
+
+    Loop& m_Loop;
+    util::AtomicSharedPtr<TCPBox> m_Box;
     std::shared_ptr<TCPAcceptorImpl> m_Self;
     std::deque<AcceptResult> m_AcceptQueue;
     std::coroutine_handle<> m_AcceptWaiter{};
@@ -550,10 +590,12 @@ namespace llarp::uv
     static void
     OnNewConn(uv_stream_t* handle, int status)
     {
-      auto* raw = static_cast<TCPAcceptorImpl*>(handle->data);
-      if (!raw || raw->m_Closing)
+      auto* box = TCPBox::from_handle(reinterpret_cast<::uv_handle_t*>(handle));
+      if (not box)
         return;
-      auto self = std::static_pointer_cast<TCPAcceptorImpl>(raw->shared_from_this());
+      auto self = box->owner.lock();
+      if (not self or self->m_Closing)
+        return;
       if (status)
       {
         self->PushAccept({nullptr, uv_error_code(status)});
@@ -565,7 +607,15 @@ namespace llarp::uv
         self->PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
         return;
       }
-      if (auto err = ::uv_accept(handle, reinterpret_cast<uv_stream_t*>(conn->m_Handle)); err != 0)
+      auto conn_box = conn->m_Box.load(std::memory_order_acquire);
+      if (not conn_box)
+      {
+        conn->BeginClose();
+        self->PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
+        return;
+      }
+      if (auto err = ::uv_accept(handle, reinterpret_cast<uv_stream_t*>(&conn_box->handle));
+          err != 0)
       {
         log::error(logcat, "TCPAcceptor: uv_accept(): {}", uv_strerror(err));
         conn->BeginClose();
@@ -575,62 +625,51 @@ namespace llarp::uv
       self->PushAccept({std::move(conn), std::error_code{}});
     }
 
-    static void
-    OnClose(uv_handle_t* h)
+   public:
+    TCPAcceptorImpl(Loop& loop, TCPConnectionPool& pool) : TCPAcceptor{pool}, m_Loop{loop}
     {
-      auto* raw = static_cast<TCPAcceptorImpl*>(h->data);
-      std::shared_ptr<TCPAcceptorImpl> self;
-      if (raw)
-      {
-        self = std::move(raw->m_Self);
-        raw->m_Handle = nullptr;
-      }
-      delete reinterpret_cast<uv_tcp_t*>(h);
-      if (self)
-      {
-        self->PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
-        self->Untrack();
-      }
+      m_Box.store(
+          TCPBox::Create(loop, "TCPAcceptor uv_tcp_init", &::uv_tcp_init),
+          std::memory_order_release);
     }
 
-   public:
-    TCPAcceptorImpl(Loop& loop, TCPConnectionPool& pool) : TCPAcceptor{pool}
+    void
+    init()
     {
-      if (not loop.running() or not loop.raw())
-        throw std::runtime_error{"TCPAcceptor() libuv loop is closed"};
-      auto handle = std::make_unique<uv_tcp_t>();
-      if (auto err = ::uv_tcp_init(loop.raw(), handle.get()); err != 0)
-        throw std::runtime_error{fmt::format("TCPAcceptor() uv_tcp_init(): {}", uv_strerror(err))};
-      m_Handle = handle.release();
-      m_Handle->data = this;
+      if (auto box = m_Box.load(std::memory_order_acquire))
+        box->owner = std::static_pointer_cast<TCPAcceptorImpl>(shared_from_this());
+    }
+
+    void
+    OnHandleClosed()
+    {
+      auto self = std::move(m_Self);
+      m_Box.store(nullptr, std::memory_order_release);
+      m_Closing = true;
+      PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
+      Untrack();
     }
 
     ~TCPAcceptorImpl() override
     {
-      if (m_Handle && !m_Closing)
-      {
-        m_Closing = true;
-        m_Handle->data = nullptr;
-        auto* h = m_Handle;
-        m_Handle = nullptr;
-        ::uv_close(reinterpret_cast<uv_handle_t*>(h), [](uv_handle_t* handle) {
-          delete reinterpret_cast<uv_tcp_t*>(handle);
-        });
-      }
+      if (auto box = m_Box.exchange(nullptr, std::memory_order_acq_rel))
+        close_uv_box(m_Loop, std::move(box), false);
     }
 
     bool
     Bind(SockAddr addr) override
     {
-      if (m_Closing || !m_Handle)
+      auto box = m_Box.load(std::memory_order_acquire);
+      if (m_Closing || not box)
         return false;
-      if (auto err = ::uv_tcp_bind(m_Handle, addr.operator const sockaddr*(), 0); err != 0)
+      if (auto err = ::uv_tcp_bind(&box->handle, addr.operator const sockaddr*(), 0); err != 0)
       {
         log::error(logcat, "TCPAcceptor::Bind() uv_tcp_bind() failed: {}", uv_strerror(err));
         return false;
       }
 
-      if (auto err = ::uv_listen(reinterpret_cast<uv_stream_t*>(m_Handle), 5, &OnNewConn); err != 0)
+      if (auto err = ::uv_listen(reinterpret_cast<uv_stream_t*>(&box->handle), 5, &OnNewConn);
+          err != 0)
       {
         log::error(logcat, "TCPAcceptor::Bind() uv_listen() failed: {}", uv_strerror(err));
         return false;
@@ -638,7 +677,7 @@ namespace llarp::uv
 
       sockaddr_storage ss{};
       int len = sizeof(ss);
-      if (::uv_tcp_getsockname(m_Handle, reinterpret_cast<sockaddr*>(&ss), &len) == 0)
+      if (::uv_tcp_getsockname(&box->handle, reinterpret_cast<sockaddr*>(&ss), &len) == 0)
         m_LocalAddr = SockAddr{reinterpret_cast<const sockaddr&>(ss)};
       else
         m_LocalAddr = addr;
@@ -672,6 +711,15 @@ namespace llarp::uv
           {}
         };
 
+        struct WaiterGuard
+        {
+          std::coroutine_handle<>& slot;
+          ~WaiterGuard()
+          {
+            slot = {};
+          }
+        } guard{.slot = m_AcceptWaiter};
+
         co_await AcceptAwaiter{.acceptor = this};
       }
       if (m_AcceptQueue.empty())
@@ -690,11 +738,31 @@ namespace llarp::uv
     void
     Close() override
     {
-      if (m_Closing || !m_Handle)
+      if (not m_Loop.inEventLoop())
+      {
+        if (not m_Loop.running())
+          return;
+        auto weak = weak_from_this();
+        m_Loop.spawn([](Loop& l, std::weak_ptr<TCPAcceptor> w) -> runtime::Task<void> {
+          co_await l.schedule_soon();
+          if (not l.inEventLoop())
+            co_return;
+          if (auto self = w.lock())
+            self->Close();
+        }(m_Loop, std::move(weak)));
+        return;
+      }
+      if (m_Closing)
         return;
       m_Closing = true;
-      m_Self = std::static_pointer_cast<TCPAcceptorImpl>(shared_from_this());
-      ::uv_close(reinterpret_cast<uv_handle_t*>(m_Handle), &OnClose);
+      auto box = m_Box.exchange(nullptr, std::memory_order_acq_rel);
+      if (not box)
+      {
+        PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
+        return;
+      }
+      m_Self = std::static_pointer_cast<TCPAcceptorImpl>(weak_from_this().lock());
+      close_uv_box(m_Loop, std::move(box), false);
     }
   };
 
@@ -735,7 +803,8 @@ namespace llarp::uv
         out_err = UV_EINVAL;
         return nullptr;
       }
-      auto conn = std::make_shared<TCPConnectionImpl>(m_Loop.raw(), *this);
+      auto conn = std::make_shared<TCPConnectionImpl>(m_Loop, *this);
+      conn->init();
       m_TrackedConnections.emplace_back(conn);
       if (local)
       {
@@ -795,13 +864,16 @@ namespace llarp::uv
         bool
         await_suspend(std::coroutine_handle<> h)
         {
+          auto box = ctx.conn->m_Box.load(std::memory_order_acquire);
+          if (ctx.conn->m_Closing || not box)
+          {
+            ctx.status = UV_EBADF;
+            return false;
+          }
           ctx.handle = h;
           ctx.req.data = &ctx;
           if (auto ret = ::uv_tcp_connect(
-                  &ctx.req,
-                  ctx.conn->m_Handle,
-                  remote.operator const sockaddr*(),
-                  &OnConnectResult);
+                  &ctx.req, &box->handle, remote.operator const sockaddr*(), &OnConnectResult);
               ret < 0)
           {
             ctx.status = ret;
@@ -833,6 +905,7 @@ namespace llarp::uv
     CreateAcceptor() override
     {
       auto acceptor = std::make_shared<TCPAcceptorImpl>(m_Loop, *this);
+      acceptor->init();
       m_TrackedAcceptors.emplace_back(acceptor);
       return std::static_pointer_cast<TCPAcceptor>(acceptor);
     }
@@ -951,8 +1024,8 @@ namespace llarp::uv
     {
       if (m_Stopped.load(std::memory_order_seq_cst))
       {
-        (void)try_resume_waiter(false);
         drain_senders_and_close_async();
+        (void)try_resume_waiter(false);
         return;
       }
       m_Loop.mark_io_cycle();
@@ -963,14 +1036,9 @@ namespace llarp::uv
    public:
     explicit UVWakeup(Loop& loop) : m_Loop{loop}
     {
-      if (not loop.running() or not loop.raw())
-        throw std::runtime_error{"uv_async_init failed: libuv loop is closed"};
-      auto box = std::make_shared<AsyncBox>();
-      if (auto err = ::uv_async_init(loop.raw(), &box->handle, &OnAsyncCb); err != 0)
-        throw std::runtime_error{fmt::format("uv_async_init failed: {}", ::uv_strerror(err))};
-      box->attach_data();
-      box->self = box;
-      async.store(std::move(box), std::memory_order_release);
+      async.store(
+          AsyncBox::Create(loop, "uv_async_init", &::uv_async_init, &OnAsyncCb),
+          std::memory_order_release);
     }
 
     void
@@ -1000,11 +1068,12 @@ namespace llarp::uv
     void
     Stop() override
     {
+      auto self = weak_from_this().lock();
       const bool was_stopped = m_Stopped.exchange(true, std::memory_order_seq_cst);
       if (m_Loop.inEventLoop())
       {
-        (void)try_resume_waiter(false);
         drain_senders_and_close_async();
+        (void)try_resume_waiter(false);
         return;
       }
       if (not was_stopped)
@@ -1080,8 +1149,8 @@ namespace llarp::uv
     ~UVWakeup() override
     {
       m_Stopped.store(true, std::memory_order_seq_cst);
-      (void)try_resume_waiter(false);
       drain_senders_and_close_async();
+      (void)try_resume_waiter(false);
     }
   };
 
@@ -1172,14 +1241,8 @@ namespace llarp::uv
    public:
     explicit UVRepeater(Loop& loop) : m_Loop{loop}
     {
-      if (not loop.running() or not loop.raw())
-        throw std::runtime_error{"uv_timer_init failed: libuv loop is closed"};
-      auto box = std::make_shared<TimerBox>();
-      if (auto err = ::uv_timer_init(loop.raw(), &box->handle); err != 0)
-        throw std::runtime_error{fmt::format("uv_timer_init failed: {}", ::uv_strerror(err))};
-      box->attach_data();
-      box->self = box;
-      timer.store(std::move(box), std::memory_order_release);
+      timer.store(
+          TimerBox::Create(loop, "uv_timer_init", &::uv_timer_init), std::memory_order_release);
     }
 
     void
@@ -1295,6 +1358,7 @@ namespace llarp::uv
     void
     stop() override
     {
+      auto self = weak_from_this().lock();
       stop_impl(false);
     }
 
@@ -1345,10 +1409,22 @@ namespace llarp::uv
       if (m_Stopped)
         co_return false;
 
+      Waiter waiter{};
+      struct WaiterGuard
+      {
+        Waiter*& slot;
+        Waiter* expected;
+        ~WaiterGuard()
+        {
+          if (slot == expected)
+            slot = nullptr;
+        }
+      } guard{.slot = m_Waiter, .expected = &waiter};
+
       struct Awaiter
       {
         UVTicker& self;
-        Waiter waiter;
+        Waiter& waiter;
 
         bool
         await_ready() const noexcept
@@ -1370,7 +1446,7 @@ namespace llarp::uv
         }
       };
 
-      co_return co_await Awaiter{.self = *this, .waiter = {}};
+      co_return co_await Awaiter{.self = *this, .waiter = waiter};
     }
 
     void
@@ -1889,7 +1965,8 @@ namespace llarp::uv
   Loop::io_cycle_complete()
   {
     prune_expired_handles();
-    for (auto& weak : m_tickers)
+    auto tickers = m_tickers;
+    for (auto& weak : tickers)
     {
       if (auto t = weak.lock())
         t->Tick();
@@ -1901,6 +1978,8 @@ namespace llarp::uv
   {
     log::trace(logcat, "ticking event loop.");
     FlushLogic();
+    if (m_StopRequested.load(std::memory_order_acquire))
+      stop();
   }
 
   void
@@ -1924,14 +2003,6 @@ namespace llarp::uv
       , m_DiskCalls{128}
       , m_WorkCalls{std::max<size_t>(1, 512 * worker_threads)}
   {
-    m_Impl = std::make_unique<::uv_loop_t>();
-    if (auto err = ::uv_loop_init(m_Impl.get()); err != 0)
-    {
-      m_Impl.reset();
-      throw std::runtime_error{
-          fmt::format("Failed to construct libuv loop: {}", ::uv_strerror(err))};
-    }
-
 #ifdef LOKINET_DEBUG
     last_time = 0;
     loop_run_count = 0;
@@ -1940,6 +2011,15 @@ namespace llarp::uv
     ::signal(SIGPIPE, SIG_IGN);
 
     m_ConnectionPool = std::make_shared<TCPConnectionPoolImpl>(*this);
+
+    m_Impl = std::make_unique<::uv_loop_t>();
+    if (auto err = ::uv_loop_init(m_Impl.get()); err != 0)
+    {
+      m_Impl.reset();
+      throw std::runtime_error{
+          fmt::format("Failed to construct libuv loop: {}", ::uv_strerror(err))};
+    }
+    m_Impl->data = this;
 
     m_Run.store(true);
     m_nextID.store(0);
@@ -2008,8 +2088,12 @@ namespace llarp::uv
   Loop::run()
   {
     log::trace(logcat, "Loop::run_loop()");
-    m_EventLoopThreadID.store(std::this_thread::get_id(), std::memory_order_release);
-    ::uv_run(m_Impl.get(), UV_RUN_DEFAULT);
+    if (not m_Impl)
+      return;
+    m_EventLoopThreadID.store(std::this_thread::get_id(), std::memory_order_seq_cst);
+    if (m_Run.load(std::memory_order_acquire)
+        and not m_StopRequested.load(std::memory_order_seq_cst))
+      ::uv_run(m_Impl.get(), UV_RUN_DEFAULT);
 
     m_Run.store(false, std::memory_order_release);
 
@@ -2029,6 +2113,7 @@ namespace llarp::uv
     }
     m_WorkThreads.clear();
 
+    m_LogicCalls.disable();
     FlushLogic();
     close_tracked_handles();
 
@@ -2114,7 +2199,7 @@ namespace llarp::uv
       std::coroutine_handle<> coro{};
 
       SleepTimer(Loop& l, std::coroutine_handle<> h)
-          : CloseableUVHandle{&CloseAndDelete}, loop{l}, coro{h}
+          : CloseableUVHandle{.close_cb = &CloseAndDelete}, loop{l}, coro{h}
       {}
 
       void
@@ -2187,11 +2272,11 @@ namespace llarp::uv
         auto timer = std::make_unique<SleepTimer>(self, h);
         if (::uv_timer_init(loop, &timer->handle) != 0)
           return false;
-        timer->attach_data();
         const auto ms = static_cast<uint64_t>(std::max<llarp_time_t::rep>(0, delay.count()));
         if (::uv_timer_start(&timer->handle, &SleepTimer::OnTimer, ms, 0) != 0)
         {
           auto* raw_timer = timer.release();
+          raw_timer->attach_data();
           raw_timer->coro = {};
           ::uv_close(reinterpret_cast<::uv_handle_t*>(&raw_timer->handle), &SleepTimer::OnClose);
           return false;
@@ -2281,40 +2366,73 @@ namespace llarp::uv
   }
 
   void
+  Loop::retain_handle(std::shared_ptr<CloseableUVHandle> handle)
+  {
+    if (not inEventLoop())
+      throw std::logic_error{"retain_handle failed: must be called on event loop thread"};
+    if (not handle)
+      throw std::logic_error{"retain_handle failed: null handle"};
+    if (handle->active_index != CloseableUVHandle::InvalidIndex)
+      throw std::logic_error{"retain_handle failed: handle already retained"};
+    const size_t idx = m_ActiveHandles.size();
+    m_ActiveHandles.emplace_back(std::move(handle));
+    m_ActiveHandles[idx]->active_index = idx;
+  }
+
+  std::shared_ptr<CloseableUVHandle>
+  Loop::release_handle(CloseableUVHandle* handle) noexcept
+  {
+    if (not handle or handle->active_index >= m_ActiveHandles.size())
+      return nullptr;
+    const size_t idx = handle->active_index;
+    if (m_ActiveHandles[idx].get() != handle)
+      return nullptr;
+    auto keep = std::move(m_ActiveHandles[idx]);
+    keep->active_index = CloseableUVHandle::InvalidIndex;
+    if (idx + 1 < m_ActiveHandles.size())
+    {
+      m_ActiveHandles[idx] = std::move(m_ActiveHandles.back());
+      m_ActiveHandles[idx]->active_index = idx;
+    }
+    m_ActiveHandles.pop_back();
+    return keep;
+  }
+
+  void
   Loop::close_tracked_handles()
   {
     if (m_ConnectionPool)
       m_ConnectionPool->CloseAll();
-    for (auto& weak : m_UDPHandles)
+    auto udp_handles = std::exchange(m_UDPHandles, {});
+    for (auto& weak : udp_handles)
     {
       if (auto udp = weak.lock())
         udp->close();
     }
-    m_UDPHandles.clear();
-    for (auto& weak : m_Wakers)
+    auto wakers = std::exchange(m_Wakers, {});
+    for (auto& weak : wakers)
     {
       if (auto w = weak.lock())
         w->Stop();
     }
-    m_Wakers.clear();
-    for (auto& weak : m_Repeaters)
+    auto repeaters = std::exchange(m_Repeaters, {});
+    for (auto& weak : repeaters)
     {
       if (auto r = weak.lock())
         r->stop();
     }
-    m_Repeaters.clear();
-    for (auto& weak : m_Pollers)
+    auto pollers = std::exchange(m_Pollers, {});
+    for (auto& weak : pollers)
     {
       if (auto p = weak.lock())
         p->close();
     }
-    m_Pollers.clear();
-    for (auto& weak : m_tickers)
+    auto tickers = std::exchange(m_tickers, {});
+    for (auto& weak : tickers)
     {
       if (auto t = weak.lock())
         t->stop();
     }
-    m_tickers.clear();
   }
 
   void
@@ -2342,7 +2460,7 @@ namespace llarp::uv
       ::uv_walk(
           m_Impl.get(),
           [](::uv_handle_t* handle, void*) {
-            if (handle->type == UV_TCP or ::uv_is_closing(handle) or handle->data == nullptr)
+            if (::uv_is_closing(handle) or handle->data == nullptr)
               return;
             static_cast<CloseableUVHandle*>(handle->data)->close_cb(handle);
           },
@@ -2377,6 +2495,7 @@ namespace llarp::uv
     if (auto err = ::uv_loop_close(m_Impl.get()); err != 0)
     {
       auto* leaked = m_Impl.release();
+      leaked->data = nullptr;
       log::error(
           logcat,
           "uv_loop_close() failed ({}); keeping loop {} allocated to avoid UAF",
@@ -2386,6 +2505,7 @@ namespace llarp::uv
       m_WakeUp.reset();
       return;
     }
+    m_Impl->data = nullptr;
     m_Check.reset();
     m_WakeUp.reset();
     m_Impl.reset();
@@ -2399,11 +2519,8 @@ namespace llarp::uv
 
     if (not inEventLoop())
     {
-      spawn([](Loop& self) -> runtime::Task<void> {
-        co_await self.schedule_soon();
-        if (self.inEventLoop())
-          self.stop();
-      }(*this));
+      m_StopRequested.store(true, std::memory_order_seq_cst);
+      wakeup();
       return;
     }
 
@@ -2446,6 +2563,10 @@ namespace llarp::uv
   std::shared_ptr<EventLoopTicker>
   Loop::make_ticker()
   {
+    if (not running())
+      throw std::runtime_error{"make_ticker failed: libuv loop is closed"};
+    if (not inEventLoop())
+      throw std::logic_error{"make_ticker failed: must be called on event loop thread"};
     auto ticker = std::make_shared<UVTicker>();
     m_tickers.emplace_back(ticker);
     return ticker;
@@ -2527,8 +2648,8 @@ namespace llarp::uv
   void
   llarp::uv::UDPHandle::init()
   {
-    m_Loop.track_udp(weak_from_this());
     reset_handle(1);
+    m_Loop.track_udp(weak_from_this());
   }
 
   bool
@@ -2726,7 +2847,7 @@ namespace llarp::uv
   bool
   Loop::inEventLoop() const
   {
-    const auto tid = m_EventLoopThreadID.load(std::memory_order_acquire);
+    const auto tid = m_EventLoopThreadID.load(std::memory_order_seq_cst);
     if (tid != std::thread::id{})
       return tid == std::this_thread::get_id();
     // assume we are in it because we haven't started up yet
@@ -2903,14 +3024,8 @@ namespace llarp::uv
    public:
     Poller(Loop& loop, int fd) : m_Loop{loop}
     {
-      if (not loop.running() or not loop.raw())
-        throw std::runtime_error{"uv_poll_init failed: libuv loop is closed"};
-      auto box = std::make_shared<PollBox>();
-      if (auto err = ::uv_poll_init(loop.raw(), &box->handle, fd); err != 0)
-        throw std::runtime_error{fmt::format("uv_poll_init failed: {}", ::uv_strerror(err))};
-      box->attach_data();
-      box->self = box;
-      m_Poll.store(std::move(box), std::memory_order_release);
+      m_Poll.store(
+          PollBox::Create(loop, "uv_poll_init", &::uv_poll_init, fd), std::memory_order_release);
     }
 
     void
@@ -3007,6 +3122,7 @@ namespace llarp::uv
     void
     close() override
     {
+      auto self = weak_from_this().lock();
       close_impl(false);
     }
   };
