@@ -10,6 +10,7 @@
 #include <system_error>
 #include <uv.h>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -261,10 +262,12 @@ namespace llarp::uv
     }
 
     static void
-    ReadAlloc(uv_handle_t*, size_t suggested_size, uv_buf_t* buf)
+    ReadAlloc(uv_handle_t*, size_t suggested_size, uv_buf_t* buf) noexcept
     {
-      buf->base = new char[suggested_size];
-      buf->len = suggested_size;
+      const size_t alloc_size =
+          std::min<size_t>(suggested_size, std::numeric_limits<uint16_t>::max());
+      buf->base = new (std::nothrow) char[alloc_size];
+      buf->len = buf->base ? alloc_size : 0;
     }
 
     static void
@@ -601,7 +604,17 @@ namespace llarp::uv
         self->PushAccept({nullptr, uv_error_code(status)});
         return;
       }
-      auto conn = std::static_pointer_cast<TCPConnectionImpl>(self->MakeConn());
+      std::shared_ptr<TCPConnectionImpl> conn;
+      try
+      {
+        conn = std::static_pointer_cast<TCPConnectionImpl>(self->MakeConn());
+      }
+      catch (const std::exception& ex)
+      {
+        log::error(logcat, "TCPAcceptor: MakeConn() threw: {}", ex.what());
+        self->PushAccept({nullptr, uv_error_code(UV_ENOMEM)});
+        return;
+      }
       if (not conn)
       {
         self->PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
@@ -646,7 +659,8 @@ namespace llarp::uv
       auto self = std::move(m_Self);
       m_Box.store(nullptr, std::memory_order_release);
       m_Closing = true;
-      PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
+      if (auto h = std::exchange(m_AcceptWaiter, std::coroutine_handle<>{}))
+        h.resume();
       Untrack();
     }
 
@@ -758,7 +772,8 @@ namespace llarp::uv
       auto box = m_Box.exchange(nullptr, std::memory_order_acq_rel);
       if (not box)
       {
-        PushAccept({nullptr, std::error_code{ESHUTDOWN, std::generic_category()}});
+        if (auto h = std::exchange(m_AcceptWaiter, std::coroutine_handle<>{}))
+          h.resume();
         return;
       }
       m_Self = std::static_pointer_cast<TCPAcceptorImpl>(weak_from_this().lock());
