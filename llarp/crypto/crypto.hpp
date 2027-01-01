@@ -52,7 +52,7 @@ namespace llarp
     /// blake2b 256 bit
     virtual bool
     shorthash(ShortHash&, std::span<const byte_t>) = 0;
-    /// blake2s 256 bit "hmac" (keyed hash)
+    /// blake2b 256 bit keyed hash ("hmac")
     virtual bool
     hmac(byte_t*, std::span<const byte_t>, const SharedSecret&) = 0;
     /// ed25519 sign

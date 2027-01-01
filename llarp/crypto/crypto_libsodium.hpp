@@ -41,7 +41,7 @@ namespace llarp::sodium
     /// blake2b 256 bit
     bool
     shorthash(ShortHash&, std::span<const byte_t>) override;
-    /// blake2s 256 bit hmac
+    /// blake2b 256 bit keyed hash ("hmac")
     bool
     hmac(byte_t*, std::span<const byte_t>, const SharedSecret&) override;
     /// ed25519 sign
