@@ -3,12 +3,18 @@
 #include <llarp/ev/ev.hpp>
 #include <llarp/ev/udp_handle.hpp>
 #include <llarp/util/thread/queue.hpp>
-#include <uv.h>
 
 #include <coroutine>
 #include <functional>
 #include <map>
 #include <vector>
+
+struct uv_loop_s;
+using uv_loop_t = struct uv_loop_s;
+struct uv_async_s;
+using uv_async_t = struct uv_async_s;
+struct uv_check_s;
+using uv_check_t = struct uv_check_s;
 
 namespace llarp::uv
 {
