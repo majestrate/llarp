@@ -9,12 +9,15 @@
 #include <map>
 #include <vector>
 
-struct uv_loop_s;
-using uv_loop_t = struct uv_loop_s;
-struct uv_async_s;
-using uv_async_t = struct uv_async_s;
-struct uv_check_s;
-using uv_check_t = struct uv_check_s;
+extern "C"
+{
+  struct uv_loop_s;
+  using uv_loop_t = struct uv_loop_s;
+  struct uv_async_s;
+  using uv_async_t = struct uv_async_s;
+  struct uv_check_s;
+  using uv_check_t = struct uv_check_s;
+}
 
 namespace llarp::uv
 {
@@ -130,8 +133,8 @@ namespace llarp::uv
 
     static constexpr uint32_t WakeupClosingBit = 1u << 31u;
     std::atomic<uint32_t> m_WakeupState{0};
-    ::uv_async_t* m_WakeUp{nullptr};
-    ::uv_check_t* m_Check{nullptr};
+    std::unique_ptr<::uv_async_t> m_WakeUp;
+    std::unique_ptr<::uv_check_t> m_Check;
     std::shared_ptr<TCPConnectionPool> m_ConnectionPool;
     std::vector<std::weak_ptr<llarp::UDPHandle>> m_UDPHandles;
     std::vector<std::weak_ptr<UVWakeup>> m_Wakers;

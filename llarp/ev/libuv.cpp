@@ -1883,7 +1883,7 @@ namespace llarp::uv
       m_Impl.reset();
       throw std::runtime_error{fmt::format("Failed to create libuv async: {}", ::uv_strerror(err))};
     }
-    m_WakeUp = wakeup_handle.release();
+    m_WakeUp = std::move(wakeup_handle);
 
     auto check_handle = std::make_unique<::uv_check_t>();
     check_handle->data = this;
@@ -1893,16 +1893,19 @@ namespace llarp::uv
       while (::uv_loop_alive(m_Impl.get()))
         ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
       ::uv_loop_close(m_Impl.get());
+      m_WakeUp.reset();
       m_Impl.reset();
       throw std::runtime_error{fmt::format("Failed to create libuv check: {}", ::uv_strerror(err))};
     }
-    m_Check = check_handle.release();
-    if (auto err = ::uv_check_start(m_Check, &Loop::OnCheck); err != 0)
+    m_Check = std::move(check_handle);
+    if (auto err = ::uv_check_start(m_Check.get(), &Loop::OnCheck); err != 0)
     {
       close_loop_handles();
       while (::uv_loop_alive(m_Impl.get()))
         ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
       ::uv_loop_close(m_Impl.get());
+      m_Check.reset();
+      m_WakeUp.reset();
       m_Impl.reset();
       throw std::runtime_error{fmt::format("Failed to start libuv check: {}", ::uv_strerror(err))};
     }
@@ -1960,6 +1963,8 @@ namespace llarp::uv
       while (::uv_loop_alive(m_Impl.get()))
         ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
       ::uv_loop_close(m_Impl.get());
+      m_Check.reset();
+      m_WakeUp.reset();
       m_Impl.reset();
     }
     log::info(logcat, "we have stopped");
@@ -1977,7 +1982,7 @@ namespace llarp::uv
               state, state + 1, std::memory_order_acq_rel, std::memory_order_acquire))
       {
         if (m_WakeUp)
-          ::uv_async_send(m_WakeUp);
+          ::uv_async_send(m_WakeUp.get());
         m_WakeupState.fetch_sub(1, std::memory_order_release);
         return;
       }
@@ -2165,6 +2170,8 @@ namespace llarp::uv
       while (::uv_loop_alive(m_Impl.get()))
         ::uv_run(m_Impl.get(), UV_RUN_NOWAIT);
       ::uv_loop_close(m_Impl.get());
+      m_Check.reset();
+      m_WakeUp.reset();
       m_Impl.reset();
     }
   }
@@ -2215,26 +2222,20 @@ namespace llarp::uv
   {
     if (m_Check)
     {
-      auto* h = std::exchange(m_Check, nullptr);
-      h->data = nullptr;
-      if (not ::uv_is_closing(reinterpret_cast<::uv_handle_t*>(h)))
+      m_Check->data = nullptr;
+      auto* h = reinterpret_cast<::uv_handle_t*>(m_Check.get());
+      if (not ::uv_is_closing(h))
       {
-        ::uv_check_stop(h);
-        ::uv_close(reinterpret_cast<::uv_handle_t*>(h), [](::uv_handle_t* handle) {
-          delete reinterpret_cast<::uv_check_t*>(handle);
-        });
+        ::uv_check_stop(m_Check.get());
+        ::uv_close(h, nullptr);
       }
     }
     if (m_WakeUp)
     {
-      auto* h = std::exchange(m_WakeUp, nullptr);
-      h->data = nullptr;
-      if (not ::uv_is_closing(reinterpret_cast<::uv_handle_t*>(h)))
-      {
-        ::uv_close(reinterpret_cast<::uv_handle_t*>(h), [](::uv_handle_t* handle) {
-          delete reinterpret_cast<::uv_async_t*>(handle);
-        });
-      }
+      m_WakeUp->data = nullptr;
+      auto* h = reinterpret_cast<::uv_handle_t*>(m_WakeUp.get());
+      if (not ::uv_is_closing(h))
+        ::uv_close(h, nullptr);
     }
     if (m_Impl)
     {
