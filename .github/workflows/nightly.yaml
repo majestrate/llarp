@@ -280,7 +280,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .static-deps-mirror
-          key: static-deps-tarballs-${{ hashFiles('cmake/StaticBuild.cmake') }}
+          key: static-deps-tarballs-${{ hashFiles('cmake/static-deps.json') }}
           restore-keys: |
             static-deps-tarballs-
       - name: Install build dependencies

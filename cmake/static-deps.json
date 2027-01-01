@@ -1,0 +1,19 @@
+{
+  "sodium": {
+    "version": "1.0.22",
+    "source": "libsodium-${version}.tar.gz",
+    "mirrors": [
+      "https://download.libsodium.org/libsodium/releases",
+      "https://github.com/jedisct1/libsodium/releases/download/${version}-RELEASE"
+    ],
+    "hash": "SHA512=8f392de781f09578d9a32000a4198e8d199ab910743017af3b3c5cae8053f745bcc885a9417fcaffb03b832400d829aef3a93c065bbb77b92598d882b6dcf187"
+  },
+  "libuv": {
+    "version": "1.53.0",
+    "source": "libuv-v${version}.tar.gz",
+    "mirrors": [
+      "https://dist.libuv.org/dist/v${version}"
+    ],
+    "hash": "SHA512=751837a07bc92e7938c3ebd94535461e65eec918e6ef9591481063107fc3b103dc0ea63e1192178b5107765492a0feb8012afcd984d98b2514afb7cdb0e4014e"
+  }
+}

@@ -22,12 +22,12 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Track libsodium version in cmake/StaticBuild.cmake",
+      "description": "Track libsodium version in cmake/static-deps.json",
       "managerFilePatterns": [
-        "/^cmake/StaticBuild\\.cmake$/"
+        "/^cmake/static-deps\\.json$/"
       ],
       "matchStrings": [
-        "set\\(SODIUM_VERSION\\s+(?<currentValue>\\S+)\\s+CACHE"
+        "\"sodium\"\\s*:\\s*\\{[^}]*\"version\"\\s*:\\s*\"(?<currentValue>[^\"]+)\""
       ],
       "depNameTemplate": "jedisct1/libsodium",
       "datasourceTemplate": "github-releases",
@@ -35,12 +35,12 @@
     },
     {
       "customType": "regex",
-      "description": "Track libuv version in cmake/StaticBuild.cmake",
+      "description": "Track libuv version in cmake/static-deps.json",
       "managerFilePatterns": [
-        "/^cmake/StaticBuild\\.cmake$/"
+        "/^cmake/static-deps\\.json$/"
       ],
       "matchStrings": [
-        "set\\(LIBUV_VERSION\\s+(?<currentValue>\\S+)\\s+CACHE"
+        "\"libuv\"\\s*:\\s*\\{[^}]*\"version\"\\s*:\\s*\"(?<currentValue>[^\"]+)\""
       ],
       "depNameTemplate": "libuv/libuv",
       "datasourceTemplate": "github-releases",

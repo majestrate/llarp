@@ -1,25 +1,43 @@
 # cmake bits to do a full static build, downloading and building all dependencies.
+# Dependency versions, mirrors, filenames, and hashes live in cmake/static-deps.json.
+# Most values are exposed as CACHE STRINGs so they can still be overridden with -DWHATEVER.
 
-# Most of these are CACHE STRINGs so that you can override them using -DWHATEVER during cmake
-# invocation to override.
+if(CMAKE_VERSION VERSION_LESS 3.19)
+  message(FATAL_ERROR "BUILD_STATIC_DEPS requires CMake >= 3.19 (for string(JSON))")
+endif()
 
 set(LOCAL_MIRROR "" CACHE STRING "local mirror path/URL for lib downloads")
 
-set(SODIUM_VERSION 1.0.22 CACHE STRING "libsodium version")
-set(SODIUM_MIRROR ${LOCAL_MIRROR}
-  https://download.libsodium.org/libsodium/releases
-  https://github.com/jedisct1/libsodium/releases/download/${SODIUM_VERSION}-RELEASE
-  CACHE STRING "libsodium mirror(s)")
-set(SODIUM_SOURCE libsodium-${SODIUM_VERSION}.tar.gz)
-set(SODIUM_HASH SHA512=8f392de781f09578d9a32000a4198e8d199ab910743017af3b3c5cae8053f745bcc885a9417fcaffb03b832400d829aef3a93c065bbb77b92598d882b6dcf187
-  CACHE STRING "libsodium source hash")
+set(_static_deps_json_path "${CMAKE_CURRENT_LIST_DIR}/static-deps.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_static_deps_json_path}")
+file(READ "${_static_deps_json_path}" _static_deps_json)
 
-set(LIBUV_VERSION 1.53.0 CACHE STRING "libuv version")
-set(LIBUV_MIRROR ${LOCAL_MIRROR} https://dist.libuv.org/dist/v${LIBUV_VERSION}
-    CACHE STRING "libuv mirror(s)")
-set(LIBUV_SOURCE libuv-v${LIBUV_VERSION}.tar.gz)
-set(LIBUV_HASH SHA512=751837a07bc92e7938c3ebd94535461e65eec918e6ef9591481063107fc3b103dc0ea63e1192178b5107765492a0feb8012afcd984d98b2514afb7cdb0e4014e
-    CACHE STRING "libuv source hash")
+function(load_static_dep dep_key)
+  string(TOUPPER "${dep_key}" prefix)
+
+  string(JSON _ver GET "${_static_deps_json}" "${dep_key}" "version")
+  set(${prefix}_VERSION "${_ver}" CACHE STRING "${dep_key} version")
+
+  string(JSON _src GET "${_static_deps_json}" "${dep_key}" "source")
+  string(REPLACE "\${version}" "${${prefix}_VERSION}" _src "${_src}")
+  set(${prefix}_SOURCE "${_src}" CACHE STRING "${dep_key} source tarball")
+
+  string(JSON _mirror_len LENGTH "${_static_deps_json}" "${dep_key}" "mirrors")
+  math(EXPR _mirror_last "${_mirror_len} - 1")
+  set(_mirrors ${LOCAL_MIRROR})
+  foreach(_i RANGE 0 ${_mirror_last})
+    string(JSON _m GET "${_static_deps_json}" "${dep_key}" "mirrors" ${_i})
+    string(REPLACE "\${version}" "${${prefix}_VERSION}" _m "${_m}")
+    list(APPEND _mirrors "${_m}")
+  endforeach()
+  set(${prefix}_MIRROR "${_mirrors}" CACHE STRING "${dep_key} mirror(s)")
+
+  string(JSON _hash GET "${_static_deps_json}" "${dep_key}" "hash")
+  set(${prefix}_HASH "${_hash}" CACHE STRING "${dep_key} source hash")
+endfunction()
+
+load_static_dep(sodium)
+load_static_dep(libuv)
 
 include(ExternalProject)
 include(${CMAKE_CURRENT_LIST_DIR}/build_module.cmake)

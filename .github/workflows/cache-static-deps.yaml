@@ -18,79 +18,15 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .static-deps-mirror
-          key: static-deps-tarballs-${{ hashFiles('cmake/StaticBuild.cmake') }}
+          key: static-deps-tarballs-${{ hashFiles('cmake/static-deps.json') }}
       - name: Download and verify static dependency tarballs
         if: ${{ steps.deps-cache.outputs.cache-hit != 'true' }}
         run: |
-          python3 - <<'PY'
-          import hashlib
-          import os
-          import re
-          import urllib.request
-
-          text = open("cmake/StaticBuild.cmake", encoding="utf-8").read()
-          out_dir = ".static-deps-mirror"
-          os.makedirs(out_dir, exist_ok=True)
-
-          # Parse set(NAME value... [CACHE STRING "..."])
-          vars_map = {}
-          for m in re.finditer(r"set\(\s*([A-Z0-9_]+)\s+([^)]*)\)", text, re.S):
-              name = m.group(1)
-              val = re.sub(r'\s+CACHE\s+STRING\s+"[^"]*"\s*$', "", m.group(2).strip(), flags=re.S).strip()
-              if val.startswith('"') and val.endswith('"'):
-                  val = val[1:-1]
-              vars_map[name] = val
-
-          def expand(s):
-              return re.sub(r"\$\{([A-Z0-9_]+)\}", lambda m: vars_map.get(m.group(1), ""), s)
-
-          active_targets = {
-              m.group(1).upper()
-              for m in re.finditer(r"build_external\(\s*([a-zA-Z0-9_]+)", text)
-          }
-          prefixes = sorted(
-              p
-              for p in active_targets
-              if f"{p}_SOURCE" in vars_map and f"{p}_MIRROR" in vars_map
-          )
-
-          for prefix in prefixes:
-              source = expand(vars_map[f"{prefix}_SOURCE"]).strip()
-              mirrors = [u for u in expand(vars_map[f"{prefix}_MIRROR"]).split() if u.startswith("http")]
-              hash_spec = expand(vars_map[f"{prefix}_HASH"]).strip()
-              algo, expected = hash_spec.split("=", 1)
-              algo = algo.lower()
-              dest = os.path.join(out_dir, source)
-
-              downloaded = False
-              for mirror in mirrors:
-                  url = f"{mirror.rstrip('/')}/{source}"
-                  print(f"Downloading {url} -> {dest}")
-                  try:
-                      req = urllib.request.Request(url, headers={"User-Agent": "llarp-ci/1.0"})
-                      with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as fh:
-                          fh.write(resp.read())
-                      h = hashlib.new(algo)
-                      with open(dest, "rb") as fh:
-                          for chunk in iter(lambda: fh.read(65536), b""):
-                              h.update(chunk)
-                      actual = h.hexdigest()
-                      if actual.lower() != expected.lower():
-                          raise ValueError(f"{algo} mismatch for {source}: got {actual}, expected {expected}")
-                      print(f"Verified {source} ({algo}={actual[:16]}...)")
-                      downloaded = True
-                      break
-                  except Exception as exc:
-                      print(f"Mirror failed ({url}): {exc}")
-                      if os.path.exists(dest):
-                          os.remove(dest)
-              if not downloaded:
-                  raise SystemExit(f"Failed to download and verify {source} from all mirrors")
-          PY
+          python3 .github/scripts/cache_static_deps.py
           ls -lh .static-deps-mirror
       - name: Save static deps mirror cache
         if: ${{ steps.deps-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: .static-deps-mirror
-          key: static-deps-tarballs-${{ hashFiles('cmake/StaticBuild.cmake') }}
+          key: static-deps-tarballs-${{ hashFiles('cmake/static-deps.json') }}
