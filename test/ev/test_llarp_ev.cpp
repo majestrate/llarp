@@ -921,4 +921,200 @@ TEST_CASE("libuv CheckHandle drives EventLoopTicker on IO cycle completion", "[e
   REQUIRE(stop_fut.wait_for(2s) == std::future_status::ready);
   CHECK_FALSE(stop_fut.get());
 }
+
+TEST_CASE("libuv shutdown closes open TCP acceptors and connections without UAF", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  auto acceptor = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev) -> llarp::runtime::Task<std::shared_ptr<llarp::TCPAcceptor>> {
+        co_return ev->connection_pool().CreateAcceptor();
+      }(loop));
+  REQUIRE(acceptor != nullptr);
+  REQUIRE(run_on_loop(
+      loop, [](std::shared_ptr<llarp::TCPAcceptor> a) -> llarp::runtime::Task<bool> {
+        co_return a->Bind(llarp::SockAddr{"127.0.0.1:0"});
+      }(acceptor)));
+  const auto bound_addr = acceptor->LocalAddr();
+  REQUIRE(bound_addr.has_value());
+  REQUIRE(bound_addr->getPort() != 0);
+
+  // Establish a real connected client + accepted server connection pair and leave all three open.
+  auto [client_conn, client_ec] = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev,
+         llarp::SockAddr dst) -> llarp::runtime::Task<llarp::TCPConnectionPool::ConnectResult> {
+        co_return co_await ev->connection_pool().Connect(dst);
+      }(loop, *bound_addr));
+  REQUIRE_FALSE(client_ec);
+  REQUIRE(client_conn != nullptr);
+
+  auto [server_conn, server_ec] = run_on_loop(
+      loop,
+      [](std::shared_ptr<llarp::TCPAcceptor> a)
+          -> llarp::runtime::Task<llarp::TCPAcceptor::AcceptResult> {
+        co_return co_await a->Accept();
+      }(acceptor));
+  REQUIRE_FALSE(server_ec);
+  REQUIRE(server_conn != nullptr);
+
+  std::promise<void> accept_armed;
+  auto accept_armed_fut = accept_armed.get_future();
+  std::promise<std::error_code> accept_ec;
+  auto accept_ec_fut = accept_ec.get_future();
+  loop->spawn(
+      [](llarp::EventLoop_ptr ev,
+         std::shared_ptr<llarp::TCPAcceptor> a,
+         std::promise<void> ready,
+         std::promise<std::error_code> p) -> llarp::runtime::Task<void> {
+        co_await ev->schedule();
+        ready.set_value();
+        auto [accepted, ec] = co_await a->Accept();
+        (void)accepted;
+        p.set_value(ec);
+      }(loop, acceptor, std::move(accept_armed), std::move(accept_ec)));
+
+  REQUIRE(accept_armed_fut.wait_for(2s) == std::future_status::ready);
+
+  // Stop and destroy the loop while retaining acceptor + both TCP connections; shutdown must
+  // close all of them cleanly so uv_loop_close() succeeds and later destruction cannot UAF.
+  runner.stop();
+  REQUIRE(accept_ec_fut.wait_for(2s) == std::future_status::ready);
+  CHECK(accept_ec_fut.get() == std::error_code{ESHUTDOWN, std::generic_category()});
+  CHECK(loop->raw() == nullptr);
+  CHECK(loop->tracked_handle_count() == 0);
+
+  // Destroy the loop before releasing the retained TCP handles (would UAF if unclosed).
+  loop.reset();
+  runner.loop.reset();
+  acceptor.reset();
+  client_conn.reset();
+  server_conn.reset();
+  SUCCEED();
+}
+
+TEST_CASE("libuv prune_expired_handles reclaims expired repeaters, wakers, and TCP entries", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(64, 1);
+  LoopRunner runner{loop};
+
+  auto [ticker, waker] = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<std::pair<
+              std::shared_ptr<llarp::EventLoopTicker>,
+              std::shared_ptr<llarp::EventLoopWakeup>>> {
+        co_return {ev->make_ticker(), ev->make_waker()};
+      }(loop));
+
+  const size_t baseline = run_on_loop(
+      loop, [](std::shared_ptr<llarp::uv::Loop> ev) -> llarp::runtime::Task<size_t> {
+        co_return ev->tracked_handle_count();
+      }(loop));
+
+  const size_t after_churn = run_on_loop(
+      loop, [](std::shared_ptr<llarp::uv::Loop> ev) -> llarp::runtime::Task<size_t> {
+        auto& pool = ev->connection_pool();
+        auto listener = pool.CreateAcceptor();
+        if (listener->Bind(llarp::SockAddr{"127.0.0.1:0"}))
+        {
+          if (const auto addr = listener->LocalAddr())
+          {
+            auto [client, ec] = co_await pool.Connect(*addr);
+            if (not ec and client)
+              co_await client->Close();
+            auto [server, aec] = co_await listener->Accept();
+            if (not aec and server)
+              co_await server->Close();
+          }
+        }
+        listener->Close();
+
+        for (int i = 0; i < 10; ++i)
+        {
+          auto r = ev->make_repeater();
+          auto w = ev->make_waker();
+          auto a = pool.CreateAcceptor();
+          r->stop();
+          w->Stop();
+          a->Close();
+        }
+        co_return ev->tracked_handle_count();
+      }(loop));
+  CHECK(after_churn >= baseline + 30);
+
+  // Trigger two IO cycles via the ticker so every async OnClose completes and
+  // uv_check_t invokes io_cycle_complete() -> prune_expired_handles() afterwards.
+  for (int cycle = 0; cycle < 2; ++cycle)
+  {
+    std::promise<void> tick_armed;
+    auto tick_armed_fut = tick_armed.get_future();
+    std::promise<bool> tick_done;
+    auto tick_done_fut = tick_done.get_future();
+    loop->spawn(
+        [](llarp::EventLoop_ptr ev,
+           std::shared_ptr<llarp::EventLoopTicker> t,
+           std::promise<void> ready,
+           std::promise<bool> p) -> llarp::runtime::Task<void> {
+          co_await ev->schedule();
+          ready.set_value();
+          p.set_value(co_await t->Wait());
+        }(loop, ticker, std::move(tick_armed), std::move(tick_done)));
+
+    REQUIRE(tick_armed_fut.wait_for(2s) == std::future_status::ready);
+    waker->Trigger();
+    REQUIRE(tick_done_fut.wait_for(2s) == std::future_status::ready);
+    CHECK(tick_done_fut.get());
+  }
+
+  const size_t after_prune = run_on_loop(
+      loop, [](std::shared_ptr<llarp::uv::Loop> ev) -> llarp::runtime::Task<size_t> {
+        co_return ev->tracked_handle_count();
+      }(loop));
+  CHECK(after_prune == baseline);
+}
+
+TEST_CASE("libuv schedule_soon off-loop stress completes without awaiter UAF", "[ev]")
+{
+  auto loop = std::make_shared<llarp::uv::Loop>(256, 1);
+  LoopRunner runner{loop};
+
+  constexpr int num_threads = 4;
+  constexpr int per_thread = 50;
+  std::atomic<int> completed{0};
+  std::atomic<int> on_loop_count{0};
+  std::promise<void> all_done;
+  auto all_done_fut = all_done.get_future();
+
+  std::vector<std::thread> producers;
+  producers.reserve(num_threads);
+  for (int t = 0; t < num_threads; ++t)
+  {
+    producers.emplace_back([loop, &completed, &on_loop_count, &all_done]() {
+      for (int i = 0; i < per_thread; ++i)
+      {
+        loop->spawn(
+            [](llarp::EventLoop_ptr ev,
+               std::atomic<int>& done_count,
+               std::atomic<int>& loop_hits,
+               std::promise<void>& finish) -> llarp::runtime::Task<void> {
+              co_await ev->schedule_soon();
+              if (ev->inEventLoop())
+                loop_hits.fetch_add(1, std::memory_order_relaxed);
+              if (done_count.fetch_add(1, std::memory_order_acq_rel) + 1
+                  == num_threads * per_thread)
+                finish.set_value();
+            }(loop, completed, on_loop_count, all_done));
+      }
+    });
+  }
+  for (auto& t : producers)
+    t.join();
+
+  REQUIRE(all_done_fut.wait_for(5s) == std::future_status::ready);
+  CHECK(completed.load(std::memory_order_acquire) == num_threads * per_thread);
+  CHECK(on_loop_count.load(std::memory_order_acquire) == num_threads * per_thread);
+}
 #endif
