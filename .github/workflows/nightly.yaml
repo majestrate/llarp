@@ -133,7 +133,6 @@ jobs:
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.assemble.outputs.digest }}
-          push-to-registry: true
 
   build-alpine-docker-image:
     strategy:
@@ -243,7 +242,6 @@ jobs:
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.assemble.outputs.digest }}
-          push-to-registry: true
 
   build-static-binary:
     strategy:
