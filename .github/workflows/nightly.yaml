@@ -371,3 +371,77 @@ jobs:
           name: llarpd-linux-${{ matrix.arch }}-musl-static
           path: dist/
           retention-days: 7
+
+  unit-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: dev
+            ref: dev
+          - channel: stable
+            ref: stable
+          - channel: release
+            ref: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_COMPRESS: "true"
+      CCACHE_COMPRESSLEVEL: "6"
+      CCACHE_MAXSIZE: "500M"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ matrix.ref }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Resolve checked-out commit
+        id: git
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .ccache
+          key: ccache-unit-tests-debug-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
+          restore-keys: |
+            ccache-unit-tests-debug-${{ matrix.ref }}-
+            ccache-unit-tests-debug-
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends \
+            build-essential \
+            ccache \
+            cmake \
+            libcrypt-dev \
+            libjemalloc-dev \
+            libsodium-dev \
+            libuv1-dev \
+            ninja-build \
+            pkg-config
+      - name: Configure and build
+        run: |
+          ccache --zero-stats
+          cmake -B build -S . -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DWARNINGS_AS_ERRORS=ON \
+            -DWITH_TESTS=ON \
+            -DNATIVE_BUILD=OFF \
+            -DWITH_SETCAP=OFF
+          ninja -C build
+          ccache --show-stats
+      - name: Run unit tests
+        run: ninja -C build check
+      - name: Save ccache
+        if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .ccache
+          key: ccache-unit-tests-debug-${{ matrix.ref }}-${{ steps.git.outputs.sha }}
