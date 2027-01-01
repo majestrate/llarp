@@ -4,7 +4,7 @@ if(STATIC_LINK)
       link_libraries(-static-libstdc++)
     else()
       # compiler-rt and libc++ instead of libgcc and libstdc++
-      add_compile_options(-stdlib=libc++)
+      add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-stdlib=libc++>)
       add_link_options(-stdlib=libc++ -rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld)
       link_libraries(c++abi)
     endif()

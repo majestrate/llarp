@@ -21,6 +21,24 @@ if(CCACHE_PROGRAM)
 endif()
 
 
+# Applied before project() so compiler and LTO checks do not link libgcc.
+# check_ipo_supported only forwards CMAKE_<LANG>_FLAGS, not linker flag variables,
+# so we temporarily include the linker flags in CMAKE_<LANG>_FLAGS until after
+# enable_lto.cmake runs to avoid -Wunused-command-line-argument during builds.
+if(STATIC_LINK AND NOT ANDROID AND NOT CMAKE_HOST_APPLE)
+  if(CMAKE_C_COMPILER MATCHES "[Cc]lang" OR CMAKE_CXX_COMPILER MATCHES "[Cc]lang")
+    set(_llarp_clang_rt_flags "-fuse-ld=lld -rtlib=compiler-rt -unwindlib=libunwind")
+    set(_llarp_restore_clang_flags ON)
+    set(_llarp_saved_c_flags "${CMAKE_C_FLAGS}")
+    set(_llarp_saved_cxx_flags "${CMAKE_CXX_FLAGS} -stdlib=libc++")
+    string(APPEND CMAKE_C_FLAGS " ${_llarp_clang_rt_flags}")
+    string(APPEND CMAKE_CXX_FLAGS " -stdlib=libc++ ${_llarp_clang_rt_flags} -lc++abi")
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " ${_llarp_clang_rt_flags} -lc++abi")
+    unset(_llarp_clang_rt_flags)
+  endif()
+endif()
+
+
 project(llarp
     VERSION 0.12.1
     DESCRIPTION "llarp - IP packet onion router"
@@ -54,6 +72,14 @@ set(BOOTSTRAP_FALLBACK_MAINNET "${PROJECT_SOURCE_DIR}/contrib/bootstrap/opennet.
 set(BOOTSTRAP_FALLBACK_TESTNET "${PROJECT_SOURCE_DIR}/contrib/bootstrap/testnet.signed" CACHE PATH "Fallback bootstrap path (testnet)")
 
 include(cmake/enable_lto.cmake)
+
+if(_llarp_restore_clang_flags)
+  set(CMAKE_C_FLAGS "${_llarp_saved_c_flags}")
+  set(CMAKE_CXX_FLAGS "${_llarp_saved_cxx_flags}")
+  unset(_llarp_restore_clang_flags)
+  unset(_llarp_saved_c_flags)
+  unset(_llarp_saved_cxx_flags)
+endif()
 
 option(CROSS_PLATFORM "cross compiler platform" "Linux")
 option(CROSS_PREFIX "toolchain cross compiler prefix" "")
