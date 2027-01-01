@@ -642,32 +642,42 @@ TEST_CASE("libuv UVWakeup Trigger wakes Wait and Stop terminates Wait", "[ev]")
         co_return ev->make_waker();
       }(loop));
 
+  std::promise<void> first_armed;
+  auto first_armed_fut = first_armed.get_future();
   std::promise<bool> first_wake;
   auto first_fut = first_wake.get_future();
   loop->spawn(
       [](llarp::EventLoop_ptr ev,
          std::shared_ptr<llarp::EventLoopWakeup> w,
+         std::promise<void> ready,
          std::promise<bool> p) -> llarp::runtime::Task<void> {
         co_await ev->schedule();
+        ready.set_value();
         p.set_value(co_await w->Wait());
-      }(loop, waker, std::move(first_wake)));
+      }(loop, waker, std::move(first_armed), std::move(first_wake)));
 
-  // Trigger from off-loop thread.
+  // Trigger from off-loop thread once Wait() is armed.
+  REQUIRE(first_armed_fut.wait_for(2s) == std::future_status::ready);
   waker->Trigger();
   REQUIRE(first_fut.wait_for(2s) == std::future_status::ready);
   CHECK(first_fut.get());
 
   // Stop wakes a suspended Wait() with false, and subsequent Wait() returns false.
+  std::promise<void> stop_armed;
+  auto stop_armed_fut = stop_armed.get_future();
   std::promise<bool> stop_wake;
   auto stop_fut = stop_wake.get_future();
   loop->spawn(
       [](llarp::EventLoop_ptr ev,
          std::shared_ptr<llarp::EventLoopWakeup> w,
+         std::promise<void> ready,
          std::promise<bool> p) -> llarp::runtime::Task<void> {
         co_await ev->schedule();
+        ready.set_value();
         p.set_value(co_await w->Wait());
-      }(loop, waker, std::move(stop_wake)));
+      }(loop, waker, std::move(stop_armed), std::move(stop_wake)));
 
+  REQUIRE(stop_armed_fut.wait_for(2s) == std::future_status::ready);
   waker->Stop();
   REQUIRE(stop_fut.wait_for(2s) == std::future_status::ready);
   CHECK_FALSE(stop_fut.get());
@@ -705,20 +715,34 @@ TEST_CASE("libuv UVRepeater fires periodically and wakes on stop or loop shutdow
         co_return count;
       }(repeater));
   CHECK(ticks == 3);
+  repeater->stop();
+  repeater.reset();
 
-  // An active repeater must be closed and wake its waiter with false when the loop stops.
+  // A fresh active repeater must be closed and wake its waiter with false when the loop stops.
+  auto shutdown_repeater = run_on_loop(
+      loop,
+      [](llarp::EventLoop_ptr ev)
+          -> llarp::runtime::Task<std::shared_ptr<llarp::EventLoopRepeater>> {
+        auto r = ev->make_repeater();
+        r->start(5s);
+        co_return r;
+      }(loop));
+
+  std::promise<void> armed;
+  auto armed_fut = armed.get_future();
   std::promise<bool> shutdown_wake;
   auto shutdown_fut = shutdown_wake.get_future();
   loop->spawn(
       [](llarp::EventLoop_ptr ev,
          std::shared_ptr<llarp::EventLoopRepeater> r,
+         std::promise<void> ready,
          std::promise<bool> p) -> llarp::runtime::Task<void> {
         co_await ev->schedule();
-        r->start(5s);
+        ready.set_value();
         p.set_value(co_await r->Wait());
-      }(loop, repeater, std::move(shutdown_wake)));
+      }(loop, shutdown_repeater, std::move(armed), std::move(shutdown_wake)));
 
-  std::this_thread::sleep_for(15ms);
+  REQUIRE(armed_fut.wait_for(2s) == std::future_status::ready);
   runner.stop();
   REQUIRE(shutdown_fut.wait_for(2s) == std::future_status::ready);
   CHECK_FALSE(shutdown_fut.get());
@@ -771,22 +795,30 @@ TEST_CASE("libuv Poller detects readable fd, wakes on close, and rejects invalid
   CHECK(ok);
   CHECK(out == 'x');
 
+  std::promise<void> close_armed;
+  auto close_armed_fut = close_armed.get_future();
   std::promise<bool> close_wake;
   auto close_fut = close_wake.get_future();
   loop->spawn(
       [](llarp::EventLoop_ptr ev,
          std::shared_ptr<llarp::EventLoopPoller> pol,
+         std::promise<void> ready,
          std::promise<bool> p) -> llarp::runtime::Task<void> {
         co_await ev->schedule();
+        ready.set_value();
         p.set_value(co_await pol->Wait());
-      }(loop, poller, std::move(close_wake)));
+      }(loop, poller, std::move(close_armed), std::move(close_wake)));
 
-  std::this_thread::sleep_for(10ms);
+  REQUIRE(close_armed_fut.wait_for(2s) == std::future_status::ready);
   poller->close();
   REQUIRE(close_fut.wait_for(2s) == std::future_status::ready);
   CHECK_FALSE(close_fut.get());
 
   runner.stop();
+  CHECK(loop->raw() == nullptr);
+  CHECK_THROWS_AS(loop->make_waker(), std::runtime_error);
+  CHECK_THROWS_AS(loop->make_repeater(), std::runtime_error);
+  CHECK_THROWS_AS(loop->add_poller(fds[0]), std::runtime_error);
   ::close(fds[0]);
   ::close(fds[1]);
 }
@@ -804,19 +836,30 @@ TEST_CASE("libuv sleep_on_loop completes normally and wakes cleanly on Loop::sto
   const auto elapsed = std::chrono::steady_clock::now() - start;
   CHECK(elapsed >= 15ms);
 
-  // A pending long sleep must be resumed cleanly when the loop stops (via uv_walk close).
+  // A pending long sleep must be resumed exactly once and shutdown promptly when the loop stops.
+  std::promise<void> armed;
+  auto armed_fut = armed.get_future();
+  std::atomic<int> resume_count{0};
   std::promise<void> long_sleep_done;
   auto long_sleep_fut = long_sleep_done.get_future();
   loop->spawn(
       [](std::shared_ptr<llarp::uv::Loop> ev,
+         std::promise<void> ready,
+         std::atomic<int>& count,
          std::promise<void> p) -> llarp::runtime::Task<void> {
+        co_await ev->schedule();
+        ready.set_value();
         co_await ev->sleep_on_loop(5s);
+        count.fetch_add(1, std::memory_order_acq_rel);
         p.set_value();
-      }(loop, std::move(long_sleep_done)));
+      }(loop, std::move(armed), resume_count, std::move(long_sleep_done)));
 
-  std::this_thread::sleep_for(15ms);
+  REQUIRE(armed_fut.wait_for(2s) == std::future_status::ready);
+  const auto stop_start = std::chrono::steady_clock::now();
   runner.stop();
   REQUIRE(long_sleep_fut.wait_for(2s) == std::future_status::ready);
+  CHECK(std::chrono::steady_clock::now() - stop_start < 1s);
+  CHECK(resume_count.load(std::memory_order_acquire) == 1);
 }
 
 TEST_CASE("libuv CheckHandle drives EventLoopTicker on IO cycle completion", "[ev]")
@@ -833,34 +876,46 @@ TEST_CASE("libuv CheckHandle drives EventLoopTicker on IO cycle completion", "[e
         co_return {ev->make_ticker(), ev->make_waker()};
       }(loop));
 
+  std::promise<void> tick_armed;
+  auto tick_armed_fut = tick_armed.get_future();
   std::promise<bool> tick_wake;
   auto tick_fut = tick_wake.get_future();
   loop->spawn(
       [](llarp::EventLoop_ptr ev,
          std::shared_ptr<llarp::EventLoopTicker> t,
+         std::promise<void> ready,
          std::promise<bool> p) -> llarp::runtime::Task<void> {
         co_await ev->schedule();
+        ready.set_value();
         p.set_value(co_await t->Wait());
-      }(loop, ticker, std::move(tick_wake)));
+      }(loop, ticker, std::move(tick_armed), std::move(tick_wake)));
 
   // Triggering the waker marks the IO cycle dirty, causing uv_check_t to wake the ticker.
-  std::this_thread::sleep_for(10ms);
+  REQUIRE(tick_armed_fut.wait_for(2s) == std::future_status::ready);
   waker->Trigger();
   REQUIRE(tick_fut.wait_for(2s) == std::future_status::ready);
   CHECK(tick_fut.get());
 
+  std::promise<void> stop_armed;
+  auto stop_armed_fut = stop_armed.get_future();
   std::promise<bool> stop_wake;
   auto stop_fut = stop_wake.get_future();
   loop->spawn(
       [](llarp::EventLoop_ptr ev,
          std::shared_ptr<llarp::EventLoopTicker> t,
+         std::promise<void> ready,
          std::promise<bool> p) -> llarp::runtime::Task<void> {
         co_await ev->schedule();
+        ready.set_value();
         p.set_value(co_await t->Wait());
-      }(loop, ticker, std::move(stop_wake)));
+      }(loop, ticker, std::move(stop_armed), std::move(stop_wake)));
 
-  std::this_thread::sleep_for(10ms);
-  ticker->stop();
+  REQUIRE(stop_armed_fut.wait_for(2s) == std::future_status::ready);
+  run_on_loop(
+      loop, [](std::shared_ptr<llarp::EventLoopTicker> t) -> llarp::runtime::Task<void> {
+        t->stop();
+        co_return;
+      }(ticker));
   REQUIRE(stop_fut.wait_for(2s) == std::future_status::ready);
   CHECK_FALSE(stop_fut.get());
 }
