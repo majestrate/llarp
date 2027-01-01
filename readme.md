@@ -36,7 +36,7 @@ Point the system DNS resolver at LLARP, then map `.loki` and `.snode` names thro
 
 ## Nightly builds
 
-Nightly GitHub Actions builds publish Docker images and a Linux musl static `llarpd` artifact:
+Nightly GitHub Actions builds publish Docker images and Linux musl static `llarpd` artifacts (`x86-64` and `x86-64-v3`):
 
 [https://github.com/majestrate/llarp/actions/workflows/nightly.yaml](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
 

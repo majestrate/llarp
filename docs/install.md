@@ -60,6 +60,8 @@ If system libuv or libsodium are missing, CMake can download and build them:
 
     $ cmake -B llarp/build -S llarp -DCMAKE_BUILD_TYPE=Release -DBUILD_STATIC_DEPS=ON
 
+For portable non-native builds targeting `x86-64-v3` CPUs (AVX2/FMA/BMI2), pass `-DNATIVE_BUILD=OFF -DWITH_X86_64_V3=ON`.
+
 To install the binary:
 
     $ sudo cmake --install llarp/build
