@@ -29,7 +29,7 @@ LLARP（低延迟匿名路由协议，low latency anonymous routing protocol）�
 本程序为自由软件：你可以根据自由软件基金会发布的 GNU 通用公共许可证第 3 版或（由你选择的）任何更新版本对其进行再分发和/或修改。
 
 ```
-Copyright © 2018-2026 Jeff Becker
+Copyright © 2018-2027 Jeff Becker
 Copyright © 2018-2023 The Oxen Project
 Copyright © 2018-2020 Rick V. (Historical Windows NT port and portions)
 ```
