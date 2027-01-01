@@ -1130,7 +1130,7 @@ namespace llarp
         MarkAddressOutbound(addr);
         EnsurePathToService(
             addr,
-            [pkt, extra_cb, this](service::Address addr, service::OutboundContext* ctx) {
+            [pkt, extra_cb](service::Address addr, service::OutboundContext* ctx) {
               if (ctx)
               {
                 if (extra_cb)

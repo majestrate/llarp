@@ -198,7 +198,9 @@ namespace llarp
         if (isV6)
         {
           rec.rr_type = qTypeAAAA;
-          ip.ToV6(rec.rData);
+          rec.rData.resize(16);
+          const auto addr = net::HUIntToIn6(ip);
+          std::ranges::copy(addr.s6_addr, rec.rData.begin());
         }
         else
         {

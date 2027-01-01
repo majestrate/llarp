@@ -82,7 +82,7 @@ popFrontTester(Args& args)
 {
   {
     LockGuard lock(args.mutex);
-    args.count++;
+    args.count = args.count + 1;
     args.cv.wait(lock, [&] { return args.signal(); });
   }
 
@@ -101,7 +101,7 @@ pushBackTester(Args& args)
 {
   {
     LockGuard lock(args.mutex);
-    args.count++;
+    args.count = args.count + 1;
     args.cv.wait(lock, [&] { return args.signal(); });
   }
 
@@ -272,7 +272,7 @@ TEST_CASE("Single producer many consumer")
       args.cv.wait(lock, [&] { return args.count != i + 1; });
     }
 
-    args.runSignal++;
+    args.runSignal = args.runSignal + 1;
   }
 
   for (size_t i = 0; i < iterations; ++i)
@@ -319,7 +319,7 @@ TEST_CASE("Many producer many consumer")
       args.cv.wait(lock, [&] { return args.count != numThreads + i + 1; });
     }
 
-    args.runSignal++;
+    args.runSignal = args.runSignal + 1;
   }
 
   for (auto& thread : threads)

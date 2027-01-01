@@ -530,8 +530,9 @@ namespace llarp::uv
     }
   };
 
-  struct UDPHandle final : llarp::UDPHandle, std::enable_shared_from_this<UDPHandle>
+  class UDPHandle final : public llarp::UDPHandle, public std::enable_shared_from_this<UDPHandle>
   {
+   public:
     UDPHandle(Loop&, ReceiveFunc rf);
 
     void

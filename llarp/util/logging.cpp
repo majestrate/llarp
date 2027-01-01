@@ -162,6 +162,8 @@ namespace llarp::log
       case Level::lvl_error:
         spdlog::error("[{}] [{}|{}:{}] {}", uptime, m_Name, format_sl(loc), loc.line(), msg);
         return;
+      case Level::off:
+        return;
     }
   }
 

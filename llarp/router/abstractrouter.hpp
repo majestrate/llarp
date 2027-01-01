@@ -69,7 +69,7 @@ namespace llarp
     struct PathContext;
     class TransitWorker;
     class PathWorker;
-    struct BuildLimiter;
+    class BuildLimiter;
   }  // namespace path
 
   namespace routing

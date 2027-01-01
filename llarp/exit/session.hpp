@@ -184,7 +184,7 @@ namespace llarp
 
       std::vector<SessionReadyFunc> m_PendingCallbacks;
       const bool m_BundleRC;
-      EndpointBase* const m_Parent;
+      [[maybe_unused]] EndpointBase* const m_Parent;
 
       void
       CallPendingCallbacks(bool success);
