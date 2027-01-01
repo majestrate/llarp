@@ -121,7 +121,8 @@ namespace llarp
       DumpBuffer(buf);
       return false;
     }
-    // use ephemeral keypair for frame
+    // encrypt directly with the pre-shared pathKey established during LRCM (noDH=true fills the
+    // unused pubkey slot with random noise and generates a fresh nonce)
     if (!frame.DoEncrypt(pathKey, true))
     {
       log::error(logcat, "{} Failed to encrypt LRSR", Name());
