@@ -147,7 +147,7 @@ Creating a tunnel interface needs `CAP_NET_ADMIN` (and usually `CAP_NET_BIND_SER
 
 ## Relay containers
 
-The suggested relay deployment is the published container `ghcr.io/majestrate/llarp:latest` (Debian) or `ghcr.io/majestrate/llarp:latest-alpine` (Alpine), which track nightly security rebuilds of the `release` branch. See [Docker images and release channels](docker.md) for all available tags. A sample Compose file is `contrib/docker/docker-compose.yml`:
+The suggested relay deployment is the published container `ghcr.io/majestrate/llarp:latest` (Debian) or `ghcr.io/majestrate/llarp:latest-alpine` (Alpine), which track [nightly security rebuilds](docker.md#release-cadence) of the `release` branch. See [Docker images and release channels](docker.md) for all available tags. A sample Compose file is `contrib/docker/docker-compose.yml`:
 
     $ docker compose -f contrib/docker/docker-compose.yml up
 

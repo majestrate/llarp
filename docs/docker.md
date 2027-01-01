@@ -10,6 +10,8 @@ Every published image includes a signed build attestation so you can verify it w
 
 ## Why Are Release Channels Rebuilt Every Night?
 
+<span id="release-cadence"></span>
+
 Even when `llarpd` itself has not changed, the operating system and system libraries inside a container image (like Debian or Alpine packages) receive frequent security fixes. Automated and AI-assisted security tools have significantly increased the rate at which new vulnerabilities are found and patched in these base packages.
 
 To make sure those security patches reach running nodes quickly, all three channels (`release`, `stable`, and `dev`) are rebuilt every night at `00:00 UTC` on top of the latest base images. Pulling a nightly channel tag regularly keeps both `llarpd` and its underlying OS packages up to date without waiting for a new LLARP release.
