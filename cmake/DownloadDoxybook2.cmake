@@ -21,7 +21,9 @@ string(JSON _doxybook2_hash_digest GET "${_doxybook2_deps_json}" "doxybook2" "ha
 if(NOT DOXYBOOK2_ZIP_URL)
   set(DOXYBOOK2_ZIP_URL "${_doxybook2_mirror}/${_doxybook2_src}")
 endif()
-set(DOXYBOOK2_ZIP_HASH_OPTS EXPECTED_HASH "${_doxybook2_hash_type}=${_doxybook2_hash_digest}")
+if(NOT DOXYBOOK2_ZIP_HASH_OPTS)
+  set(DOXYBOOK2_ZIP_HASH_OPTS EXPECTED_HASH "${_doxybook2_hash_type}=${_doxybook2_hash_digest}")
+endif()
 
 set(_doxybook2_local_path "")
 if(LOCAL_MIRROR)
@@ -38,7 +40,7 @@ if(_doxybook2_local_path)
   if(NOT _doxybook2_actual_hash STREQUAL _doxybook2_expected_hash)
     message(FATAL_ERROR "doxybook2 ${_doxybook2_hash_type} mismatch for ${_doxybook2_local_path}")
   endif()
-  configure_file("${_doxybook2_local_path}" "${CMAKE_CURRENT_BINARY_DIR}/doxybook2.zip" COPYONLY)
+  file(COPY_FILE "${_doxybook2_local_path}" "${CMAKE_CURRENT_BINARY_DIR}/doxybook2.zip")
 else()
   file(DOWNLOAD
     ${DOXYBOOK2_ZIP_URL}
