@@ -44,9 +44,13 @@ set(doc_src
         we-cannot-make-sandwiches.md
         doxygen.md
 )
+set(doc_langs en de es fr ru cn jp)
 configure_file(readme.md pages/index.md COPYONLY)
-foreach (file ${doc_src})
-    configure_file(${file} pages/${file} COPYONLY)
+foreach (lang ${doc_langs})
+    configure_file(${lang}/readme.md pages/${lang}/index.md COPYONLY)
+    foreach (file ${doc_src})
+        configure_file(${lang}/${file} pages/${lang}/${file} COPYONLY)
+    endforeach ()
 endforeach ()
 
 add_custom_command(

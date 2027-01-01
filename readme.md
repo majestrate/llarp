@@ -5,20 +5,22 @@
 [![release](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/CI.yaml?branch=release&label=release)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Arelease)
 [![nightly](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/nightly.yaml?label=nightly)](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
 
+[Deutsch](readme_de.md) [Español](readme_es.md) [Français](readme_fr.md) [Русский](readme_ru.md) [中文](readme_cn.md) [日本語](readme_jp.md)
+
 The stakeless open-net implementation of LLARP (low latency anonymous routing protocol), a layer 3 onion routing protocol.
 
 ![nist-free-cryptography](./contrib/llarp-cryptography-branding.svg)
 
 Documentation is hosted on GitHub Pages: [https://majestrate.github.io/llarp/](https://majestrate.github.io/llarp/).
 
-In-tree docs live in [`docs/`](docs/readme.md):
+In-tree docs live in [`docs/`](docs/readme.md) ([English](docs/en/readme.md)):
 
-* [Docker images and release channels](docs/docker.md)
-* [Install and build](docs/install.md)
-* [How to use LLARP](docs/ideal-ux.md)
-* [DNS](docs/dns-overview.md)
-* [Exit setup](docs/exit-setup.md)
-* [Project structure](docs/project-structure.md)
+* [Docker images and release channels](docs/en/docker.md)
+* [Install and build](docs/en/install.md)
+* [How to use LLARP](docs/en/ideal-ux.md)
+* [DNS](docs/en/dns-overview.md)
+* [Exit setup](docs/en/exit-setup.md)
+* [Project structure](docs/en/project-structure.md)
 
 # License
 

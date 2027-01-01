@@ -1,6 +1,13 @@
 # LLARP
 
-[English](readme.md) [Español](readme_es.md) [Русский](readme_ru.md)
+[![dev](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/CI.yaml?branch=dev&label=dev)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Adev)
+[![stable](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/CI.yaml?branch=stable&label=stable)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Astable)
+[![release](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/CI.yaml?branch=release&label=release)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Arelease)
+[![nightly](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/nightly.yaml?label=nightly)](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
+
+[English](readme.md) [Deutsch](readme_de.md) [Español](readme_es.md) [Русский](readme_ru.md) [中文](readme_cn.md) [日本語](readme_jp.md)
+
+> *Remarque : Cette documentation a été traduite automatiquement à l'aide de Google Gemini Neon Extra.*
 
 Implémentation open-net sans stake de LLARP (low latency anonymous routing protocol), un protocole de routage en oignon de couche 3.
 
@@ -8,39 +15,14 @@ Implémentation open-net sans stake de LLARP (low latency anonymous routing prot
 
 La documentation est publiée sur GitHub Pages : [https://majestrate.github.io/llarp/](https://majestrate.github.io/llarp/).
 
-La documentation du dépôt se trouve dans [`docs/`](docs/readme.md) :
+La documentation du dépôt se trouve dans [`docs/fr/`](docs/fr/readme.md) :
 
-* [Installation et compilation](docs/install.md)
-* [Utiliser LLARP](docs/ideal-ux.md)
-* [DNS](docs/dns-overview.md)
-* [Configurer un exit](docs/exit-setup.md)
-
-## Démarrage rapide
-
-Linux est la plateforme de compilation prise en charge. Voir [docs/install.md](docs/install.md) pour les dépendances et les autres plateformes.
-
-```bash
-git clone --recursive https://github.com/majestrate/llarp
-cmake -B llarp/build -S llarp -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
-cmake --build llarp/build -j"$(nproc)"
-```
-
-Générez une configuration par défaut et lancez le daemon :
-
-```bash
-./llarp/build/daemon/llarpd -g
-./llarp/build/daemon/llarpd
-```
-
-Pour un utilisateur normal, la configuration par défaut est `~/.llarpd/llarpd.ini`. En root, elle est `/var/lib/llarpd/llarpd.ini`.
-
-Pointez le résolveur DNS du système vers LLARP pour résoudre les noms `.loki` et `.snode`. Voir [docs/ideal-ux.md](docs/ideal-ux.md).
-
-## Builds nightly
-
-Les GitHub Actions nightly publient des images Docker et un artefact `llarpd` statique Linux musl :
-
-[https://github.com/majestrate/llarp/actions/workflows/nightly.yaml](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
+* [Images Docker et canaux de publication](docs/fr/docker.md)
+* [Installation et compilation](docs/fr/install.md)
+* [Utiliser LLARP](docs/fr/ideal-ux.md)
+* [DNS](docs/fr/dns-overview.md)
+* [Configurer un exit](docs/fr/exit-setup.md)
+* [Structure du projet](docs/fr/project-structure.md)
 
 # Licence
 

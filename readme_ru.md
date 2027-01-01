@@ -1,6 +1,13 @@
 # LLARP
 
-[English](readme.md) [Español](readme_es.md) [Français](readme_fr.md)
+[![dev](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/CI.yaml?branch=dev&label=dev)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Adev)
+[![stable](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/CI.yaml?branch=stable&label=stable)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Astable)
+[![release](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/CI.yaml?branch=release&label=release)](https://github.com/majestrate/llarp/actions/workflows/CI.yaml?query=branch%3Arelease)
+[![nightly](https://img.shields.io/github/actions/workflow/status/majestrate/llarp/nightly.yaml?label=nightly)](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
+
+[English](readme.md) [Deutsch](readme_de.md) [Español](readme_es.md) [Français](readme_fr.md) [中文](readme_cn.md) [日本語](readme_jp.md)
+
+> *Примечание: эта документация была автоматически переведена с помощью Google Gemini Neon Extra.*
 
 Реализация открытой сети LLARP без стейкинга (low latency anonymous routing protocol), протокола луковой маршрутизации третьего уровня.
 
@@ -8,39 +15,14 @@
 
 Документация опубликована на GitHub Pages: [https://majestrate.github.io/llarp/](https://majestrate.github.io/llarp/).
 
-Документация в репозитории находится в [`docs/`](docs/readme.md):
+Документация в репозитории находится в [`docs/ru/`](docs/ru/readme.md):
 
-* [Установка и сборка](docs/install.md)
-* [Как пользоваться LLARP](docs/ideal-ux.md)
-* [DNS](docs/dns-overview.md)
-* [Настройка exit](docs/exit-setup.md)
-
-## Быстрый старт
-
-Linux — поддерживаемая платформа сборки. Зависимости и другие платформы описаны в [docs/install.md](docs/install.md).
-
-```bash
-git clone --recursive https://github.com/majestrate/llarp
-cmake -B llarp/build -S llarp -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
-cmake --build llarp/build -j"$(nproc)"
-```
-
-Создайте конфигурацию по умолчанию и запустите демон:
-
-```bash
-./llarp/build/daemon/llarpd -g
-./llarp/build/daemon/llarpd
-```
-
-Для обычного пользователя конфигурация по умолчанию находится в `~/.llarpd/llarpd.ini`. Для root — в `/var/lib/llarpd/llarpd.ini`.
-
-Направьте системный DNS-резолвер на LLARP, чтобы разрешать имена `.loki` и `.snode`. См. [docs/ideal-ux.md](docs/ideal-ux.md).
-
-## Ночные сборки
-
-Ночные GitHub Actions публикуют Docker-образы и статический артефакт `llarpd` для Linux musl:
-
-[https://github.com/majestrate/llarp/actions/workflows/nightly.yaml](https://github.com/majestrate/llarp/actions/workflows/nightly.yaml)
+* [Docker-образы и каналы релизов](docs/ru/docker.md)
+* [Установка и сборка](docs/ru/install.md)
+* [Как пользоваться LLARP](docs/ru/ideal-ux.md)
+* [DNS](docs/ru/dns-overview.md)
+* [Настройка exit](docs/ru/exit-setup.md)
+* [Структура проекта](docs/ru/project-structure.md)
 
 # Лицензия
 
