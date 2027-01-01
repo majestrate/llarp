@@ -2773,7 +2773,8 @@ namespace llarp::uv
       if (not box)
         return;
       box->owner = weak_from_this();
-      ::uv_poll_start(&box->handle, UV_READABLE, &OnPollCb);
+      if (auto err = ::uv_poll_start(&box->handle, UV_READABLE, &OnPollCb); err != 0)
+        close();
     }
 
     void
