@@ -1,11 +1,31 @@
+FROM scratch AS ccache
+
 FROM debian:stable-slim AS build
 
 RUN apt update -q -y && apt upgrade -q -y
 RUN apt install -q -y libuv1-dev libsodium-dev libjemalloc-dev libssl-dev
-RUN apt install -q -y build-essential cmake git pkg-config automake libtool ninja-build
+RUN apt install -q -y build-essential ccache cmake git pkg-config automake libtool ninja-build
+ENV CCACHE_DIR=/ccache \
+    CCACHE_BASEDIR=/usr/local/src/llarp \
+    CCACHE_COMPILERCHECK=content \
+    CCACHE_COMPRESS=true \
+    CCACHE_COMPRESSLEVEL=6 \
+    CCACHE_MAXSIZE=1G
 WORKDIR /usr/local/src
 COPY . ./llarp
-RUN mkdir -p llarp/build && cd llarp && cmake -B build -S . -DNATIVE_BUILD=OFF -DWITH_SETCAP=OFF -G Ninja && ninja -C build && ninja -C build install
+RUN --mount=type=bind,from=ccache,target=/ccache-in \
+    mkdir -p /ccache \
+    && if [ -n "$(ls -A /ccache-in 2>/dev/null)" ]; then cp -a /ccache-in/. /ccache/; fi \
+    && mkdir -p llarp/build \
+    && cd llarp \
+    && ccache --zero-stats \
+    && cmake -B build -S . -DNATIVE_BUILD=OFF -DWITH_SETCAP=OFF -G Ninja \
+    && ninja -C build \
+    && ccache --show-stats \
+    && ninja -C build install
+
+FROM scratch AS ccache-export
+COPY --from=build /ccache /
 
 
 FROM debian:stable-slim
