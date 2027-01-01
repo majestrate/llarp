@@ -127,19 +127,36 @@ jobs:
       image: alpine:latest
     permissions:
       contents: read
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_COMPRESS: "true"
+      CCACHE_COMPRESSLEVEL: "6"
+      CCACHE_MAXSIZE: "1G"
     steps:
       - name: Prepare Alpine for GitHub Actions
-        run: apk add --no-cache gcompat bash git
+        run: apk add --no-cache gcompat libc++ bash git tar zstd
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
           submodules: recursive
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-static-musl-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ccache-static-musl-${{ github.ref_name }}-
+            ccache-static-musl-
       - name: Install build dependencies
         run: |
           apk add --no-cache \
             autoconf \
             automake \
             binutils \
+            ccache \
             clang \
             cmake \
             compiler-rt \
@@ -161,6 +178,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule foreach --recursive 'git config --global --add safe.directory "$toplevel/$sm_path"'
+          ccache --zero-stats
           cmake -B build -S . \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_C_COMPILER=clang \
@@ -174,6 +192,7 @@ jobs:
             -DWITH_TESTS=OFF \
             -DSTRIP_SYMBOLS=ON
           cmake --build build --parallel "$(nproc)"
+          ccache --show-stats
           file build/daemon/llarpd
           if readelf -d build/daemon/llarpd | grep -q "NEEDED"; then
             echo "Error: llarpd has dynamic library dependencies" >&2
@@ -189,6 +208,12 @@ jobs:
           cp build/daemon/llarpd dist/llarpd
           cp build/daemon/debug-symbols.tar.xz dist/debug-symbols.tar.xz
           (cd dist && sha256sum llarpd debug-symbols.tar.xz > SHA256SUMS)
+      - name: Save ccache
+        if: ${{ steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-static-musl-${{ github.ref_name }}-${{ github.sha }}
       - name: Upload static binary artifact
         uses: actions/upload-artifact@v4
         with:
