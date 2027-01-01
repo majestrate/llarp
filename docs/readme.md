@@ -24,6 +24,10 @@ This is where LLARP user documentation lives.
 
 [High level layout of the git repo](project-structure.md)
 
+[IWP (Invisible Wire Protocol)](wire-protocol.md)
+
+[sdtls wire protocol](sdtls-wire-protocol.md)
+
 [Build Doxygen Docs for internals](doxygen.md)
 
 [Client flow fairness audit and bottleneck report](testnet-benchmark/fairness-report.md)
