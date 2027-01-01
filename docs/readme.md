@@ -4,6 +4,8 @@ This is where LLARP user documentation lives.
 
 [How Do I install LLARP?](install.md)
 
+[Docker images and release channels](docker.md)
+
 [How Do I use LLARP?](ideal-ux.md)
 
 ## High level

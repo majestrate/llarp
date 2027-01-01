@@ -48,6 +48,7 @@ endif()
 
 set(doc_src
         dns-overview.md
+        docker.md
         exit-setup.md
         high-level-overview.md
         ideal-ux.md

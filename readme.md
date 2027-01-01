@@ -8,6 +8,7 @@ Documentation is hosted on GitHub Pages: [https://majestrate.github.io/llarp/](h
 
 In-tree docs live in [`docs/`](docs/readme.md):
 
+* [Docker images and release channels](docs/docker.md)
 * [Install and build](docs/install.md)
 * [How to use LLARP](docs/ideal-ux.md)
 * [DNS](docs/dns-overview.md)
