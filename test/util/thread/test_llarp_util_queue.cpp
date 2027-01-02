@@ -1310,3 +1310,53 @@ TEST_CASE("KeyedOrderedCompletionQueue Drop skips ticket immediately without sta
   REQUIRE_FALSE(queue.Drain([&delivered](int&& v) { delivered.push_back(v); }, start).has_value());
   REQUIRE(delivered == std::vector<int>{200});
 }
+
+TEST_CASE("KeyedOrderedCompletionQueue tracks only active flows and clears them on drain and erase")
+{
+  KeyedOrderedCompletionQueue<int, int, 64, 8> queue;
+  using Clock_t = decltype(queue)::Clock;
+  const auto start = Clock_t::now();
+
+  // Allocate 2000 idle flows that never receive completions.
+  for (int key = 1; key <= 2000; ++key)
+    (void)queue.AllocateTicket(key);
+  REQUIRE(queue.FlowCount() == 2000);
+  REQUIRE(queue.ActiveFlowCount() == 0);
+
+  // Completing a single flow activates only that flow and clears ActiveFlowCount after Drain.
+  const auto t0 = queue.AllocateTicket(42);
+  int flushes = 0;
+  auto schedule = [&flushes]() { ++flushes; };
+  queue.Complete(42, t0, 4200, schedule);
+  REQUIRE(flushes == 1);
+
+  std::vector<int> delivered;
+  // Flow 42 already had ticket 0 allocated above; t0 is ticket 1, so it buffers behind a gap.
+  const auto deadline = queue.Drain([&delivered](int&& v) { delivered.push_back(v); }, start);
+  REQUIRE(deadline.has_value());
+  REQUIRE(queue.ActiveFlowCount() == 1);
+  REQUIRE(delivered.empty());
+
+  // Advancing past MaxReorderDelay skips the gap, delivers 4200, and deactivates flow 42.
+  const auto after = start + decltype(queue)::MaxReorderDelay + std::chrono::milliseconds{1};
+  REQUIRE_FALSE(queue.Drain([&delivered](int&& v) { delivered.push_back(v); }, after).has_value());
+  REQUIRE(delivered == std::vector<int>{4200});
+  REQUIRE(queue.ActiveFlowCount() == 0);
+
+  // EraseKey and PruneKeys clean both m_Flows and m_ActiveFlows.
+  const auto gap_t = queue.AllocateTicket(7);
+  (void)queue.AllocateTicket(8);
+  const auto gap_t8 = queue.AllocateTicket(8);
+  queue.Complete(7, gap_t, 700, schedule);
+  queue.Complete(8, gap_t8, 800, schedule);
+  (void)queue.Drain([](int&&) {}, after);
+  REQUIRE(queue.ActiveFlowCount() == 2);
+
+  queue.EraseKey(7);
+  REQUIRE(queue.FlowCount() == 1999);
+  REQUIRE(queue.ActiveFlowCount() == 1);
+
+  queue.PruneKeys([](int key) { return key > 1000; });
+  REQUIRE(queue.FlowCount() == 1000);
+  REQUIRE(queue.ActiveFlowCount() == 0);
+}

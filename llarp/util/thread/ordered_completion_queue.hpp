@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -315,7 +316,14 @@ namespace llarp::thread
       }
     }
 
+    static bool
+    IsFlowActive(const FlowState& flow) noexcept
+    {
+      return not flow.pending.empty() or not flow.dropped.empty();
+    }
+
     std::unordered_map<Key, FlowState> m_Flows;
+    std::unordered_set<Key> m_ActiveFlows;
     uint64_t m_NextGeneration{1};
     size_t m_DrainCursor{0};
     Queue<Entry> m_Completed{QueueCapacity};
@@ -389,7 +397,10 @@ namespace llarp::thread
             continue;
           auto& flow = it->second;
           if (maybe->ticket.seq >= flow.nextDeliverTicket)
+          {
             flow.dropped.insert(maybe->ticket.seq);
+            m_ActiveFlows.insert(maybe->key);
+          }
         }
 
         while (auto maybe = m_Completed.tryPopFront())
@@ -398,17 +409,33 @@ namespace llarp::thread
           if (it == m_Flows.end() or it->second.generation != maybe->ticket.generation)
             continue;
           if (maybe->ticket.seq >= it->second.nextDeliverTicket)
+          {
             it->second.pending.emplace(maybe->ticket.seq, std::move(maybe->value));
+            m_ActiveFlows.insert(maybe->key);
+          }
         }
 
         readyKeys.clear();
-        for (auto& [key, flow] : m_Flows)
+        for (auto it = m_ActiveFlows.begin(); it != m_ActiveFlows.end();)
         {
+          auto flowIt = m_Flows.find(*it);
+          if (flowIt == m_Flows.end())
+          {
+            it = m_ActiveFlows.erase(it);
+            continue;
+          }
+          auto& flow = flowIt->second;
           SkipStalledWindowIfNeeded(flow, now);
+          if (not IsFlowActive(flow))
+          {
+            it = m_ActiveFlows.erase(it);
+            continue;
+          }
           if (not flow.pending.empty() and flow.pending.begin()->first <= flow.nextDeliverTicket)
           {
-            readyKeys.push_back(key);
+            readyKeys.push_back(*it);
           }
+          ++it;
         }
 
         if (not readyKeys.empty())
@@ -429,6 +456,11 @@ namespace llarp::thread
                 if (it == m_Flows.end())
                   return false;
                 SkipStalledWindowIfNeeded(it->second, now);
+                if (not IsFlowActive(it->second))
+                {
+                  m_ActiveFlows.erase(key);
+                  return false;
+                }
                 return not it->second.pending.empty()
                     and it->second.pending.begin()->first <= it->second.nextDeliverTicket;
               });
@@ -448,9 +480,12 @@ namespace llarp::thread
     NextGapDeadline() const
     {
       std::optional<TimePoint> earliestDeadline;
-      for (const auto& [key, flow] : m_Flows)
+      for (const auto& key : m_ActiveFlows)
       {
-        (void)key;
+        const auto it = m_Flows.find(key);
+        if (it == m_Flows.end())
+          continue;
+        const auto& flow = it->second;
         const auto earliest = EarliestBufferedTicket(flow);
         if (not earliest or *earliest <= flow.nextDeliverTicket or flow.gapSince == TimePoint{})
           continue;
@@ -459,6 +494,18 @@ namespace llarp::thread
           earliestDeadline = deadline;
       }
       return earliestDeadline;
+    }
+
+    size_t
+    FlowCount() const noexcept
+    {
+      return m_Flows.size();
+    }
+
+    size_t
+    ActiveFlowCount() const noexcept
+    {
+      return m_ActiveFlows.size();
     }
 
     /// Returns true if any flow has a reorder gap that has reached MaxReorderDelay.
@@ -474,6 +521,7 @@ namespace llarp::thread
     EraseKey(const Key& key)
     {
       m_Flows.erase(key);
+      m_ActiveFlows.erase(key);
     }
 
     /// Remove flow entries for which keepKey(key) returns false (owning actor thread only).
@@ -482,6 +530,7 @@ namespace llarp::thread
     PruneKeys(KeepPred&& keepKey)
     {
       std::erase_if(m_Flows, [&](const auto& kv) { return not keepKey(kv.first); });
+      std::erase_if(m_ActiveFlows, [&](const auto& key) { return not keepKey(key); });
     }
 
     /// Release the scheduled-flush flag if dispatching onto the owning actor was skipped
