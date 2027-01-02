@@ -445,10 +445,15 @@ namespace llarp::iwp
             continue;
           }
           log::debug(logcat, "handshake failed; removing from pending sessions list");
-          Lock_t lock{m_PendingMutex};
-          if (auto pending = m_Pending.find(from);
-              pending != m_Pending.end() and pending->second.get() == iwp_ptr)
-            m_Pending.erase(pending);
+          {
+            Lock_t lock{m_PendingMutex};
+            if (auto pending = m_Pending.find(from);
+                pending != m_Pending.end() and pending->second.get() == iwp_ptr)
+              m_Pending.erase(pending);
+          }
+          co_await session_ref->Close();
+          if (not ownActor.on_actor())
+            co_return;
         }
         for (auto& s : touched)
           s->FlushCryptoQueues();
@@ -615,7 +620,7 @@ namespace llarp::iwp
   LinkLayer::SubmitHash(
       std::shared_ptr<Session> session, uint64_t key, std::vector<HashRequest> requests)
   {
-    if (requests.empty())
+    if (requests.empty() or not session or session->m_State == Session::State::Closed)
       return;
     auto& linkWorker = RequireLinkWorker(*this);
     const auto ticket = m_Crypto.hash.AllocateTicket(key);
@@ -632,7 +637,7 @@ namespace llarp::iwp
   LinkLayer::SubmitVerify(
       std::shared_ptr<Session> session, uint64_t key, std::vector<VerifyRequest> requests)
   {
-    if (requests.empty())
+    if (requests.empty() or not session or session->m_State == Session::State::Closed)
       return;
     auto& linkWorker = RequireLinkWorker(*this);
     const auto ticket = m_Crypto.verify.AllocateTicket(key);
@@ -652,7 +657,7 @@ namespace llarp::iwp
       SharedSecret sessionKey,
       std::vector<ILinkSession::Packet_t> pkts)
   {
-    if (pkts.empty())
+    if (pkts.empty() or not session or session->m_State == Session::State::Closed)
       return;
     auto& linkWorker = RequireLinkWorker(*this);
     const auto ticket = m_Crypto.encrypt.AllocateTicket(key);
@@ -678,7 +683,7 @@ namespace llarp::iwp
       std::vector<ILinkSession::Packet_t> pkts,
       llarp_time_t now)
   {
-    if (pkts.empty())
+    if (pkts.empty() or not session or session->m_State == Session::State::Closed)
       return;
     auto& linkWorker = RequireLinkWorker(*this);
     const auto ticket = m_Crypto.decrypt.AllocateTicket(key);

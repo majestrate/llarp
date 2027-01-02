@@ -332,6 +332,8 @@ namespace llarp::iwp
   runtime::Task<void>
   Session::EncryptAndSend(std::span<const byte_t> data)
   {
+    if (m_State == State::Closed)
+      return runtime::make_ready_task();
     auto keepalive = weak_from_this().lock();
     QueueEncryptPacket(data, true);
     if (not IsEstablished())
@@ -349,6 +351,7 @@ namespace llarp::iwp
     if (m_State == State::Closed)
       co_return;
     auto keepalive = weak_from_this().lock();
+    const bool wasEstablished = (m_State == State::Ready or m_State == State::LinkIntro);
     auto close_msg = CreatePacket(Command::eCLOS, 0, 16, 16);
     if (m_State == State::Ready and not m_RemoteRC.pubkey.IsZero())
       m_Parent.UnmapAddr(m_RemoteAddr, m_RemoteRC.pubkey);
@@ -369,20 +372,18 @@ namespace llarp::iwp
         m_Stats.totalInFlightTX--;
       msg.InformTimeout();
     }
-    if (m_SentClosed.test_and_set())
-      co_return;
-    try
+    if (wasEstablished and not m_SentClosed.test_and_set())
     {
-      co_await EncryptAndSend(close_msg);
-    }
-    catch (const std::exception& e)
-    {
-      log::debug(
-          logcat,
-          "{} ignoring close send error to {} during shutdown: {}",
-          m_Parent.PrintableName(),
-          m_RemoteAddr,
-          e.what());
+      // Send eCLOS directly through EncryptWorker without re-inserting m_CompletionKey into
+      // m_Crypto.encrypt.m_Flows after EraseSessionCrypto().
+      if (auto* router = m_Parent.Router())
+      {
+        if (const auto& linkWorker = router->linkWorker(); linkWorker and linkWorker->Running())
+        {
+          linkWorker->Encrypt(
+              shared_from_this(), m_SessionKey, std::vector<Packet_t>{std::move(close_msg)});
+        }
+      }
     }
 
     log::info(logcat, "{} closing connection to {}", m_Parent.PrintableName(), m_RemoteAddr);

@@ -375,6 +375,9 @@ namespace llarp
           co_await m_Events.OnConnectionTimedOut(pending);
           if (not co_await TryScheduleOnActor(m_Actor))
             co_return;
+          co_await pending->Close();
+          if (not co_await TryScheduleOnActor(m_Actor))
+            co_return;
         }
       }
     });
